@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | `s12` → 1-2 (붐비는 통로 돌아가기) | `/fleet/task_table`, `/fleet/task_status`, `/fleet/robot_states` | 요청 → 매장 5(`stall_5`, v3에서 배식대 2번 자리를 대신한 픽업 자리) 도착 시간, 그 사이 멈춘 횟수 |
 | `s2…` → 2 (회수 호출 + aging) | `/fleet/task_table` | 1막 회수 대기 시간(평균·최대·미할당), 2막 기아 시간 |
+| `s11`·`s12` 2차 측정 | 위 세 토픽 + 실행 폴더 `meta.json` | 배식대 앞 1.5 m 도착 시간, 도킹 시작까지 멈춘 횟수, 무효 판정 (아래 "2차 측정") |
 
 녹화할 때 이 토픽이 bag에 들어가야 한다. 시각은 메시지 안 시각(use_sim_time이면 시뮬레이션 s)이다.
 
@@ -27,12 +28,34 @@
 - 회수 대기: 회수 호출(`TYPE_COLLECT`)마다 첫 할당(작업표 `assignee_id`가 처음 찬 시각) − 요청
 - 기아 시간: 일반 작업이 기다리는데 일반 작업 할당이 하나도 없던 가장 긴 구간. #306 `experiments/fleet_collect_aging/collect_aging.py`의 `starvation`과 같은 식이다(그쪽은 하네스 csv, 여기는 `/fleet/task_table`). `--act2 START END`(첫 요청 기준 s)를 주면 그 구간과 겹치는 것만 본다
 
+## 2차 측정 1-1·1-2 (11/16 재측정 계획 3장)
+
+`analyze.py`가 1-1·1-2 실행마다 `order`(아래 지표)와 `invalid`(무효 이유)를 더 내고, `aggregate.py`가 같은 seed의 켬·끔을 짝지어 표를 만든다.
+
+| 항목 | 정의 |
+| --- | --- |
+| 주문 | 목표 자리(1-1 `stall_6`, 1-2 `stall_5`, `--target 1-1=stall_6`)를 pickup 또는 dropoff로 가진 첫 작업 |
+| 주 지표 | 요청 → 맡은 로봇 중심이 목표 자리(`stations_restaurant.yaml`) **1.5 m 안**에 처음 든 시각. 못 들면 "녹화 끝 이상"(하한 = 녹화 끝 − 요청) |
+| 멈춘 횟수·시간 | "주문 → 도킹 시작"(`docking` 단계)까지만. 도킹을 못 했으면 주문 뒤 300 s까지. 정의는 1차와 같다(0.05 m/s 밑 1 s 이상) |
+| 무효 | 기동 실패(`meta.json` `startup_failure` 또는 bag 없음), 로봇 전체 이동 0 m(0.1 m 미만), 주문이 안 들어감. 무효만 다시 돌린다 |
+| 끊긴 실행 | 제한 시간에 끊겨도(`outcome: timeout`) 무효가 아니다. 1.5 m에 들었으면 그 값을 쓰고, 못 들었으면 "녹화 끝 이상" |
+| 같은 seed가 여럿 | 먼저 끝난 유효 실행(`started_at + duration_wall_s`)을 쓴다. 나머지는 흔들림 표에만 |
+| 짝 비교 | 이긴 쪽 = 도착이 빠른 쪽. 둘 다 못 들었거나 하한과 비교가 안 되면 비김 |
+| 검정 | 윌콕슨 부호순위(정확 분포, 양측, 차이 0 제외, 못 든 실행은 하한값)와 부호검정(양측, 비김 제외). scipy 없이 계산한다 |
+| KPI | 켬 중앙값이 끔보다 30% 이상 짧고(`--gain`), 켬에서 못 든 실행 0건 |
+| 커밋 | 쓴 실행의 `git_sha`가 둘 이상이거나 `-dirty`면 표 위에 경고 |
+
+seed는 `meta.json`의 `scene_seed`(없으면 `seed`)다. 하네스 로컬 폴더(`results/demo_s11-on_<시각>_<nn>[_failN]/`)를 그대로 줘도 된다.
+장면 3 배터리 최저값(계획 A)은 #343이 dev에 들어온 뒤 더한다.
+
 ## 실행
 
 ```bash
 source /ros2_ws/install/setup.bash          # rosbag2_py, amr_msgs
 python3 experiments/restaurant_demo/analyze.py runs/ --out experiments/restaurant_demo/results.md
-python3 -m pytest experiments/restaurant_demo -q   # 가짜 데이터 시험 (가짜 rosbag 끝까지 2개 포함)
+python3 experiments/restaurant_demo/aggregate.py experiments/restaurant_demo/results.json --out summary.md   # 2차 짝 비교
+python3 -m pytest experiments/restaurant_demo -q   # 가짜 데이터 시험 (가짜 rosbag 끝까지 3개 포함)
 ```
 
-`results.md`(표)와 `results.json`(실행별 원값, 멈춘 구간·할당 순서 포함)을 쓴다. 원자료(`runs/`)는 커밋하지 않는다.
+`results.md`(표)와 `results.json`(실행별 원값, 멈춘 구간·할당 순서 포함)을 쓴다. `aggregate.py`는 표준 라이브러리만 써서 컨테이너 밖에서도 돈다.
+원자료(`runs/`)는 커밋하지 않는다.
