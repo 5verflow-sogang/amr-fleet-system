@@ -1,0 +1,16 @@
+# 연속 4시간 운용(restaurant_soak, test-plan I15)용 작업 일정: 매장 6곳에서 식당 테이블 전부(4인석 t·6인석 L·부스 b·2인석 c)로
+# 15 s마다 배달을 넣어 4시간 내내 일이 끊기지 않게 한다 (14400 s / 15 s = 960건, 여유 있게 1000).
+# 형식은 amr_fleet_manager config/scenarios/basic.yaml, 이름은 stations_restaurant.yaml
+count: 1000
+start_delay_s: 5.0
+arrival: fixed
+interval_s: 15.0
+flows:
+  - type: delivery
+    pickup: [stall_*]
+    dropoff: [t*, L0*, b0*, c0*]     # c*는 charger_*까지 잡아서 c0*
+    weight: 1.0
+items:
+  small: 1.0
+priority: [0, 0]
+deadline_s: 0.0

@@ -179,3 +179,39 @@ def test_cpu_metrics_role_percentages(tmp_path):
     assert m['sys.cpu_ref_pct.server.mean'] == pytest.approx(5.0)
     assert m['sys.cpu_ref_pct.robot_max.mean'] == pytest.approx(40.0)
     assert 'sys.cpu_ref_pct.tool.mean' not in m
+
+
+def test_sampler_memory_by_role_and_per_process(tmp_path):
+    """연속 운용(I15): 컨테이너 메모리(cgroup memory.current), 역할별 RSS, 프로세스별 처음·마지막·최대."""
+    sampler = Sampler(root=tmp_path, cpu_count=16)
+    sampler.page_size = 1024 * 1024        # 계산하기 쉽게 페이지 1 MB
+    a = 'planner_server --ros-args -r __node:=planner_server -r __ns:=/amr_01'
+    srv = '/ws/lib/amr_fleet_manager/fleet_manager --ros-args -r __node:=fleet_manager'
+
+    def write(usage, rss_a, rss_srv, cgroup_mb):
+        _write_fs(tmp_path, usage, (0, 0), {1: (a, 0), 2: (srv, 0), 3: ('ign gazebo -s', 0)})
+        for pid, pages in ((1, rss_a), (2, rss_srv), (3, 300)):
+            (tmp_path / 'proc' / str(pid) / 'statm').write_text(f'9999 {pages} 0 0 0 0 0\n')
+        (tmp_path / 'sys/fs/cgroup/memory.current').write_text(f'{cgroup_mb * 1024 * 1024}\n')
+
+    write(0, 100, 50, 1000)
+    sampler.sample(0.0)
+    write(1_000_000, 180, 40, 1200)
+    row = sampler.sample(1.0)
+    assert (row['mem_mb'], row['mem_mb_sim'], row['mem_mb_server'], row['mem_mb_robot_max']) == (1200, 300, 40, 180)
+    top = {name: (first, last, peak) for name, first, last, peak in sampler.top_memory()}
+    assert top['amr_01/planner_server'] == (100, 180, 180)
+    assert top['fleet_manager'] == (50, 40, 50)
+
+
+def test_cpu_metrics_memory_growth(tmp_path):
+    rows = [{**{k: '' for k in CSV_HEADER}, 'cores': '1', 'cpu_pct': '10', 'allowed_cores': '16',
+             'mem_mb': str(1000 + 10 * i), 'mem_mb_server': '50', 'mem_mb_robot_max': '200'} for i in range(20)]
+    with (tmp_path / 'cpu.csv').open('w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=CSV_HEADER)
+        w.writeheader()
+        w.writerows(rows)
+    out = cpu_metrics(tmp_path)
+    assert out['sys.mem_mb.max'] == 1190
+    assert out['sys.mem_mb.growth'] == pytest.approx(1185 - 1005)     # 마지막 2개 평균 − 처음 2개 평균
+    assert out['sys.mem_mb_server.growth'] == 0
