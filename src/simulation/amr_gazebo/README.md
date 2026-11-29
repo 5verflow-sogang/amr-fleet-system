@@ -313,7 +313,7 @@ ros2 launch amr_gazebo rl_eval.launch.py mode:=brake_sweep payload_mass:=10.0 cs
 
 ```bash
 ros2 launch amr_gazebo world.launch.py world:=restaurant.sdf
-ros2 launch amr_gazebo spawn_robot.launch.py body:=serving x:=11.2 y:=-7.0 yaw:=3.14159   # 서빙 로봇(BellaBot 크기), wait_1
+ros2 launch amr_gazebo spawn_robot.launch.py body:=serving x:=6.9 y:=5.2 yaw:=-1.5708   # 서빙 로봇(BellaBot 크기), wait_1
 C=$(ros2 pkg prefix amr_gazebo)/share/amr_gazebo/config
 ros2 launch amr_gazebo dynamic_obstacles.launch.py config:=$C/dynamic_obstacles_restaurant_routine.yaml seed:=1   # 식당 기본: 일과 손님 10명 (몰림까지 20명: _routine_peak.yaml)
 ros2 launch amr_gazebo dynamic_obstacles.launch.py config:=$C/dynamic_obstacles_restaurant_staff.yaml name:=staff_obstacles   # 직원 6명
