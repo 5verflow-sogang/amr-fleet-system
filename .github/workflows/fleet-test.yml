@@ -164,17 +164,43 @@ jobs:
           # 템플릿의 startup-script를 같이 넘기지 않으면 러너가 설치되지 않아 작업이 대기열에 머문다
           gcloud compute instance-templates describe "$TEMPLATE" --project "$PROJECT_ID" --format=json \
             | jq -er '.properties.metadata.items[] | select(.key == "startup-script") | .value' > startup.sh
-          # 템플릿의 Spot·최대 실행 시간·디스크는 그대로 두고 VM 종류만 슬롯에 맞춘다.
-          # s1(연속 운용)만 일반 VM: Spot은 중간에 회수될 수 있고 템플릿 최대 실행 시간(5시간)이 짧다
-          extra=()
           if [ "$SLOT" = s1 ]; then
-            extra=(--provisioning-model=STANDARD --max-run-duration=20h --instance-termination-action=DELETE)
+            # s1(연속 운용)만 일반 VM, 최대 20시간: Spot은 중간에 회수될 수 있고 템플릿 최대 실행 시간(5시간)이 짧다.
+            # gcloud --provisioning-model=STANDARD는 템플릿의 preemptible: true와 충돌해 거절되고 --no-preemptible도
+            # 먹지 않아(11/29 확인), API로 scheduling 전체를 넘긴다. 디스크·서비스 계정·네트워크는 템플릿 그대로
+            jq -n --arg name "$NAME" --arg mt "zones/$ZONE/machineTypes/$MACHINE" \
+              --rawfile jit jit-config.txt --rawfile ss startup.sh \
+              --arg run "$GITHUB_RUN_ID" --arg scenario "$scenario_label" --arg slot "$SLOT" \
+              '{name: $name, machineType: $mt,
+                scheduling: {provisioningModel: "STANDARD", preemptible: false, automaticRestart: false,
+                             onHostMaintenance: "MIGRATE", instanceTerminationAction: "DELETE",
+                             maxRunDuration: {seconds: "72000"}},
+                metadata: {items: [{key: "jit-config", value: $jit}, {key: "startup-script", value: $ss}]},
+                labels: {purpose: "fleet-runner", run: $run, scenario: $scenario, slot: $slot}}' > vm.json
+            op=$(curl -sf -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+              -H "Content-Type: application/json" -d @vm.json \
+              "https://compute.googleapis.com/compute/v1/projects/$PROJECT_ID/zones/$ZONE/instances?sourceInstanceTemplate=global/instanceTemplates/$TEMPLATE" \
+              | jq -er .name)
+            # 한도 초과 같은 실패는 작업(operation) 결과로 온다. 끝날 때까지 기다려 오류를 본다
+            for _ in $(seq 60); do
+              [ "$(gcloud compute operations describe "$op" --zone "$ZONE" --project "$PROJECT_ID" \
+                   --format='value(status)')" = DONE ] && break
+              sleep 2
+            done
+            err=$(gcloud compute operations describe "$op" --zone "$ZONE" --project "$PROJECT_ID" \
+              --format='value(error.errors[0].message)')
+            if [ -n "$err" ]; then echo "::error::s1 VM 생성 실패: $err"; exit 1; fi
+            gcloud compute instances describe "$NAME" --zone "$ZONE" --project "$PROJECT_ID" \
+              --format='value(status,scheduling.provisioningModel)'
+            rm vm.json
+          else
+            # 템플릿의 Spot·최대 실행 시간·디스크는 그대로 두고 VM 종류만 슬롯에 맞춘다
+            gcloud compute instances create "$NAME" \
+              --project "$PROJECT_ID" --zone "$ZONE" \
+              --source-instance-template "$TEMPLATE" --machine-type "$MACHINE" \
+              --labels "purpose=fleet-runner,run=${GITHUB_RUN_ID},scenario=${scenario_label},slot=${SLOT}" \
+              --metadata-from-file jit-config=jit-config.txt,startup-script=startup.sh
           fi
-          gcloud compute instances create "$NAME" \
-            --project "$PROJECT_ID" --zone "$ZONE" \
-            --source-instance-template "$TEMPLATE" --machine-type "$MACHINE" "${extra[@]}" \
-            --labels "purpose=fleet-runner,run=${GITHUB_RUN_ID},scenario=${scenario_label},slot=${SLOT}" \
-            --metadata-from-file jit-config=jit-config.txt,startup-script=startup.sh
           rm jit-config.txt startup.sh
 
   fleet-test:
