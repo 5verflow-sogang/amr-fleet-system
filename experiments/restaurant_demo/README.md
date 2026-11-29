@@ -49,6 +49,16 @@
 seed는 `meta.json`의 `scene_seed`(없으면 `seed`)다. 하네스 로컬 폴더(`results/demo_s11-on_<시각>_<nn>[_failN]/`)를 그대로 줘도 된다.
 장면 3 배터리 최저값(계획 A)은 #343이 dev에 들어온 뒤 더한다.
 
+## 손님만 돌려 구역 인원 보기 (`guest_occupancy.py`)
+
+손님 장면을 고칠 때 Gazebo 스모크 전에, 손님 파일만 로봇 없이 돌려 혼잡 구역 인원·혼잡도와 1-1 켬 배정(1호·3호 비용)을 본다.
+`dynamic_obstacles_node`와 같은 seed 규칙·20 Hz·peers·지도 비키기로 돌리고, 혼잡도는 `congestion_node`처럼 2 Hz·alpha 0.5로 센다.
+물리·로봇은 없다. 시각 0은 손님 노드 시작이고 장면의 0초(`/demo/t0`)는 그보다 늦다.
+
+```bash
+python3 experiments/restaurant_demo/guest_occupancy.py --seeds 101-120 --window 60 220 --who aisle_1   # pyyaml만
+```
+
 ## 실행
 
 ```bash
