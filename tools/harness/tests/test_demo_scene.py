@@ -253,8 +253,8 @@ S12_ROBOTS = REPO / 'src' / 'bringup' / 'amr_bringup' / 'config' / 'robots_resta
 
 def test_scene12_start_tasks_go_to_robots_4_and_5_and_the_request_to_robot_1():
     owners = _busy_owners('demo_s12.yaml', S12_ROBOTS)
-    # 동쪽 픽업(t15, L03)이라 1호(서쪽 입구 옆)보다 4·5호가 가깝다
-    assert [owners[r][0] for r in ('amr_04', 'amr_05')] == ['s12_busy_c01', 's12_busy_L04'] and len(owners) == 2
+    # 동쪽 픽업(t15, L03)이라 1호(서쪽 입구 옆)보다 대기 구역 서쪽 끝의 2·3호가 가깝다
+    assert [owners[r][0] for r in ('amr_02', 'amr_03')] == ['s12_busy_c01', 's12_busy_L04'] and len(owners) == 2
     # 핵심 요청 픽업(stall_5, v3 전 buffet_2)은 남은 로봇 중 1호가 가장 가깝다
     st = stations()
     robots = {k: tuple(v[:2]) for k, v in yaml.safe_load(S12_ROBOTS.read_text(encoding='utf-8'))['robots'].items()}
@@ -307,7 +307,7 @@ def _congestion_cost(values, weight=3.0):
 def test_scene11_start_tasks_go_to_robots_2_4_5_and_leave_1_and_3_idle():
     owners = _busy_owners('demo_s11.yaml', S11_ROBOTS)
     assert {r: v[0] for r, v in owners.items()} == {
-        'amr_05': 's11_busy_b03', 'amr_04': 's11_busy_c02', 'amr_02': 's11_busy_l04'}
+        'amr_04': 's11_busy_b02', 'amr_02': 's11_busy_l01', 'amr_05': 's11_busy_b01'}
     steps = ds.load_scene(TASKS / 'demo_s11.yaml')
     core = [s for s in steps if s.t0]
     assert [(t.task_id, t.type, t.pickup, t.dropoff) for t in core[0].tasks] == [
@@ -343,9 +343,9 @@ def test_scene11_off_sends_robot_1_and_on_sends_robot_3():
     # 평상시(손님 6명이 aisle_1 3.4명·aisle_2 2.2명)면 둘 다 그 구역을 안 지나 끔과 같다
     calm = _congestion_cost({'aisle_1': 1.0, 'aisle_2': 2.2 / 3})
     assert calm(one, buffet) < calm(three, buffet)
-    # 시작 작업도 켬에서 같다: cafe 혼잡 1.0이어도 L04는 2호가 3호보다 싸다
+    # 시작 작업도 켬에서 같다: cafe 혼잡 1.0이어도 L01은 2호가 3호보다 싸다
     cafe = _congestion_cost({'cafe': 1.0})
-    assert cafe(robots['amr_02'], st['L04'][:2]) < cafe(three, st['L04'][:2])
+    assert cafe(robots['amr_02'], st['L01'][:2]) < cafe(three, st['L01'][:2])
 
 
 # ---------------------------------------------------------------- 서버 스테이션 예약과 작업표 상태

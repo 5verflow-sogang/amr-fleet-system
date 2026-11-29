@@ -22,7 +22,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
 # fake_robots_restaurant.yaml 시작 위치 → 지도 px (K=28, X=(x+12)K, Y=(8-y)K)
-STARTS = {'amr_01': (-10.5, -5.6), 'amr_02': (11.2, -7.0), 'amr_03': (1.5, 4.15), 'amr_04': (11.2, -5.8), 'amr_05': (11.2, -4.6)}
+STARTS = {'amr_01': (-10.5, -5.6), 'amr_02': (6.9, 5.2), 'amr_03': (1.5, 4.15), 'amr_04': (8.0, 5.2), 'amr_05': (9.1, 5.2)}
 
 
 def rows(page):
