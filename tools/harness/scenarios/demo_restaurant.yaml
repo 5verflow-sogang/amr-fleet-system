@@ -30,8 +30,8 @@ params:
   robots: robots_restaurant.yaml                 # amr_bringup config/ 시작 위치
   # 손님(amr_gazebo config/). 혼잡도 노드도 같은 파일을 센다. 식당 기본은 일과 손님 10명 (pattern routine: 키오스크 결제 →
   # 착석, 앉아 있다가 물·자판기·셀프 코너·반납 → 다시 착석. 일과는 guest_routines_restaurant.yaml). 세로 통로 aisle_3이
-  # 3.3명(정원 3), aisle_1이 2.3명 안팎이다 (congestion_zones_restaurant.yaml 머리말). 혼잡도 기능을 보이는 1-1·1-2는 여기에 몰림 손님 10명을 더한 _routine_peak.yaml(20명, 모두 센다)을
-  # 쓴다 - 몰림 손님도 일과가 있다 (처음 200 s 남짓은 서쪽 통로 등 제자리, 그 뒤 자리·셀프 코너를 오간다).
+  # 3.6명(정원 3)이고 1-2 우회 통로 aisle_1은 비워 둔다 (congestion_zones_restaurant.yaml 머리말). 혼잡도 기능을 보이는 1-1·1-2는 여기에 몰림 손님 10명을 더한 _routine_peak.yaml(20명, 모두 센다)을
+  # 쓴다 - 몰림 손님도 일과가 있다 (처음 540 s 남짓은 서쪽 통로 등 제자리, 그 뒤 자리·셀프 코너를 오간다).
   # 예전 걷는 손님 파일(직선 왕복·무작위: _restaurant·_peak·_peak_scene12)과 서 있기만 하던 손님 파일(_peak_stand)은 지웠다
   guests: dynamic_obstacles_restaurant_routine.yaml
   # 혼잡도에 세지 않는 사람 (같은 형식). 기본은 띄우지 않는다 (11/8 매장 안 직원 빼기, 홀 손님만).
