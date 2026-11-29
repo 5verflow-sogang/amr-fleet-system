@@ -44,3 +44,15 @@ def test_transform_zones_rotation_keeps_bounding_box():
     # 90도 회전: (x, y) → (-y, x). 1×2 사각형이 2×1로
     [z] = transform_zones([ZoneConfig('z', (0.0, 1.0, 0.0, 2.0))], 0.0, 0.0, math.pi / 2)
     assert z.area == pytest.approx((-2.0, 0.0, 0.0, 1.0))
+
+
+def test_load_zone_with_several_rects_and_move_them_all():
+    with tempfile.NamedTemporaryFile('w', suffix='.yaml', delete=False) as f:
+        f.write('zones:\n  - id: net\n    areas_world:\n'
+                '      - [7.2, 7.7, -1.65, 1.1]\n      - [4.45, 7.4, 0.9, 1.45]\n')
+        path = f.name
+    [z] = load_zone_configs(path)
+    assert z.areas == ((7.2, 7.7, -1.65, 1.1), (4.45, 7.4, 0.9, 1.45))
+    [moved] = transform_zones([z], 0.0, -1.5, 0.0)
+    assert moved.area == pytest.approx((7.2, 7.7, -3.15, -0.4))
+    assert moved.extra_areas[0] == pytest.approx((4.45, 7.4, -0.6, -0.05))

@@ -35,6 +35,7 @@
 | `IDLE` | 남은 거리 ≤ `trigger_distance_m` | `APPROACHING` | `TYPE_ACCESS` (새 `request_id`) |
 | `APPROACHING` | 위치가 구역 안 **and** 유효한 `GRANTED` | `INSIDE` | — |
 | `APPROACHING` | `GRANT_REJECTED` 응답 | `BLOCKED` | — |
+| `APPROACHING` | 허가를 받고 `enter_timeout_s` 동안 구역에 못 들어감 (입구 앞에서 막힘) | `BLOCKED` | `TYPE_RELEASE` (다음 틱) |
 | `APPROACHING` | 경로에서 구역이 빠짐 **and** 위치가 구역 밖 **and** (빠진 지 `drop_grace_s` 초과 **or** 직선 거리 > `trigger_distance_m`) | `IDLE` | `TYPE_RELEASE` |
 | `BLOCKED` | `retry_period_s` 경과, 경로에 구역이 남아 있음 | `APPROACHING` | `TYPE_ACCESS` (새 `request_id`) |
 | `BLOCKED` | 경로에서 구역이 빠짐 **and** 위치가 구역 밖 **and** (빠진 지 `drop_grace_s` 초과 **or** 직선 거리 > `trigger_distance_m`) | `IDLE` | (반납 없음 — 서버가 쥔 적이 없다) |
@@ -200,7 +201,8 @@ failed > backing > blocked > waiting > inside > approaching > idle
 | `waiting_margin_m` | `0.15` | `zone_client/state`의 `waiting` 판정 여유. 경계까지 `stop_margin_m + waiting_margin_m`(0.65 m) 이내일 때만 `waiting`, 그 전엔 `approaching` (#137 지수 리뷰, 두 번째 리뷰로 0.5 → 0.15) |
 | `decel_mps2` | `1.0` | 정지 속도 프로파일 기준 감속 |
 | `resend_period_s` | `1.0` | 재전송(연장) 주기 |
-| `retry_period_s` | `5.0` | `BLOCKED`(REJECTED·REVOKED) 뒤 재시도까지 기다리는 시간 |
+| `retry_period_s` | `5.0` | `BLOCKED`(REJECTED·REVOKED·진입 시간 초과) 뒤 재시도까지 기다리는 시간 |
+| `enter_timeout_s` | `30.0` | 허가를 받고 이 시간 안에 못 들어가면 반납하고 줄 뒤로 (허가를 쥔 채 서 있으면 기다리는 로봇이 전부 멈춘다). 0이면 끔 |
 | `drop_grace_s` | `3.0` | 아직 안 들어간 구역이 경로(`lookahead_m` 안)에서 빠진 채 이 시간이 지나면 반납·`IDLE` (그 전엔 trigger 거리 안이면 요청·정지 상한 유지) |
 | `backing_speed_mps` | `0.15` | `BACKING` 후진 속도 (10/11 결정) |
 | `backing_margin_m` | `0.3` | 구역 경계를 벗어난 뒤 이만큼 더 나가면 정지·반납 |
@@ -246,6 +248,12 @@ controller_server (Nav2) → cmd_vel_nav → [velocity_smoother, 아직 없음] 
 - `safety_status_timeout_s`(기본 1.0 s) 동안 메시지를 못 받으면(한 번도 못 받았을 때 포함)
   **제한 없음**으로 본다. 최종 게이트가 `amr_safety`라서다 — 이 노드가 보수적으로 막지 않아도
   안전 노드가 끝에서 한 번 더 막는다.
+
+## 사각형 여러 개로 된 구역 (`areas_world`)
+
+교차로로 이어진 통로망(식당 6인석 사이 '#'자 통로)은 한 구역(정원 1)이지만 감싸는 사각형 하나로 두면 테이블과
+정차 자리까지 덮는다. `areas_world`에 통로마다 사각형을 적으면 하나라도 안일 때 구역 안이다. 사각형 사이 틈(교차로)을
+지나는 동안에도 경로가 `lookahead_m` 안에서 같은 구역으로 다시 들어가면 반납하지 않는다.
 
 ## 좌표계에 대해
 

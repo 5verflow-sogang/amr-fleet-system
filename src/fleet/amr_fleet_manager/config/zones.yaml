@@ -2,6 +2,7 @@
 # 상태: 좁은 통로 2곳 확정 (이진, 10/5). 교차로는 1차 연동 뒤 이진이 월드 좌표로 골라 추가한다.
 #
 # area_world: 구역 범위 [x_min, x_max, y_min, y_max] (m, Gazebo world 좌표). 로봇 측(이진)이 진입 판단에 쓴다.
+# areas_world: area_world 대신 사각형 목록. 하나라도 안이면 구역 안 (교차로로 이어진 통로망, amr_fleet_core permit_zones).
 #             서버는 zone_id와 capacity만 쓰고 이 값은 읽지 않는다.
 #             지도 v1(10/9) 인계 뒤 map 좌표로 바꿔 확정한다.
 #
