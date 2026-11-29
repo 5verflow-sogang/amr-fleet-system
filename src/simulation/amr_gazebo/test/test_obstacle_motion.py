@@ -520,12 +520,28 @@ def test_keep_away_simulated_guest_never_enters_radius_of_parked_robot():
     assert closest >= 1.2 - 0.5 * DT and m.turn_backs >= 2
 
 
+SERVING = (0.565, 0.537)     # 서빙 로봇 차체 (zone_pass 손님의 yield_robot_size)
+
+
 def _aisle(seed):
-    # zone_pass west_aisle 손님 띠와 같은 모양: 폭 1.15 m, 길이 6.6 m 세로 통로 안 무작위
+    # zone_pass west_aisle 손님과 같은 설정 (experiments/zone_capacity/make_configs.py): 폭 1.15 m, 길이 6.6 m 세로 통로 안
+    # 무작위, 서빙 로봇 차체, 멈춘 amr_01에 양보
     spec = {'id': 'g', 'type': 'customer', 'pattern': 'random', 'speed_range_mps': [0.4, 0.8],
             'spawn': {'x': 0.0, 'y': 3.0},
-            'waypoints': [{'x': -0.575, 'y': 0.0}, {'x': 0.575, 'y': 0.0}, {'x': 0.575, 'y': 6.6}, {'x': -0.575, 'y': 6.6}]}
+            'waypoints': [{'x': -0.575, 'y': 0.0}, {'x': 0.575, 'y': 0.0},
+                          {'x': 0.575, 'y': 6.6}, {'x': -0.575, 'y': 6.6}],
+            'yield_to_robots': ['amr_01'], 'yield_robot_size': list(SERVING), 'yield_patience_s': 3.0,
+            'yield_progress_m': 0.1}
     return ObstacleMotion(spec, random.Random(seed), keep_away_m=1.2)
+
+
+def _body_gap(guest, robot):
+    """손님 중심에서 로봇 차체(서빙)까지 거리 [m]. 손님 몸 반지름 0.25보다 크면 안 닿는다."""
+    x, y, yaw = robot[0], robot[1], robot[2]
+    c, s_ = math.cos(-yaw), math.sin(-yaw)
+    lx = c * (guest[0] - x) - s_ * (guest[1] - y)
+    ly = s_ * (guest[0] - x) + c * (guest[1] - y)
+    return segment_box_distance(lx, ly, lx, ly, SERVING[0] / 2, SERVING[1] / 2)
 
 
 @pytest.mark.parametrize('seed', range(200))
@@ -565,17 +581,24 @@ def test_keep_away_random_guest_does_not_freeze_in_aisle(seed):
     assert restops == 0
 
 
+CORNER_GUEST = (-0.545, 0.12)
+CORNER_ROBOT = (0.125, 1.1, -1.47)
+
+
+@pytest.mark.parametrize('robot_speed', [0.0, 0.2, 0.4])
 @pytest.mark.parametrize('seed', range(50))
-def test_keep_away_cornered_guest_slips_past_robot(seed):
+def test_keep_away_cornered_guest_slips_past_robot(seed, robot_speed):
     # 통로 끝 구석에 몰린 손님 앞 1.0 m로 로봇이 그 끝을 향해 와 거의 멈춤 (zone_pass 디버그 기록과 같은 배치).
-    # 로봇 반대쪽은 0.1 m뿐이라 전에는 닿자마자 다시 로봇 쪽 목표를 골라 또 섰다. 이제 차체에 안 닿게 옆으로 지나간다
+    # 로봇 반대쪽은 0.1 m뿐이라 전에는 닿자마자 다시 로봇 쪽 목표를 골라 또 섰다. 이제 차체에 안 닿게 옆으로 지나간다.
+    # robot_speed: 지나가기 시작한 뒤 로봇이 그 끝으로 계속 온다 (통로 끝 0.6 m 앞에서 선다)
     m = _aisle(seed)
     m._goal = (0.3, 5.0)
-    robot_xy = (0.125, 1.1)
-    robot = {'amr_01': (*robot_xy, -1.47, 0.01)}
-    xy, t, closest, escaped = (-0.545, 0.12), 0.0, 99.0, False
+    rx, ry, yaw = CORNER_ROBOT
+    xy, t, closest, escaped = CORNER_GUEST, 0.0, 99.0, False
     turned_at, restops = None, 0
     for _ in range(int(30 / DT)):
+        moving = robot_speed > 0 and m._passing and ry > 0.6
+        robot = {'amr_01': (rx, ry, yaw, robot_speed if moving else 0.01)}
         before, keeping = m.turn_backs, m.keeping_away
         vx, vy = m.step(xy, robot, t)
         if m.turn_backs > before:
@@ -583,11 +606,80 @@ def test_keep_away_cornered_guest_slips_past_robot(seed):
         elif m.keeping_away and not keeping and turned_at is not None and t - turned_at < 0.5:
             restops += 1
         xy, t = (xy[0] + vx * DT, xy[1] + vy * DT), t + DT
-        closest = min(closest, math.dist(xy, robot_xy))
-        escaped = escaped or (xy[1] > robot_xy[1] and math.dist(xy, robot_xy) > 1.2)
+        if moving:
+            rx, ry = rx + robot_speed * DT * math.cos(yaw), ry + robot_speed * DT * math.sin(yaw)
+        closest = min(closest, _body_gap(xy, (rx, ry, yaw)))
+        escaped = escaped or (xy[1] > ry and math.dist(xy, (rx, ry)) > 1.2)
     assert restops == 0 and escaped
-    # 서빙 로봇 반폭 0.27 + 손님 반지름 0.25보다 멀다 (옆으로 지나가도 안 닿는다. 50 seed 최소 0.61 m)
-    assert closest > 0.55
+    # 서빙 차체까지가 손님 몸 반지름 0.25보다 멀다 (옆으로 지나가도 안 닿는다)
+    assert closest > 0.25
+
+
+def _start_passing(seed):
+    """구석 배치에서 손님이 로봇 옆으로 지나가기 시작할 때까지 돌린다 → (손님, 위치, 시각, 로봇)."""
+    m = _aisle(seed)
+    m._goal = (0.3, 5.0)
+    robot = {'amr_01': (*CORNER_ROBOT, 0.01)}
+    xy, t = CORNER_GUEST, 0.0
+    while not m._passing:
+        vx, vy = m.step(xy, robot, t)
+        xy, t = (xy[0] + vx * DT, xy[1] + vy * DT), t + DT
+        assert t < 10.0
+    return m, xy, t, robot
+
+
+@pytest.mark.parametrize('seed', range(50))
+def test_passing_ends_when_the_guest_turns_back_for_another_reason(seed):
+    # 지나가는 중에 다른 손님에 막혀 돌아서면 지나가기를 끝낸다. 안 그러면 새 목표가 로봇 쪽이어도 keep_away_m을 안 봐
+    # 움직이는 로봇에 걸어 들어갔다 (#371 지수·예연 리뷰: 200번 중 99번 서빙 차체에 닿음)
+    m, xy, t, robot = _start_passing(seed)
+    ahead = (xy[0] + 0.4 * (m.goal[0] - xy[0]) / math.dist(xy, m.goal),
+             xy[1] + 0.4 * (m.goal[1] - xy[1]) / math.dist(xy, m.goal))
+    while m.peer_turn_backs == 0:
+        m.step(xy, robot, t, peers=[ahead])
+        t += DT
+        assert t < 20.0
+    assert not m._passing
+    # 이제 로봇 쪽 목표로는 다시 선다
+    m._goal = (robot['amr_01'][0], robot['amr_01'][1])
+    assert m.step(xy, robot, t) == (0.0, 0.0) and m.keeping_away
+
+
+@pytest.mark.parametrize('seed', range(50))
+def test_passing_guest_still_stops_for_a_second_robot_ahead(seed):
+    # 지나가는 동안 빼는 것은 그때 가까웠던 로봇뿐이다. 앞 1.0 m에서 0.3 m/s로 오는 두 번째 로봇에는 선다
+    m, xy, t, robot = _start_passing(seed)
+    u = ((m.goal[0] - xy[0]) / math.dist(xy, m.goal), (m.goal[1] - xy[1]) / math.dist(xy, m.goal))
+    other = (xy[0] + 1.0 * u[0], xy[1] + 1.0 * u[1])
+    heading = math.atan2(-u[1], -u[0])
+    stopped = False
+    for _ in range(int(3 / DT)):
+        robots = {**robot, 'amr_02': (*other, heading, 0.3)}
+        vx, vy = m.step(xy, robots, t)
+        stopped = stopped or (vx, vy) == (0.0, 0.0)
+        xy, t = (xy[0] + vx * DT, xy[1] + vy * DT), t + DT
+        other = (other[0] - 0.3 * DT * u[0], other[1] - 0.3 * DT * u[1])
+        if stopped:
+            break
+    assert stopped and m.keeping_away
+
+
+def test_guest_with_nowhere_to_go_stands_and_tries_again():
+    # 영역이 로봇 바로 옆 작은 칸뿐이라 로봇에서 1.7 m 밖인 목표가 없다: 돌아서지 않고 그 자리에 서 있다가 다시 찾는다.
+    # 전에는 영역 끝(제자리 0.15 m 안)을 목표로 해 다음 걸음에 무작위 목표로 바뀌어 바로 다시 섰다
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_PATIENCE_S
+    spec = {'id': 'g', 'type': 'customer', 'pattern': 'random', 'speed_range_mps': [0.5, 0.5],
+            'spawn': {'x': 0.0, 'y': 0.0},
+            'waypoints': [{'x': -0.2, 'y': -0.2}, {'x': 0.2, 'y': -0.2}, {'x': 0.2, 'y': 0.2}, {'x': -0.2, 'y': 0.2}]}
+    m = ObstacleMotion(spec, random.Random(0), keep_away_m=1.2)
+    m._goal = (0.2, 0.0)
+    robot = {'amr_01': (0.9, 0.0, math.pi, 0.0)}
+    xy, t = (0.0, 0.0), 0.0
+    for _ in range(int(3 * KEEP_AWAY_PATIENCE_S / DT)):
+        assert m.step(xy, robot, t) == (0.0, 0.0)
+        t += DT
+    assert m.goal == (0.2, 0.0) and m.keeping_away and not m._passing
+    assert m.turn_backs >= 2          # 기다림마다 다시 찾아봤다
 
 
 def test_negative_keep_away_rejected():

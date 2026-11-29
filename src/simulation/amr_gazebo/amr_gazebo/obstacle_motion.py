@@ -25,7 +25,9 @@ keep_away_m(생성자 인자, 0이면 끔)을 주면 패턴·로봇 이름과 �
 걷는 중이면(로봇 쪽 성분이 양수) 그 자리에 선다. 움직이는 로봇에도 선다 (식당 시연: 손님이 로봇에 부딪히지 않게).
 로봇이 멀어지거나 걷는 방향이 로봇에서 멀어지면 다시 걷는다. KEEP_AWAY_PATIENCE_S 넘게 서 있으면 돌아선다.
 straight류는 온 쪽으로, random은 로봇 반대쪽이고 로봇에서 keep_away_m + KEEP_AWAY_CLEAR_M 밖인 목표를 고른다.
-그런 목표가 없으면(통로 끝 구석) 차체에 안 닿는 목표로 로봇 옆을 지나가고, 그동안은 keep_away_m을 안 본다.
+그런 목표가 없으면(통로 끝 구석) 차체에 안 닿는 목표로 로봇 옆을 지나가고, 그동안은 그때 가까웠던 로봇만 keep_away_m에서
+뺀다(다른 로봇은 그대로 본다). 지나가다 다시 돌아서면(다른 손님·멈춘 로봇에 막힘) 지나가기를 끝낸다.
+차체에 안 닿게 지나갈 목표도 없으면 그 자리에 서서 KEEP_AWAY_PATIENCE_S 뒤 다시 찾는다.
 yield_robot_size(선택, [길이, 폭] m)는 비킬 때 보는 로봇 차체 크기다. 없으면 물류 AMR(ROBOT_LENGTH × ROBOT_WIDTH).
 식당 서빙 로봇(body:=serving)은 0.565 × 0.537 m를 준다.
 yield_patience_s·yield_progress_m(선택)은 언제 돌아설지 정한다. 기본(없음)은 막은 로봇의 속력이 STOPPED_SPEED 아래로
@@ -165,7 +167,8 @@ class ObstacleMotion:
         self.keep_away_m = float(keep_away_m)
         self.keeping_away = False                     # 가까운 로봇 때문에 서 있는 중
         self._keep_since: Optional[float] = None      # 그렇게 서기 시작한 시각 [s]
-        self._passing = False    # 구석에 몰려 로봇 옆으로 지나가는 중 (keep_away_m을 잠시 안 본다, _turn_away)
+        # 구석에 몰려 로봇 옆으로 지나가는 중이면 그 로봇들 이름 (그 로봇만 keep_away_m에서 잠시 뺀다, _turn_away)
+        self._passing: Tuple[str, ...] = ()
         self._stuck_since: Optional[float] = None   # 막은 로봇이 계속 멈춰 있기 시작한 시각 [s]
         self._steps: List[dict] = []
         if self.pattern == 'routine':
@@ -262,16 +265,19 @@ class ObstacleMotion:
 
     def _keep_away(self, xy: Point, robots: Mapping[str, RobotState], t: Optional[float]) -> bool:
         """keep_away_m 안의 로봇 쪽으로 걷는 중이면 True (self.keeping_away도 같은 값). 오래 서 있으면 돌아서고 False."""
+        seen = robots
         if self._passing:
-            # 옆으로 지나가는 중: 반경 밖으로 벗어나면 다시 본다 (목표에 닿아도 _advance가 끝낸다)
-            if all(math.hypot(rx - xy[0], ry - xy[1]) >= self.keep_away_m for rx, ry, *_ in robots.values()):
-                self._passing = False
+            # 옆으로 지나가는 중: 지나가는 로봇들이 모두 반경 밖이면 끝낸다 (목표에 닿거나 돌아서도 끝난다).
+            # 그동안 그 로봇들만 빼고 다른 로봇은 그대로 본다 (앞에서 오는 두 번째 로봇에는 선다)
+            if all(math.hypot(robots[n][0] - xy[0], robots[n][1] - xy[1]) >= self.keep_away_m
+                   for n in self._passing if n in robots):
+                self._passing = ()
             else:
-                return False
+                seen = {n: r for n, r in robots.items() if n not in self._passing}
         ux, uy = self._goal[0] - xy[0], self._goal[1] - xy[1]
         blocked = any(math.hypot(rx - xy[0], ry - xy[1]) < self.keep_away_m
                       and (rx - xy[0]) * ux + (ry - xy[1]) * uy > 0.0
-                      for rx, ry, *_ in robots.values())
+                      for rx, ry, *_ in seen.values())
         if not blocked:
             self.keeping_away = False
             self._keep_since = None
@@ -283,18 +289,22 @@ class ObstacleMotion:
             # 로봇에서 멀어지는 쪽으로 돌아서 다음 걸음부터 걷는다. random은 새 목표를 무작위로 뽑으므로 가까운 로봇
             # 쪽이 아닌 점만 고른다. 안 그러면 좁은 통로에서 새 목표가 다시 로봇 너머라 바로 또 선다
             # (zone_pass 11/28: 돌아섬 2,046번 중 60%가 0.5 s 안에 다시 서 손님과 로봇이 120 s 넘게 마주 봄)
-            self._turn_away(xy, robots)
-            self.keeping_away = False
-            self._keep_since = None
-            return False
+            if self._turn_away(xy, robots):
+                self.keeping_away = False
+                self._keep_since = None
+                return False
+            self._keep_since = t     # 갈 데가 없다: 그 자리에 서서 다시 기다린다
         return True
 
-    def _turn_away(self, xy: Point, robots: Mapping[str, RobotState]) -> None:
-        """keep_away_m 안의 로봇 쪽으로 걷지 않는 목표로 돌아선다 (straight는 온 쪽으로, random은 그런 점을 뽑는다)."""
+    def _turn_away(self, xy: Point, robots: Mapping[str, RobotState]) -> bool:
+        """keep_away_m 안의 로봇 쪽으로 걷지 않는 목표로 돌아선다 (straight는 온 쪽으로, random은 그런 점을 뽑는다).
+        random이 갈 목표를 못 찾으면 목표를 그대로 두고 False (그 자리에 서 있는다)."""
         if self.pattern != 'random':
             self._turn_back()
-            return
-        near_states = [r for r in robots.values() if math.hypot(r[0] - xy[0], r[1] - xy[1]) < self.keep_away_m]
+            return True
+        self._passing = ()
+        near_named = {n: r for n, r in robots.items() if math.hypot(r[0] - xy[0], r[1] - xy[1]) < self.keep_away_m}
+        near_states = list(near_named.values())
         near = [(r[0], r[1]) for r in near_states]
         far_enough = self.keep_away_m + KEEP_AWAY_CLEAR_M
 
@@ -310,10 +320,10 @@ class ObstacleMotion:
         for goal in candidates:
             if math.dist(goal, xy) >= REACH_TOLERANCE and ok(goal):
                 self._goal = goal
-                return
+                return True
         # 구석에 몰려 로봇 반대쪽에 갈 데가 없다 (통로 끝에서 로봇이 그 끝으로 올 때). 사람처럼 로봇 옆으로 지나간다:
         # 차체에 안 닿고(blocks_path) 도착하면 반경 밖인 목표 중 로봇 중심에서 가장 멀리 지나가는 것.
-        # 지나가는 동안은 keep_away_m을 안 본다 (_passing). 안 그러면 로봇 쪽 성분 때문에 바로 또 선다
+        # 지나가는 동안은 그 로봇들을 keep_away_m에서 뺀다 (_passing). 안 그러면 로봇 쪽 성분 때문에 바로 또 선다
         best, best_gap = None, -1.0
         for goal in candidates:
             d = math.dist(goal, xy)
@@ -326,14 +336,11 @@ class ObstacleMotion:
             if gap > best_gap:
                 best, best_gap = goal, gap
         if best is not None:
-            self._goal, self._passing = best, True
-            return
-        # 그것도 없으면 가장 가까운 로봇 반대쪽으로 영역 안에서 갈 수 있는 데까지
-        rx, ry = min(near, key=lambda r: math.dist(r, xy)) if near else (xy[0] - 1.0, xy[1])
-        d = math.hypot(xy[0] - rx, xy[1] - ry) or 1.0
-        x0, x1, y0, y1 = self.area
-        self._goal = (min(max(xy[0] + 10.0 * (xy[0] - rx) / d, x0), x1),
-                      min(max(xy[1] + 10.0 * (xy[1] - ry) / d, y0), y1))
+            self._goal, self._passing = best, tuple(near_named)
+            return True
+        # 그것도 없다: 그 자리에 서 있다가 다시 찾는다. 전에는 로봇 반대쪽 영역 끝을 목표로 했는데, 구석에서는 그 점이
+        # 제자리 REACH_TOLERANCE 안이라 다음 걸음에 무작위 목표로 바뀌어 바로 다시 섰다 (aisle_3 배치 500번 중 399번)
+        return False
 
     def _must_wait(self, xy: Point, robots: Mapping[str, RobotState], t: Optional[float]) -> bool:
         """길을 막은 로봇 때문에 서야 하면 True (self.waiting도 같은 값).
@@ -546,6 +553,7 @@ class ObstacleMotion:
         """온 쪽으로 돌아선다 (random은 새 목표점, yield_progress_m이면 로봇이 막지 않는 쪽으로)."""
         self.turn_backs += 1
         self._stuck_since = None
+        self._passing = ()      # 지나가다 다른 손님·멈춘 로봇에 막혀 돌아서면 지나가기를 끝낸다 (새 목표는 다시 본다)
         if self.pattern == 'routine':
             # 직전 경유점(첫 경유점이면 떠나온 자리)으로 물러난다. 거기 닿으면 다시 원래 경유점으로 간다
             back = self._steps[self.step_index]['path'][self._pi - 1] if self._pi > 0 else self._leg_start
@@ -566,7 +574,7 @@ class ObstacleMotion:
         self._goal = self.path[self._index]
 
     def _advance(self) -> None:
-        self._passing = False
+        self._passing = ()
         if self.pattern == 'random':
             self._goal = self._random_goal()
             self.speed = self._new_speed()
