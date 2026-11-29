@@ -1,4 +1,4 @@
-"""Nav2 식당 프로필(footprint)과 혼잡도 costmap 필터 오버레이 (nav2.launch.py nav2_profile·congestion_filter 인자).
+"""Nav2 식당 프로필(footprint·순항 속도·장애물 높이)과 혼잡도 costmap 필터 오버레이 (nav2.launch.py nav2_profile·congestion_filter 인자).
 
 nav2_params.yaml 전체를 복사하지 않고 바뀌는 키만 돌려준다 - nav2.launch.py가 controller_server의
 FollowPath(DWA) override와 같은 방식으로, 로봇별 임시 yaml에 이 값만 더 써서 RewrittenYaml 뒤에
@@ -18,6 +18,9 @@ _RESTAURANT_FOOTPRINT = (
     f'[-{_RESTAURANT_HALF_LENGTH}, -{_RESTAURANT_HALF_WIDTH}], '
     f'[-{_RESTAURANT_HALF_LENGTH}, {_RESTAURANT_HALF_WIDTH}]]'
 )
+# 식당 순항 속도 [m/s]. 물류센터 DWA max_v(0.5)는 Nav KPI 기준 속도라 그대로 두고 식당만 올린다.
+# 사람이 가까우면 안전 노드가 따로 묶는다(amr_safety config/safety.yaml warning_speed_limit)
+_RESTAURANT_MAX_V = 0.8
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
@@ -33,11 +36,24 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
         return {}
     del nav2_params
     return {
-        'global_costmap': {'footprint': _RESTAURANT_FOOTPRINT},
-        'local_costmap': {'footprint': _RESTAURANT_FOOTPRINT},
+        'global_costmap': {
+            'footprint': _RESTAURANT_FOOTPRINT,
+            # 바닥에서 0.38 m 높이의 LiDAR 관측을 식당에서만 장애물로 반영한다.
+            'obstacle_layer': {'scan': {'max_obstacle_height': 2.0}},
+            # 서빙 로봇(1.16 m)은 LiDAR로 서로 보여 위치 공유 레이어가 필요 없다
+            'fleet_peer_layer': {'enabled': False},
+        },
+        'local_costmap': {
+            'footprint': _RESTAURANT_FOOTPRINT,
+            # 바닥에서 0.38 m 높이의 LiDAR 관측을 식당에서만 장애물로 반영한다.
+            'obstacle_layer': {'scan': {'max_obstacle_height': 2.0}},
+            # 서빙 로봇(1.16 m)은 LiDAR로 서로 보여 위치 공유 레이어가 필요 없다
+            'fleet_peer_layer': {'enabled': False},
+        },
         'DWA': {
             'footprint_half_length': _RESTAURANT_HALF_LENGTH,
             'footprint_half_width': _RESTAURANT_HALF_WIDTH,
+            'max_v': _RESTAURANT_MAX_V,
         },
     }
 
@@ -49,7 +65,8 @@ CONGESTION_FILTERS = ('none', 'keepout', 'speed')
 # filter_mask_topic 필드로 알려주므로 여기서 따로 설정할 게 없다.
 _KEEPOUT_INFO_TOPIC = '/fleet/congestion_keepout_info'
 _SPEED_INFO_TOPIC = '/fleet/congestion_speed_info'
-_BASE_GLOBAL_PLUGINS = ['static_layer', 'obstacle_layer', 'inflation_layer']
+# nav2_params.yaml global_costmap plugins와 같아야 한다 (필터를 붙이면 목록 전체를 다시 준다)
+_BASE_GLOBAL_PLUGINS = ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer']
 
 
 def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '') -> dict:

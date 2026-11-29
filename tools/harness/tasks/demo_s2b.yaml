@@ -1,0 +1,59 @@
+# 식당 시연 2 2막: 오래 기다린 배달 보호 (tools/harness/demo_scene.py 장면 파일, 하네스 demo_s2b)
+# 4호만 배달 중(나머지 4대는 묶어 둠) + 2인석(c01) 배달 1건 대기 → 그 배달이 60 s 기다린 0초(/demo/t0)부터 1·6·8·12·14번 테이블
+# 회수 호출 5건을 2 s 간격으로. 회수 priority는 둘 다 200.
+# 기대 (연우 시나리오):
+#   켬 (fleet_manager_restaurant.yaml aging 1.667/s): 배달이 회수보다 60 s 더 기다려 회수와 같은 순서가 되고(같으면 먼저
+#       들어온 쪽), 다음에 일을 마친 4호가 배달에 배정된다
+#   끔 (aging 0): 2인석 배달이 회수 5건 뒤로 계속 밀린다
+#   받을 로봇이 4호뿐이라 4호가 하나를 받으면 나머지는 녹화가 끝날 때까지 큐에 남는다 (둘 다 같다)
+# 왜 60 s 뒤에 회수를 넣나: aging은 모든 작업에 같은 속도로 더해져 차이(200 - 100)가 "회수보다 60 s 먼저 들어옴"이어야
+# 없어진다. 그래서 회수 호출은 배달 요청 60 s 뒤에 넣고, 그동안 배달이 계속 대기해야 한다.
+#
+# 4대 묶어 두기 (11/12 off_v7 반영): 2막이 보여 줄 것은 "먼저 빈 4호가 기다린 c01 배달과 회수 중 무엇을 받나"뿐이다.
+# 예전에는 5대 모두에 시작 작업을 줬는데, 쉬는 로봇들이 식당을 돌아다니다 서로 막혔다(on_v6b 매장 앞 약 90 s, off_v7 1호
+# buffet_1·5호 t07이 왼쪽 위 손님 동선 근처에서 영상 끝까지). 그래서 1·2·3·5호는 hold로 장면 내내 할당에서 빼고 시작 자리
+# (동쪽 벽 대기 줄 x 11.2)에 세워 둔다 (demo_scene.py hold: zone_client/state failed → amr_bt MODE_ERROR, 서버는 MODE_IDLE에만
+# 맡긴다). 켬·끔 모두 같은 장면이다. 4호만 t09 → t03 배달을 받고, 0초 뒤 빈 4호가 배달(켬)이나 회수(끔)를 받는다.
+# 나머지 대기 작업은 녹화가 끝날 때까지 큐에 남는다 (받을 로봇이 없다)
+#
+# 0초를 위치로 맞춘다 (11/9 녹화 반영): 실제 평균 속도는 약 0.2 m/s(11/8 1-2 녹화 12.75 m / 62 s, 11/11 on_v3도 약 0.2)라,
+# 0초는 "배달이 60 s 기다림" 그리고 "4호가 하역 2 m 앞"(after.near)이 둘 다 맞을 때다(70 s 제한).
+# 4호 작업은 배달이 60 s 기다리기 전에 끝나면 안 된다(그러면 4호가 배달을 먼저 가져간다). 0.2 m/s 기준으로 4호 18.2 m는 약
+# 95 s에 끝나고(하역 2 m 앞 약 85 s), 녹화 평균보다 조금 빠른 0.25 m/s로도 18.2 / 0.25 + 4 = 77 s라 0초 하한(시작 뒤 약
+# 63 s)보다 늦다.
+# 자리: 4호 시작 작업 t09 → t03과 2인석 배달 stall_2 → c01은 그대로 (11/11 남동쪽 구석 t10~L03 통로를 안 지난다,
+# experiments/restaurant_demo/scene_plan/search_routes.py). 묶어 둔 4대(x 11.2, y -7.0·-5.8·-4.6·-2.2)는 4호 경로와
+# 1 m 넘게 떨어져 있다 (scene_plan/README.md 2막 표)
+# path_m: 시작 자리 → 픽업 → 하역 A* (amr_planning_core, 새 restaurant_gt(#341) + 식당 프로필 costmap).
+#   plan: 위 판단에 쓴 값 (test_demo_scene이 본다)
+hold: [amr_01, amr_02, amr_03, amr_05]
+plan:
+  speed_check_mps: 0.25   # 4호가 0초 하한 전에 끝나지 않는지 볼 속도 (녹화 평균 약 0.2 m/s보다 조금 빠르게)
+  dwell_s: 2.0            # amr_bt dwell_s (픽업·하역마다)
+  t0_min_s: 63.0          # 시작 뒤 0초 하한 (할당 확인 약 2 s + 1 s + 배달 대기 60 s)
+  first: amr_04
+  first_m: 18.2
+steps:
+  - name: busy
+    tasks:
+      - {id: b_busy_t03, type: delivery, pickup: t09, dropoff: t03, path_m: 18.2}          # amr_04 (혼자 받는다)
+  # 4호가 할당받은 뒤 1 s 뒤 2인석 배달 1건 (빈 로봇이 없어 대기한다). 픽업 stall_2 (남동쪽 통로를 안 지난다)
+  - name: queue
+    after: {assigned: 1, delay_s: 1, timeout_s: 60}
+    tasks:
+      - {id: b_wait_c01, type: delivery, pickup: stall_2, dropoff: c01}
+  # 배달이 60 s 넘게 기다렸고(같은 우선순위가 된다) 4호(b_busy_t03을 맡은 로봇)가 하역 2 m 앞일 때 회수 호출 5건
+  # = 0초 (/demo/t0). 실제 속도와 상관없이 0초 직후 4호가 비어 배달(켬)이나 회수(끔)를 받는다
+  - name: collects
+    # 시간 제한 70 s (배달 요청 뒤): 4호가 손님 사이에 갇혀 near가 안 맞으면 그 시각을 0초로 하고 회수를 낸다 (11/10 off_v3:
+    # 4호가 가운데 통로 손님 사이에서 못 움직여 near가 끝까지 안 맞고, 150 s에 5호가 배달을 가져갔다). on_v3은 배달 요청
+    # 66.7 s 뒤 near로 맞았다. scene.json t0_by가 near 또는 timeout
+    after: {pending: 1, delay_s: 60, near: {task: b_busy_t03, within_m: 2.0}, timeout_s: 70}
+    t0: true
+    gap_s: 2.0
+    tasks:
+      - {id: b_collect_t01, type: collect, pickup: t01, dropoff: return_1, priority: 200}
+      - {id: b_collect_t06, type: collect, pickup: t06, dropoff: return_2, priority: 200}
+      - {id: b_collect_t08, type: collect, pickup: t08, dropoff: return_1, priority: 200}
+      - {id: b_collect_t12, type: collect, pickup: t12, dropoff: return_2, priority: 200}
+      - {id: b_collect_t14, type: collect, pickup: t14, dropoff: return_1, priority: 200}

@@ -1,6 +1,7 @@
 """시나리오 파일 불러오기 (ROS 없이). extends로 물려받은 시나리오가 기반과 같은 프로세스를 쓰고 params만 바뀌는지 본다."""
 
 import sys
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,7 @@ def test_reclaim_and_fallback_timeouts_reach_processes():
     # 연구 1 회수 기준·하이브리드 전환 기준 비교. 기본은 지금 동작(회수 5초, 전환 2초)
     base = _fleet_fake_procs(fleet_mode='hybrid')
     assert 'reclaim_timeout_s:=5.0' in base['fleet_manager']['cmd']
+    assert 'standoff:=false' in base['fleet_manager']['cmd']   # 가짜 로봇은 대치 양보를 못 따른다
     assert 'fallback_timeout_s:=2.0' in base['task_auctions']['cmd']
     sets = _fleet_fake_procs(fleet_mode='hybrid', reclaim_timeout_s='40', fallback_timeout_s='6')
     assert 'reclaim_timeout_s:=40' in sets['fleet_manager']['cmd']
@@ -135,3 +137,112 @@ def test_fleet_mode_runs_after_prerequisites_merge(mode):
     procs = _fleet_fake_procs(allow_blocked=False, fleet_mode=mode)
     assert f'fleet_mode:={mode}' in procs['task_auctions']['cmd']
     assert 'task_auctions' not in _fleet_fake_procs(allow_blocked=False)      # central은 그대로
+
+
+# ---------------------------------------------------------------- 식당 시연 장면 2 (demo_s2a·demo_s2b)
+def _demo_procs(name, **sets):
+    s = run.load_scenario(name)
+    params = apply_param_sets(s, {**s['params'], **sets, 'run_dir': '/tmp/r', 'seed': 1, 'repeat': 0, 'label': ''},
+                              explicit=sets)
+    return {p['name']: p for p in render(s['processes'], params) if enabled(p)}
+
+
+def _own_params(name):
+    """Actions가 받는 이름: 장면 파일 자체의 params 절 (extends 값은 안 본다)."""
+    import yaml
+    return set(yaml.safe_load((Path(run.HERE) / 'scenarios' / f'{name}.yaml').read_text(encoding='utf-8'))['params'])
+
+
+@pytest.mark.parametrize('name', ['demo_s2a', 'demo_s2b'])
+def test_scene2_runs_the_scene_script_instead_of_the_task_generator(name):
+    s = run.load_scenario(name)
+    assert s['processes'] == run.load_scenario('demo_restaurant')['processes']   # 공통 프로세스 그대로
+    procs = _demo_procs(name)
+    assert 'task_generator' not in procs
+    cmd = procs['scene']['cmd']
+    assert cmd.startswith('python3 /repo/tools/harness/demo_scene.py ')
+    assert f'/repo/tools/harness/tasks/{name}.yaml' in cmd and '--out /tmp/r/scene.json' in cmd
+    assert '--num-robots 5' in cmd
+    stack = procs['stack']['cmd']
+    assert 'dynamic_obstacles_file:=dynamic_obstacles_restaurant.yaml' in stack     # 손님 평상시
+    assert 'num_robots:=5' in stack and 'body:=serving' in stack
+    # 측정 bag에 #326 측정 스크립트가 읽는 토픽과 /demo/t0
+    for topic in ('/fleet/task_status', '/fleet/robot_states', '/fleet/task_table', '/demo/t0'):
+        assert topic in procs['rosbag']['cmd']
+    # Actions로 넘길 이름 (켬/끔, 위치추정)이 장면 파일 params에 있다
+    assert {'collect_priority', 'fleet_params', 'localization'} <= _own_params(name)
+
+
+@pytest.mark.parametrize('name', ['demo_s2a', 'demo_s2b'])
+def test_scene2_scene_script_is_one_line_to_swap(name):
+    # 연우 장면 스크립트로 바꿀 때 장면 파일의 scene_script 한 줄만 바꾼다 (같은 인자를 받는 명령)
+    assert 'scene_script' in _own_params(name)
+    cmd = _demo_procs(name, scene_script='python3 /repo/tools/harness/other_scene.py')['scene']['cmd']
+    assert cmd.startswith(f'python3 /repo/tools/harness/other_scene.py /repo/tools/harness/tasks/{name}.yaml ')
+    assert 'scene' not in _demo_procs(name, scene_script='')        # 비우면 안 띄운다
+
+
+def _stack_launch_args(procs):
+    # ros2를 대역 함수로 바꿔 실제 실행 없이 셸 확장 후 전달될 인자를 검사한다.
+    stub = 'ros2() { if [ "$1" = pkg ]; then printf /mock; else printf "%s\\n" "$@"; fi; }; '
+    return subprocess.check_output(['bash', '-c', stub + procs['stack']['cmd']], text=True).splitlines()
+
+
+def test_scene2_act1_on_off_is_collect_priority_only():
+    on, off = _demo_procs('demo_s2a', collect_priority='200'), _demo_procs('demo_s2a', collect_priority='100')
+    assert '--set collect_priority=200' in on['scene']['cmd'] and '--set collect_priority=100' in off['scene']['cmd']
+    assert on['stack']['cmd'] == off['stack']['cmd']
+    assert not any(arg.startswith('fleet_params_file:=') for arg in _stack_launch_args(on))  # aging은 둘 다 끔
+
+
+def test_scene2_act2_on_off_is_aging_only():
+    on = _demo_procs('demo_s2b', fleet_params='fleet_manager_restaurant.yaml')
+    off = _demo_procs('demo_s2b')
+    assert 'fleet_params_file:=fleet_manager_restaurant.yaml' in _stack_launch_args(on)
+    assert not any(arg.startswith('fleet_params_file:=') for arg in _stack_launch_args(off))
+    assert on['scene']['cmd'] == off['scene']['cmd']
+
+
+def test_scene2_localization_can_be_ground_truth():
+    assert 'localization:=ground_truth' in _demo_procs('demo_s2a', localization='ground_truth')['stack']['cmd']
+    assert 'localization:=amcl' in _demo_procs('demo_s2b')['stack']['cmd']
+
+
+def test_scene12_runs_its_scene_script_with_the_scene12_guests():
+    procs = _demo_procs('demo_s12')
+    assert 'task_generator' not in procs
+    assert procs['scene']['cmd'].startswith(
+        'python3 /repo/tools/harness/demo_scene.py /repo/tools/harness/tasks/demo_s12.yaml ')
+    stack = procs['stack']['cmd']
+    assert 'dynamic_obstacles_file:=dynamic_obstacles_restaurant_peak_scene12.yaml' in stack
+    assert 'robots_restaurant_s12.yaml' in stack
+    assert {'scene_script', 'congestion_filter', 'guests', 'localization'} <= _own_params('demo_s12')
+    on = _demo_procs('demo_s12', congestion_filter='keepout', localization='ground_truth')['stack']['cmd']
+    assert 'congestion_filter:=keepout' in on and 'localization:=ground_truth' in on
+
+
+def test_scene11_runs_its_scene_script_and_on_off_is_cost_fn_only():
+    procs = _demo_procs('demo_s11')
+    assert 'task_generator' not in procs
+    assert procs['scene']['cmd'].startswith(
+        'python3 /repo/tools/harness/demo_scene.py /repo/tools/harness/tasks/demo_s11.yaml ')
+    stack = procs['stack']['cmd']
+    assert 'robots_restaurant_s11.yaml' in stack and 'dynamic_obstacles_file:=dynamic_obstacles_restaurant_peak_stand.yaml' in stack
+    # 혼잡도에 세지 않는 손님 (staff 자리): 일과대로 움직이는 손님 10명. 손님끼리도 본다
+    assert 'staff_file:=dynamic_obstacles_restaurant_routine.yaml' in stack and 'guest_avoid_peers:=true' in stack
+    assert 'localization:=ground_truth' in stack                    # 녹화 전용
+    assert procs['cameras']['cmd'].endswith('cameras:=top_west')   # 눈높이 west·stalls는 가려져 뺐다 (#348)
+    for topic in ('/fleet/task_table', '/fleet/robot_states', '/fleet/congestion', '/demo/t0'):
+        assert topic in procs['rosbag']['cmd']                      # tools/demo/compose.py가 읽는 토픽
+    assert {'scene_script', 'cost_fn', 'cameras', 'localization'} <= _own_params('demo_s11')
+    on, off = _demo_procs('demo_s11', cost_fn='congestion'), _demo_procs('demo_s11', cost_fn='euclidean')
+    assert 'cost_fn:=congestion' in on['stack']['cmd']
+    assert on['stack']['cmd'].replace('cost_fn:=congestion', 'cost_fn:=euclidean') == off['stack']['cmd']
+    assert on['scene']['cmd'] == off['scene']['cmd']
+
+
+@pytest.mark.parametrize('name', ['demo_smoke'])
+def test_other_demo_scenes_keep_the_task_generator(name):
+    procs = _demo_procs(name)
+    assert 'task_generator' in procs and 'scene' not in procs
+    assert not any(arg.startswith('fleet_params_file:=') for arg in _stack_launch_args(procs))

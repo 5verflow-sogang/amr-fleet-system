@@ -398,3 +398,341 @@ def test_rejects_bad_patience():
     for extra in ({'yield_patience_s': 0.0}, {'yield_progress_m': -0.1}):
         with pytest.raises(ValueError):
             ObstacleMotion({**WORKER, **extra}, random.Random(0))
+
+
+def _seg_dist(p, a, b):
+    ax, ay = a
+    dx, dy = b[0] - ax, b[1] - ay
+    t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
+
+
+def _path_dist(spec, p):
+    """손님 활동 범위(직선: 경유점 꺾은선, 무작위: 경유점 상자, 스폰)까지 p의 가장 가까운 거리."""
+    pts = [(w['x'], w['y']) for w in spec['waypoints']]
+    d = [math.hypot(p[0] - spec['spawn']['x'], p[1] - spec['spawn']['y'])]
+    if spec['pattern'] == 'random':
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        d.append(math.hypot(max(min(xs) - p[0], 0, p[0] - max(xs)), max(min(ys) - p[1], 0, p[1] - max(ys))))
+    else:
+        d += [_seg_dist(p, a, b) for a, b in zip(pts, pts[1:])]
+    return min(d)
+
+
+# 1-2 1호 출발 자리: dev robots_restaurant_s12.yaml (-10.5, -5.6)과 feat/demo-s12-script가 옮기는 (-10.0, -5.8)
+S12_STARTS = [(-10.5, -5.6), (-10.0, -5.8)]
+
+
+def test_peak_scene12_west_aisle_guests_crowd_the_middle_to_north():
+    # 1-2: 서쪽 통로 손님(peak_1~3)은 1호 출발 자리 둘레가 아니라 서쪽 통로 중간~북쪽(y -1.0 ~ 2.6)에 몰린다.
+    # 세 명 모두 혼잡도 구역 west_aisle 안이라(capacity 3) 혼잡도 1.0은 그대로다
+    config_dir = os.path.join(os.path.dirname(__file__), '..', 'config')
+    with open(os.path.join(config_dir, 'dynamic_obstacles_restaurant_peak_scene12.yaml'), encoding='utf-8') as f:
+        scene12 = {s['id']: s for s in yaml.safe_load(f)['obstacles']}
+    zones = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'fleet', 'amr_fleet_manager', 'config',
+                         'congestion_zones_restaurant.yaml')
+    with open(zones, encoding='utf-8') as f:
+        x0, x1, y0, y1 = next(z['area'] for z in yaml.safe_load(f)['zones'] if z['id'] == 'west_aisle')
+    for gid in ('peak_1', 'peak_2', 'peak_3'):
+        s = scene12[gid]
+        points = [(s['spawn']['x'], s['spawn']['y'])] + [(w['x'], w['y']) for w in s['waypoints']]
+        assert all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in points), gid
+        assert min(y for _, y in points) >= -1.0, gid
+        for start in S12_STARTS:
+            assert _path_dist(s, start) > 1.0, (gid, start)
+
+
+def test_peak_scene12_changes_only_the_west_aisle_guests():
+    # peak_1~3 자리만 1-2 전용이고, 나머지 손님(customer_2 뺌)은 피크 파일과 같다
+    config_dir = os.path.join(os.path.dirname(__file__), '..', 'config')
+    with open(os.path.join(config_dir, 'dynamic_obstacles_restaurant_peak.yaml'), encoding='utf-8') as f:
+        peak = {s['id']: s for s in yaml.safe_load(f)['obstacles']}
+    with open(os.path.join(config_dir, 'dynamic_obstacles_restaurant_peak_scene12.yaml'), encoding='utf-8') as f:
+        scene12 = {s['id']: s for s in yaml.safe_load(f)['obstacles']}
+    for gid, spec in scene12.items():
+        if gid in ('peak_1', 'peak_2', 'peak_3'):
+            assert {k: v for k, v in spec.items() if k not in ('spawn', 'waypoints', 'note')} == \
+                {k: v for k, v in peak[gid].items() if k not in ('spawn', 'waypoints', 'note')}, gid
+        else:
+            assert spec == peak[gid], gid
+
+
+# ---- keep_away_m: 로봇 근처면 손님이 선다 (움직이는 로봇 포함) ----
+
+def _line(x0=0.0, x1=10.0, pattern='straight'):
+    pts = [{'x': x0, 'y': 0.0}, {'x': x1, 'y': 0.0}]
+    if pattern == 'curve':
+        pts.insert(1, {'x': 0.5 * (x0 + x1), 'y': 0.5})
+    return {'id': 'g', 'type': 'customer', 'pattern': pattern, 'speed_range_mps': [0.5, 0.5],
+            'spawn': {'x': x0, 'y': 0.0}, 'waypoints': pts}
+
+
+def test_keep_away_off_by_default_walks_into_robot():
+    m = ObstacleMotion(_line(), random.Random(0))
+    assert m.step((2.0, 0.0), {'amr_01': (2.5, 0.0, 0.0, 0.5)}, 0.0) != (0.0, 0.0)
+
+
+@pytest.mark.parametrize('pattern', ['straight', 'curve'])
+def test_keep_away_stops_before_robot_ahead_even_if_moving(pattern):
+    # 출발점(0, 0)에서 +x로 걷는다. 마주 오는 로봇이 1.0 m 앞
+    m = ObstacleMotion(_line(pattern=pattern), random.Random(0), keep_away_m=1.2)
+    assert m.step((0.0, 0.0), {'amr_01': (1.0, 0.0, math.pi, 0.5)}, 0.0) == (0.0, 0.0) and m.keeping_away
+    # 로봇이 반경 밖(2.0 m)이면 걷는다
+    assert m.step((0.0, 0.0), {'amr_01': (2.0, 0.0, math.pi, 0.5)}, 0.1) != (0.0, 0.0) and not m.keeping_away
+
+
+def test_keep_away_walks_when_robot_is_behind():
+    # 로봇이 등 뒤(걷는 방향 반대쪽)에 있으면 멀어지는 중이라 계속 걷는다
+    m = ObstacleMotion(_line(), random.Random(0), keep_away_m=1.2)
+    vx, _ = m.step((2.0, 0.0), {'amr_01': (1.5, 0.0, 0.0, 0.5)}, 0.0)
+    assert vx > 0 and not m.keeping_away
+
+
+def test_keep_away_resumes_when_robot_leaves():
+    m = ObstacleMotion(_line(), random.Random(0), keep_away_m=1.2)
+    assert m.step((2.0, 0.0), {'amr_01': (2.8, 0.0, 0.0, 0.0)}, 0.0) == (0.0, 0.0)
+    assert m.step((2.0, 0.0), {'amr_01': (2.8, 3.0, 0.0, 0.5)}, 1.0) != (0.0, 0.0)
+    assert m.turn_backs == 0
+
+
+def test_keep_away_turns_back_after_patience():
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_PATIENCE_S
+    m = ObstacleMotion(_line(), random.Random(0), keep_away_m=1.2)
+    parked = {'amr_01': (2.8, 0.0, 0.0, 0.0)}
+    assert m.step((2.0, 0.0), parked, 0.0) == (0.0, 0.0)
+    assert m.step((2.0, 0.0), parked, KEEP_AWAY_PATIENCE_S - 0.1) == (0.0, 0.0)
+    vx, _ = m.step((2.0, 0.0), parked, KEEP_AWAY_PATIENCE_S + 0.1)
+    assert m.turn_backs == 1 and vx < 0          # 온 쪽(로봇 반대쪽)으로 걷는다
+    vx, _ = m.step((1.98, 0.0), parked, KEEP_AWAY_PATIENCE_S + 0.2)
+    assert vx < 0 and not m.keeping_away
+
+
+def test_keep_away_simulated_guest_never_enters_radius_of_parked_robot():
+    # 길 한가운데 멈춘 로봇: 손님은 1.2 m 안으로 들어가지 않고 돌아서 왕복한다
+    m = ObstacleMotion(_line(), random.Random(0), keep_away_m=1.2)
+    robot = {'amr_01': (6.0, 0.0, 0.0, 0.0)}
+    xy, t, closest = (0.0, 0.0), 0.0, 99.0
+    for _ in range(int(60 / DT)):
+        vx, vy = m.step(xy, robot, t)
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+        t += DT
+        closest = min(closest, math.dist(xy, (6.0, 0.0)))
+    assert closest >= 1.2 - 0.5 * DT and m.turn_backs >= 2
+
+
+def test_negative_keep_away_rejected():
+    with pytest.raises(ValueError):
+        ObstacleMotion(_line(), random.Random(0), keep_away_m=-1.0)
+
+
+# ---- peers: 손님끼리 본다 (식당 시연, 손님이 한 점에 뭉치지 않게) ----
+
+def _stand(gid, x, y, dirs=((0, 1), (0, -1), (1, 0), (-1, 0))):
+    return {'id': gid, 'type': 'customer', 'pattern': 'stand', 'speed_range_mps': [0.02, 0.05],
+            'spawn': {'x': x, 'y': y}, 'waypoints': [{'x': x - 0.2, 'y': y}, {'x': x + 0.2, 'y': y}],
+            'evade_dirs': [list(d) for d in dirs]}
+
+
+def test_peers_off_by_default_walks_into_guest():
+    m = ObstacleMotion(_line(), random.Random(0))
+    assert m.step((2.0, 0.0), {}, 0.0) != (0.0, 0.0)
+    assert m.step((2.0, 0.0), {}, 0.0, peers=[]) != (0.0, 0.0)
+
+
+def test_stops_for_guest_ahead_but_not_beside_or_behind():
+    m = ObstacleMotion(_line(), random.Random(0))
+    assert m.step((2.0, 0.0), {}, 0.0, peers=[(2.5, 0.1)]) == (0.0, 0.0) and m.peer_waiting
+    m = ObstacleMotion(_line(), random.Random(0))
+    assert m.step((2.0, 0.0), {}, 0.0, peers=[(2.5, 0.8)]) != (0.0, 0.0)     # 옆으로 0.8 m: 지나간다
+    assert m.step((2.0, 0.0), {}, 0.0, peers=[(1.6, 0.0)]) != (0.0, 0.0)     # 등 뒤
+    assert m.step((2.0, 0.0), {}, 0.0, peers=[(3.0, 0.0)]) != (0.0, 0.0)     # 1 m 앞: 아직 멀다
+
+
+def test_walks_again_when_guest_ahead_leaves():
+    m = ObstacleMotion(_line(), random.Random(0))
+    assert m.step((2.0, 0.0), {}, 0.0, peers=[(2.5, 0.0)]) == (0.0, 0.0)
+    vx, _ = m.step((2.0, 0.0), {}, 0.5, peers=[(2.5, 1.0)])
+    assert vx > 0 and not m.peer_waiting and m.peer_turn_backs == 0
+
+
+def test_turns_back_when_guest_ahead_stays():
+    from amr_gazebo.obstacle_motion import PEER_PATIENCE_S
+    m = ObstacleMotion(_line(), random.Random(0))
+    still = [(2.5, 0.0)]
+    assert m.step((2.0, 0.0), {}, 0.0, peers=still) == (0.0, 0.0)
+    assert m.step((2.0, 0.0), {}, 0.5 * PEER_PATIENCE_S - 0.01, peers=still) == (0.0, 0.0)
+    vx, _ = m.step((2.0, 0.0), {}, 1.5 * PEER_PATIENCE_S + 0.01, peers=still)
+    assert m.peer_turn_backs == 1 and vx < 0
+
+
+@pytest.mark.parametrize('seed', range(5))
+def test_two_guests_walking_head_on_never_overlap(seed):
+    # 같은 직선을 마주 보고 왕복하는 두 손님: 서로 보고 서거나 돌아서, 몸(반지름 0.25)이 겹치지 않는다
+    rng = random.Random(seed)
+    a = ObstacleMotion(_line(0.0, 6.0), random.Random(rng.random()))
+    b = ObstacleMotion({**_line(6.0, 0.0), 'id': 'h'}, random.Random(rng.random()))
+    pa, pb, t, closest = (0.0, 0.0), (6.0, 0.0), 0.0, 99.0
+    for _ in range(int(60 / DT)):
+        va = a.step(pa, {}, t, peers=[pb])
+        vb = b.step(pb, {}, t, peers=[pa])
+        pa = (pa[0] + va[0] * DT, pa[1] + va[1] * DT)
+        pb = (pb[0] + vb[0] * DT, pb[1] + vb[1] * DT)
+        t += DT
+        closest = min(closest, math.dist(pa, pb))
+    assert closest > 0.5 and a.peer_turn_backs + b.peer_turn_backs >= 2
+
+
+def test_stand_evade_skips_spot_taken_by_another_guest():
+    # 로봇이 +x로 다가온다. 위(+y)와 아래(-y)가 똑같이 진행선에서 멀다
+    robot = {'amr_01': (-1.0, 0.0, 0.0, 0.5)}
+    m = ObstacleMotion(_stand('g', 0.0, 0.0, dirs=((0, 1), (0, -1))), random.Random(0))
+    vx, vy = m.step((0.0, 0.0), robot, 0.0, peers=[(0.0, 0.8)])     # 위 자리에 손님이 서 있다
+    assert m.evading and m.claimed[1] < 0 and vy < 0
+    m = ObstacleMotion(_stand('g', 0.0, 0.0, dirs=((0, 1), (0, -1))), random.Random(0))
+    m.step((0.0, 0.0), robot, 0.0, peers=[(0.0, -0.8)])
+    assert m.claimed[1] > 0
+
+
+def test_stand_kiosk_queue_guests_evade_to_different_spots():
+    # 키오스크 줄처럼 0.55 m 간격으로 앞뒤로 선 두 손님. 둘 다 같은 쪽이 가장 좋아도 겹치지 않게 비킨다
+    robot = {'amr_01': (-1.2, -0.3, 0.0, 0.5)}
+    a = ObstacleMotion(_stand('a', 0.0, 0.0), random.Random(0))
+    b = ObstacleMotion(_stand('b', 0.0, -0.55), random.Random(1))
+    a.step((0.0, 0.0), robot, 0.0, peers=[(0.0, -0.55)])
+    b.step((0.0, -0.55), robot, 0.0, peers=[(0.0, 0.0), a.claimed])
+    assert a.claimed and b.claimed and math.dist(a.claimed, b.claimed) >= 0.6
+
+
+def test_stand_returning_home_waits_for_guest_in_the_way():
+    m = ObstacleMotion(_stand('g', 0.0, 0.0), random.Random(0))
+    m.step((0.0, 0.0), {'amr_01': (-1.0, 0.0, 0.0, 0.5)}, 0.0)
+    assert m.evading
+    far = {'amr_01': (-9.0, 0.0, 0.0, 0.5)}
+    away = m.claimed
+    assert m.step(away, far, 1.0) != (0.0, 0.0) and m.returning
+    mid = (0.5 * away[0], 0.5 * away[1])
+    assert m.step(away, far, 1.1, peers=[mid]) == (0.0, 0.0)
+    # 오래 막히면 (둘 다 제자리로 가는 길) 그냥 간다
+    assert m.step(away, far, 10.0, peers=[mid]) != (0.0, 0.0)
+
+
+# ---- routine: 정해진 일과 (가서 머물기를 차례로, loop_from부터 되풀이) ----
+
+def _routine(**kw):
+    spec = {'id': 'r', 'type': 'customer', 'pattern': 'routine', 'speed_range_mps': [0.5, 0.5],
+            'spawn': {'x': 0.0, 'y': 0.0},
+            'steps': [{'name': 'seat', 'path': [[0.0, 0.0]], 'wait_s': [2.0, 2.0]},
+                      {'name': 'water', 'path': [[2.0, 0.0], [2.0, 2.0]], 'wait_s': [1.0, 1.0],
+                       'evade_dirs': [[1, 0], [-1, 0]]},
+                      {'name': 'seat', 'path': [[2.0, 0.0], [0.0, 0.0]], 'wait_s': [3.0, 3.0]}],
+            'loop_from': 1}
+    spec.update(kw)
+    return spec
+
+
+def _run_routine(m, seconds, robots=None, xy=(0.0, 0.0)):
+    t, names = 0.0, []
+    for _ in range(int(seconds / DT)):
+        vx, vy = m.step(xy, robots or {}, t)
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+        t += DT
+        if not names or names[-1] != (m.step_name, m.dwelling):
+            names.append((m.step_name, m.dwelling))
+    return xy, names
+
+
+def test_routine_walks_steps_in_order_and_loops():
+    m = ObstacleMotion(_routine(), random.Random(0))
+    _, names = _run_routine(m, 40.0)
+    dwelt = [n for n, d in names if d]
+    # seat(2 s) → water → seat → (loop_from 1) water → seat ...
+    assert dwelt[:5] == ['seat', 'water', 'seat', 'water', 'seat']
+
+
+def test_routine_stays_for_wait_s():
+    m = ObstacleMotion(_routine(), random.Random(0))
+    xy = (0.0, 0.0)
+    assert m.step(xy, {}, 0.0) == (0.0, 0.0) and m.dwelling      # 첫 자리에 이미 있다
+    assert m.step(xy, {}, 1.9) == (0.0, 0.0)
+    vx, _ = m.step(xy, {}, 2.1)
+    assert vx > 0 and not m.dwelling and m.step_name == 'water'
+
+
+def test_routine_follows_path_points():
+    m = ObstacleMotion(_routine(), random.Random(0))
+    xy, _ = _run_routine(m, 2.1 + 2.0 / 0.5 + 0.5)               # 2 s 머문 뒤 (2, 0)까지 4 s 걷는다
+    # 첫 경유점 (2, 0)을 꺾어 (2, 2) 쪽으로 걷는 중 (대각선으로 질러가지 않는다)
+    assert abs(xy[0] - 2.0) < 0.15 and 0.0 < xy[1] < 1.0 and m.goal == (2.0, 2.0)
+
+
+def test_routine_dwell_evades_robot_and_comes_back():
+    m = ObstacleMotion(_routine(steps=[{'name': 'seat', 'path': [[0.0, 0.0]], 'wait_s': [100.0, 100.0],
+                                        'evade_dirs': [[0, 1], [0, -1]]}], loop_from=0), random.Random(0))
+    xy = (0.0, 0.0)
+    assert m.step(xy, {}, 0.0) == (0.0, 0.0)
+    coming = {'amr_01': (-1.0, 0.0, 0.0, 0.5)}
+    vx, vy = m.step(xy, coming, 0.1)
+    assert m.evading and abs(vy) > 0 and abs(vx) < 1e-9
+    away = m.claimed
+    far = {'amr_01': (-9.0, 0.0, 0.0, 0.5)}
+    m.step(away, far, 0.2)
+    assert m.returning and m.dwelling
+    vx, vy = m.step(away, far, 0.3)
+    assert math.hypot(vx, vy) > 0
+
+
+def test_routine_stops_for_robot_and_peer_while_walking():
+    # 다 머물고 water로 걷기 시작한 뒤 (로봇이 1.5 m 안에 있으면 걷기 전에 먼저 비킨다)
+    m = ObstacleMotion(_routine(), random.Random(0), keep_away_m=1.2)
+    m.step((0.0, 0.0), {}, 0.0)
+    assert m.step((0.0, 0.0), {}, 2.1) != (0.0, 0.0)
+    assert m.step((0.1, 0.0), {'amr_01': (1.2, 0.0, math.pi, 0.0)}, 2.2) == (0.0, 0.0) and m.keeping_away
+    m = ObstacleMotion(_routine(), random.Random(0))
+    m.step((0.0, 0.0), {}, 0.0)
+    assert m.step((0.0, 0.0), {}, 2.1) != (0.0, 0.0)
+    assert m.step((0.1, 0.0), {}, 2.2, peers=[(0.6, 0.0)]) == (0.0, 0.0) and m.peer_waiting
+
+
+def test_routine_turn_back_steps_to_previous_point():
+    from amr_gazebo.obstacle_motion import PEER_PATIENCE_S
+    m = ObstacleMotion(_routine(), random.Random(0))
+    m.step((0.0, 0.0), {}, 0.0)
+    m.step((0.0, 0.0), {}, 2.1)                                 # water 단계로 걷기 시작
+    xy = (2.0, 0.05)                                            # 첫 경유점 (2, 0)에 닿았다
+    m.step(xy, {}, 3.0)
+    assert m.goal == (2.0, 2.0)
+    still = [(2.0, 0.6)]
+    assert m.step(xy, {}, 3.1, peers=still) == (0.0, 0.0)
+    m.step(xy, {}, 3.1 + 1.5 * PEER_PATIENCE_S + 0.1, peers=still)
+    assert m.peer_turn_backs == 1 and m.goal == (2.0, 0.0)
+
+
+def test_rejects_bad_routine():
+    for bad in ({'steps': []}, {'loop_from': 3},
+                {'steps': [{'name': 'a', 'path': [], 'wait_s': [1, 2]}]},
+                {'steps': [{'name': 'a', 'path': [[0, 0]], 'wait_s': [3, 1]}]}):
+        with pytest.raises(ValueError):
+            ObstacleMotion(_routine(**bad), random.Random(0))
+
+
+def test_restaurant_routine_file_is_up_to_date_and_valid():
+    # 생성 파일이 설정·지도와 맞는지 (설정을 고치고 다시 안 만든 것을 잡는다), 경유점 사이가 몸 여유를 지키는지
+    from amr_gazebo.guest_routes import GridMap, build_obstacles, stand_spots
+    here = os.path.dirname(__file__)
+    with open(os.path.join(here, '..', 'config', 'guest_routines_restaurant.yaml'), encoding='utf-8') as f:
+        spec = yaml.safe_load(f)
+    grid = GridMap.load(os.path.join(here, '..', '..', '..', 'localization', 'amr_mapping', 'maps',
+                                     'restaurant_gt.yaml'))
+    with open(os.path.join(here, '..', 'config', 'dynamic_obstacles_restaurant_routine.yaml'),
+              encoding='utf-8') as f:
+        generated = yaml.safe_load(f)['obstacles']
+    want = build_obstacles(spec, grid, stand_spots(spec, os.path.join(here, '..', 'config')))
+    assert [o['id'] for o in generated] == [o['id'] for o in want]
+    for g, w in zip(generated, want):
+        assert g['steps'] == w['steps'] and g['spawn'] == w['spawn'], g['id']
+        assert ObstacleMotion(g, random.Random(0)).pattern == 'routine'
+        prev = (g['spawn']['x'], g['spawn']['y'])
+        for st in g['steps']:
+            for p in st['path']:
+                assert grid.segment_clear(prev, tuple(p), 0.3), (g['id'], st['name'], prev, p)
+                prev = tuple(p)

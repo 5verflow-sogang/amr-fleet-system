@@ -20,13 +20,15 @@
 전체 API 명세는 [docs/api.md](../../../docs/api.md)에 반영한다.
 
 - 처리 순서 (스캔마다): (지도 대조 R2, 기본 꺼짐) → 군집화 → R1 크기 규칙(2 m 넘는 군집은 벽·랙 면) → 다리 묶기(가까운 작은 군집 두 개를 한 사람으로) → 스캔 촬영 시각의 `lidar_link → odom` TF로 변환 → KF 추적 → R3 속력 + R4 빈 공간 침입으로 `is_dynamic` → 트랙별 TTC. 근거는 [perception.md](../../../docs/algorithms/perception.md) 1~3절.
+- 스캔이 촬영 시각의 TF보다 먼저 오면 기다리지 않고 미뤄 두었다가 TF가 들어오는 순간 처리한다. 다음 스캔이 먼저 오면 앞 스캔은 버린다. 그래서 단일 스레드로 돈다 (전에는 TF를 받는 스레드를 따로 둔 다중 스레드였는데, rclpy 관리 비용으로 노드 CPU가 약 0.6코어 더 들었다).
+- numpy 계산 스레드는 1개다 (`amr_tracking/__init__.py`, `OPENBLAS_NUM_THREADS`). 기본값(CPU 수)이면 작은 행렬 계산 뒤에도 보조 스레드가 쉬지 않고 기다리며 CPU를 썼다.
 - 카메라 검출이 오면 트랙에 짝지어 클래스 근거를 쌓는다 (perception.md 1-6절).
 - 출력은 **`odom` 좌표계**다 (`fixed_frame`을 비우면 `<네임스페이스>/odom`, 예: `amr_01/odom`). `header.stamp`는 스캔 촬영 시각이다.
   - 소비자인 DWA가 odom에서 동작한다 (#47 리뷰, 이진).
   - `map`은 위치 추정이 보정될 때 순간 이동해 KF가 가짜 속도를 추정한다. `odom`은 연속적이다.
   - 로봇 기준 좌표(`lidar_link` 등)를 그대로 넣으면 로봇의 움직임이 장애물 속도로 잡히므로, 측정 쪽에서 `odom`으로 변환해 넣는다.
 - `radius`는 군집 반경의 지수 평활이다. 군집 중심은 센서 쪽 표면으로 치우쳐(반경 0.25 m 원기둥이면 약 0.2 m) 반경이 실제보다 조금 크게 나온다. 충돌 반경으로는 보수적인 쪽이다.
-- `is_dynamic`은 속력이 임계값을 5프레임 연속 넘고 빈 공간 침입 증거가 3프레임 이상이면 true로 바뀌고 유지된다.
+- `is_dynamic`은 속력이 임계값을 5프레임 연속 넘고, 빈 공간 침입 증거가 최근 10프레임 중 3번 이상이고, 속력 조건이 걸리기 시작한 자리에서 0.3 m 이상 실제로 옮겨 갔으면(군집 중심과 센서에 가장 가까운 점 중 덜 움직인 쪽) true가 된다. 속력 0.1 m/s 미만이 3 s 이어지고 동적이 된 자리 0.5 m 안이면 바로, 어디서든 10 s 이어지면 false로 돌아간다. 근거는 [perception.md](../../../docs/algorithms/perception.md) 1-2-2절 (식당 테이블 앞 60 s 정지, 11/17).
 - `class_name`은 카메라 검출 근거가 쌓이면 붙고(예: `person`), 카메라 시야를 벗어나도 근거가 줄어들 때까지 유지된다. 근거가 모자라면 `unknown`. `source`는 최근 1 s 안에 짝지어졌으면 `LIDAR_CAMERA`, 아니면 `LIDAR`. `person`이면 반경을 최소 0.25 m로 둔다.
 - 지도 대조(R2)가 기본 꺼짐이라 기둥·랙 끝·다리 사이로 보이는 벽 조각도 **정적 트랙**(`is_dynamic` false)으로 나간다. 안전 노드와 DWA는 `is_dynamic`인 트랙만 쓴다(정적인 것은 costmap·원본 스캔에 이미 있다).
   - `perception/collision_risks`도 정적 트랙까지 트랙마다 나온다. 안전 노드와 DWA 회피 모드는 같은 규칙으로 걸러 움직이는 장애물의 TTC만 쓴다([perception.md](../../../docs/algorithms/perception.md) 2-4절, 10/11 합의).
@@ -37,7 +39,7 @@
 
 | 실행 파일 | 노드 이름 | 역할 |
 | --- | --- | --- |
-| `tracking_node` | `tracking` | 스캔(또는 위치 측정) → 다중 장애물 KF 추적 → `perception/obstacles`, `perception/collision_risks`, `perception/obstacle_markers`. 5초마다 프레임당 후보·트랙·동적 수, 단계별 처리 시간, 카메라 연관 수 로그 |
+| `tracking_node` | `tracking` | 스캔(또는 위치 측정) → 다중 장애물 KF 추적 → `perception/obstacles`, `perception/collision_risks`, `perception/obstacle_markers`. 5초마다 프레임당 후보·트랙·동적 수, 단계별 처리 시간, TF 미룸·버림·실패 수, 카메라 연관 수 로그 |
 | `synthetic_obstacles_node` | `synthetic_obstacles` | 시험용 측정 발행기. 장애물 2개(sin 왕복 최대 1.0 m/s, 원 궤도 0.8 m/s)에 잡음 σ 0.05 m |
 | `tracking_eval` | `tracking_eval` | **평가 전용.** 트랙을 Gazebo GT(`/dynamic_obstacles/<id>/ground_truth/odom`, 로봇 `ground_truth/odom`)와 비교해 위치·속도 오차, +1·+2 s 예측 오차, NEES, ID 전환, 동적 판정 지연, 가짜 동적 트랙과 그 때문에 늘어난 감속·정지(안전 노드 규칙)를 `out_dir`에 저장 (CSV·JSON). 지표·실행은 [perception.md](../../../docs/algorithms/perception.md) 1-7절 |
 

@@ -35,8 +35,8 @@ def test_restaurant_robots_at_wait_stations():
                               .read_text(encoding='utf-8'))['stations']
     assert [(r.x, r.y, r.yaw) for r in robots] == [tuple(stations[f'wait_{i}']) for i in range(1, 6)]
     config = root / 'simulation' / 'amr_gazebo' / 'config'
-    for name in ('dynamic_obstacles_restaurant_peak.yaml', 'dynamic_obstacles_restaurant_peak_scene12.yaml',
-                 'dynamic_obstacles_restaurant_staff.yaml'):
+    for name in ('dynamic_obstacles_restaurant.yaml', 'dynamic_obstacles_restaurant_peak.yaml',
+                 'dynamic_obstacles_restaurant_peak_scene12.yaml', 'dynamic_obstacles_restaurant_staff.yaml'):
         obstacles = yaml.safe_load((config / name).read_text(encoding='utf-8'))['obstacles']
         assert all(obstacle_clearance(r.x, r.y, o) >= CLEARANCE_M for r in robots for o in obstacles), name
 
@@ -52,6 +52,24 @@ def free_on_map(pgm: Path, x: float, y: float, half: float = 0.4) -> bool:
                for dr in range(-cells, cells + 1) for dc in range(-cells, cells + 1))
 
 
+def test_restaurant_stall_poses_leave_room_to_turn_away_from_the_counter():
+    # 매장 정차 자세: 카운터를 보고 서서 싣고, 제자리에서 돌아 나온다. 몸(0.565 x 0.537 m) 모서리는 중심에서 0.39 m까지 나온다.
+    # LiDAR가 보는 카운터 앞은 약 y 4.56(상판이 충돌 상자 4.63보다 나와 있다, 11/10 측정 0.13 m)이라 y 4.15에서는 2 cm만
+    # 남아 안전 노드가 진행 경로 장애물로 세웠다 (side_margin 0.05 m, 55~67 s 정지). 몸 뒤는 매장 앞 손님 통로(y 3.45)를 막지 않는다
+    root = Path(__file__).resolve().parents[3]
+    stations = yaml.safe_load((root / 'fleet' / 'amr_fleet_manager' / 'config' / 'stations_restaurant.yaml')
+                              .read_text(encoding='utf-8'))['stations']
+    stalls = {k: v for k, v in stations.items() if k.startswith('stall_')}
+    assert len(stalls) == 6
+    length, width, counter, side_margin = 0.565, 0.537, 4.56, 0.05
+    corner = math.hypot(length / 2, width / 2)
+    for name, (x, y, yaw) in stalls.items():
+        assert yaw == pytest.approx(math.pi / 2), name               # 카운터(북쪽)를 본다
+        assert counter - (y + corner) >= side_margin + 0.1, name     # 돌 때 모서리와 카운터 (여유 0.1 m)
+        assert counter - (y + length / 2) <= 0.4, name               # 그래도 카운터 앞에 선다 (앞면과 0.4 m 안)
+        assert (y - length / 2) - 3.45 >= 0.25, name                 # 몸 뒤와 손님 통로
+
+
 @pytest.mark.parametrize('scene', ['s11', 's12'])
 def test_restaurant_scene_robots(scene):
     # 식당 시연 장면별 시작 위치: 1호는 입구 옆(서쪽 통로 남쪽 끝), 1-1의 3호는 3번 매장 앞. 나머지는 대기 위치
@@ -60,11 +78,13 @@ def test_restaurant_scene_robots(scene):
     stations = yaml.safe_load((root / 'fleet' / 'amr_fleet_manager' / 'config' / 'stations_restaurant.yaml')
                               .read_text(encoding='utf-8'))['stations']
     first = robots['amr_01']
-    assert (first.x, first.y) == (-10.5, -5.6) and first.x < -9.73   # 1-1 성립 조건: 1호가 x -9.73보다 서쪽
+    # 1-1은 입구 옆(-10.5, -5.6), 1-2는 우회 경로가 짧아지게 동쪽으로 0.5 m 옮긴 자리 (robots_restaurant_s12.yaml 머리말)
+    assert (first.x, first.y) == {'s11': (-10.5, -5.6), 's12': (-10.0, -5.8)}[scene]
+    assert first.x < -9.73   # 1-1 성립 조건: 1호가 x -9.73(서쪽 통로 구역 동쪽 끝)보다 서쪽
     special = {'amr_01': None, 'amr_03': 'stall_3'} if scene == 's11' else {'amr_01': None}
     for name, robot in robots.items():
         if name in special:
-            if special[name]:
+            if special[name]:                                        # 1-1 3호: 3번 매장 정차 자세 그대로
                 assert (robot.x, robot.y, robot.yaw) == tuple(stations[special[name]]), name
             continue
         assert (robot.x, robot.y, robot.yaw) in [tuple(v) for k, v in stations.items() if k.startswith('wait_')], name
@@ -155,3 +175,12 @@ def test_world_to_map_tf_args():
         '--x', '0.0', '--y', '1.5', '--z', '0.0', '--yaw', '0.0', '--frame-id', 'world', '--child-frame-id', 'map']
     # 문자열 원점(launch 인자를 yaml로 읽은 값)도 받는다
     assert world_to_map_tf_args(['-0.0562', '1.5317', '0.00009'])[1:8:2] == ['-0.0562', '1.5317', '0.0', '9e-05']
+
+
+def test_scene12_first_robot_faces_east_and_scene11_faces_north():
+    # 1-2: 혼잡도를 켜면 1호가 남쪽 통로를 따라 동쪽(x -7.275 우회 통로)으로 출발한다 → 동쪽을 보고 선다. 1-1은 그대로 북쪽
+    s12 = {r.name: r for r in load_robots(str(Path(ROBOTS).with_name('robots_restaurant_s12.yaml')), 5)}
+    s11 = {r.name: r for r in load_robots(str(Path(ROBOTS).with_name('robots_restaurant_s11.yaml')), 5)}
+    assert (s12['amr_01'].x, s12['amr_01'].y, s12['amr_01'].yaw) == (-10.0, -5.8, 0.0)
+    assert s11['amr_01'].yaw == pytest.approx(math.pi / 2)
+

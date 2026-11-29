@@ -2,7 +2,8 @@
 # 식당 월드 + 서빙 로봇 5대 + Nav2·추적·안전 + 손님·직원 + 혼잡도 노드 + 고정 카메라(+ 로봇 시점 카메라) + 작업.
 # 결과:
 #   video/<카메라>.mp4 + video.json  카메라마다 영상(시뮬레이션 시각 15 fps)과 첫 프레임 시각. /demo/t0에 맞춰 자른다
-#   rosbag/                          측정 토픽(task_status·robot_states·task_table·/demo/t0)만
+#   rosbag/                          측정 토픽(task_status·robot_states·task_table·congestion·/demo/t0), 로봇별 Nav2 계획 경로
+#                                    (/amr_NN/plan, 편집 영상의 관제 경로 표시), 로봇 시점 인식 결과(perception/objects)만
 #   assignments.csv, bag_info.txt, 요약의 run.real_time_factor
 # 카메라 원본(camera_bag/)은 mp4로 바꾼 뒤 지워 버킷에 올리지 않는다 (카메라 3대 60 s 약 8 GB → mp4 수십 MB).
 # 바꾸기에 실패하면 원본이 남아 그대로 올라간다.
@@ -14,8 +15,9 @@ packages: amr_bringup
 num_robots: 5
 use_sim_time: true
 seed_base: 1
-# 시뮬레이션 duration_s를 RTF 0.05까지 견딘다 (60 s면 1200 s + 기동)
-timeout_s: 3600
+# 장면 녹화 360 s를 RTF 0.06까지 견딘다 (6000 s + 기동 약 10분). 3600이면 카메라 3대(RTF 0.075) 360 s가 끝나기 전에
+# 끊겨 mp4 변환 없이 카메라 원본(38 GB)이 올라갔다 (11/7 demo_s11). GitHub job 한도 6시간 안
+timeout_s: 7200
 params:
   num_robots: 5
   # 로봇 스폰 간격(실제 시간 s). 추적·안전·혼잡도·직원까지 띄워 5 s 간격이면 Nav2 lifecycle_manager의
@@ -28,12 +30,17 @@ params:
   robots: robots_restaurant.yaml                 # amr_bringup config/ 시작 위치
   # 손님(amr_gazebo config/). 혼잡도 노드도 같은 파일을 센다. 피크: peak_1~3 서쪽 통로(1-2), peak_4~6 배식대 앞(1-1)
   guests: dynamic_obstacles_restaurant_peak.yaml
-  staff: dynamic_obstacles_restaurant_staff.yaml # 직원: 따로 띄워 혼잡도에 안 센다
+  staff: none                                   # 직원: 띄우지 않음 (11/8 매장 안 직원 빼기, 홀 손님만). 쓰려면 dynamic_obstacles_restaurant_staff.yaml
   cost_fn: euclidean                             # 1-1 켬: congestion
   congestion_weight: "3.0"
   congestion_filter: none                        # 1-2 켬: keepout
-  cameras: top,west,stalls                       # amr_gazebo config/demo_cameras_restaurant.yaml 이름
+  # 탑뷰만 (11/12): west·stalls는 카메라 앞 손님·기둥이 화면 1/3을 가려 못 썼고, 카메라 하나가 RTF를 0.13 → 0.08로 떨어뜨린다.
+  # 다른 뷰가 필요하면 눈높이(1.6 m) 대신 2.8 m 천장 각도로 (amr_gazebo config/demo_cameras_restaurant.yaml 이름)
+  cameras: top
   robot_camera: "false"                          # 로봇 시점: amr_01 등 (카메라 하나마다 RTF가 더 떨어진다)
+  # YOLO 인식: 카메라를 켠 로봇(robot_camera)에서만 뜬다. 서빙 몸체라 식당 프로필(COCO 원본, 사람만, amr_detection
+  # detection_restaurant.yaml). 결과 /amr_0N/perception/objects(상자·확신도·거리, 촬영 시각)를 rosbag에 남겨 로봇 시점 영상에 그린다
+  detection: "false"
   # 추적·안전 노드 (로봇마다 추적·안전·E-Stop 버튼 3개). 노드가 130개를 넘으면 마지막 로봇의 Nav2가
   # 서로를 못 찾는 것으로 보여(11/6, 늘 amr_05만) 끄고 확인 중이다
   tracking: "true"
@@ -43,20 +50,35 @@ params:
   localization: "true"
   # 작업 일정 (amr_fleet_manager 작업 생성기 형식). 연우 장면 스크립트가 생기면 그쪽으로 바꾼다
   task_schedule: /repo/tools/harness/tasks/restaurant_smoke.yaml
+  task_generator: "true"                         # 장면 스크립트(scene_script)를 쓰는 장면은 "false"
+  # 장면 스크립트: 작업을 정해진 차례로 넣고 핵심 요청 시각에 /demo/t0을 찍는 명령. 비우면 안 띄운다.
+  # 받는 인자: <장면 파일> --stations <yaml> --map-origin <[x, y, yaw]> --num-robots N --set collect_priority=P --out <json>
+  # (tools/harness/demo_scene.py가 이 꼴이다. 다른 스크립트로 바꿀 때 같은 인자를 받으면 이 값만 바꾸면 된다)
+  scene_script: ""
+  scene_file: ""                                 # tools/harness/tasks/ 아래 장면 파일
+  collect_priority: "200"
+  # Fleet 서버 설정 덮어쓰기 (system.launch fleet_params_file, #333). 비우면 fleet_manager.yaml 그대로 (aging 0.0).
+  # 장면 2 2막 켬: fleet_manager_restaurant.yaml (aging 1.667)
+  fleet_params: ""
 processes:
   - name: stack
     cmd: >-
       ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization} tracking:={tracking} safety:={safety}
-      world:=restaurant.sdf body:=serving seed:={seed} delay_ms:={delay_ms} loss_pct:={loss_pct}
+      detection:={detection} world:=restaurant.sdf body:=serving seed:={seed} delay_ms:={delay_ms} loss_pct:={loss_pct}
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/{robots}
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:=true dynamic_obstacles_file:={guests} staff_file:={staff} congestion:=restaurant
       cost_fn:={cost_fn} congestion_weight:={congestion_weight} congestion_filter:={congestion_filter} nav2_composition:=true
-      enable_camera:={robot_camera}
+      $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
+      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:
       - for i in $(seq -f %02g 1 {num_robots}); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done
+      # 지도 서버도 active인지 본다. lifecycle_manager_map의 configure 응답이 시간 초과되면 map_server가 활성화되지 않아
+      # /map이 안 나오고, costmap이 "no map received"로 경로를 못 짜 5대 모두 0 m로 끝난다. bt_navigator는 그래도 active라
+      # 위 확인만으로는 그대로 측정이 시작됐다 (11/14 demo_s11 meas_on seed 1). 여기서 걸리면 기동 실패로 다시 돈다
+      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
     ready_timeout_s: 600
     settle_s: 5
   - name: cameras
@@ -73,15 +95,25 @@ processes:
     cmd: ros2 bag record -o {run_dir}/camera_bag -e '/demo_cam/.*|/amr_[0-9][0-9]/camera/color/image_raw'
     settle_s: 1
   - name: rosbag
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/congestion|/demo/t0|/clock'
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/perception/objects'
     settle_s: 3
   # 지도 원점은 실수로 준다 ('[0, 0, 0]'이면 작업 생성기가 시작하자마자 죽는다, 11/6 스모크)
   - name: task_generator
+    enabled: "{task_generator}"
     cmd: >-
       ros2 launch amr_fleet_manager task_generator.launch.py seed:={seed} schedule_out:={run_dir}/tasks.json use_sim_time:=true
       map_origin_in_world:="[0.0, 0.0, 0.0]"
       stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
       scenario_file:={task_schedule}
+  # 장면 스크립트 (scene_script가 있을 때만). 장면 기록은 run_dir/scene.json
+  - name: scene
+    enabled: "{scene_script}"
+    cmd: >-
+      {scene_script} /repo/tools/harness/tasks/{scene_file}
+      --stations $(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
+      --map-origin "[0.0, 0.0, 0.0]" --num-robots {num_robots} --set collect_priority={collect_priority}
+      --out {run_dir}/scene.json
+    settle_s: 1
 driver:
   mode: wait
   use_sim_time: true

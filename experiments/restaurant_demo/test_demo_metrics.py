@@ -4,6 +4,7 @@
 마지막 시험은 가짜 rosbag을 실제로 써서 analyze.py 전체를 돌린다 (rosbag2_py·amr_msgs가 있는 컨테이너에서만, 없으면 건너뛴다).
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import analyze  # noqa: E402
 import demo_metrics as dm  # noqa: E402
 
 
-def row(task_id, assignee='', state=0, task_type=0, created=0.0, pickup='kitchen', dropoff='buffet_2', priority=100):
+def row(task_id, assignee='', state=0, task_type=0, created=0.0, pickup='kitchen', dropoff='stall_5', priority=100):
     return {'task_id': task_id, 'task_type': task_type, 'priority': priority, 'pickup': pickup, 'dropoff': dropoff,
             'created': created, 'assignee': assignee, 'state': state}
 
@@ -41,7 +42,7 @@ def test_snapshots_out_of_order_are_sorted():
 
 # ---------------------------------------------------------------- 1-2
 def _task(**kw):
-    base = dict(task_id='d1', task_type=0, priority=100, pickup='kitchen', dropoff='buffet_2', created=100.0,
+    base = dict(task_id='d1', task_type=0, priority=100, pickup='kitchen', dropoff='stall_5', created=100.0,
                 first_seen=100.5, assign=101.0, assignee='amr_01', end=None, final_state=1)
     base.update(kw)
     return dm.TableTask(**base)
@@ -52,21 +53,21 @@ def test_arrival_is_first_unloading_phase_at_dropoff():
           {'t': 110.0, 'task_id': 'd1', 'state': 1, 'phase': 'move_to_dropoff'},
           {'t': 131.0, 'task_id': 'd1', 'state': 1, 'phase': 'unloading'},
           {'t': 125.0, 'task_id': 'other', 'state': 1, 'phase': 'unloading'}]
-    assert dm.arrival_time(_task(), st, 'buffet_2') == 130.0
+    assert dm.arrival_time(_task(), st, 'stall_5') == 130.0
 
 
 def test_arrival_at_pickup_station_uses_loading():
-    task = _task(pickup='buffet_2', dropoff='t11')
+    task = _task(pickup='stall_5', dropoff='t11')
     st = [{'t': 120.0, 'task_id': 'd1', 'state': 1, 'phase': 'unloading'},
           {'t': 115.0, 'task_id': 'd1', 'state': 1, 'phase': 'loading'}]
-    assert dm.arrival_time(task, st, 'buffet_2') == 115.0
+    assert dm.arrival_time(task, st, 'stall_5') == 115.0
 
 
 def test_arrival_falls_back_to_completed_only_for_dropoff():
     st = [{'t': 140.0, 'task_id': 'd1', 'state': 2, 'phase': ''}]
-    assert dm.arrival_time(_task(), st, 'buffet_2') == 140.0
-    assert dm.arrival_time(_task(pickup='buffet_2', dropoff='t11'), st, 'buffet_2') is None
-    assert dm.arrival_time(_task(dropoff='buffet_1'), st, 'buffet_2') is None
+    assert dm.arrival_time(_task(), st, 'stall_5') == 140.0
+    assert dm.arrival_time(_task(pickup='stall_5', dropoff='t11'), st, 'stall_5') is None
+    assert dm.arrival_time(_task(dropoff='stall_6'), st, 'stall_5') is None
 
 
 def _track(segments, t0=100.0, hz=2.0):
@@ -98,10 +99,10 @@ def test_stops_never_departing():
 
 
 def test_scene12_reports_request_to_arrival_and_stops_for_the_station_tasks_only():
-    tasks = {'d1': _task(), 'd2': _task(task_id='d2', dropoff='buffet_1', created=105.0)}
+    tasks = {'d1': _task(), 'd2': _task(task_id='d2', dropoff='stall_6', created=105.0)}
     st = [{'t': 118.0, 'task_id': 'd1', 'state': 1, 'phase': 'unloading'}]
     poses = {'amr_01': _track([(1, 0), (5, 0.4), (2, 0), (10, 0.4)])}
-    rows = dm.scene12(tasks, st, poses, station='buffet_2')
+    rows = dm.scene12(tasks, st, poses, station='stall_5')
     assert len(rows) == 1
     r = rows[0]
     assert (r['task_id'], r['robot'], r['request_to_arrival_s']) == ('d1', 'amr_01', 18.0)
@@ -268,7 +269,7 @@ def _write_bag(path, scene, arrive=True):
     if scene == '1-2':
         for t in [10.5, 11.0, 12.0, 30.0]:
             assignee, state = ('', 0) if t < 11 else ('amr_01', 1 if t < 30 else 2)
-            m = msgs.FleetTaskTable(records=[record('d1', 0, 'buffet_2', 10.0, assignee, state)])
+            m = msgs.FleetTaskTable(records=[record('d1', 0, 'stall_5', 10.0, assignee, state)])
             m.header.stamp = stamp(t)
             put('/fleet/task_table', m, t)
         x = 0.0
@@ -320,7 +321,7 @@ def test_analyze_harness_layout_runs_latest_in_table_all_in_json(tmp_path):
     old = scene / 'demo_s12-on_20261106-235900_00'
     new = scene / 'demo_s12-on_20261107-101500_00'
     _write_bag(old / 'rosbag', '1-2')
-    _write_bag(new / 'rosbag', '1-2', arrive=False)    # 최근 실행은 buffet_2에 못 닿았다
+    _write_bag(new / 'rosbag', '1-2', arrive=False)    # 최근 실행은 stall_5에 못 닿았다
     _fake_bag(new / 'camera_bag')                      # 읽으면 깨지는 가짜 - 고르면 안 된다
     _write_bag(tmp_path / 'demo_s2-off' / 'demo_s2-off_20261107-090000_00' / 'rosbag', '2')
     out = tmp_path / 'results.md'
@@ -345,3 +346,105 @@ def test_analyze_stops_with_a_clear_message_when_no_scene_folder(tmp_path):
     (tmp_path / 'demo_smoke').mkdir()
     with pytest.raises(SystemExit, match='demo_s12-on'):
         analyze.main([str(tmp_path)])
+
+
+# ---------------------------------------------------------------- 2차 측정 1-1·1-2 (order_metrics)
+def _toward(t0, x0, v, n, hz=2.0):
+    """x0에서 x로 v m/s, n 표본."""
+    return [(t0 + i / hz, x0 + v * i / hz, 0.0) for i in range(n)]
+
+
+def test_order_arrival_is_first_pose_within_radius_after_request():
+    task = _task(pickup='stall_5', dropoff='t11')          # 요청 100 s, amr_01
+    track = _toward(100.0, 0.0, 0.5, 41)                     # 100 ~ 120 s, x 0 → 10
+    st = [{'t': 119.0, 'task_id': 'd1', 'state': 1, 'phase': 'docking'}]
+    row = dm.order_metrics({'d1': task}, st, {'amr_01': track}, 'stall_5', (10.0, 0.0), end=130.0)
+    assert row['arrive_s'] == pytest.approx(117.0)           # x 8.5 = 10 − 1.5
+    assert row['request_to_arrive_s'] == pytest.approx(17.0)
+    assert row['censored'] is False and row['lower_bound_s'] is None
+    assert row['dock_s'] == 119.0 and row['stop_window_end_s'] == 119.0 and row['stop_window_complete']
+
+
+def test_order_unreached_is_censored_at_the_recording_end_and_stops_count_to_300_s():
+    task = _task(pickup='stall_5', dropoff='t11')
+    track = _track([(2, 0.4), (400, 0)])                      # 102 s 뒤 계속 멈춤
+    row = dm.order_metrics({'d1': task}, [], {'amr_01': track}, 'stall_5', (50.0, 0.0), end=460.0)
+    assert row['censored'] and row['request_to_arrive_s'] is None
+    assert row['lower_bound_s'] == pytest.approx(360.0)
+    assert row['stop_window_end_s'] == pytest.approx(400.0)  # 도킹 없음 → 요청 + 300 s
+    assert row['stop_window_complete']
+    assert row['stops'] == 1 and row['stop_s'] == pytest.approx(298.0)   # 끝까지 멈춘 구간도 셈
+
+
+def test_order_cut_run_marks_the_stop_window_incomplete():
+    task = _task(pickup='stall_5', dropoff='t11')
+    row = dm.order_metrics({'d1': task}, [], {'amr_01': _track([(5, 0.4)])}, 'stall_5', (50.0, 0.0), end=200.0)
+    assert row['stop_window_end_s'] == 200.0 and not row['stop_window_complete']
+
+
+def test_order_takes_the_first_task_at_the_station_and_none_without_one():
+    early = _task(task_id='a', pickup='stall_6', dropoff='t01', created=90.0)
+    late = _task(task_id='b', pickup='stall_6', dropoff='t02', created=95.0)
+    other = _task(task_id='c', pickup='b03', dropoff='return_2', created=80.0)
+    assert dm.order_task({'a': early, 'b': late, 'c': other}, 'stall_6').task_id == 'a'
+    assert dm.order_metrics({'c': other}, [], {}, 'stall_6', (0, 0), end=10.0) is None
+
+
+def test_order_unassigned_task_is_censored_without_stops():
+    row = dm.order_metrics({'d1': _task(assignee='', pickup='stall_5')}, [], {'amr_01': _track([(5, 0.4)])},
+                           'stall_5', (0.5, 0.0), end=200.0)
+    assert row['censored'] and 'stops' not in row
+
+
+def test_moved_m_sums_every_robot():
+    poses = {'amr_01': [(0, 0, 0), (1, 3, 4)], 'amr_02': [(0, 1, 1), (1, 1, 1)], 'amr_03': [(0, 0, 0), (1, 0, 2)]}
+    assert dm.moved_m(poses) == pytest.approx(7.0)
+
+
+@pytest.mark.parametrize('meta, bag, order, moved, want', [
+    ({'startup_failure': True, 'error': '준비 확인 실패'}, None, None, 0.0, '기동 실패 (준비 확인 실패)'),
+    ({}, None, None, 0.0, '기동 실패 (rosbag 없음)'),
+    ({}, 'bag', None, 5.0, '주문이 안 들어감'),
+    ({}, 'bag', {'x': 1}, 0.0, '로봇 전체 이동 0 m (0.0 m)'),
+    ({'outcome': 'timeout'}, 'bag', {'x': 1}, 5.0, None),        # 제한 시간에 끊겨도 무효가 아니다
+])
+def test_invalid_reason_follows_plan_rules(meta, bag, order, moved, want):
+    assert analyze.invalid_reason(meta, bag, order, moved) == want
+
+
+def test_run_order_puts_failed_attempts_before_the_kept_attempt(tmp_path):
+    names = ['demo_s11-on_20261129-010000_00', 'demo_s11-on_20261129-010000_00_fail1',
+             'demo_s11-on_20261129-010000_01', 'demo_s11-on_20261129-010000_00_fail2']
+    for n in names:
+        (tmp_path / n).mkdir()
+    got = sorted((tmp_path / n for n in names), key=analyze.run_order)
+    assert [p.name for p in got] == ['demo_s11-on_20261129-010000_00_fail1', 'demo_s11-on_20261129-010000_00_fail2',
+                                     'demo_s11-on_20261129-010000_00', 'demo_s11-on_20261129-010000_01']
+
+
+def test_read_meta_keeps_seed_outcome_and_commit(tmp_path):
+    (tmp_path / 'meta.json').write_text(json.dumps({'seed': 101, 'scene_seed': 101, 'outcome': 'timeout',
+                                                    'git_sha': 'abc1234', 'params': {'x': 1}}), encoding='utf-8')
+    assert analyze.read_meta(tmp_path) == {'seed': 101, 'scene_seed': 101, 'outcome': 'timeout', 'git_sha': 'abc1234'}
+    assert analyze.read_meta(tmp_path / 'none') == {}
+
+
+def test_stations_file_has_both_targets():
+    st = analyze.read_stations(analyze.STATIONS)
+    assert all(t in st for t in analyze.TARGETS.values())
+
+
+def test_analyze_second_round_on_fake_bags_flat_harness_layout(tmp_path):
+    # 하네스 로컬 폴더 그대로: results/demo_s12-on_<시각>_<nn>/{rosbag, meta.json}
+    run = tmp_path / 'demo_s12-on_20261129-010000_00'
+    _write_bag(run / 'rosbag', '1-2')
+    meta = {'seed': 101, 'scene_seed': 101, 'outcome': 'completed'}
+    (run / 'meta.json').write_text(json.dumps(meta), encoding='utf-8')
+    stations = tmp_path / 'stations.yaml'
+    stations.write_text('stations:\n  stall_5: [3.0, 0.0, 0.0]\n', encoding='utf-8')
+    out = tmp_path / 'results.md'
+    assert analyze.main([str(tmp_path), '--out', str(out), '--stations', str(stations)]) == 0
+    (r,) = json.loads(out.with_suffix('.json').read_text(encoding='utf-8'))
+    assert r['scene_dir'] == 'demo_s12-on' and r['meta']['seed'] == 101 and r['invalid'] is None
+    # 가짜 bag: 11 s 뒤 표본(0.5 s)마다 x가 0.2 m씩 → 처음 x ≥ 1.5(자리 3.0에서 1.5 m 안)는 15 s (x 1.6), 요청 10 s
+    assert r['order']['request_to_arrive_s'] == pytest.approx(5.0)

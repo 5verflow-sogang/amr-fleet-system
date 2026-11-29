@@ -1,6 +1,7 @@
-"""식당 프로필(footprint)·혼잡도 costmap 필터 오버레이 (amr_bringup.nav2_profile). ROS 없이 돈다."""
+"""식당 프로필(footprint·순항 속도)·혼잡도 costmap 필터 오버레이 (amr_bringup.nav2_profile). ROS 없이 돈다."""
 
 import ast
+import copy
 import os
 
 import pytest
@@ -30,10 +31,13 @@ def test_restaurant_profile_matches_serving_robot_footprint(nav2_params):
     overrides = profile_overrides(nav2_params, 'restaurant')
     assert overrides['global_costmap']['footprint'] == overrides['local_costmap']['footprint']
     xs, ys = _footprint_half_extents(overrides['global_costmap']['footprint'])
-    assert xs == pytest.approx({0.565 / 2})
-    assert ys == pytest.approx({0.537 / 2})
+    assert sorted(xs) == pytest.approx([0.565 / 2])
+    assert sorted(ys) == pytest.approx([0.537 / 2])
     assert overrides['DWA']['footprint_half_length'] == pytest.approx(0.565 / 2)
     assert overrides['DWA']['footprint_half_width'] == pytest.approx(0.537 / 2)
+    # 순항 속도는 식당만 0.8 (물류센터 0.5는 Nav KPI 기준이라 그대로)
+    assert overrides['DWA']['max_v'] == pytest.approx(0.8)
+    assert nav2_params['controller_server']['ros__parameters']['DWA']['max_v'] == pytest.approx(0.5)
 
 
 def test_unknown_profile_is_rejected(nav2_params):
@@ -47,7 +51,7 @@ def test_none_filter_adds_nothing():
 
 def test_keepout_filter_appends_to_base_plugins_and_uses_congestion_node_topic():
     overrides = congestion_filter_overrides('keepout')
-    assert overrides['plugins'] == ['static_layer', 'obstacle_layer', 'inflation_layer', 'keepout_filter']
+    assert overrides['plugins'] == ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer', 'keepout_filter']
     assert overrides['keepout_filter']['plugin'] == 'nav2_costmap_2d::KeepoutFilter'
     # 절대 토픽 - 민지 혼잡도 노드(#296)가 내는 이름 그대로, 네임스페이스와 무관
     assert overrides['keepout_filter']['filter_info_topic'] == '/fleet/congestion_keepout_info'
@@ -55,7 +59,7 @@ def test_keepout_filter_appends_to_base_plugins_and_uses_congestion_node_topic()
 
 def test_speed_filter_appends_to_base_plugins_and_uses_congestion_node_topic():
     overrides = congestion_filter_overrides('speed')
-    assert overrides['plugins'] == ['static_layer', 'obstacle_layer', 'inflation_layer', 'speed_filter']
+    assert overrides['plugins'] == ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer', 'speed_filter']
     assert overrides['speed_filter']['plugin'] == 'nav2_costmap_2d::SpeedFilter'
     assert overrides['speed_filter']['filter_info_topic'] == '/fleet/congestion_speed_info'
     # 지정 안 하면 speed_limit_topic은 그대로 - SpeedFilter 기본값(costmap 네임스페이스 기준)을 쓴다
@@ -100,9 +104,25 @@ def test_build_overrides_restaurant_keepout_combines_footprint_and_filter(nav2_p
     assert 'plugins' not in lc  # 필터는 전역 costmap에만 붙는다
     assert dwa['footprint_half_length'] == pytest.approx(0.565 / 2)
     assert dwa['footprint_half_width'] == pytest.approx(0.537 / 2)
-    # DWA 블록의 다른 값(footprint 말고)은 기존 nav2_params.yaml 그대로다
+    assert dwa['max_v'] == pytest.approx(0.8)
+    # DWA 블록의 다른 값(footprint·max_v 말고)은 기존 nav2_params.yaml 그대로다
     base_dwa = nav2_params['controller_server']['ros__parameters']['DWA']
-    assert dwa['max_v'] == base_dwa['max_v']
+    assert dwa['max_w'] == base_dwa['max_w']
+
+
+@pytest.mark.parametrize('filter_choice', ['none', 'keepout', 'speed'])
+def test_restaurant_scan_height_reaches_both_costmaps_without_changing_base(nav2_params, filter_choice):
+    original = copy.deepcopy(nav2_params)
+    overrides = build_overrides(nav2_params, 'restaurant', filter_choice, 'odometry/local')
+    # 최종 YAML 직렬화 이후에도 관측 소스(scan) 아래에 높이가 전달되어야 한다.
+    restored = yaml.safe_load(yaml.safe_dump(overrides))
+    for costmap in ('global_costmap', 'local_costmap'):
+        params = restored[costmap][costmap]['ros__parameters']
+        assert params['obstacle_layer']['scan']['max_obstacle_height'] == 2.0
+    assert nav2_params == original
+    warehouse = build_overrides(nav2_params, 'warehouse', filter_choice, 'odometry/local')
+    for costmap in ('global_costmap', 'local_costmap'):
+        assert 'obstacle_layer' not in warehouse[costmap][costmap]['ros__parameters']
 
 
 def test_build_overrides_speed_filter_threads_speed_limit_topic_through(nav2_params):
@@ -110,3 +130,23 @@ def test_build_overrides_speed_filter_threads_speed_limit_topic_through(nav2_par
         nav2_params, 'warehouse', 'speed', 'odometry/local', speed_limit_topic='/amr_01/speed_limit')
     gc = overrides['global_costmap']['global_costmap']['ros__parameters']
     assert gc['speed_filter']['speed_limit_topic'] == '/amr_01/speed_limit'
+
+
+def test_filter_base_plugins_match_nav2_params_global_costmap(nav2_params):
+    # 필터를 붙이면 plugins 목록 전체를 다시 주므로 기본 목록이 yaml과 어긋나면 레이어가 빠진다
+    base = nav2_params['global_costmap']['global_costmap']['ros__parameters']['plugins']
+    assert congestion_filter_overrides('keepout')['plugins'][:-1] == base
+
+
+def test_fleet_peer_layer_off_only_in_restaurant(nav2_params):
+    for costmap in ('global_costmap', 'local_costmap'):
+        params = nav2_params[costmap][costmap]['ros__parameters']
+        plugins = params['plugins']
+        # 팽창되도록 inflation_layer 앞
+        assert plugins.index('fleet_peer_layer') < plugins.index('inflation_layer')
+        assert params['fleet_peer_layer']['enabled'] is True
+    restaurant = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
+    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')
+    for costmap in ('global_costmap', 'local_costmap'):
+        assert restaurant[costmap][costmap]['ros__parameters']['fleet_peer_layer'] == {'enabled': False}
+        assert 'fleet_peer_layer' not in warehouse[costmap][costmap]['ros__parameters']

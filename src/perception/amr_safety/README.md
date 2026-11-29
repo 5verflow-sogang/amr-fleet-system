@@ -37,12 +37,13 @@ cmd_vel 체인: `cmd_vel_nav` (Nav2·`amr_control`) → `amr_zone_client` → `c
 | 단계 | `speed_limit` | 조건 (하나라도) |
 | --- | --- | --- |
 | ESTOP | 0.0 | E-Stop 요청이 걸려 있음 (해제 요청 전까지) |
-| CRITICAL | 0.0 | 지금 명령의 **진행 경로**에 LiDAR 점이 걸림 / 움직이는 트랙의 TTC ≤ 1.0 s / 스캔 0.5 s 끊김 |
-| WARNING | 0.6 (움직이는 트랙 0.5 m 안이면 0.15) | 진행 경로 밖이지만 LiDAR 점이 차체에서 0.3 m 이내 / 움직이는 트랙의 TTC ≤ 2.0 s / 움직이는 트랙이 1.5 m 이내 / 추적·odom 1.0 s 끊김 |
+| CRITICAL | 0.0 | 지금 명령의 **진행 경로**에 LiDAR 점이 걸림 / 지금 움직이는 트랙의 TTC ≤ 1.0 s / 스캔 0.5 s 끊김 |
+| WARNING | 0.6 (움직이는 트랙 0.5 m 안이면 0.15) | 진행 경로 밖이지만 LiDAR 점이 차체에서 0.3 m 이내 / 지금 움직이는 트랙의 TTC ≤ 2.0 s / 동적 트랙이 1.5 m 이내 / 추적·odom 1.0 s 끊김 |
 | NORMAL | inf | 그 밖 |
 
 - **진행 경로 판정 (긴급정지):** 명령 (v, ω)대로 `반응 0.2 s + |v| / 1.0 m/s²`(최소 0.5 s) 동안 움직일 때 차체가 지나갈 자리를 본다. 진행 방향 차체 앞(후진이면 뒤) 0.3 m 띠, 또는 차체 0.05 m 안으로 **가까워지는** 점이 있으면 정지. 멀어지는 명령(벽 앞에서 후진)과 나란히 지나가는 벽(0.6 m 좁은 통로)은 막지 않는다.
 - **TTC·근접은 움직이는 트랙만:** 정적 장애물은 진행 경로 판정이 지킨다. 정적 장애물에 TTC를 걸면 벽·랙으로 다가가기만 해도 0.5 m 앞에서 선다.
+  - TTC는 그중 **지금 움직이는**(추정 속력 0.15 m/s 이상, `moving_min_speed`) 트랙만 본다. 거의 멈춘 가짜 동적 테이블에 다가가기만 해도 TTC 0.2 s 정지가 10번 났다(식당 녹화 11/17). 1.5 m 경고와 아래 근접 저속은 속력과 상관없이 그대로다: 걸어와서 선 사람이 다시 걸을 때를 대비해 미리 늦춘다(원까지 속력 조건을 걸면 모의 시험에서 최소 간격이 0.1~0.2 m 줄었다)
 - **근접 저속:** 움직이는 트랙이 차체 0.5 m(`dynamic_slow_distance`) 안이면 방향과 상관없이 0.15 m/s(`dynamic_slow_speed_limit`)까지. 바로 옆에서 멀어지던 사람이 돌아서면 추적 속도가 따라오는 약 0.5 s 동안 TTC가 무한이라, 그 사이 출발한 로봇에 부딪혔다(I17 시드 1019·1029). 풀릴 때는 0.5 s 뒤에 0.6으로 돌아간다. 근거는 [perception.md](../../../docs/algorithms/perception.md) 2절
   - 차체 뒤 끝보다 뒤에 있고 로봇에서 멀어지는 트랙은 뺀다(`dynamic_slow_skip_receding_behind`). 마주 오던 사람을 비켜 지나친 뒤에도 0.15 m/s에 묶여 처음 경로로 늦게 돌아왔다(정면 접근 시험 11/4)
   - 동적 확정 전 트랙도 사람 크기·속력(반경 ≤ 0.35 m, 0.5~1.8 m/s)이면 0.5 m 안에서 저속(`dynamic_slow_unconfirmed_*`). 돌아선 작업자가 새 트랙으로 잡힌 뒤 0.6 s 동안 정적이라 저속이 안 걸렸다(가로지르기 로컬 시드 1004, 11/4). TTC·1.5 m 경고는 그대로 동적 트랙만
@@ -59,11 +60,21 @@ cmd_vel 체인: `cmd_vel_nav` (Nav2·`amr_control`) → `amr_zone_client` → `c
 
 `config/safety.yaml`. 값마다 근거를 주석으로 적었다.
 
+식당(서빙 로봇)은 `profile:=restaurant`로 `config/safety_restaurant.yaml`을 그 위에 얹는다. amr_bringup은 `body:=serving`이면 이걸 넘긴다. 정지 규칙과 0.6 m/s 상한은 같고 바뀌는 것은 아래뿐이다 (근거: 식당 녹화 6번에서 근접 저속 0.15 m/s가 22 %, 사람 1.5 m 안 0.6 m/s 상한이 10~23 %)
+
+| 값 | 물류센터 | 식당 |
+|---|---|---|
+| `robot_length` × `robot_width` | 0.6 × 0.4 m | 0.565 × 0.537 m (서빙 로봇 몸체) |
+| `dynamic_warning_distance` | 1.5 m | 1.0 m |
+| `dynamic_slow_distance` | 0.5 m | 0.4 m |
+| `dynamic_slow_speed_limit` | 0.15 m/s | 0.3 m/s |
+
 ## 실행
 
 ```bash
 ros2 launch amr_safety safety.launch.py                                   # 네임스페이스 amr_01
 ros2 launch amr_safety safety.launch.py cmd_vel_in_topic:=cmd_vel_nav     # 구역 허가 없이 시험
+ros2 launch amr_safety safety.launch.py profile:=restaurant               # 식당 값 (safety_restaurant.yaml)
 ros2 service call /amr_01/safety/estop std_srvs/srv/SetBool "{data: true}"
 ros2 topic echo /amr_01/safety/status
 ```
@@ -240,4 +251,5 @@ colcon test --packages-select amr_perception_core amr_safety
 ```
 
 - `test_gate.py`, `test_safety_node.py`: 노드 없이 게이트·판정 입력·메시지 변환
+- `test_safety_profile.py`: 식당 설정이 있는 키만 바꾸는지, 정지 규칙을 건드리지 않는지, 합친 값이 `SafetyConfig` 검사를 통과하는지, `profile`에 따라 launch가 고르는 설정 파일
 - `test_safety_launch.py` (I14, `launch_testing`): `safety_node`를 띄우고 가짜 입력으로 NORMAL → 진행 경로 장애물 CRITICAL → TTC WARNING(0.6 m/s, 곡률 유지) → 스캔 끊김 CRITICAL을 차례로 걸어 `safety/status`와 최종 `cmd_vel`을 본다
