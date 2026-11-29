@@ -1,0 +1,15 @@
+# 구역 허가 효과 측정(restaurant_permit_tp, tasks=restaurant_block.yaml)용: 매장 6곳에서 동쪽 6인석·부스 블록(L01~L04, b01~b03)으로만
+# 배달을 계속 넣어 5대가 블록 통로망에 몰리게 한다. 돌아갈 길도 다른 로봇으로 막혀 구역 끔이면 통로 안에서 마주친다
+count: 200
+start_delay_s: 5.0
+arrival: fixed
+interval_s: 4.0
+flows:
+  - type: delivery
+    pickup: [stall_*]
+    dropoff: [L0*, b0*]
+    weight: 1.0
+items:
+  small: 1.0
+priority: [0, 0]
+deadline_s: 0.0

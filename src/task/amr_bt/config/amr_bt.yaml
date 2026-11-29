@@ -33,7 +33,8 @@
     # Nav2가 실패(abort)하면 같은 목표를 다시 보내는 횟수 (모두 실패하면 NAV_NO_PATH)
     nav_retries: 2
     # zone_client/state가 waiting·blocked·backing이면 멈춘다. 한 번 멈춘 채 이만큼 지나면 실패 [s] → TRAFFIC_LEASE_TIMEOUT
-    pause_timeout_s: 60.0
+    # exp/permit-throughput 측정용 60 → 300: 5대가 정원 1 구역을 쓰면 60 s 넘는 대기가 흔해 구역 켬이 실패로 왜곡된다
+    pause_timeout_s: 300.0
     # kidnap_recovery/state가 settling·rotating이면 멈춘다. 한 번 멈춘 채 이만큼 지나면 실패 [s] → LOCALIZATION_LOST.
     # 복구 시도 1번이 최대 28 s, 3번이면 약 84 s (#178). failed면 기다리지 않고 바로 LOCALIZATION_LOST
     kidnap_pause_timeout_s: 120.0

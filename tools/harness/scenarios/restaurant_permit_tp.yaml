@@ -1,6 +1,7 @@
 # 구역 허가 처리량 (식당 5대, PR #372). 모든 테이블로 배달을 계속 넣어 5대를 포화시킨 채 구역 허가 켬/끔을 비교한다.
 #   label=tp_off  params="slot=a"
 #   label=tp_on   params="permit_zones=true slot=a"
+# 블록 집중(11/29): tasks=restaurant_block.yaml guests_on=false tracking=false (배달지를 6인석·부스 7곳으로, 손님·추적 없이 로봇끼리만)
 # 판정: 요약 fleet.throughput_per_min·fleet.tasks_completed, zone_waits.csv(켬: 구역 입구에서 기다린 시간).
 # 시연(demo_restaurant)과 같은 스택·손님(일과 손님 10명, 손님끼리 보기)이고 카메라 녹화는 뺐다 (RTF). 위치는 정답 위치
 name: restaurant_permit_tp
@@ -17,6 +18,8 @@ params:
   duration_s: 600
   permit_zones: "false"
   guests: dynamic_obstacles_restaurant_routine.yaml
+  guests_on: "true"
+  tasks: restaurant_permit.yaml
   localization: ground_truth
   tracking: "true"
   safety: "true"
@@ -28,7 +31,7 @@ processes:
       delay_ms:={delay_ms} loss_pct:={loss_pct}
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
-      dynamic_obstacles:=true dynamic_obstacles_file:={guests} nav2_composition:=true
+      dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
       guest_keep_away_m:=1.2 guest_avoid_peers:=true
       zone_client:={permit_zones} zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml zone_stop_margin_m:=1.0
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
@@ -49,7 +52,7 @@ processes:
       ros2 launch amr_fleet_manager task_generator.launch.py seed:={seed} schedule_out:={run_dir}/tasks.json use_sim_time:=true
       map_origin_in_world:="[0.0, 0.0, 0.0]"
       stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
-      scenario_file:=/repo/tools/harness/tasks/restaurant_permit.yaml
+      scenario_file:=/repo/tools/harness/tasks/{tasks}
 driver:
   mode: wait
   use_sim_time: true
