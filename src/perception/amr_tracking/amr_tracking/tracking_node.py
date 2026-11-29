@@ -163,6 +163,7 @@ class TrackingNode(Node):
             maneuver_margin=p('maneuver_margin', 0.15).value,
             maneuver_max_age=p('maneuver_max_age', 0.5).value,
             maneuver_max_radius=p('maneuver_max_radius', 0.4).value,
+            maneuver_defer_age=p('maneuver_defer_age', 0.25).value,
             dynamic_min_displacement=p('dynamic_min_displacement', 0.3).value,
             dynamic_evidence_window=p('dynamic_evidence_window', 10).value,
             dynamic_release_frames=p('dynamic_release_frames', 30).value,
