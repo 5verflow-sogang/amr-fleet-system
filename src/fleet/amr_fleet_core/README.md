@@ -71,8 +71,8 @@ per_m = move_per_m + idle_per_s / speed_mps        # 이동 소모 + 가는 동�
 
 ### CCTV 혼잡도 (푸드코트 명세 B)
 
-- `cctv_fusion`: 여러 고정 카메라 관측을 일대일로 합친다 (같은 카메라·먼 시각·서로의 시야 밖은 안 합침, 사슬 합치기 없음). `coverage_fraction`은 구역 중 카메라 시야 다각형이 덮는 비율
-- `congestion.CongestionTracker.update(people, observed=…)`: 관측 못 한 구역은 unknown = max(마지막 정상 값, `unknown_value`)을 평활 없이. 다시 보이면 raw로 시작. `observed`를 안 주면 예전과 같다.
+- `cctv_fusion`: 여러 고정 카메라 관측을 일대일로 합친다 (같은 카메라·먼 시각·서로의 시야(`distance_m`만큼 넓힘) 밖은 안 합침, 사슬 합치기 없음). `coverage_fraction`은 구역 중 카메라 시야 다각형이 덮는 비율
+- `congestion.CongestionTracker.update(people, observed=…)`: 관측 못 한 구역은 unknown = max(마지막 정상 값, `unknown_value`)을 평활 없이. `people_count`도 그 값에 맞춘 추정 인원(본 수는 `seen_count`). 다시 보이면 raw로 시작. `observed`를 안 주면 예전과 같다.
 
 ### 작업 할당 (설계 초안)
 

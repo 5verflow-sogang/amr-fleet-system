@@ -5,6 +5,10 @@
   묶음 대표점(처음 넣은 관측)과의 거리만 보므로 가까이 선 여러 사람이 사슬처럼 한 사람으로 이어지지 않는다
   (transitive clustering 금지).
 - 두 카메라가 실제로 함께 보는 곳(coverage)의 관측만 합친다. 한 카메라 시야 밖의 사람은 그 카메라와 겹칠 수 없다.
+  시야는 distance_m만큼 넓혀서 본다: 위치 오차(p90 약 0.6 m)로 같은 사람이 시야 경계 바로 밖에 찍히면 짝을 못 지어 두 번
+  셌다 (#378 리뷰). 넓혀도 자기 시야보다 훨씬 밖에 찍힌 관측(먼 오검출)은 다른 카메라 사람과 합치지 않는다.
+- 시각 창은 같은 인식 주기 묶음을 짝짓는 데 쓴다. 인식 노드(amr_cctv_perception)가 한 주기 영상을 한꺼번에 꺼내므로 같은
+  주기 묶음의 시각 차이는 영상 한 장 간격 안이다.
 """
 
 from __future__ import annotations
@@ -51,8 +55,9 @@ def fuse(observations: Sequence[Observation], distance_m: float, time_window_s: 
                 rep = p.members[0]
                 if abs(rep.stamp - o.stamp) > time_window_s:
                     continue
-                # 서로의 시야 안에 있어야 같은 사람일 수 있다
-                if coverage is not None and not (_seen(coverage, cam, rep.xy) and _seen(coverage, rep.camera_id, o.xy)):
+                # 서로의 시야(distance_m만큼 넓힘) 안에 있어야 같은 사람일 수 있다
+                if coverage is not None and not (_seen(coverage, cam, rep.xy, distance_m)
+                                                 and _seen(coverage, rep.camera_id, o.xy, distance_m)):
                     continue
                 d = math.dist(rep.xy, o.xy)
                 if d <= distance_m:
@@ -73,9 +78,24 @@ def fuse(observations: Sequence[Observation], distance_m: float, time_window_s: 
     return people
 
 
-def _seen(coverage: dict[str, Sequence[Point2]], camera_id: str, xy: Point2) -> bool:
+def _seen(coverage: dict[str, Sequence[Point2]], camera_id: str, xy: Point2, margin: float = 0.0) -> bool:
     polygon = coverage.get(camera_id)
-    return polygon is None or point_in_polygon(xy, polygon)
+    return polygon is None or distance_to_polygon(xy, polygon) <= margin
+
+
+def distance_to_polygon(p: Point2, polygon: Sequence[Point2]) -> float:
+    """점에서 다각형까지 거리 [m]. 안이면 0."""
+    if point_in_polygon(p, polygon):
+        return 0.0
+    n = len(polygon)
+    return min(_segment_distance(p, polygon[i], polygon[(i + 1) % n]) for i in range(n))
+
+
+def _segment_distance(p: Point2, a: Point2, b: Point2) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length2 = dx * dx + dy * dy
+    t = 0.0 if length2 == 0.0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2))
+    return math.dist(p, (a[0] + t * dx, a[1] + t * dy))
 
 
 def point_in_polygon(p: Point2, polygon: Sequence[Point2]) -> bool:

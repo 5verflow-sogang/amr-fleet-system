@@ -9,12 +9,13 @@
         pose: [0.0, 0.0, 15.0, 0.0, 1.5708, 1.5708]
         view: nadir                          # 선택. 없으면 pitch ≥ 80°면 nadir, 아니면 oblique
         plane_height_m: 0.8                  # 선택. nadir 대표점(상자 중심) 높이. oblique는 0 (발)
-        max_range_m: 12.0                    # 선택. 이보다 먼 사람은 버린다 (없으면 노드 max_range_m)
+        max_range_m: 12.0                    # 선택. 이보다 먼 사람은 버린다 (없으면 노드 max_range_m, 0이면 제한 없음)
       door:                                  # 바닥 대응점 Homography (HomographyModel.fit)
         width: 1920
         height: 1080
         homography: {pixels: [[u, v], ...], ground: [[x, y], ...]}   # map 좌표, 4점 이상
         check: {pixels: [...], ground: [...]}                        # 선택. 검증 점 (오차를 로그로 남긴다)
+        camera_xy: [x, y]                    # 카메라 바로 아래 바닥 점 (map). 유효 거리(max_range_m)를 쓰면 필요하다
 """
 
 from __future__ import annotations
@@ -60,8 +61,11 @@ def load_calibration(path: str, camera_ids: Sequence[str],
         errors: tuple = ()
         if 'homography' in spec:
             h = spec['homography']
+            nadir = spec.get('camera_xy')
+            if nadir is not None and len(nadir) != 2:
+                raise ValueError(f'{cam}: camera_xy는 [x, y] (카메라 바로 아래 바닥 점, map): {nadir}')
             model: Model = HomographyModel.fit([tuple(p) for p in h['pixels']], [tuple(g) for g in h['ground']],
-                                               width, height)
+                                               width, height, nadir)
             view = spec.get('view', 'oblique')
             if 'check' in spec:
                 errors = tuple(model.errors([tuple(p) for p in spec['check']['pixels']],

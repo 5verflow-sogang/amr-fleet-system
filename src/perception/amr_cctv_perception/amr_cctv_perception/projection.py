@@ -18,6 +18,9 @@
 
 2. 바닥 대응점 Homography (HomographyModel.fit, 실제 CCTV): 비공선 대응점 4개 이상으로 H(image → map)를 맞추고 남은
    점으로 오차를 본다. 렌즈 왜곡은 먼저 펴야 하고, 해상도·잘라내기를 바꾸면 다시 맞춘다.
+   H의 부호는 대응점(바닥이 보이는 픽셀)에서 w > 0이 되게 맞춘다. w ≤ 0인 픽셀은 지평선 위(하늘)다: 식으로는 부호가
+   뒤집혀 카메라 **뒤** 바닥 점이 나오므로 버린다 (cctv_s 화면 위 모서리가 카메라 뒤 y −29로 갔다, #378 리뷰).
+   H만으로는 카메라 위치를 모르므로, 유효 거리(max_range_m)를 쓰려면 카메라 바로 아래 바닥 점(nadir_xy)을 따로 준다.
 
 좌표는 map 기준 m다. world → map은 map_origin_in_world [x, y, yaw](식당은 [0, 0, 0])로 옮긴다.
 """
@@ -122,39 +125,53 @@ class CameraModel:
     def in_image(self, u: float, v: float) -> bool:
         return 0.0 <= u <= self.width and 0.0 <= v <= self.height
 
+    @property
+    def nadir_xy(self) -> Point2:
+        """카메라 바로 아래 바닥 점 (map x, y). 유효 거리(max_range_m)를 여기서 잰다."""
+        return float(self.origin[0]), float(self.origin[1])
+
     def footprint(self, plane_z: float = 0.0) -> list[Point2]:
         """화면 네 모서리가 평면에 닿는 다각형 (시야 coverage). 수평선 위 모서리는 화면 안쪽으로 줄여 찾는다."""
-        corners = [(0.0, 0.0), (self.width, 0.0), (self.width, self.height), (0.0, self.height)]
-        out = []
-        for u, v in corners:
-            p = self.pixel_to_plane(u, v, plane_z)
-            # 기울어진 카메라의 위쪽 모서리가 하늘을 보면 화면 가운데 아래쪽으로 옮겨 가며 바닥에 닿는 곳을 쓴다
-            k = 0
-            while p is None and k < 50:
-                k += 1
-                v2 = v + (self.height - v) * k / 50.0
-                p = self.pixel_to_plane(u, v2, plane_z)
-            if p is not None:
-                out.append(p)
-        return out
+        return _image_footprint(self, plane_z)
+
+
+def _image_footprint(model, plane_z: float) -> list[Point2]:
+    corners = [(0.0, 0.0), (model.width, 0.0), (model.width, model.height), (0.0, model.height)]
+    out = []
+    for u, v in corners:
+        p = model.pixel_to_plane(u, v, plane_z)
+        # 기울어진 카메라의 위쪽 모서리가 하늘을 보면 화면 가운데 아래쪽으로 옮겨 가며 바닥에 닿는 곳을 쓴다
+        k = 0
+        while p is None and k < 50:
+            k += 1
+            v2 = v + (model.height - v) * k / 50.0
+            p = model.pixel_to_plane(u, v2, plane_z)
+        if p is not None:
+            out.append(p)
+    return out
 
 
 @dataclass(frozen=True)
 class HomographyModel:
-    """바닥 평면 Homography: (x, y, w)ᵀ = H (u, v, 1)ᵀ, map (x/w, y/w)."""
+    """바닥 평면 Homography: (x, y, w)ᵀ = H (u, v, 1)ᵀ, map (x/w, y/w). 바닥이 보이는 픽셀에서 w > 0 (fit이 부호를 맞춘다)."""
 
     width: int
     height: int
     # 3×3 행 우선 9개
     h: Tuple[float, ...]
+    # 카메라 바로 아래 바닥 점 (map x, y). 유효 거리(max_range_m)·시야 파일에 쓴다. 모르면 None (거리 제한을 걸 수 없다)
+    nadir_xy: Optional[Point2] = None
 
     def __post_init__(self):
         if len(self.h) != 9:
             raise ValueError('homography는 3×3 (9개)')
+        if self.nadir_xy is not None and len(self.nadir_xy) != 2:
+            raise ValueError(f'nadir_xy는 [x, y]: {self.nadir_xy}')
 
     @classmethod
-    def fit(cls, pixels: Sequence[Point2], grounds: Sequence[Point2], width: int, height: int) -> 'HomographyModel':
-        """대응점(픽셀 ↔ map 바닥) 4개 이상으로 DLT. 셋 이상이 한 줄이면(퇴화) ValueError."""
+    def fit(cls, pixels: Sequence[Point2], grounds: Sequence[Point2], width: int, height: int,
+            nadir_xy: Optional[Sequence[float]] = None) -> 'HomographyModel':
+        """대응점(픽셀 ↔ map 바닥) 4개 이상으로 DLT. 셋 이상이 한 줄이면(퇴화), 대응점이 지평선 양쪽이면 ValueError."""
         if len(pixels) != len(grounds) or len(pixels) < 4:
             raise ValueError(f'대응점은 4개 이상, 픽셀·바닥 수가 같아야 한다: {len(pixels)}, {len(grounds)}')
         rows = []
@@ -167,15 +184,38 @@ class HomographyModel:
         if s[-2] < 1e-9 * s[0]:
             raise ValueError('대응점이 퇴화했다 (한 줄 위 등). 비공선 점 4개 이상이 필요하다')
         h = vt[-1].reshape(3, 3)
-        h = h / h[2, 2] if abs(h[2, 2]) > 1e-12 else h
-        return cls(int(width), int(height), tuple(float(v) for v in h.reshape(-1)))
+        h = h / abs(h[2, 2]) if abs(h[2, 2]) > 1e-12 else h
+        # 부호: 대응점은 모두 보이는 바닥이라 w가 한 부호다. 그 부호를 +로 맞춘다 (w ≤ 0 = 지평선 위로 버린다)
+        w = np.array([[u, v, 1.0] for u, v in pixels]) @ h[2]
+        if np.all(w < 0.0):
+            h, w = -h, -w
+        if not np.all(w > 1e-12):
+            raise ValueError('대응점이 지평선 양쪽에 있다 (바닥이 아닌 점이 섞였다)')
+        nadir = None if nadir_xy is None else (float(nadir_xy[0]), float(nadir_xy[1]))
+        return cls(int(width), int(height), tuple(float(v) for v in h.reshape(-1)), nadir)
+
+    @property
+    def H(self) -> np.ndarray:
+        return np.array(self.h).reshape(3, 3)
 
     def pixel_to_plane(self, u: float, v: float, plane_z: float = 0.0) -> Optional[Point2]:
+        """픽셀 → 바닥 (x, y). 지평선 위(w ≤ 0, 카메라 뒤로 넘어간다)면 None."""
         # 바닥 평면 하나만 안다 (plane_z는 무시, 사람 대표점은 발 위치를 쓴다)
-        p = np.array(self.h).reshape(3, 3) @ np.array([u, v, 1.0])
-        if abs(p[2]) < 1e-12 or not np.all(np.isfinite(p)):
+        p = self.H @ np.array([u, v, 1.0])
+        if not np.all(np.isfinite(p)) or not p[2] > 1e-12:
             return None
         return float(p[0] / p[2]), float(p[1] / p[2])
+
+    def project(self, point: Sequence[float]) -> Optional[Point2]:
+        """바닥 점 (x, y[, z]) → 픽셀 (u, v) (z는 무시). 카메라 뒤(지평선 너머)면 None (화면 밖이어도 값은 준다)."""
+        try:
+            q = np.linalg.solve(self.H, np.array([float(point[0]), float(point[1]), 1.0]))
+        except np.linalg.LinAlgError:
+            return None
+        # H(u, v, 1) = w(x, y, 1)에서 w > 0인 픽셀만 바닥이다 → q = (u, v, 1)/w의 셋째 값도 양수
+        if not np.all(np.isfinite(q)) or not q[2] > 1e-12:
+            return None
+        return float(q[0] / q[2]), float(q[1] / q[2])
 
     def in_image(self, u: float, v: float) -> bool:
         return 0.0 <= u <= self.width and 0.0 <= v <= self.height
@@ -189,8 +229,8 @@ class HomographyModel:
         return out
 
     def footprint(self, plane_z: float = 0.0) -> list[Point2]:
-        corners = [(0.0, 0.0), (self.width, 0.0), (self.width, self.height), (0.0, self.height)]
-        return [p for p in (self.pixel_to_plane(u, v) for u, v in corners) if p is not None]
+        """화면 네 모서리가 바닥에 닿는 다각형. 지평선 위 모서리는 화면 안쪽으로 줄여 찾는다 (CameraModel과 같다)."""
+        return _image_footprint(self, plane_z)
 
 
 def ground_point(box_xyxy: Sequence[float], view: str) -> Point2:
@@ -215,17 +255,20 @@ def coverage_polygon(model, plane_z: float = 0.0, max_range_m: float = math.inf,
 
     원(반경 max_range_m) 위·안의 표본점 중 화면 안에 투영되는 점들의 볼록 껍질이다. max_range_m이 무한이면 화면 시야
     (footprint)를 쓴다. 혼잡도 노드 시야 파일(cctv_coverage)을 이 함수로 만든다 (cctv_coverage 명령).
+    Homography 보정은 카메라 바로 아래 점(nadir_xy, 보정 파일 camera_xy)이 있어야 거리로 자를 수 있다. 없으면 ValueError.
     """
     if not math.isfinite(max_range_m):
         return model.footprint(plane_z)
-    ox, oy = model.origin[0], model.origin[1]
+    if model.nadir_xy is None:
+        raise ValueError('유효 거리로 시야를 자르려면 카메라 바로 아래 바닥 점이 필요하다 (homography 보정 파일의 camera_xy)')
+    ox, oy = model.nadir_xy
     pts = set()
     for k in range(samples):
         a = 2.0 * math.pi * k / samples
         for i in range(1, rings + 1):
             r = max_range_m * i / rings
             p = (ox + r * math.cos(a), oy + r * math.sin(a))
-            uv = model.project((p[0], p[1], plane_z)) if isinstance(model, CameraModel) else None
+            uv = model.project((p[0], p[1], plane_z))
             if uv is not None and model.in_image(*uv):
                 pts.add((round(p[0], 3), round(p[1], 3)))
     return _convex_hull(sorted(pts))

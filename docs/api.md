@@ -362,10 +362,10 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 
 | 항목 | 정의 |
 | --- | --- |
-| 쓰는 묶음 | 카메라별 마지막 묶음이 `valid`이고 받은 지 `cctv.stale_timeout_s`(식당 5 s) 안. 사람은 `age_s ≤ cctv.max_person_age_s`(1 s)만. 여러 카메라가 같은 사람을 보면 일대일로 합친다 (`cctv.fusion_distance_m` 1.2 m, `fusion_time_window_s` 0.6 s, 같은 카메라끼리는 안 합친다). 인식 노드는 카메라에서 12 m 넘는 사람을 버린다 |
+| 쓰는 묶음 | 카메라별 마지막 묶음이 `valid`이고 받은 지 `cctv.stale_timeout_s`(식당 8 s: 한 주기 묶음을 다 처리한 뒤 같이 내서 최대 약 두 바퀴 묵는다) 안. 잠깐 놓친 사람 유지는 인식 노드 `tracker.hold_frames`(1프레임)가 정하고, 여기서는 `age_s ≤ cctv.max_person_age_s`(8 s) 상한만 본다. 여러 카메라가 같은 사람을 보면 일대일로 합친다 (`cctv.fusion_distance_m` 1.2 m, 서로의 시야를 이만큼 넓혀 본다. `fusion_time_window_s` 0.6 s, 같은 카메라끼리는 안 합친다). 인식 노드가 한 주기 영상을 한꺼번에 꺼내 같이 내므로 같은 주기 묶음의 시각 차이는 0.2 s 안팎이다. 인식 노드는 카메라에서 12 m 넘는 사람을 버린다 |
 | 셀 수 있는 구역 | 그 카메라들의 시야(`cctv_coverage_restaurant.yaml`: 화면 ∩ 12 m)가 구역을 `cctv.min_coverage`(0.9) 이상 덮을 때 |
-| 관측 불가 구역 | `value = max(마지막 정상 값, cctv.unknown_congestion)`(0.7)을 평활 없이 바로. 다시 보이면 첫 새 값(raw)으로 시작. 마스크 63이라 치명 아님 |
-| 상태 | `/fleet/congestion_health`. `ZoneCongestion`은 그대로라 대시보드·할당은 바뀌지 않는다 |
+| 관측 불가 구역 | `value = max(마지막 정상 값, cctv.unknown_congestion)`(0.7)을 평활 없이 바로. 다시 보이면 첫 새 값(raw)으로 시작. 마스크 63이라 치명 아님. `people_count`도 그 값에 맞춘 추정 인원 `max(본 사람 수, round(value × capacity))`이다 (0.7·정원 4 → 3명. 대시보드가 "혼잡 0명"을 띄우지 않게) |
+| 상태 | `/fleet/congestion_health`. 구역별 `people_count`·`seen_count`(실제로 본 사람 수)·`value`·`coverage`. `ZoneCongestion` 형식은 그대로다 |
 | 끊김 | 카메라만 끊기면 구역이 unknown(보수 값)으로 계속 발행된다. 혼잡도 노드 자체가 죽으면 Fleet은 예전처럼 `congestion_timeout_s` 뒤 직선 거리로 돌아가고, 마스크는 latched라 마지막 것이 남는다 (정답 위치 모드와 같다). 로봇 LiDAR·안전 노드는 늘 따로 돈다 |
 
 CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 68 % 속도). keepout은 예전 시연용으로 그대로 둔다.

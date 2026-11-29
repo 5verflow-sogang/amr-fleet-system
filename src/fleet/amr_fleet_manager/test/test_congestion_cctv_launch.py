@@ -100,6 +100,9 @@ class TestCongestionCctv(unittest.TestCase):
         last = self.got['health'][-1]
         return {s.name: s.message for s in last.status}
 
+    def health_values(self, name):
+        return {kv.key: kv.value for s in self.got['health'][-1].status if s.name == name for kv in s.values}
+
     def test_cctv_counts_unknown_and_ignores_ground_truth(self):
         gt = Odometry()
         gt.pose.pose.position.x, gt.pose.pose.position.y = 5.0, 0.5   # hall 안 (정답 위치) - 세면 안 된다
@@ -111,9 +114,11 @@ class TestCongestionCctv(unittest.TestCase):
 
         msg = self.spin_until(two, lambda m: m.zones[0].value > 0.95)
         line, hall = msg.zones
-        self.assertEqual((line.people_count, hall.people_count), (2, 0))
+        # unknown 구역 사람 수는 보수 값에 맞춘 추정 인원 (0.7 × 정원 1 → 1명, "혼잡 0명"이 아니다). 실제로 본 수는 상태 토픽
+        self.assertEqual((line.people_count, hall.people_count), (2, 1))
         self.assertAlmostEqual(hall.value, 0.7, places=5)
         self.assertEqual(self.health()['congestion/zone/hall'], 'unknown')
+        self.assertEqual(self.health_values('congestion/zone/hall')['seen_count'], '0')
         self.assertEqual(self.health()['congestion/zone/line'], 'valid')
         self.assertEqual(self.health()['congestion/camera/cam'], 'ok')
 

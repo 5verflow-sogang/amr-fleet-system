@@ -80,7 +80,8 @@ ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant source:=cctv
 
 **CCTV 입력 (`source:=cctv`, 푸드코트 명세 B)**: 카메라별 마지막 정상 묶음(`cctv.stale_timeout_s` 안)만 쓰고, 그 카메라들의 시야
 (`config/cctv_coverage_restaurant.yaml`)가 구역을 `cctv.min_coverage` 이상 덮어야 센다. 아니면 unknown: `max(마지막 정상 값,
-cctv.unknown_congestion)`을 평활 없이 바로 쓴다 (0명으로 세지 않는다). 다시 보이면 첫 새 값으로 시작한다. 여러 카메라가 같은 사람을
+cctv.unknown_congestion)`을 평활 없이 바로 쓴다 (0명으로 세지 않는다). 그 구역 `people_count`도 그 값에 맞춘 추정 인원이다(실제로 본
+수는 `/fleet/congestion_health`의 `seen_count`). 다시 보이면 첫 새 값으로 시작한다. 여러 카메라가 같은 사람을
 보면 일대일로 합친다(`amr_fleet_core.cctv_fusion`, 같은 카메라끼리·먼 시각끼리는 안 합친다). 식당 값은
 `config/congestion_cctv_restaurant.yaml`. 정의는 [api.md 4-7절](../../../docs/api.md#4-7-푸드코트-수시-충전과-cctv-혼잡도-1129).
 

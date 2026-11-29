@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from amr_cctv_perception.calibration import load_calibration
-from amr_cctv_perception.projection import CameraModel, HomographyModel, ground_point, view_of
+from amr_cctv_perception.projection import CameraModel, HomographyModel, coverage_polygon, ground_point, view_of
 
 TOP = [0.0, 0.0, 15.0, 0.0, 1.5708, 1.5708]          # amr_gazebo demo_cameras_restaurant.yaml top
 WEST = [-10.0, -7.8, 1.6, 0.0, 0.15, 1.5708]          # 눈높이 서쪽 통로 카메라 (비스듬)
@@ -104,7 +104,45 @@ def test_homography_calibration_file(tmp_path, top):
                  f'    homography: {{pixels: {pixels}, ground: {[list(g) for g in grounds]}}}\n'
                  f'    check: {{pixels: [{list(top.project((1.0, 1.0, 0.0)))}], ground: [[1.0, 1.0]]}}\n')
     cal = load_calibration(str(f), ['door'])['door']
-    assert cal.view == 'oblique' and cal.check_errors_m[0] < 1e-6
+    assert cal.view == 'oblique' and cal.check_errors_m[0] < 1e-6 and cal.model.nadir_xy is None
+    f.write_text(f.read_text() + '    camera_xy: [0.0, 0.0]\n')
+    assert load_calibration(str(f), ['door'])['door'].model.nadir_xy == (0.0, 0.0)
+
+
+def _cctv_s():
+    cal = load_calibration(str(REPO / 'src/simulation/amr_gazebo/config/cctv_cameras_restaurant.yaml'), ['cctv_s'])
+    return cal['cctv_s'].model
+
+
+def test_homography_rejects_pixels_above_the_horizon():
+    # #378 리뷰: 지평선 위 픽셀은 w 부호가 바뀌어 카메라 뒤 바닥으로 갔다 (cctv_s 화면 위 모서리가 y −29). 버린다
+    cam = _cctv_s()                                       # 남쪽 벽(0, −7.8) 3 m에서 북쪽을 내려다본다
+    grounds = [(-4.0, -4.0), (4.0, -4.0), (5.0, 2.0), (-5.0, 2.0), (0.0, 0.0)]
+    h = HomographyModel.fit([cam.project((x, y, 0.0)) for x, y in grounds], grounds, 1280, 720, nadir_xy=(0.0, -7.8))
+    assert cam.pixel_to_plane(0.0, 0.0) is None and h.pixel_to_plane(0.0, 0.0) is None
+    assert h.pixel_to_plane(1280.0, 0.0) is None
+    for u, v in [(640.0, 360.0), (100.0, 700.0), (1200.0, 500.0)]:     # 바닥이 보이는 픽셀은 자세·화각 보정과 같다
+        assert h.pixel_to_plane(u, v) == pytest.approx(cam.pixel_to_plane(u, v), abs=1e-6)
+    assert h.project((0.0, -12.0)) is None                # 카메라 뒤 바닥은 화면에 안 나온다
+    assert h.project((3.0, 1.0)) == pytest.approx(cam.project((3.0, 1.0, 0.0)), abs=1e-6)
+    # 시야: 위 모서리는 화면 안쪽으로 줄여 찾고(자세·화각과 같다), 12 m로 자른 시야도 같다
+    assert [c for q in h.footprint() for c in q] == pytest.approx([c for q in cam.footprint() for c in q], rel=1e-6)
+    assert [c for q in coverage_polygon(h, 0.0, 12.0) for c in q] == pytest.approx(
+        [c for q in coverage_polygon(cam, 0.0, 12.0) for c in q], abs=2e-3)
+    # 대응점에 지평선 위(카메라 뒤로 넘어간) 점이 섞이면 맞추지 않는다
+    behind = (21.198, -29.003)                            # 예전 식이 (0, 0) 픽셀을 보낸 곳
+    with pytest.raises(ValueError):
+        HomographyModel.fit([cam.project((x, y, 0.0)) for x, y in grounds[:4]] + [(0.0, 0.0)],
+                            grounds[:4] + [behind], 1280, 720)
+
+
+def test_homography_coverage_needs_camera_position_for_range():
+    cam = _cctv_s()
+    grounds = [(-4.0, -4.0), (4.0, -4.0), (5.0, 2.0), (-5.0, 2.0)]
+    h = HomographyModel.fit([cam.project((x, y, 0.0)) for x, y in grounds], grounds, 1280, 720)
+    with pytest.raises(ValueError):                       # AttributeError가 아니라 이유를 알린다
+        coverage_polygon(h, 0.0, 12.0)
+    assert len(coverage_polygon(h, 0.0)) == 4             # 거리 제한이 없으면 화면 시야
 
 
 

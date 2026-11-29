@@ -6,8 +6,10 @@
 - cctv: 고정 카메라 사람 인식(/fleet/cctv_people, amr_cctv_perception). 정답 위치는 구독하지 않는다. 카메라별 마지막
   정상 묶음이 cctv.stale_timeout_s 안이고 그 카메라들의 시야(cctv.coverage_file)가 구역을 cctv.min_coverage 이상 덮어야
   그 구역을 센다. 아니면 unknown: max(마지막 정상 값, cctv.unknown_congestion)을 바로 쓴다 (0명으로 세지 않는다).
-  구역·카메라 상태는 /fleet/congestion_health(diagnostic_msgs/DiagnosticArray)로 따로 낸다. 카메라 여러 대가 같은 사람을
-  보면 amr_fleet_core.cctv_fusion으로 한 명으로 합친다.
+  unknown 구역의 people_count도 그 값에 맞춘 추정 인원이다 (대시보드 "혼잡 N명"이 0명으로 나오지 않게).
+  구역·카메라 상태와 실제로 본 사람 수(seen_count)는 /fleet/congestion_health(diagnostic_msgs/DiagnosticArray)로 따로 낸다.
+  카메라 여러 대가 같은 사람을 보면 amr_fleet_core.cctv_fusion으로 한 명으로 합친다. 인식 노드가 한 주기 묶음을 같이
+  내므로(amr_cctv_perception pipeline.run_cycle) 카메라마다 마지막 묶음끼리 합치면 같은 주기끼리다.
 """
 
 from __future__ import annotations
@@ -220,6 +222,7 @@ class CongestionNode(Node):
             d = DiagnosticStatus(name=f'congestion/zone/{v.zone_id}', message=v.health,
                                  level=DiagnosticStatus.OK if v.health == ZONE_VALID else DiagnosticStatus.WARN)
             d.values = [KeyValue(key='people_count', value=str(v.people_count)),
+                        KeyValue(key='seen_count', value=str(v.seen_count)),
                         KeyValue(key='value', value=f'{v.value:.3f}'), KeyValue(key='coverage', value=f'{cover:.2f}')]
             arr.status.append(d)
         self._health_pub.publish(arr)
