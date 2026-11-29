@@ -241,7 +241,7 @@ def test_scene11_runs_its_scene_script_and_on_off_is_cost_fn_only():
     # 일과 손님 20명(기본 10 + 몰림 10)을 한 파일로 띄워 모두 혼잡도에 센다. 세지 않는 사람은 없다. 손님끼리도 본다
     assert 'staff_file:=none' in stack and 'guest_avoid_peers:=true' in stack
     assert 'localization:=ground_truth' in stack                    # 녹화 전용
-    assert procs['cameras']['cmd'].endswith('cameras:=top_west,west,stalls')
+    assert procs['cameras']['cmd'].endswith('cameras:=top_west')   # 눈높이 west·stalls는 가려져 뺐다 (#348)
     for topic in ('/fleet/task_table', '/fleet/robot_states', '/fleet/congestion', '/demo/t0'):
         assert topic in procs['rosbag']['cmd']                      # tools/demo/compose.py가 읽는 토픽
     assert {'scene_script', 'cost_fn', 'cameras', 'localization'} <= _own_params('demo_s11')
