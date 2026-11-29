@@ -1,0 +1,56 @@
+# 식당 좁은 통로 통과: 손님 없이 서빙 로봇 한 대가 aisle_5(4인석 의자와 6인석 벤치 사이, LiDAR 높이 빈틈 1.0 m)를
+# 지나 남쪽 목표까지 간다. 식당 Nav2·안전 프로필, 정답 위치, 추적·안전 켬 (restaurant_avoidance와 같은 스택, 손님 없음).
+# 결과: Nav2 결과(logs/driver.log), rosbag(전역 경로·DWA 궤적·추적 트랙·충돌 위험·안전 상태·cmd_vel), logs/system.log의
+# DWA 정지·회피 모드 줄. 정지 원인을 안전 노드(동적 판정)와 DWA·costmap으로 가르는 데 쓴다.
+#
+#   tools/harness/docker_run.sh restaurant_aisle -n 3
+#   tools/harness/docker_run.sh restaurant_aisle -n 3 --set tracking=false --label notrack   # 추적 끔 비교
+#   tools/harness/docker_run.sh restaurant_aisle -n 3 --set robots=robots_south.yaml --set goal_y=3.9 --set goal_qz=0.7071068 --label north
+name: restaurant_aisle
+packages: amr_bringup
+num_robots: 1
+use_sim_time: true
+seed_base: 1
+timeout_s: 600
+params:
+  robots: robots_north.yaml
+  goal_x: "4.75"
+  goal_y: "-3.0"
+  # 목표 방향 (쿼터니언 z·w). 기본 남쪽. 북쪽으로 가는 robots_south.yaml은 goal_qz=0.7071068
+  goal_qz: "-0.7071068"
+  tracking: "true"
+  safety: "true"
+  after_goal_s: 3
+processes:
+  - name: system
+    cmd: >-
+      ros2 launch amr_bringup system.launch.py num_robots:=1 gui:=false enable_camera:=false
+      world:=restaurant.sdf body:=serving localization:=ground_truth nav2_composition:=true
+      fleet:=false bt:=false nav2:=true tracking:={tracking} safety:={safety} dynamic_obstacles:=false
+      seed:={seed}
+      robots_file:=/repo/experiments/restaurant_aisle/{robots}
+      map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
+    ready_topic: /amr_01/odometry/filtered
+    ready_timeout_s: 600
+    ready_cmds:
+      - ros2 lifecycle get /map_server | grep -q '^active'
+      - ros2 lifecycle get /amr_01/planner_server | grep -q '^active'
+      - ros2 lifecycle get /amr_01/controller_server | grep -q '^active'
+      - ros2 lifecycle get /amr_01/bt_navigator | grep -q '^active'
+    settle_s: 5
+  - name: rosbag
+    cmd: >-
+      exec ros2 bag record -o {run_dir}/rosbag
+      -e '^/(tf|tf_static|amr_01/(scan|ground_truth/odom|plan|cmd_vel|cmd_vel_nav|dwa/(avoid_mode|passing|local_plan)|safety/status|perception/(obstacles|collision_risks)|local_costmap/costmap|global_costmap/costmap))$'
+    stop_first: true
+driver:
+  mode: command
+  use_sim_time: true
+  timeout_s: 540
+  cmd: >-
+    ros2 action send_goal /amr_01/navigate_to_pose nav2_msgs/action/NavigateToPose
+    "{{pose: {{header: {{frame_id: map}}, pose: {{position: {{x: {goal_x}, y: {goal_y}}}, orientation: {{z: {goal_qz}, w: 0.7071068}}}}}}}}";
+    sleep {after_goal_s}
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
