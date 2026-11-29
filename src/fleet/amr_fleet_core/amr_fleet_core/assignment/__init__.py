@@ -15,7 +15,8 @@ ALGORITHMS = {
 }
 
 # amr_fleet_manager 파라미터 assignment.cost_fn 값
-COST_FNS = ('euclidean', 'congestion')
+# route_time: 정적 지도 경로 시간 [s] (route.RoutePlanner, 명세 C.2). Dispatcher.set_route_planner로 지도를 넣는다
+COST_FNS = ('euclidean', 'congestion', 'route_time')
 
 __all__ = [
     'ALGORITHMS',

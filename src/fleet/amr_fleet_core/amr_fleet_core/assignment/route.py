@@ -1,0 +1,176 @@
+"""경로 시간 비용 route_time (기능 개선 명세 C.2). ROS 비의존.
+
+정적 지도(walkable.OccupancyMap)를 cell_m 격자로 줄여 로봇 중심이 설 수 있는 칸(clearance_m)만 남기고, 8방향 이웃을
+잇는다(모서리를 비스듬히 자르지 않게 두 옆 칸도 비어야 한다). 칸의 예상 속도는 혼잡도로 줄인다:
+
+    v(칸) = max(min_speed_mps, speed_mps × (1 − slowdown × 혼잡도))     slowdown 0.45 = 속도 필터(혼잡도 1 → 55 %)와 같다
+    간선 시간 = 길이 × (1/v(a) + 1/v(b)) / 2                           (양방향 같음)
+
+비용 [s] = 시간(로봇 → 시작점) + 시간(픽업 → 배달지, 픽업 작업만) + service_s (+ 호출 측이 더하는 출차 시간).
+Nav2 액션을 부르지 않는다: scipy 최단 경로(Dijkstra)로 목표점에서의 시간 지도를 한 번 구해 캐시한다. 캐시 키는
+(목표 칸, 혼잡도 버전). 혼잡도가 quantum 넘게 바뀌면 버전이 오르고, ttl_s가 지나도 다시 구한다.
+
+- 경로 없음(물리적 unreachable): 시간 inf → 그 (로봇, 작업)을 후보에서 뺀다 (feasible False).
+- 계산 시간 초과(budget_s, 한 번 배정에서 새로 구하는 시간 합): 그 짝은 직선 시간(거리 / speed_mps)으로 대신하고
+  fallbacks에 센다. 물리적 unreachable과 섞지 않는다.
+- 로봇·스테이션이 통행 칸 밖(테이블 앞 정차 자세 등)이면 snap_m 안의 가장 가까운 통행 칸에서 잰다. 그 안에 없으면 unreachable.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Callable, Optional, Sequence
+
+import numpy as np
+
+from ..walkable import OccupancyMap
+from .types import CostFn, Point, RobotInfo, TaskInfo
+
+CongestedArea = tuple[tuple[float, float, float, float], float]
+
+
+class RoutePlanner:
+
+    def __init__(self, grid: OccupancyMap, clearance_m: float = 0.32, cell_m: float = 0.2,
+                 speed_mps: float = 0.5, min_speed_mps: float = 0.1, slowdown: float = 0.45,
+                 snap_m: float = 1.0, quantum: float = 0.1, ttl_s: float = 5.0):
+        if not (cell_m > 0 and speed_mps > 0 and 0 < min_speed_mps <= speed_mps and 0 <= slowdown < 1
+                and snap_m >= 0 and quantum > 0 and ttl_s > 0):
+            raise ValueError('cell_m·speed_mps·ttl_s·quantum > 0, 0 < min_speed_mps <= speed_mps, 0 <= slowdown < 1')
+        self.speed, self.min_speed, self.slowdown = speed_mps, min_speed_mps, slowdown
+        self.quantum, self.ttl_s = quantum, ttl_s
+        walk = grid.walkable(clearance_m)
+        step = max(1, round(cell_m / grid.resolution))
+        self.cell = step * grid.resolution
+        # 굵은 칸 (r, c)의 중심이 놓인 지도 칸이 통행 가능하면 그 칸을 쓴다
+        rows = (np.arange(0, walk.shape[0] - step + 1, step) + step // 2)
+        cols = (np.arange(0, walk.shape[1] - step + 1, step) + step // 2)
+        coarse = walk[np.ix_(rows, cols)]
+        self.origin = (grid.origin[0], grid.origin[1])
+        self.shape = coarse.shape
+        self._index = -np.ones(coarse.shape, dtype=np.int64)
+        rr, cc = np.nonzero(coarse)
+        self._index[rr, cc] = np.arange(len(rr))
+        self._rc = np.stack([rr, cc], axis=1)
+        self.xy = np.stack([self.origin[0] + (cc + 0.5) * self.cell, self.origin[1] + (rr + 0.5) * self.cell], axis=1)
+        src, dst, length = [], [], []
+        for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+            r2, c2 = rr + dr, cc + dc
+            ok = (r2 >= 0) & (r2 < coarse.shape[0]) & (c2 >= 0) & (c2 < coarse.shape[1])
+            ok[ok] &= coarse[r2[ok], c2[ok]]
+            if dr and dc:
+                # 대각선은 두 옆 칸도 비어야 한다 (모서리 자르기 금지)
+                ok[ok] &= coarse[rr[ok] + dr, cc[ok]] & coarse[rr[ok], cc[ok] + dc]
+            src.append(self._index[rr[ok], cc[ok]])
+            dst.append(self._index[r2[ok], c2[ok]])
+            length.append(np.full(ok.sum(), self.cell * math.hypot(dr, dc)))
+        self._src, self._dst = np.concatenate(src), np.concatenate(dst)
+        self._len = np.concatenate(length)
+        self._snap_cells = int(math.ceil(snap_m / self.cell))
+        self._areas: tuple = ()
+        self.version = 0
+        self._graph = None
+        self._fields: dict[int, tuple[int, float, np.ndarray]] = {}
+        self._budget_left = math.inf
+        self.fallbacks = 0
+
+    @property
+    def nodes(self) -> int:
+        return len(self.xy)
+
+    def set_congestion(self, areas: Sequence[CongestedArea], now: float = 0.0) -> bool:
+        """구역 혼잡도. quantum 단위로 반올림한 값이 바뀌었을 때만 버전을 올리고 캐시를 비운다. 바뀌었으면 True."""
+        q = tuple((tuple(float(v) for v in a), round(float(value) / self.quantum) * self.quantum)
+                  for a, value in areas if value > 0.0)
+        q = tuple(sorted((a, v) for a, v in q if v > 0.0))
+        if q == self._areas:
+            return False
+        self._areas = q
+        self.version += 1
+        self._graph = None
+        self._fields.clear()
+        return True
+
+    def begin(self, budget_s: float) -> None:
+        """한 번 배정의 시작: 새 시간 지도를 구하는 데 쓸 시간 한도 [s]."""
+        self._budget_left = budget_s
+
+    def node_of(self, xy: Point) -> Optional[int]:
+        """xy에 가장 가까운 통행 칸 (snap_m 안). 없으면 None."""
+        c = int(math.floor((xy[0] - self.origin[0]) / self.cell))
+        r = int(math.floor((xy[1] - self.origin[1]) / self.cell))
+        best, best_d = None, math.inf
+        k = self._snap_cells
+        for rr in range(max(0, r - k), min(self.shape[0], r + k + 1)):
+            for cc in range(max(0, c - k), min(self.shape[1], c + k + 1)):
+                n = self._index[rr, cc]
+                if n < 0:
+                    continue
+                d = math.dist(xy, self.xy[n])
+                if d < best_d:
+                    best, best_d = int(n), d
+        return best if best is not None and best_d <= k * self.cell + 1e-9 else None
+
+    def travel_s(self, a: Point, b: Point, now: float = 0.0) -> Optional[float]:
+        """a → b 예상 시간 [s]. 경로 없음(또는 통행 칸 밖)이면 inf. 시간 한도를 넘어 못 구했으면 None (호출 측이 대신한다)."""
+        na, nb = self.node_of(a), self.node_of(b)
+        if na is None or nb is None:
+            return math.inf
+        field = self._field(nb, now)
+        if field is None:
+            return None
+        # 칸 중심에서 실제 점까지의 짧은 거리는 평소 속도로 더한다
+        return float(field[na]) + (math.dist(a, self.xy[na]) + math.dist(b, self.xy[nb])) / self.speed
+
+    def _field(self, goal: int, now: float) -> Optional[np.ndarray]:
+        cached = self._fields.get(goal)
+        if cached is not None and cached[0] == self.version and now - cached[1] <= self.ttl_s:
+            return cached[2]
+        if self._budget_left <= 0.0:
+            return None
+        from scipy.sparse.csgraph import dijkstra
+        t0 = time.monotonic()
+        field = dijkstra(self._csr(), directed=False, indices=goal)
+        self._budget_left -= time.monotonic() - t0
+        self._fields[goal] = (self.version, now, field)
+        return field
+
+    def _csr(self):
+        if self._graph is None:
+            from scipy.sparse import coo_matrix
+            v = np.full(self.nodes, self.speed)
+            for (x0, x1, y0, y1), value in self._areas:
+                inside = (self.xy[:, 0] >= x0) & (self.xy[:, 0] <= x1) & (self.xy[:, 1] >= y0) & (self.xy[:, 1] <= y1)
+                v[inside] = np.minimum(v[inside], max(self.min_speed, self.speed * (1.0 - self.slowdown * value)))
+            w = self._len * (1.0 / v[self._src] + 1.0 / v[self._dst]) / 2.0
+            self._graph = coo_matrix((w, (self._src, self._dst)), shape=(self.nodes, self.nodes)).tocsr()
+        return self._graph
+
+
+def make_route_time_cost(planner: RoutePlanner, service_s: float = 0.0,
+                         extra_s: Optional[Callable[[RobotInfo], float]] = None,
+                         now: float = 0.0) -> tuple[CostFn, Callable[[RobotInfo, TaskInfo], bool]]:
+    """(cost, feasible). cost [s]. feasible은 경로가 있는 짝만 True (계산 시간 초과로 대신한 짝은 True)."""
+    cache: dict[tuple, float] = {}
+
+    def leg(a: Point, b: Point) -> float:
+        key = (a, b)
+        if key not in cache:
+            t = planner.travel_s(a, b, now)
+            if t is None:
+                planner.fallbacks += 1
+                t = math.dist(a, b) / planner.speed
+            cache[key] = t
+        return cache[key]
+
+    def cost(robot: RobotInfo, task: TaskInfo) -> float:
+        t = leg(robot.xy, task.start_xy)
+        if task.pickup_xy is not None:
+            t += leg(task.pickup_xy, task.dropoff_xy)
+        return t + service_s + (extra_s(robot) if extra_s is not None else 0.0)
+
+    def feasible(robot: RobotInfo, task: TaskInfo) -> bool:
+        return math.isfinite(cost(robot, task))
+
+    return cost, feasible
