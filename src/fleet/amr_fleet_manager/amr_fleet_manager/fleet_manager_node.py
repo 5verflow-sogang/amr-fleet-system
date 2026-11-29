@@ -511,11 +511,12 @@ class FleetManager(Node):
         d = self._dispatcher.last_demand
         if d is None:
             return
-        key = (d.operable, d.busy, d.queued, d.required, d.opportunity, d.required_charging, d.recalling)
+        key = (d.operable, d.busy, d.queued, d.servable, d.required, d.opportunity, d.required_charging, d.recalling)
         if key != self._demand_logged:
             self._demand_logged = key
             self.get_logger().info(
-                f'수요: 운영 가능 {d.operable}대 (일하는 중 {d.busy}, 대기 작업 {d.queued}), λ {d.rate * 60:.2f}건/분, '
+                f'수요: 운영 가능 {d.operable}대 (일하는 중 {d.busy}, 대기 작업 {d.queued} 중 맡을 수 있는 {d.servable}), '
+                f'λ {d.rate * 60:.2f}건/분, '
                 f'T̄ {d.mean_service_s:.0f} s → 필요 {d.required}대 / 충전 중 기회 {d.opportunity}·필수 '
                 f'{d.required_charging}, 회수 중 {d.recalling}, 출차 중 {sorted(self._dispatcher.exiting)}')
 

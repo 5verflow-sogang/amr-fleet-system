@@ -1384,14 +1384,20 @@ def test_required_robot_gets_charger_from_opportunity_robot():
     station_xy = next(s.xy for s in OPP_CHARGERS if s.name == victim.station)
     d.update_robot(robot(victim.robot_id, station_xy, battery=80.0), '', 9.0)
     d.update_robot(robot('amr_04', (4.0, 0.0), battery=25.0), '', 9.0)
-    commands, _ = tick(d, 9.0)
-    # 비켜 준 로봇은 대기 위치로 가고, 아직 충전기 위라 필수 충전은 기다린다
+    commands, cancels = tick(d, 9.0)
+    # 비켜 준 로봇은 대기 위치로 가고, 아직 충전기 위라 필수 충전은 기다린다. 그 충전기가 곧 비니 다른 기회 충전은
+    # 끊지 않는다 (#377 리뷰: 비켜 준 로봇이 충전기를 떠나기 전까지 tick마다 하나씩 더 끊었다)
     assert [d.tasks[c.task_id].info.task_type for c in commands] == [TYPE_RETURN]
-    assert d.charge_slot_waiting == ['amr_04']
-    d.update_robot(robot(victim.robot_id, (station_xy[0], -8.0), battery=80.0), commands[0].task_id, 10.0)
+    assert d.charge_slot_waiting == ['amr_04'] and cancels == []
+    d.update_robot(robot(victim.robot_id, station_xy, mode=1, battery=80.0), commands[0].task_id, 9.6)
+    d.update_robot(robot('amr_04', (4.0, 0.0), battery=25.0), '', 9.6)
+    assert tick(d, 9.6)[1] == []
+    assert sum(1 for s in d.sessions.values() if s.cancel_reason) == 0
+    d.update_robot(robot(victim.robot_id, (station_xy[0], -8.0), battery=80.0), d.robots[victim.robot_id].task_id, 10.0)
     d.update_robot(robot('amr_04', (4.0, 0.0), battery=25.0), '', 10.0)
-    commands, _ = tick(d, 10.0)
+    commands, cancels = tick(d, 10.0)
     assert [(c.robot_id, d.sessions[c.task_id].reason) for c in commands] == [('amr_04', REASON_REQUIRED)]
+    assert cancels == [] and len(opp_sessions(d)) == 2
 
 
 def test_predicted_recall_respects_min_charge_but_urgent_does_not():
@@ -1410,6 +1416,9 @@ def test_legacy_policy_never_touches_opportunity_state():
     d.plan_charging(0.0)
     d.assign(0.0)
     assert d.plan_opportunity(0.0) == [] and d.sessions == {} and d.charge_cancels(0.0) == []
+    # 수요 기록(λ)도 쌓지 않는다 (#377 리뷰: legacy에서 작업마다 하나씩 늘기만 했다)
+    d.add_task(job('t1'), received_at=0.0)
+    assert d.demand.rate(0.0) == 0.0
 
 
 def test_no_recall_when_no_charging_robot_can_take_the_waiting_task():
@@ -1499,3 +1508,29 @@ def test_opportunity_never_stops_charging_by_peak_rule():
     d.plan_charging(30.0, 30.0)
     assert d.stop_charging(30.0) == []
 
+
+def test_no_predicted_recall_for_a_task_only_busy_robots_can_take():
+    # #377 리뷰(민지 2): 충전 중인 로봇은 못 하고(에너지) 일하는 로봇만 나중에 할 수 있는 대기 작업은 필요 대수에 세지 않는다.
+    # 세면 기회 충전을 끊은 로봇이 그 작업도 못 맡고 자리(slots)도 없어 50 %로 서 있었다
+    d = opp(reserve_robots=0)
+    robots_at(d, [50.0, 50.0, 90.0, 90.0, 90.0], 6.0)
+    tick(d, 6.0)
+    assert opp_sessions(d) == ['amr_01', 'amr_02']
+    charging_now(d, 7.0)
+    for i in (3, 4, 5):
+        d.add_task(job(f'w{i}', (float(i), 0.0), dropoff=(float(i), 5.0)), received_at=8.0)
+    commands, _ = tick(d, 8.0)
+    assert sorted(c.robot_id for c in commands) == ['amr_03', 'amr_04', 'amr_05']
+    for c in commands:
+        d.on_ack(c.robot_id, c.assignment_id, True, now=8.0)
+        d.on_status(c.task_id, c.robot_id, STATE_IN_PROGRESS, now=8.0, phase='move_to_pickup')
+    by_name = {s.name: s.xy for s in OPP_CHARGERS}
+    for s in d.sessions.values():
+        d.update_robot(robot(s.robot_id, by_name[s.station], mode=CHARGING_MODE, battery=50.0), s.task_id, 30.0)
+    for c in commands:
+        d.update_robot(robot(c.robot_id, (4.0, 2.0), mode=1, battery=90.0), c.task_id, 30.0)
+    # 50 %로는 못 가고(약 65 % 필요) 90 % 로봇은 갈 수 있는 먼 작업
+    d.add_task(job('far', (4.0, 0.0), dropoff=(600.0, 0.0)), received_at=30.0)
+    commands, cancels = tick(d, 30.0)
+    assert commands == [] and cancels == [] and opp_sessions(d) == ['amr_01', 'amr_02']
+    assert (d.last_demand.queued, d.last_demand.servable, d.last_demand.required) == (1, 0, 3)

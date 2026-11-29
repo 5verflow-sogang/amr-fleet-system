@@ -263,6 +263,7 @@ class DemandSnapshot:
     operable: int         # 업무에 쓸 수 있는 정상 로봇 (기회 충전 로봇 포함, 필수 충전·오류·하한 밑 제외)
     busy: int             # 일반 작업을 맡은 로봇
     queued: int           # 맡기지 못한 일반 작업 (스테이션 예약으로 미룬 것 제외)
+    servable: int         # 그중 일하지 않는 운영 가능 로봇(유휴·기회 충전)이 맡을 수 있는 것 (필요 대수에 센다)
     rate: float           # λ [건/s]
     mean_service_s: float
     required: int
@@ -309,6 +310,9 @@ class Dispatcher:
         self.sessions: dict[str, ChargeSession] = {}
         # 충전 작업이 끝났지만 아직 충전기 반경 안에 있는 로봇 → 충전기 (물리 출차 확인 전까지 충전기를 잡는다)
         self.exiting: dict[str, str] = {}
+        # 필수 충전에 자리를 비켜 주고(CANCEL_REQUIRED_SLOT 취소 완료) 아직 충전기 반경 안에 있는 로봇. 그 충전기는
+        # 곧 빈다: _plan_required가 출차 확인까지 기다리고 다른 기회 충전을 또 끊지 않는다
+        self._yielding: set[str] = set()
         # 기회 충전 취소 뒤 다시 기회 충전에 들어가지 않는 시각 (로봇별)
         self._cooldown_until: dict[str, float] = {}
         # 마지막 일반 업무가 끝난 시각 (처음 본 로봇은 처음 본 시각). min_idle_s에 쓴다
@@ -349,8 +353,8 @@ class Dispatcher:
             info=info, payload=payload, for_robot=for_robot, station=station,
             received_at=received_at if received_at is not None else info.created)
         self.tasks[info.task_id] = entry
-        if not for_robot and info.task_type not in (TYPE_CHARGE, TYPE_RETURN):
-            # 수시 충전 수요 λ: 처음 받은 일반 작업만 센다 (같은 task_id 재요청은 위에서 걸러진다)
+        if self.opportunity and not for_robot and info.task_type not in (TYPE_CHARGE, TYPE_RETURN):
+            # 수시 충전 수요 λ: 처음 받은 일반 작업만 센다 (같은 task_id 재요청은 위에서 걸러진다). legacy는 쓰지 않는다
             self.demand.arrival(entry.received_at)
         return True
 
@@ -762,20 +766,25 @@ class Dispatcher:
         # 맡기지 못한 일반 작업. 스테이션 예약으로 잠깐 못 맡기는 작업은 로봇을 더 불러도 못 맡으니 뺀다
         queued = self._station_free([replace(t.info, created=t.received_at) for t in self.tasks.values()
                                      if t.state == STATE_PENDING and not t.assignee and not t.for_robot])
+        feasible = self._feasible_fn(now)
+        # 필요 대수에는 일하지 않는 운영 가능 로봇(유휴·기회 충전)이 맡을 수 있는 대기 작업만 센다. 그런 로봇이 아무도 못
+        # 하는 작업(너무 멀어 에너지가 모자람 등)은 일하는 로봇이 끝내고 맡으니 busy로 이미 셌다. 세면 회수한 로봇이
+        # 그 작업도 못 하고 충전도 못 한 채 서 있었다 (#377 리뷰)
+        pool = [r for r in operable if not (r.task_id and r.task_id in self.tasks and not self.tasks[r.task_id].for_robot)]
+        servable = [t for t in queued if any(feasible(r.info, t) for r in pool)]
         rate, mean_s = self.demand.rate(now), self.demand.mean_service_s()
-        required = required_robots(n, busy, len(queued), rate, mean_s, cfg)
+        required = required_robots(n, busy, len(servable), rate, mean_s, cfg)
         opp = [s for s in self.sessions.values() if s.reason == REASON_OPPORTUNITY and not s.cancel_assignment_id]
         recalling = [s for s in self.sessions.values() if s.cancel_reason == CANCEL_DEMAND]
-        feasible = self._feasible_fn(now)
 
         def can_take(entry: RobotEntry) -> bool:
-            return any(feasible(entry.info, t) for t in queued)
+            return any(feasible(entry.info, t) for t in servable)
 
         # 1) 회수. 실제 대기 작업이 있으면 급하다(최소 충전 시간 무시). 상태 보고가 늦어 아직 IDLE이 아닌 빈 로봇
         #    (방금 작업을 끝냄)은 곧 맡으므로 그만큼 덜 부른다
         soon_free = sum(1 for rid, r in alive.items() if not r.task_id and rid not in session_of and self._healthy(r)
                         and r.info.mode != MODE_IDLE and r.info.battery_percent >= self.config.min_battery_percent)
-        urgent_n = max(0, len(queued) - len(recalling) - soon_free)
+        urgent_n = max(0, len(servable) - len(recalling) - soon_free)
         order = sorted(opp, key=lambda s: recall_key(
             s.robot_id, self.robots[s.robot_id].info.battery_percent if s.robot_id in self.robots else 0.0,
             self.charge_phase(s), s.robot_id in self.robots and can_take(self.robots[s.robot_id])))
@@ -816,7 +825,7 @@ class Dispatcher:
                 if slots <= 0:
                     break
                 rid = r.info.robot_id
-                if queued and can_take(r):
+                if servable and can_take(r):
                     continue                              # 맡을 작업이 있으면 일한다
                 free = [s for s in self.config.chargers if s.name not in self._taken_chargers(alive, rid)]
                 if not free:
@@ -848,7 +857,8 @@ class Dispatcher:
         created += self._plan_returns(alive, now)
 
         self.last_demand = DemandSnapshot(
-            operable=n, busy=busy, queued=len(queued), rate=rate, mean_service_s=mean_s, required=required,
+            operable=n, busy=busy, queued=len(queued), servable=len(servable), rate=rate, mean_service_s=mean_s,
+            required=required,
             opportunity=opp_after, required_charging=sum(1 for s in self.sessions.values()
                                                          if s.reason == REASON_REQUIRED),
             recalling=len(recalling) + len(picked))
@@ -871,11 +881,13 @@ class Dispatcher:
                 continue
             if now - s.last_cancel_sent_at < self.config.resend_interval_s:
                 continue
-            s.last_cancel_sent_at = now
-            s.cancel_sends += 1
-            if s.cancel_sends - 1 > self.config.max_resends and s.robot_id not in self.quarantine:
+            # due_resends(Ack 포기)와 같은 때: 재전송 max_resends번을 마친 뒤 다음 차례. 할당 명령과 달리 그 뒤에도 같은
+            # 번호로 계속 보낸다 (로봇이 돌아오면 바로 멈추게. 그 사이 IDLE·작업 없음을 보고하면 cancel_inferred로 정리)
+            if s.cancel_sends - 1 >= self.config.max_resends and s.robot_id not in self.quarantine:
                 self.quarantine.add(s.robot_id)
                 self._event('cancel_timeout', s, detail=f'재전송 {s.cancel_sends - 1}회에도 최종 보고 없음')
+            s.last_cancel_sent_at = now
+            s.cancel_sends += 1
             out.append(Outgoing(s.cancel_assignment_id, s.robot_id, s.task_id, first=False))
         return out
 
@@ -913,7 +925,11 @@ class Dispatcher:
         self.charge_waiting = []
         self.charge_slot_waiting = []
         created = []
-        freeing = sum(1 for s in self.sessions.values() if s.cancel_reason == CANCEL_REQUIRED_SLOT)
+        # 필수 충전에 비켜 주는 중인 충전기: 취소를 보내고 최종 보고를 기다리는 것 + 취소는 끝났지만 아직 충전기 위인 것.
+        # 뒤쪽을 빼면 비켜 준 로봇이 충전기를 떠나기 전까지 tick마다 기회 충전을 하나씩 더 끊었다 (#377 리뷰).
+        # 상태가 끊긴 로봇은 언제 떠날지 모르니 세지 않는다 (그 충전기는 계속 잡힌 것으로 보고 다른 충전기를 비운다)
+        freeing = (sum(1 for s in self.sessions.values() if s.cancel_reason == CANCEL_REQUIRED_SLOT)
+                   + sum(1 for rid in self._yielding if rid in self.exiting and rid in alive))
         for r in need:
             rid = r.info.robot_id
             if not self._ready(r, now):
@@ -976,6 +992,7 @@ class Dispatcher:
     def _open_session(self, robot_id: str, station: Station, reason: str, now: float) -> ChargeTask:
         self._return_after.discard(robot_id)
         self.exiting.pop(robot_id, None)
+        self._yielding.discard(robot_id)
         # 필수는 legacy와 같은 이름(charge_*), 기회 충전은 charge_opp_* (하네스 지표는 둘 다 charge_로 센다)
         order = self._add_directed(robot_id, TYPE_CHARGE, station, now,
                                    kind='charge' if reason == REASON_REQUIRED else 'charge_opp')
@@ -990,8 +1007,11 @@ class Dispatcher:
         self.quarantine.discard(s.robot_id)
         canceled = state == STATE_FAILED and error_code == ERROR_CANCELED
         self._hold_if_near(s.robot_id, s.station)
-        if canceled and s.cancel_reason == CANCEL_REQUIRED_SLOT and self.config.wait_stations:
-            self._return_after.add(s.robot_id)
+        if canceled and s.cancel_reason == CANCEL_REQUIRED_SLOT:
+            if s.robot_id in self.exiting:
+                self._yielding.add(s.robot_id)
+            if self.config.wait_stations:
+                self._return_after.add(s.robot_id)
         self._event('closed', s, detail='canceled' if canceled else
                     ('completed' if state == STATE_COMPLETED else 'failed'))
 
@@ -1026,6 +1046,7 @@ class Dispatcher:
             station = by_name.get(name)
             if station is None or math.dist(robot.info.xy, station.xy) > self.config.charge.occupied_radius_m:
                 del self.exiting[rid]
+                self._yielding.discard(rid)
                 self._event('exited', robot_id=rid, station=name, battery=robot.info.battery_percent)
 
     def _taken_chargers(self, alive: dict[str, RobotEntry], robot_id: str) -> set[str]:
