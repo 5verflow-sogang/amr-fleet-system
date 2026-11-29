@@ -81,6 +81,7 @@ void DwaController::configure(
   declareAndGet(node, prefix + "avoid_rollout_time", config.avoid_rollout_time);
   declareAndGet(node, prefix + "reverse_escape_enabled", config.reverse_escape_enabled);
   declareAndGet(node, prefix + "reverse_escape_min_v", config.reverse_escape_min_v);
+  declareAndGet(node, prefix + "reverse_escape_min_speed", config.reverse_escape_min_speed);
   AvoidModeParams avoid;
   avoid.enabled = config.avoid_mode_enabled;
   declareAndGet(node, prefix + "avoid_ttc_enter_s", avoid.enter_ttc_s);
@@ -392,7 +393,7 @@ geometry_msgs::msg::TwistStamped DwaController::computeVelocityCommands(
   if (planner_->lastUsedReverseEscape()) {
     RCLCPP_INFO_THROTTLE(
       logger_, *node_.lock()->get_clock(), 1000,
-      "DWA: 갈 궤적이 없어 후진 탈출로 다시 골랐다 -> %s (v=%.2f w=%.2f, 누적 %zu주기)",
+      "DWA: 풋프린트 밑에 치명 셀이 있고 갈 궤적이 없어 후진 탈출로 다시 골랐다 -> %s (v=%.2f w=%.2f, 누적 %zu주기)",
       command.status == amr_planning_core::DwaStatus::kOk ? "찾음" : "못 찾음", command.v, command.w,
       planner_->reverseEscapeCount());
   }

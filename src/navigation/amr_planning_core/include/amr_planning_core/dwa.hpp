@@ -211,14 +211,19 @@ struct DwaConfig
 
   // --- 후진 탈출 (navigation.md 4-12절, #354) ---
 
-  // 평소 탐색(회피 모드 대체 탐색 포함)이 kNoValidTrajectory면 같은 호출 안에서 선속도 창을
-  // [reverse_escape_min_v, 0]으로 바꿔 한 번 더 고른다 - 벽·선반을 보고 바짝 선 로봇(전진·제자리 회전이 다
-  // 막힘)이 후진·후진+회전으로 빠져나오게. 평소 주행은 min_v 그대로(전진만)라 바뀌지 않는다. 후진 궤적도
-  // 사각 풋프린트 충돌 검사를 그대로 거친다. 단 지금 자세의 풋프린트가 이미 덮고 있는 치명 셀은 이 탐색에서만
-  // 충돌로 보지 않는다(새로 닿는 셀은 그대로 충돌) - 스캔이 찍은 벽 셀이 풋프린트 끝에 걸려 있으면 모든 궤적이
-  // 첫 점부터 막혀 BackUp 복구처럼 거부되기 때문이다. 기본값 false는 연구 2(C API·DwaParams) 결과가 바뀌지 않게.
+  // 평소 탐색(회피 모드 대체 탐색 포함)이 kNoValidTrajectory이고 지금 자세의 풋프린트 밑에 치명 셀이 있으면,
+  // 같은 호출 안에서 선속도 창을 [reverse_escape_min_v, 0]으로 바꿔 한 번 더 고른다 - 벽·선반을 보고 바짝 선
+  // 로봇(전진·제자리 회전이 다 막힘)이 후진·후진+회전으로 빠져나오게. 풋프린트 밑에 치명 셀이 없으면(여유 안의
+  // 사람이 다가와 갈 궤적이 없는 경우 등) 하지 않는다. 평소 주행은 min_v 그대로(전진만)라 바뀌지 않는다.
+  // 후진 궤적도 사각 풋프린트 충돌 검사를 그대로 거친다. 단 지금 자세의 풋프린트가 이미 덮고 있는 치명 셀은 이
+  // 탐색에서만 충돌로 보지 않는다(새로 닿는 셀은 그대로 충돌) - 스캔이 찍은 벽 셀이 풋프린트 끝에 걸려 있으면 모든
+  // 궤적이 첫 점부터 막혀 BackUp 복구처럼 거부되기 때문이다. 이 탐색은 정적·동적 장애물에 닿지 않는 궤적만 고른다
+  // (허용 속도 조건으로 "닿지만 설 수 있는" 궤적은 뺀다). 기본값 false는 연구 2(C API·DwaParams) 결과가 바뀌지 않게.
   bool reverse_escape_enabled = false;
   double reverse_escape_min_v = -0.2;
+  // 탈출 후보의 속력 하한 [m/s]. |v|가 이보다 작은 샘플(정지·제자리 회전 포함)은 고르지 않는다 - 거의 0인 속도로는
+  // 벽에서 떨어지지 못한다. 이번 주기에 낼 수 있는 속력(acc_v * dt)이 더 작으면 그 속력까지는 받는다.
+  double reverse_escape_min_speed = 0.05;
 };
 
 // 경로 위에서 로봇에 가장 가까운 점부터 누적 거리가 distance 이상이 되는 첫 점
@@ -316,7 +321,7 @@ public:
   std::size_t avoidFallbackCount() const noexcept {return avoid_fallback_count_;}
 
   // 후진 탈출 (DwaConfig::reverse_escape_enabled): 마지막 computeVelocityCommand가 후진 탈출 탐색을 했는지(결과가
-  // kNoValidTrajectory여도 true)와 누적 횟수.
+  // kNoValidTrajectory여도 true. 풋프린트 밑에 치명 셀이 없어 탐색을 안 했으면 false)와 누적 횟수.
   bool lastUsedReverseEscape() const noexcept {return used_reverse_escape_;}
   std::size_t reverseEscapeCount() const noexcept {return reverse_escape_count_;}
 

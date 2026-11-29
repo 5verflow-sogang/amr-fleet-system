@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <utility>
 
 namespace amr_planning_core
 {
@@ -459,13 +460,20 @@ DwaCommand DwaPlanner::selectWithAvoidFallback(
     return result;
   }
   // 후진 탈출 (#354): 벽·선반을 보고 바짝 서면 전진도 제자리 회전(모서리 반경이 벽까지 거리보다 크다)도 막힌다.
+  // 지금 자세의 풋프린트 밑에 치명 셀이 있을 때만 한다 - kNoValidTrajectory는 여유 안의 사람이 조금만 다가와도
+  // 나므로(정지까지 첫 점부터 "가까워짐"), 그것만 보고 켜면 다가오는 사람한테서 계속 물러난다(#358 연우 리뷰 1).
+  // 그런 경우는 이전처럼 그 자리에 선다.
+  std::vector<Cell> under_footprint = lethalCellsUnderFootprint(grid, state.x, state.y, state.yaw);
+  if (under_footprint.empty()) {
+    return result;
+  }
   // 선속도 창을 [reverse_escape_min_v, 0]으로 바꿔 후진·후진+회전 궤적을 고른다. 동적 장애물 여유는 지금 설정
   // (회피 모드면 회피 모드 값) 그대로, 제자리 회전 모드 상태는 첫 탐색 전으로 되돌려 둔다(탈출 탐색은 모드를 안 쓴다).
   const DwaConfig before = config_;
   const bool rotating_after = rotating_in_place_;
   rotating_in_place_ = rotating_before;
   config_.min_v = std::min(config_.reverse_escape_min_v, 0.0);
-  escape_ignored_cells_ = lethalCellsUnderFootprint(grid, state.x, state.y, state.yaw);
+  escape_ignored_cells_ = std::move(under_footprint);
   reverse_escaping_ = true;
   result = selectCommand(state, path, follow_path, grid, dynamic_obstacles, final_goal);
   reverse_escaping_ = false;
@@ -538,6 +546,13 @@ DwaCommand DwaPlanner::selectCommand(
     // 중이라 한 주기에 0까지 못 줄이면 최대 감속 하나만 남는다(computeDynamicWindow와 같은 규칙)
     window.max_v = std::max(window.min_v, std::min(window.max_v, 0.0));
   }
+  // 후진 탈출 후보의 속력 하한. 거의 0인 속도(예: v=-0.01)는 골라도 벽에서 떨어지지 못한다(#358 하연 리뷰,
+  // 남쪽 벽 (0.11, -9.50)). 이번 주기 창에서 낼 수 있는 가장 큰 속력이 하한보다 작으면(앞으로 가다 막 선 직후)
+  // 그 속력까지는 받는다 - 다음 주기에 하한을 넘긴다.
+  const double escape_min_speed = reverse_escaping_ ?
+    std::min(
+    std::max(config_.reverse_escape_min_speed, 0.0),
+    std::max(std::abs(window.min_v), std::abs(window.max_v))) : 0.0;
 
   // [0]: 장애물에 안 닿는 궤적, [1]: 닿지만 허용 속도 조건으로 그 앞에 설 수 있는 궤적.
   // [0]이 하나라도 있으면 [1]은 보지 않는다 - 닿는 궤적까지 비용으로 겨루게 하면 heading이
@@ -616,9 +631,13 @@ DwaCommand DwaPlanner::selectCommand(
       for (int wi = 0; wi < config_.w_samples; ++wi) {
         const double w = sampleValue(sample_window.min_w, sample_window.max_w, wi, config_.w_samples);
 
-        if (reverse_escaping_ && std::abs(v) < kMinMovingSpeed && std::abs(w) <= kMinTurnRate) {
-          // 후진 탈출에서 정지는 후보가 아니다 - 지금 발밑의 셀을 충돌로 안 보므로 정지가 늘 "유효"해져, 뒤까지 막혀
-          // 갈 데가 없을 때도 kOk(0, 0)로 kNoValidTrajectory를 가린다
+        if (reverse_escaping_ &&
+          (std::abs(v) < escape_min_speed - 1e-9 ||
+          (std::abs(v) < kMinMovingSpeed && std::abs(w) <= kMinTurnRate)))
+        {
+          // 후진 탈출에서 정지와 속력이 하한(reverse_escape_min_speed)보다 작은 샘플은 후보가 아니다. 정지는 지금
+          // 발밑의 셀을 충돌로 안 보므로 늘 "유효"해져, 뒤까지 막혀 갈 데가 없을 때도 kOk(0, 0)로
+          // kNoValidTrajectory를 가린다. 느린 샘플은 벽에서 떨어지지 못한 채 탈출만 되풀이한다
           continue;
         }
         const std::vector<TrajectoryPoint> trajectory = simulateTrajectory(state, v, w);
@@ -658,6 +677,11 @@ DwaCommand DwaPlanner::selectCommand(
           }
         }
         if (trajectory.empty()) {
+          continue;
+        }
+        if (collides && reverse_escaping_) {
+          // 후진 탈출은 닿지 않는 궤적만 고른다. "닿지만 그 앞에 설 수 있는" 궤적([1])까지 받으면 벽 앞에 붙은 채로
+          // 뒤에서 다가오는 사람 쪽으로 물러난다(#358 연우 리뷰 2) - 닿는 궤적뿐이면 이전처럼 그 자리에 선다
           continue;
         }
         if (collides && turning_in_place) {

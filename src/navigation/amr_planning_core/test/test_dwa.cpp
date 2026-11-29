@@ -2088,6 +2088,193 @@ TEST(DwaPlannerTest, ReverseEscapeNeverReversesInNormalDriving)
   start.y = 3.0;
   start.yaw = 0.0;  // 목표가 바로 뒤 - 벽이 없으면 제자리로 돌아서 간다
   EXPECT_TRUE(run(open.grid(), behind, start));
+
+  // 위 세 경우는 평소 탐색이 늘 궤적을 찾아 탈출 코드에 닿지 않는다. kNoValidTrajectory가 실제로 나는 경우도 본다:
+  // 벽 없는 곳에서 안전 여유 안(앞 0.15 m)의 사람이 천천히 다가오면 정지까지 첫 점부터 "가까워짐"이라 갈 궤적이
+  // 없다. 풋프린트 밑에 치명 셀이 없으므로 탈출 탐색을 하지 않고 그 자리에 선다
+  const DwaPlanner planner(config);
+  start.x = 2.0;
+  start.y = 2.0;
+  DynamicObstacle person;
+  person.radius = 0.25;
+  person.x = start.x + 0.3 + 0.15 + person.radius;
+  person.y = start.y;
+  person.vx = -0.015;
+  const DwaCommand command = planner.computeVelocityCommand(start, straight, open.grid(), {person});
+  EXPECT_EQ(command.status, DwaStatus::kNoValidTrajectory);
+  EXPECT_EQ(command.v, 0.0);
+  EXPECT_FALSE(planner.lastUsedReverseEscape());
+  EXPECT_EQ(planner.reverseEscapeCount(), 0u);
+}
+
+TEST(DwaPlannerTest, ReverseEscapeDoesNotBackAwayFromPerson)
+{
+  // 후진 탈출은 풋프린트 밑에 치명 셀이 있을 때만 한다(#358 연우 리뷰 1). 벽 없는 곳에서 사람이 앞 0.15 m(안전 여유
+  // 0.2 m 안)에 있으면 서 있든 다가오든 물러나지 않는다. 고치기 전에는 0.015 m/s로 다가오기만 해도 v = -0.1로
+  // 후진했고, 0.03 m/s로 10 s 다가오면 0.36 m, 0.08 m/s면 0.86 m를 계속 물러났다.
+  TestGrid open(200, 120, 0.05);
+  std::vector<Point2D> path;
+  appendLine(path, 2.0, 2.0, 8.0, 2.0);
+  const DwaConfig config = makeEscapeConfig(true);
+  for (const double approach_speed : {0.0, 0.015, 0.03, 0.08}) {
+    const DwaPlanner planner(config);
+    RobotState state;
+    state.x = 2.0;
+    state.y = 2.0;
+    DynamicObstacle person;
+    person.radius = 0.25;
+    person.x = state.x + 0.3 + 0.15 + person.radius;
+    person.y = state.y;
+    person.vx = -approach_speed;
+    for (int step = 0; step < 100; ++step) {
+      const DwaCommand command =
+        planner.computeVelocityCommand(state, path, open.grid(), {person});
+      ASSERT_GE(command.v, 0.0) << "다가오는 속도 " << approach_speed << " step " << step;
+      ASSERT_FALSE(planner.lastUsedReverseEscape());
+      if (step == 0 && approach_speed > 0.0) {
+        // 다가오는 사람: 평소 탐색에 갈 궤적이 없다(탈출을 켤 뻔한 조건) - 그래도 그 자리에 선다
+        EXPECT_EQ(command.status, DwaStatus::kNoValidTrajectory);
+      }
+      state.x += command.v * std::cos(state.yaw) * config.dt;
+      state.y += command.v * std::sin(state.yaw) * config.dt;
+      state.yaw = wrapAngle(state.yaw + command.w * config.dt);
+      state.v = command.v;
+      state.w = command.w;
+      person.x += person.vx * config.dt;
+    }
+    EXPECT_EQ(planner.reverseEscapeCount(), 0u);
+    EXPECT_GE(state.x, 2.0 - 1e-9) << "다가오는 속도 " << approach_speed;
+  }
+}
+
+TEST(DwaPlannerTest, ReverseEscapeDoesNotBackTowardPersonApproachingFromBehind)
+{
+  // 탈출 탐색은 닿지 않는 궤적만 고른다(#358 연우 리뷰 2). 벽 앞에 붙은 채로 뒤 1.0 m에서 사람이 0.5 m/s로
+  // 다가오면 후진 궤적은 모두 sim_time 안에 그 사람의 안전 여유에 닿는다. 고치기 전에는 "닿지만 설 수 있는" 궤적
+  // (허용 속도 조건)으로 그 사람 쪽 v = -0.1을 골랐다. 이제는 이 PR 전처럼 그 자리에 선다.
+  const WallFacing scene;
+  const DwaConfig config = makeEscapeConfig(true);
+  ASSERT_TRUE(config.use_admissible_velocity);
+  DynamicObstacle person;
+  person.radius = 0.25;
+  person.x = scene.state.x - 0.3 - 1.0 - person.radius;
+  person.y = scene.state.y;
+
+  // 뒤에 서 있기만 하면(1.0 m) 후진 궤적이 여유 밖이라 평소처럼 빠져나온다
+  const DwaPlanner standing(config);
+  const DwaCommand away = standing.computeVelocityCommand(
+    scene.state, scene.path, scene.grid.grid(), {person});
+  ASSERT_EQ(away.status, DwaStatus::kOk);
+  EXPECT_LT(away.v, 0.0);
+
+  person.vx = 0.5;
+  const DwaPlanner approaching(config);
+  const DwaCommand command = approaching.computeVelocityCommand(
+    scene.state, scene.path, scene.grid.grid(), {person});
+  EXPECT_EQ(command.status, DwaStatus::kNoValidTrajectory);
+  EXPECT_EQ(command.v, 0.0);
+  EXPECT_EQ(command.w, 0.0);
+  EXPECT_TRUE(approaching.lastUsedReverseEscape());  // 탐색은 했지만 닿지 않는 궤적이 없었다
+}
+
+TEST(DwaPlannerTest, ReverseEscapeSkipsSamplesSlowerThanMinSpeed)
+{
+  // 탈출 후보에서 |v| < reverse_escape_min_speed는 뺀다(#358 하연 리뷰: 남쪽 벽 (0.11, -9.50)에서 v = -0.01을 골라
+  // 벽에서 못 떨어졌다). 뒤 끝(x 4.70) 0.10 m 뒤가 벽이면 서 있다가 낼 수 있는 후진(-0.1 ~ 0, 6개) 가운데
+  // v = -0.04, -0.02(2 s에 0.08, 0.04 m)만 안 닿는다.
+  WallFacing scene;
+  scene.grid.setRegion(4.40, 4.59, 0.0, 5.99, 254);  // 셀 [4.55, 4.60)까지
+  DwaConfig config = makeEscapeConfig(true);
+  ASSERT_DOUBLE_EQ(config.reverse_escape_min_speed, 0.05);
+  const DwaCommand blocked = DwaPlanner(config).computeVelocityCommand(
+    scene.state, scene.path, scene.grid.grid());
+  EXPECT_EQ(blocked.status, DwaStatus::kNoValidTrajectory);
+  EXPECT_EQ(blocked.v, 0.0);
+
+  // 하한을 0으로 두면 고치기 전처럼 느린 후진을 고른다
+  config.reverse_escape_min_speed = 0.0;
+  const DwaCommand creep = DwaPlanner(config).computeVelocityCommand(
+    scene.state, scene.path, scene.grid.grid());
+  ASSERT_EQ(creep.status, DwaStatus::kOk);
+  EXPECT_LT(creep.v, 0.0);
+  EXPECT_GT(creep.v, -0.05);
+
+  // 한 주기에 낼 수 있는 속력(acc_v * dt = 0.03 m/s)이 하한보다 작으면 그 속력까지는 받는다 - 안 그러면 가속이
+  // 느린 설정에서는 영영 출발하지 못한다
+  const WallFacing open_behind;
+  DwaConfig slow = makeEscapeConfig(true);
+  slow.acc_v = 0.3;
+  const DwaCommand first = DwaPlanner(slow).computeVelocityCommand(
+    open_behind.state, open_behind.path, open_behind.grid.grid());
+  ASSERT_EQ(first.status, DwaStatus::kOk);
+  EXPECT_NEAR(first.v, -0.03, 1e-9);
+}
+
+TEST(DwaPlannerTest, ReverseEscapeClosedLoopFrontEndMidCellGoalBeside)
+{
+  // 풋프린트 앞 끝이 벽 셀 [5.25, 5.30)의 중간(5.27)에 있고 목표가 옆(-y)인 자리(#358 연우 리뷰 3). 앞 끝이 셀
+  // 경계에 딱 맞는 ReverseEscapeClosedLoopLeavesWallAndHeadsToGoal은 충돌로 안 보는 그 셀 안에서 벽 쪽으로 더
+  // 들어가는 경우를 잡지 못한다. 여기서는 앞 끝이 처음(5.27)보다 벽 쪽으로 가면 실패다.
+  TestGrid grid(200, 120, 0.05);
+  grid.setRegion(5.27, 5.60, 0.0, 5.99, 254);
+  std::vector<Point2D> path;
+  appendLine(path, 4.97, 3.0, 4.97, 1.0);
+  const DwaConfig config = makeEscapeConfig(true);
+  const DwaPlanner planner(config);
+  RobotState state;
+  state.x = 4.97;
+  state.y = 3.0;
+  state.yaw = 0.0;
+  ASSERT_TRUE(planner.footprintCollides(grid.grid(), state.x, state.y, state.yaw));
+  int reverse_steps = 0;
+  bool reached = false;
+  // 명령 그대로 추종. kNoValidTrajectory는 컨트롤러처럼 정지로 넘긴다
+  auto step_once = [&](int step) {
+      const DwaCommand command = planner.computeVelocityCommand(state, path, grid.grid());
+      if (command.status == DwaStatus::kGoalReached) {
+        reached = true;
+        return;
+      }
+      if (command.v < 0.0) {
+        ++reverse_steps;
+      }
+      state.x += command.v * std::cos(state.yaw) * config.dt;
+      state.y += command.v * std::sin(state.yaw) * config.dt;
+      state.yaw = wrapAngle(state.yaw + command.w * config.dt);
+      state.v = command.v;
+      state.w = command.w;
+      const double front =
+        state.x + 0.3 * std::abs(std::cos(state.yaw)) + 0.2 * std::abs(std::sin(state.yaw));
+      ASSERT_LE(front, 5.27 + 1e-9) << "step " << step << " yaw=" << state.yaw;
+    };
+
+  // 1) 후진 탈출: 풋프린트가 벽 셀에서 벗어날 때까지만 물러난다. 벗어나면 탈출 탐색을 하지 않는다
+  for (int step = 0; step < 50 && !reached; ++step) {
+    step_once(step);
+  }
+  ASSERT_FALSE(reached);
+  EXPECT_GT(reverse_steps, 0);
+  // 벗어난 뒤의 후진은 그때까지 붙은 후진 속도를 한 주기 한계(acc_v * dt)로 줄이는 것뿐이다
+  EXPECT_LT(reverse_steps, 10);
+  EXPECT_FALSE(planner.footprintCollides(grid.grid(), state.x, state.y, state.yaw));
+  const std::size_t escapes = planner.reverseEscapeCount();
+
+  // 2) 벽에서 몇 cm 떨어진 이 자리는 아직 모서리 반경(0.36 m) 안에 벽이 있어 제자리 회전이 막힌다. 평소 탐색이
+  // 정지(kOk)를 내면 후진 탈출 조건이 아니다(4-12 "안 되는 경우") - progress_checker 뒤 BackUp 복구가 물러난다.
+  // 탈출 전에는 시작 자세 충돌로 거부되던 BackUp(0.30 m)이 이제는 통과한다. 그만큼 물러난 뒤 평소 탐색으로 간다
+  for (double back = 0.0; back < 0.30 - 1e-9; back += 0.01) {
+    state.x -= 0.01 * std::cos(state.yaw);
+    state.y -= 0.01 * std::sin(state.yaw);
+    ASSERT_FALSE(planner.footprintCollides(grid.grid(), state.x, state.y, state.yaw));
+  }
+  state.v = 0.0;
+  state.w = 0.0;
+  for (int step = 0; step < 1500 && !reached; ++step) {
+    step_once(step);
+    ASSERT_FALSE(planner.footprintCollides(grid.grid(), state.x, state.y, state.yaw)) << "step " << step;
+  }
+  EXPECT_EQ(planner.reverseEscapeCount(), escapes);  // 벽에서 떨어진 뒤에는 탈출 탐색이 없다
+  EXPECT_TRUE(reached) << "x=" << state.x << " y=" << state.y << " yaw=" << state.yaw;
 }
 
 }  // namespace amr_planning_core
