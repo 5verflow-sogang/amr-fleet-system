@@ -193,6 +193,8 @@ noVNC로 확인해보니 광원 바로 아래만 동그랗게 밝고 사이가 �
     경로는 정답 지도에서 미리 뽑는다: 일과 설정 `config/guest_routines_restaurant.yaml` →
     `scripts/gen_guest_routines.py` → `config/dynamic_obstacles_restaurant_routine.yaml` (생성 파일, 설정을 고치고 다시 만든다).
     머무는 동안 로봇이 오면 비켰다가 돌아오고, 걷는 동안 다른 손님에 막히면 물러섰다가 두 번째에는 지나간다
+  - 로봇에 길 비키기 (`guest_keep_away_m` > 0): 움직이는 로봇이 옆이나 뒤에서 오면 로봇 진행선 옆으로 최대 0.8 m 비켜 서서 보낸다.
+    `guest_map:=<지도 yaml>`(식당 하네스, map = world인 지도만)을 주면 비킬 쪽이 테이블·벽으로 막혔을 때 비키지 않고 그 자리에 선다
   - 손님끼리 보기 (`guest_avoid_peers:=true`, 식당 하네스): 앞에 다른 손님이 있으면 서고, 다른 손님 자리로 비키지 않는다
   - 속도는 구간(왕복 한 번, 무작위 목표점 하나)마다 `speed_range_mps` 안에서 무작위. `obstacle_seed`로 재현한다 (0이면 실행마다 무작위)
   - 몸체는 진행 방향을 보도록 돈다 (최대 1.5 rad/s). 이동 자체는 방향과 상관없이 경로를 따른다

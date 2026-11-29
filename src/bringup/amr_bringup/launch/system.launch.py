@@ -113,13 +113,13 @@ def _system(context):
     if flag('dynamic_obstacles'):
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
                                config=obstacles, keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
-                               avoid_peers=arg('guest_avoid_peers')))
+                               avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map')))
     if arg('staff_file') not in ('', 'none'):
         # 직원은 손님 파일과 따로 띄워 혼잡도 노드가 세지 않게 한다. 이동 노드·브리지 이름이 겹치지 않게 name을 바꾼다
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
                                config=gazebo_config(arg('staff_file')), name='staff_obstacles',
                                keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
-                               avoid_peers=arg('guest_avoid_peers')))
+                               avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map')))
     if arg('congestion') != 'none':
         # 혼잡도를 세는 손님이 실제로 스폰한 손님과 같아야 한다: 손님 파일과 지도 원점을 여기서 같이 넘긴다.
         # 손님 파일을 비우면 혼잡도 노드의 site 기본 손님(normal)
@@ -192,6 +192,9 @@ def generate_launch_description():
          '손님·직원이 로봇 중심 이 반경 [m] 안에서 로봇 쪽으로 걷지 않고 선다 (식당 시연 1.2). 0이면 끔(물류센터 회피 시험 조건)'),
         ('guest_avoid_peers', 'false',
          '손님·직원끼리 서로 본다: 앞에 다른 손님이 있으면 서고, 다른 손님 자리로 비키지 않는다 (식당 시연 true). false면 서로 겹쳐 지나간다'),
+        ('guest_map', '',
+         '손님·직원이 움직이는 로봇에 길을 비킬 때 비킬 쪽이 비었는지 볼 지도 yaml (map = world인 지도만, 식당 restaurant_gt). '
+         '막혔으면 비키지 않고 선다. 비우면 안 본다'),
         ('staff_file', '', '혼잡도에 세지 않는 사람의 동적 장애물 yaml (같은 형식). 비우거나 none이면 띄우지 않는다. '
          '식당 직원: dynamic_obstacles_restaurant_staff.yaml'),
         ('spawn_interval_s', '3.0', '로봇 스폰 시차 (실제 시간, s)'),

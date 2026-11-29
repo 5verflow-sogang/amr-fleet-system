@@ -380,10 +380,10 @@ def test_peak_guests_are_the_default_guests_plus_a_crowd_that_holds_the_west_ais
         assert first['evade_dirs'], g['id']                                          # 로봇이 오면 비킬 곳이 있다
     start = [(g['spawn']['x'], g['spawn']['y']) for g in crowd]
     assert sum(inside('west_aisle', p) for p in start) == 4 > zones['west_aisle']['capacity']   # 혼잡도 1.0
-    assert sum(inside('stall_front', p) for p in start) == 1                         # 1-1 켬 3호 비용 15.8 (1/6)
+    assert sum(inside('stall_east', p) for p in start) == 1                          # 1-1 켬 3호 비용 13.29 (1/3, 12구역)
     assert not any(inside('buffet_line', p) for p in start)
     # 기본 손님은 처음에 서쪽 통로·매장 앞에 없다 (1-1 0초의 혼잡도는 몰림 손님이 정한다)
-    assert not [g['id'] for g in base for z in ('west_aisle', 'stall_front', 'buffet_line')
+    assert not [g['id'] for g in base for z in ('west_aisle', 'stall_west', 'stall_east', 'buffet_line')
                 if inside(z, (g['spawn']['x'], g['spawn']['y']))]
 
 
@@ -486,6 +486,68 @@ def test_keep_away_alongside_guest_gets_out_and_walks_on():
         robot[0] += 0.5 * DT
         t += DT
     assert math.dist(xy, robot) >= 1.2 - 0.6 * DT and xy[0] > 2.5
+
+
+def test_keep_away_step_aside_is_capped_then_guest_lets_the_robot_pass():
+    # 로봇이 등 뒤에서 손님 속도(0.5 m/s)보다 느리게 따라온다 (좁은 통로): 옆으로 MAKE_WAY_M까지만 가고 선다.
+    # 전에는 로봇 1.2 m 밖으로 나갈 때까지 계속 옆으로 가서 통로 옆 테이블·벽 안으로 들어갔다 (#370 리뷰)
+    from amr_gazebo.obstacle_motion import MAKE_WAY_M
+    m = ObstacleMotion(_line(x1=30.0), random.Random(0), keep_away_m=1.2)
+    xy, t, robot, side, stood = (2.0, 0.05), 0.0, [1.5, 0.0], 0.0, False
+    for _ in range(int(12 / DT)):
+        vx, vy = m.step(xy, {'amr_01': (robot[0], robot[1], 0.0, 0.3)}, t)
+        stood = stood or (vx, vy) == (0.0, 0.0)
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+        side = max(side, abs(xy[1]))
+        robot[0] += 0.3 * DT
+        t += DT
+    assert stood and side <= 0.05 + MAKE_WAY_M + 0.6 * DT
+    assert robot[0] > xy[0] or xy[0] > 2.5          # 로봇이 지나갔거나, 지나간 뒤 손님이 다시 걷는다
+
+
+def test_keep_away_step_aside_cap_survives_a_robot_that_pauses():
+    # 따라오던 로봇이 잠깐 멈췄다 다시 가도(반경 안) 기준점이 그대로라 MAKE_WAY_M을 또 가지 않는다
+    from amr_gazebo.obstacle_motion import MAKE_WAY_M
+    m = ObstacleMotion(_line(x1=30.0), random.Random(0), keep_away_m=1.2)
+    xy, t = (2.0, 0.05), 0.0
+    for i in range(int(6 / DT)):
+        speed = 0.0 if int(t) % 2 else 0.3            # 1 s마다 멈췄다 간다, 자리는 손님 바로 뒤 그대로
+        vx, vy = m.step(xy, {'amr_01': (xy[0] - 0.5, 0.0, 0.0, speed)}, t)
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+        t += DT
+        assert abs(xy[1]) <= 0.05 + MAKE_WAY_M + 0.6 * DT
+
+
+def test_keep_away_stands_instead_of_stepping_aside_into_a_wall():
+    # 비킬 쪽(+y)이 y 0.3부터 막혔다 (테이블): 거기까지만 비키고 선다. 반대쪽으로 로봇 진행선을 건너가지도 않는다
+    def side_clear(a, b):
+        return b[1] <= 0.3
+
+    m = ObstacleMotion(_line(x1=30.0), random.Random(0), keep_away_m=1.2, side_clear=side_clear)
+    xy, t = (2.0, 0.05), 0.0
+    for _ in range(int(3 / DT)):
+        vx, vy = m.step(xy, {'amr_01': (xy[0] - 0.5, 0.0, 0.0, 0.3)}, t)   # 등 뒤 0.5 m에서 계속 따라온다
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+        t += DT
+    assert 0.05 <= xy[1] <= 0.3 and (vx, vy) == (0.0, 0.0)
+    # 로봇이 지나가 반경 밖으로 나가면 원래 길로 걷는다
+    vx, vy = m.step(xy, {'amr_01': (xy[0] + 2.0, 0.0, 0.0, 0.3)}, t)
+    assert vx > 0
+
+
+def test_side_clear_on_the_restaurant_map_blocks_a_table_and_allows_an_aisle():
+    # 노드가 쓰는 것과 같은 확인(GridMap.segment_clear, 몸 반지름 여유): 통로 가운데에서는 비킬 수 있고 테이블 옆에서는 못 비킨다
+    from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
+    from amr_gazebo.obstacle_motion import MAKE_WAY_LOOK_M
+    maps = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'localization', 'amr_mapping', 'maps')
+    grid = GridMap.load(os.path.join(maps, 'restaurant_gt.yaml'))
+    aisle = (-7.275, -3.8)                               # 세로 통로 x -7.275 가운데, 양옆이 테이블 (1-2 우회 통로, 폭 1.61 m)
+    assert grid.segment_clear(aisle, (aisle[0] + MAKE_WAY_LOOK_M, aisle[1]), EVADE_CLEARANCE_M)
+    x = aisle[0]
+    while grid.clear_at((x, aisle[1])) >= EVADE_CLEARANCE_M:      # 동쪽 테이블에 몸이 닿는 데까지
+        x += 0.05
+    assert 0.3 < x - aisle[0] < 0.8                      # 0.8 m를 다 가기 전에 막힌다: 지도 없이는 테이블 안으로 간다
+    assert not grid.segment_clear((x - 0.05, aisle[1]), (x - 0.05 + MAKE_WAY_LOOK_M, aisle[1]), EVADE_CLEARANCE_M)
 
 
 def test_keep_away_resumes_when_robot_leaves():
