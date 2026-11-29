@@ -899,3 +899,50 @@ def test_long_standing_wait_single_drop_tick_starts_grace_instead_of_releasing()
     assert [(o.zone_id, o.request_id, o.type) for o in outgoing] == [('z1', rid, TYPE_RELEASE)]
     assert core.phase('z1') is Phase.IDLE
 
+
+# 사각형 여러 개로 된 구역 (areas_world, 식당 '#'자 통로망): x 5~6 남북 통로와 x 7~8 남북 통로가 틈(6~7)을 두고 한 구역
+SPLIT = ZoneConfig('net', (5.0, 6.0, -1.0, 1.0), ((7.0, 8.0, -1.0, 1.0),))
+
+
+def enter_split(core, path):
+    core.update(0.0, path, (2.0, 0.0))
+    core.on_grant(0.0, 'amr_01', 'net', 1, GRANT_GRANTED, 100.0, 0, 'amr_01')
+    core.update(0.1, path, (5.5, 0.0))
+    assert core.phase('net') is Phase.INSIDE
+
+
+def test_split_zone_triggers_on_the_nearest_part_and_counts_any_part_as_inside():
+    core = make_core(zones=[ZoneConfig('net', (7.0, 8.0, -1.0, 1.0), ((5.0, 6.0, -1.0, 1.0),))])
+    outgoing, cap, _, _ = core.update(0.0, straight_path(2.0, 10.0), (2.0, 0.0))
+    assert [(o.zone_id, o.type) for o in outgoing] == [('net', TYPE_ACCESS)]
+    assert cap == pytest.approx(speed_cap_for_stop(3.0, 0.5, 1.0))    # 먼 사각형(7)이 아니라 가까운 사각형(5)까지
+    core.on_grant(0.0, 'amr_01', 'net', 1, GRANT_GRANTED, 100.0, 0, 'amr_01')
+    core.update(0.1, straight_path(5.5, 10.0), (5.5, 0.0))
+    assert core.phase('net') is Phase.INSIDE
+
+
+def test_split_zone_is_held_through_the_gap_when_the_path_goes_back_in():
+    core = make_core(zones=[SPLIT])
+    enter_split(core, straight_path(2.0, 10.0))
+    outgoing, _, _, _ = core.update(0.2, straight_path(6.5, 10.0), (6.5, 0.0))    # 틈, 경로는 0.5 m 앞에서 다시 들어간다
+    assert core.phase('net') is Phase.INSIDE
+    assert all(o.type != TYPE_RELEASE for o in outgoing)
+    core.update(0.3, straight_path(7.5, 10.0), (7.5, 0.0))
+    assert core.phase('net') is Phase.INSIDE
+
+
+def test_split_zone_is_released_after_leaving_the_last_part():
+    core = make_core(zones=[SPLIT])
+    enter_split(core, straight_path(2.0, 12.0))
+    core.update(0.2, straight_path(7.5, 12.0), (7.5, 0.0))
+    outgoing, _, _, _ = core.update(0.3, straight_path(8.5, 12.0), (8.5, 0.0))
+    assert [(o.zone_id, o.type) for o in outgoing] == [('net', TYPE_RELEASE)]
+    assert core.phase('net') is Phase.IDLE
+
+
+def test_split_zone_is_released_in_the_gap_when_the_path_turns_away():
+    core = make_core(zones=[SPLIT])
+    enter_split(core, straight_path(2.0, 10.0))
+    away = [(6.5, 0.1 * i) for i in range(1, 60)]     # 틈에서 북쪽으로 빠져나간다
+    outgoing, _, _, _ = core.update(0.2, away, (6.5, 0.0))
+    assert [(o.zone_id, o.type) for o in outgoing] == [('net', TYPE_RELEASE)]

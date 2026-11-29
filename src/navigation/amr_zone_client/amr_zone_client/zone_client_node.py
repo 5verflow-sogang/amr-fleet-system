@@ -314,7 +314,8 @@ class ZoneClientNode(Node):
         self._core = ZoneClientCore(ZoneClientConfig(zones=zones, **self._core_params))
         self.get_logger().info(
             f'구역 좌표 {self._zones_frame}→{self._map_frame} 변환 (dx={t.x:.3f}, dy={t.y:.3f}, '
-            f'dyaw={yaw:.5f}): ' + ', '.join(f'{z.zone_id} {tuple(round(v, 3) for v in z.area)}' for z in zones))
+            f'dyaw={yaw:.5f}): ' + ', '.join(
+                f'{z.zone_id} ' + ' '.join(str(tuple(round(v, 3) for v in r)) for r in z.areas) for z in zones))
         # 변환이 끝났다 - 더는 안 쓰니 /tf·/tf_static 구독을 치운다(이 변환 하나만 쓰려고 평소에도
         # 공용 TF를 계속 받는 게 CPU를 키운 원인이었다, perf/zone-client-pose-topic).
         self.destroy_subscription(self._tf_listener.tf_sub)

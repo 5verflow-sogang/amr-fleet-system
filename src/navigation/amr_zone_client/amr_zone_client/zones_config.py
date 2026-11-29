@@ -1,7 +1,7 @@
 """config/zones.yaml(amr_fleet_manager와 같은 파일) 읽기. ROS 비의존.
 
-area_world만 쓴다 (좌표계 이름은 노드 파라미터로 따로 둔다. README '좌표계' 참고). capacity 등 나머지는
-서버(amr_fleet_manager.records.load_zones) 몫이라 여기서는 읽지 않는다.
+area_world(사각형 하나) 또는 areas_world(사각형 목록)만 쓴다 (좌표계 이름은 노드 파라미터로 따로 둔다.
+README '좌표계' 참고). capacity 등 나머지는 서버(amr_fleet_manager.records.load_zones) 몫이라 여기서는 읽지 않는다.
 """
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ def load_zone_configs(path: str) -> List[ZoneConfig]:
     data = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
     configs = []
     for zone in data.get('zones') or []:
-        x_min, x_max, y_min, y_max = (float(v) for v in zone['area_world'])
-        configs.append(ZoneConfig(str(zone['id']), (x_min, x_max, y_min, y_max)))
+        rects = [tuple(float(v) for v in r) for r in (zone.get('areas_world') or [zone['area_world']])]
+        configs.append(ZoneConfig(str(zone['id']), rects[0], tuple(rects[1:])))
     return configs
 
 
@@ -34,10 +34,10 @@ def transform_zones(configs: Sequence[ZoneConfig], tx: float, ty: float, yaw: fl
     (TF map ← world)을 거쳐야 한다. 지도 원점이 world (0, 1.5)라 변환하지 않으면 구역이 1.5 m 어긋난다.
     """
     c, s = math.cos(yaw), math.sin(yaw)
-    out = []
-    for z in configs:
-        x_min, x_max, y_min, y_max = z.area
+
+    def move(rect):
+        x_min, x_max, y_min, y_max = rect
         corners = [(c * x - s * y + tx, s * x + c * y + ty) for x in (x_min, x_max) for y in (y_min, y_max)]
         xs, ys = [p[0] for p in corners], [p[1] for p in corners]
-        out.append(ZoneConfig(z.zone_id, (min(xs), max(xs), min(ys), max(ys))))
-    return out
+        return (min(xs), max(xs), min(ys), max(ys))
+    return [ZoneConfig(z.zone_id, move(z.area), tuple(move(r) for r in z.extra_areas)) for z in configs]
