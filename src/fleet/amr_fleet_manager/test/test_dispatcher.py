@@ -1534,3 +1534,69 @@ def test_no_predicted_recall_for_a_task_only_busy_robots_can_take():
     commands, cancels = tick(d, 30.0)
     assert commands == [] and cancels == [] and opp_sessions(d) == ['amr_01', 'amr_02']
     assert (d.last_demand.queued, d.last_demand.servable, d.last_demand.required) == (1, 0, 3)
+
+
+# ---- 바쁠 때 필수 충전 끝내기 (busy_target_percent) ----
+
+def _three_required_charging(d, now=7.0):
+    """amr_01~03이 필수 충전(25 %)을 받아 충전 중, amr_04·05는 일하는 중."""
+    robots_at(d, [25.0, 25.0, 25.0, 90.0, 90.0], 6.0)
+    for i in (4, 5):
+        d.add_task(job(f'w{i}', (float(i), 0.0), dropoff=(float(i), 5.0)), received_at=6.0)
+    commands, _ = tick(d, 6.0)
+    for c in commands:
+        d.on_ack(c.robot_id, c.assignment_id, True, now=6.0)
+        if c.task_id.startswith('w'):
+            d.on_status(c.task_id, c.robot_id, STATE_IN_PROGRESS, now=6.0, phase='move_to_pickup')
+            d.update_robot(robot(c.robot_id, (float(c.robot_id[-1]), 2.0), mode=1, battery=90.0), c.task_id, 6.0)
+    assert sorted(s.robot_id for s in d.sessions.values() if s.reason == REASON_REQUIRED) == ['amr_01', 'amr_02', 'amr_03']
+    charging_now(d, now)
+
+
+def _charged_to(d, batteries, now):
+    by_name = {s.name: s.xy for s in OPP_CHARGERS}
+    for s in d.sessions.values():
+        b = batteries[s.robot_id]
+        d.update_robot(robot(s.robot_id, by_name[s.station], mode=CHARGING_MODE, battery=b), s.task_id, now)
+    for rid in ('amr_04', 'amr_05'):
+        r = d.robots[rid]
+        d.update_robot(robot(rid, r.info.xy, mode=1, battery=88.0), r.task_id, now)
+
+
+def test_busy_recalls_required_charging_above_busy_target_when_work_waits():
+    # 일하지 않는 로봇이 없는데 작업이 기다리면, 60 % 넘게 충전한 필수 충전을 배터리 높은 순으로 대기 작업 수만큼 돌린다
+    from amr_fleet_manager.dispatcher import CANCEL_BUSY_TARGET
+    d = opp(busy_target_percent=60.0)
+    _three_required_charging(d)
+    _charged_to(d, {'amr_01': 65.0, 'amr_02': 70.0, 'amr_03': 55.0}, 60.0)
+    d.add_task(job('t1', (1.0, 0.0)), received_at=60.0)
+    _, cancels = tick(d, 60.0)
+    assert [(c.robot_id, d.sessions[c.task_id].cancel_reason) for c in cancels] == [('amr_02', CANCEL_BUSY_TARGET)]
+    # 그 로봇이 취소를 끝내고 IDLE이 되면 대기 작업을 맡는다
+    d.on_status(cancels[0].task_id, 'amr_02', STATE_FAILED, ERROR_CANCELED, now=60.5)
+    d.update_robot(robot('amr_02', (4.0, -10.0), battery=70.0), '', 61.0)
+    commands, cancels = tick(d, 61.0)
+    assert [(c.robot_id, c.task_id) for c in commands] == [('amr_02', 't1')] and cancels == []
+
+
+def test_busy_target_off_or_not_reached_keeps_required_charging():
+    for target, batteries in ((0.0, {'amr_01': 90.0, 'amr_02': 90.0, 'amr_03': 90.0}),
+                              (60.0, {'amr_01': 55.0, 'amr_02': 59.0, 'amr_03': 40.0})):
+        d = opp(busy_target_percent=target)
+        _three_required_charging(d)
+        _charged_to(d, batteries, 60.0)
+        d.add_task(job('t1', (1.0, 0.0)), received_at=60.0)
+        assert tick(d, 60.0)[1] == []
+
+
+def test_busy_target_not_used_without_waiting_work():
+    # 대기 작업이 없으면(예측만) 필수 충전은 끊지 않는다 (100 %까지)
+    d = opp(busy_target_percent=60.0, reserve_robots=3)
+    _three_required_charging(d)
+    _charged_to(d, {'amr_01': 80.0, 'amr_02': 80.0, 'amr_03': 80.0}, 60.0)
+    assert tick(d, 60.0)[1] == []
+
+
+def test_busy_target_must_be_above_low_percent():
+    with pytest.raises(ValueError):
+        ChargeConfig(policy='opportunity', low_percent=30.0, busy_target_percent=25.0)

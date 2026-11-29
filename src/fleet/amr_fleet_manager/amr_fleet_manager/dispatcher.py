@@ -41,6 +41,7 @@ CHARGE_PRIORITY = 200
 # 수시 충전 취소 이유 (ChargeSession.cancel_reason)
 CANCEL_DEMAND = 'demand'                # 업무 수요 (실제 대기 작업 또는 예측 부족)
 CANCEL_REQUIRED_SLOT = 'required_slot'  # 필수 충전 로봇에게 충전기를 비켜 준다
+CANCEL_BUSY_TARGET = 'busy_target'      # 바쁠 때 busy_target_percent까지 충전한 필수 충전을 업무로 돌린다
 
 
 @dataclass(frozen=True)
@@ -237,7 +238,7 @@ class ChargeSession:
     first_cancel_at: Optional[float] = None
     last_cancel_sent_at: float = -math.inf
     cancel_sends: int = 0
-    # CANCEL_DEMAND / CANCEL_REQUIRED_SLOT
+    # CANCEL_DEMAND / CANCEL_REQUIRED_SLOT / CANCEL_BUSY_TARGET
     cancel_reason: str = ''
 
 
@@ -771,11 +772,15 @@ class Dispatcher:
         # 하는 작업(너무 멀어 에너지가 모자람 등)은 일하는 로봇이 끝내고 맡으니 busy로 이미 셌다. 세면 회수한 로봇이
         # 그 작업도 못 하고 충전도 못 한 채 서 있었다 (#377 리뷰)
         pool = [r for r in operable if not (r.task_id and r.task_id in self.tasks and not self.tasks[r.task_id].for_robot)]
-        servable = [t for t in queued if any(feasible(r.info, t) for r in pool)]
+        # 바쁠 때 업무로 돌릴 수 있는 필수 충전 로봇(busy_target_percent 이상)도 맡을 사람으로 본다
+        busy_pool = [self.robots[s.robot_id] for s in self.sessions.values()
+                     if cfg.busy_target_percent > 0 and s.reason == REASON_REQUIRED and not s.cancel_assignment_id
+                     and s.robot_id in self.robots and self._battery(s.robot_id) >= cfg.busy_target_percent]
+        servable = [t for t in queued if any(feasible(r.info, t) for r in pool + busy_pool)]
         rate, mean_s = self.demand.rate(now), self.demand.mean_service_s()
         required = required_robots(n, busy, len(servable), rate, mean_s, cfg)
         opp = [s for s in self.sessions.values() if s.reason == REASON_OPPORTUNITY and not s.cancel_assignment_id]
-        recalling = [s for s in self.sessions.values() if s.cancel_reason == CANCEL_DEMAND]
+        recalling = [s for s in self.sessions.values() if s.cancel_reason in (CANCEL_DEMAND, CANCEL_BUSY_TARGET)]
 
         def can_take(entry: RobotEntry) -> bool:
             return any(feasible(entry.info, t) for t in servable)
@@ -794,6 +799,18 @@ class Dispatcher:
                 break
             if s.robot_id in self.robots and can_take(self.robots[s.robot_id]):
                 picked.append(s)
+        # 급한 몫이 남으면 busy_target_percent 이상 충전한 필수 충전도 업무로 돌린다 (배터리 높은 순). 충전기가 일찍 비어
+        # 충전을 기다리던 로봇이 들어가고, 일할 로봇이 0대가 되지 않게 한다
+        busy_picked: list[ChargeSession] = []
+        if cfg.busy_target_percent > 0 and len(picked) < urgent_n:
+            for s in sorted((s for s in self.sessions.values()
+                             if s.reason == REASON_REQUIRED and not s.cancel_assignment_id
+                             and self._battery(s.robot_id) >= cfg.busy_target_percent),
+                            key=lambda s: (-self._battery(s.robot_id), s.robot_id)):
+                if len(picked) + len(busy_picked) >= urgent_n:
+                    break
+                if s.robot_id in self.robots and can_take(self.robots[s.robot_id]):
+                    busy_picked.append(s)
         # 예측 몫: 필요 대수에 모자라는 만큼만 (급한 몫을 못 채웠다고 맡지도 못할 로봇을 더 부르지 않는다)
         total_n = max(len(picked), required - (n - len(opp)))
         for s in order:                                   # 예측 몫: 배터리 여유 + 최소 충전 시간
@@ -807,6 +824,8 @@ class Dispatcher:
             picked.append(s)
         for s in picked:
             self._recall(s, CANCEL_DEMAND, now)
+        for s in busy_picked:
+            self._recall(s, CANCEL_BUSY_TARGET, now)
 
         # 2) 남는 유휴 로봇을 기회 충전. 필수 충전이 자리를 기다리면 새로 시작하지 않는다
         created: list[ChargeTask] = []
@@ -861,7 +880,7 @@ class Dispatcher:
             required=required,
             opportunity=opp_after, required_charging=sum(1 for s in self.sessions.values()
                                                          if s.reason == REASON_REQUIRED),
-            recalling=len(recalling) + len(picked))
+            recalling=len(recalling) + len(picked) + len(busy_picked))
         return created
 
     def dispatch_directed(self, now: float) -> list[Outgoing]:
@@ -928,7 +947,7 @@ class Dispatcher:
         # 필수 충전에 비켜 주는 중인 충전기: 취소를 보내고 최종 보고를 기다리는 것 + 취소는 끝났지만 아직 충전기 위인 것.
         # 뒤쪽을 빼면 비켜 준 로봇이 충전기를 떠나기 전까지 tick마다 기회 충전을 하나씩 더 끊었다 (#377 리뷰).
         # 상태가 끊긴 로봇은 언제 떠날지 모르니 세지 않는다 (그 충전기는 계속 잡힌 것으로 보고 다른 충전기를 비운다)
-        freeing = (sum(1 for s in self.sessions.values() if s.cancel_reason == CANCEL_REQUIRED_SLOT)
+        freeing = (sum(1 for s in self.sessions.values() if s.cancel_reason in (CANCEL_REQUIRED_SLOT, CANCEL_BUSY_TARGET))
                    + sum(1 for rid in self._yielding if rid in self.exiting and rid in alive))
         for r in need:
             rid = r.info.robot_id
@@ -1007,9 +1026,11 @@ class Dispatcher:
         self.quarantine.discard(s.robot_id)
         canceled = state == STATE_FAILED and error_code == ERROR_CANCELED
         self._hold_if_near(s.robot_id, s.station)
-        if canceled and s.cancel_reason == CANCEL_REQUIRED_SLOT:
+        if canceled and s.cancel_reason in (CANCEL_REQUIRED_SLOT, CANCEL_BUSY_TARGET):
+            # 그 충전기는 곧 빈다 (busy_target은 로봇이 업무를 받아 떠난다)
             if s.robot_id in self.exiting:
                 self._yielding.add(s.robot_id)
+        if canceled and s.cancel_reason == CANCEL_REQUIRED_SLOT:
             if self.config.wait_stations:
                 self._return_after.add(s.robot_id)
         self._event('closed', s, detail='canceled' if canceled else

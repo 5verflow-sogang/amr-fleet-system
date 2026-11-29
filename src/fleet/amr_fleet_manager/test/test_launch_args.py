@@ -67,6 +67,7 @@ def test_foodcourt_profile():
         True, 'opportunity', 'stations_restaurant.yaml', [0.0, 0.0, 0.0])
     assert (c['low_percent'], c['opportunity_start_percent'], c['min_in_service'], c['reserve_robots']) == (
         30.0, 85.0, 2, 1)
+    assert c['busy_target_percent'] == 60.0
     assert p['energy']['enabled'] is True
     assert 'peaks' not in c                      # 수시 충전과 고정 피크를 같이 쓰지 않는다
     stations = yaml.safe_load((CONFIG / c['stations_file']).read_text(encoding='utf-8'))['stations']

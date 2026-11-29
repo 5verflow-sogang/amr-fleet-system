@@ -183,6 +183,7 @@ class FleetManager(Node):
                 exit_s=self.declare_parameter('charging.exit_s', 5.0).value,
                 idle_horizon_s=self.declare_parameter('charging.idle_horizon_s', 300.0).value,
                 recall_min_percent=self.declare_parameter('charging.recall_min_percent', 35.0).value,
+                busy_target_percent=self.declare_parameter('charging.busy_target_percent', 0.0).value,
             ),
             chargers=tuple(Station(name, pose[:2]) for name, pose in chargers.items()),
             wait_stations=tuple(Station(name, pose[:2]) for name, pose in waits.items()),
@@ -282,6 +283,7 @@ class FleetManager(Node):
                     f'{c.min_in_service}, 진행+대기, ceil(λ·T̄/{c.target_utilization:g}) + 예비 {c.reserve_robots}) '
                     f'(λ 창 {c.demand_window_s:g} s, T̄ 기본 {c.service_time_default_s:g} s), 순이득 ≥ '
                     f'{c.min_net_gain_percent:g} %p, 최소 충전 {c.min_charge_s:g} s, cooldown {c.cooldown_s:g} s'
+                    + (f', 바쁠 때 필수 충전은 {c.busy_target_percent:g} %에서 업무로' if c.busy_target_percent else '')
                     + ('' if energy_check else ' [경고: energy.enabled=false - 회수·순이득 판단이 보수적이지 않다]'))
             if c.peaks:
                 self.get_logger().info(

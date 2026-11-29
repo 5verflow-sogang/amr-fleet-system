@@ -90,6 +90,10 @@ class ChargeConfig:
     idle_horizon_s: float = 300.0
     # 실제 대기 작업 없이 예측만으로 회수할 때 기회 충전 로봇에게 요구하는 배터리 (%)
     recall_min_percent: float = 35.0
+    # 바쁠 때 필수 충전 끝내기 (%). 맡을 대기 작업이 있는데 일하지 않는 로봇이 모자라면, 이 배터리 이상 충전한 필수 충전도
+    # 회수한다 (기회 충전을 먼저 부른 뒤). 몰림이 길면 다섯 대가 같이 내려가 필수 충전 세 대가 충전기를 100 %까지(약 140 s)
+    # 잡고, 남은 로봇은 충전기를 기다리다 할당 하한 밑으로 내려가 일할 로봇이 0대가 됐다. 0이면 끔 (늘 충전 목표까지)
+    busy_target_percent: float = 0.0
 
     def __post_init__(self):
         if not 0.0 <= self.low_percent <= 100.0:
@@ -131,6 +135,8 @@ class ChargeConfig:
                 raise ValueError(f'{name}는 0 이상: {getattr(self, name)}')
         if not self.low_percent <= self.recall_min_percent <= 100.0:
             raise ValueError(f'recall_min_percent는 low_percent~100: {self.recall_min_percent}')
+        if self.busy_target_percent and not self.low_percent < self.busy_target_percent <= 100.0:
+            raise ValueError(f'busy_target_percent는 0(끔) 또는 low_percent 초과 100 이하: {self.busy_target_percent}')
 
 
 @dataclass(frozen=True)
