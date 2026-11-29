@@ -350,9 +350,12 @@ def test_restaurant_guests_have_routines_and_yield_to_serving_robots(name):
 
 def test_restaurant_has_no_scripted_walkers_or_standing_guests_left():
     # 예전 걷는 손님(통로 직선 왕복·곡선·무작위)과 서 있기만 하던 손님 파일은 지웠다. 식당 손님은 일과 손님뿐이고,
-    # 직원(_staff.yaml, 칸막이 안 주방 왕복)만 straight로 남는다
+    # 직원(_staff.yaml, 칸막이 안 주방 왕복)만 straight로 남는다.
+    # 장면 전용 파일(_avoid*.yaml: 돌발 손님 회피 장면 nav_avoidance_restaurant, #366)은 식당 손님이 아니라 그 장면에서만
+    # 띄우는 대본 손님이라 세지 않는다
     config_dir = os.path.join(os.path.dirname(__file__), '..', 'config')
-    files = sorted(n for n in os.listdir(config_dir) if n.startswith('dynamic_obstacles_restaurant'))
+    files = sorted(n for n in os.listdir(config_dir) if n.startswith('dynamic_obstacles_restaurant')
+                   and not n.startswith('dynamic_obstacles_restaurant_avoid'))
     assert files == sorted(RESTAURANT_GUESTS) + ['dynamic_obstacles_restaurant_staff.yaml']
 
 
