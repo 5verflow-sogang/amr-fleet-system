@@ -69,6 +69,11 @@ per_m = move_per_m + idle_per_s / speed_mps        # 이동 소모 + 가는 동�
 - `energy.opportunity_gain`: 순이득 = min(쓸 수 있는 유휴 × 충전 속도, 목표 − 도착 배터리) − (이동 + 출차 + 도킹 대기 소모)
 - `ChargeConfig` 검사는 opportunity일 때만 더한다 (`low < opportunity_start ≤ 100`, 시간·계수 범위, `peaks`와 같이 못 씀)
 
+### CCTV 혼잡도 (푸드코트 명세 B)
+
+- `cctv_fusion`: 여러 고정 카메라 관측을 일대일로 합친다 (같은 카메라·먼 시각·서로의 시야 밖은 안 합침, 사슬 합치기 없음). `coverage_fraction`은 구역 중 카메라 시야 다각형이 덮는 비율
+- `congestion.CongestionTracker.update(people, observed=…)`: 관측 못 한 구역은 unknown = max(마지막 정상 값, `unknown_value`)을 평활 없이. 다시 보이면 raw로 시작. `observed`를 안 주면 예전과 같다.
+
 ### 작업 할당 (설계 초안)
 
 > 상태: 알고리즘 3종 구현 완료(2주차). 기본 알고리즘 선택과 비교 실험은 아래 미결 참고. 호출 흐름은 [architecture.md 5-1절](../../../docs/architecture.md#5-1-작업-요청--할당--이동--완료-보고-중앙집중-모드) 4~5번이다.
