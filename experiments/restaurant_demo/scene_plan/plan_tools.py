@@ -2,6 +2,10 @@
 
     python3 plan_tools.py start   --ws /ros2_ws/src --astar ./astar_cli --out out/   # 1-2 출발 자리 후보 (README)
     python3 plan_tools.py trips   --ws /ros2_ws/src --astar ./astar_cli --out out/   # 장면 2 시작 작업 길이
+
+옛 배치 기록: 배치 v2(배식대 buffet_1·2)와 예전 걷는 손님 파일(OLD_GUEST_FILES) 기준 계산이다. 배식대는 #355(v3)에서
+매장 5·6이 됐고 손님 파일은 #370에서 지웠다(식당 손님은 모두 일과 손님). 지금 dev에서 start·trips를 돌리면 까닭을 알리고
+끝난다 - 다시 보려면 #355 이전 커밋에서 돌린다. 지금 장면 기준은 tools/harness/tests/test_demo_scene.py.
 """
 import argparse
 import itertools
@@ -15,6 +19,21 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from detour import (KEEPOUT_COST, costmap, load_map, plan, summarize)  # noqa: E402
+
+
+# #370에서 지운 손님 파일 (직선 왕복·무작위로 걷던 손님). "손님 경로 1 m 안 자리는 안 쓴다"는 이 파일들 기준이다 - 일과 손님은
+# 홀 전체를 오가서 같은 기준을 그대로 쓸 수 없다
+OLD_GUEST_FILES = ('dynamic_obstacles_restaurant.yaml', 'dynamic_obstacles_restaurant_peak.yaml',
+                   'dynamic_obstacles_restaurant_peak_scene12.yaml')
+
+
+def old_guest_file(ws, name):
+    """옛 손님 파일 경로. 지운 뒤(#370)면 FileNotFoundError 대신 까닭을 알리고 끝낸다."""
+    path = Path(ws) / 'simulation/amr_gazebo/config' / name
+    if name in OLD_GUEST_FILES and not path.exists():
+        sys.exit(f'{name}이 없다: 이 계산은 옛 배치(v2 배식대, 걷는 손님) 기록이다. 손님 파일은 #370에서 지웠다. '
+                 '#355 이전 커밋에서 돌린다 (scene_plan/README.md)')
+    return path
 
 
 class World:
@@ -94,10 +113,11 @@ def map_free(w, xy, half=0.4):
 
 
 def cmd_start(w, a):
+    # 옛 배치 기록 (머리말): 지운 손님 파일과 buffet_2를 쓴다
+    guest_files = [old_guest_file(w.ws, 'dynamic_obstacles_restaurant_peak.yaml'),
+                   old_guest_file(w.ws, 'dynamic_obstacles_restaurant_peak_scene12.yaml'),
+                   old_guest_file(w.ws, 'dynamic_obstacles_restaurant_staff.yaml')]
     goal = w.stations['buffet_2']
-    gz = w.ws / 'simulation/amr_gazebo/config'
-    guest_files = [gz / 'dynamic_obstacles_restaurant_peak.yaml', gz / 'dynamic_obstacles_restaurant_peak_scene12.yaml',
-                   gz / 'dynamic_obstacles_restaurant_staff.yaml']
     rows = []
     for x, y in itertools.product(np.round(np.arange(-11.2, -8.69, 0.1), 2), np.round(np.arange(-6.5, -5.39, 0.1), 2)):
         xy = (float(x), float(y))
@@ -145,6 +165,7 @@ def main():
     ap.add_argument('--astar', required=True)
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
+    old_guest_file(a.ws, OLD_GUEST_FILES[1])   # 옛 배치 기록 (머리말): start·trips 둘 다 지도 계산 전에 확인
     w = World(a.ws, a.astar, a.out)
     {'start': cmd_start, 'trips': cmd_trips}[a.cmd](w, a)
 
