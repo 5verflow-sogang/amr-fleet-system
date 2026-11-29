@@ -147,6 +147,7 @@ dot -Tpng frames_*.gv -o tf_tree.png
 | 혼잡도 | `/fleet/congestion` | 토픽 | `amr_msgs/msg/ZoneCongestionArray` | `amr_fleet_manager` `congestion_node` | `amr_fleet_manager`(할당), 대시보드 | 2 Hz ([4-5절](#4-5-혼잡도-d1-115-민지-제안)) |
 | 혼잡도 | `/fleet/congestion_mask` | 토픽 (transient local) | `nav_msgs/msg/OccupancyGrid` | `amr_fleet_manager` `congestion_node` | Nav2 costmap 필터 (keepout·speed) | 2 Hz |
 | 혼잡도 | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | 토픽 (transient local) | `nav2_msgs/msg/CostmapFilterInfo` | `amr_fleet_manager` `congestion_node` | Nav2 costmap 필터 | 시작할 때 한 번 |
+| CCTV | `/fleet/cctv_people` | 토픽 | `amr_msgs/msg/CctvPeople` | `amr_cctv_perception` `cctv_node` | `congestion_node` (`source:=cctv`) | 카메라마다 인식 주기 (식당 1 Hz) |
 | 로봇 | `docking/dock` | 액션 | `amr_msgs/action/Dock` | `amr_docking` | `amr_bt` | BT가 요청할 때 |
 | 로봇 | `aruco_pose` | 토픽 | `geometry_msgs/msg/PoseWithCovarianceStamped` | `amr_docking` `aruco_localizer` | `kidnap_recovery` (연결 예정, 민지) | 위치를 잃었을 때(복구 상태 ≠ tracking) 마커판이 보이면 최대 5 Hz |
 
@@ -316,6 +317,20 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
     dropoff_station_id: return_cart, dropoff_pose: {position: {x: 9.0, y: 1.0}, orientation: {w: 1.0}},
     priority: 200}"
 ```
+
+
+### 4-7. 푸드코트 수시 충전과 CCTV 혼잡도 (11/29)
+
+**CCTV 사람 관측** (`amr_msgs/CctvPeople`, `CctvPerson`)
+
+| 필드 | 뜻 |
+| --- | --- |
+| `header.stamp` | 원본 영상 프레임 시각 (`valid=false` heartbeat는 판정 시각) |
+| `camera_id` | 카메라마다 한 묶음 |
+| `valid` | `true`, `people=[]`: 정상 0명 / `false`: 영상 끊김·추론 실패·보정 문제 → 0명이 아니라 unknown |
+| `people[].position` | map 바닥 좌표 (z = 0) |
+| `people[].track_id` | 카메라·실행 안에서만 이어지는 임시 번호 |
+| `people[].age_s` | 마지막 실제 관측 뒤 시간. 0이면 이번 프레임에 보임, > 0이면 잠깐 놓친 사람을 마지막 관측 위치로 유지 |
 
 ## 5. 패키지별 인터페이스
 
