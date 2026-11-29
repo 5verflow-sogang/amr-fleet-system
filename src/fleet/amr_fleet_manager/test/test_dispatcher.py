@@ -1426,3 +1426,76 @@ def test_no_recall_when_no_charging_robot_can_take_the_waiting_task():
     commands, cancels = tick(d, 30.0)
     assert commands == [] and cancels == [] and d.tasks['far'].assignee == ''
     assert d.last_demand.queued == 1 and d.last_demand.recalling == 0
+
+
+# ---- 수시 충전 + 작업 중 배터리 부족 인터럽트 (#336·#377 합침) ----
+
+def _opp_interrupt(**charge):
+    charge = {'low_percent': 30.0, 'min_in_service': 2, **charge}
+    return make(charging_enabled=True, energy_check=True, energy=OPP_ENERGY, min_battery_percent=20.0,
+                interrupt_enabled=True, charge=ChargeConfig(policy='opportunity', **charge), chargers=OPP_CHARGERS,
+                wait_stations=OPP_WAITS)
+
+
+def _interrupted_delivery(d, rid, battery, now):
+    """rid가 픽업 전 배송을 맡았다가 인터럽트 취소를 끝낸다 (작업은 큐로, 로봇은 충전하러 갈 차례)."""
+    x, y = d.robots[rid].info.xy
+    d.add_task(job('far', (x, y), dropoff=(x, 600.0)), received_at=now)     # 픽업은 rid 자리 (가장 가깝다)
+    commands, _ = tick(d, now)
+    (far,) = [c for c in commands if c.task_id == 'far']
+    assert far.robot_id == rid
+    d.on_ack(rid, far.assignment_id, True, now=now)
+    d.on_status('far', rid, STATE_IN_PROGRESS, now=now, phase='move_to_pickup')
+    d.update_robot(robot(rid, d.robots[rid].info.xy, mode=1, battery=battery), 'far', now)
+    (cancel,) = d.interrupt_low_battery(now)
+    d.on_status('far', rid, STATE_FAILED, ERROR_CANCELED, now=now + 0.5)
+    d.update_robot(robot(rid, d.robots[rid].info.xy, battery=battery), '', now + 0.5)
+    assert d.tasks['far'].state == STATE_PENDING and d.tasks['far'].interrupts == 1
+    return cancel
+
+
+def test_opportunity_interrupted_robot_opens_required_session_and_is_held_until_it_leaves():
+    # #377 리뷰(지수 1·2): 수시 충전에서도 인터럽트 로봇이 충전을 받고, 그 충전은 장부(필수)로 열려 출차 확인을 탄다
+    d = _opp_interrupt(min_in_service=0, reserve_robots=0)
+    robots_at(d, [90.0], 6.0)
+    _interrupted_delivery(d, 'amr_01', 40.0, 6.0)
+    assert 'amr_01' in d._reserved()
+    commands, _ = tick(d, 7.0)
+    (s,) = d.sessions.values()
+    assert (s.robot_id, s.reason) == ('amr_01', REASON_REQUIRED)
+    assert [(c.robot_id, c.task_id) for c in commands] == [('amr_01', s.task_id)]
+    assert d._charge_now == set() and d.tasks['far'].assignee == ''
+    charging_now(d, 8.0)
+    d.on_status(s.task_id, 'amr_01', STATE_COMPLETED, now=20.0)
+    assert d.exiting == {'amr_01': s.station}         # 충전기 위에 있으면 떠날 때까지 잡는다
+
+
+def test_opportunity_interrupted_robot_takes_a_charger_from_opportunity_robot():
+    # 충전기 3개를 기회 충전이 다 쓰는 중이면, 인터럽트 로봇에게 하나를 비켜 준다 (필수 충전과 같다)
+    d = _opp_interrupt()
+    _three_charging(d)
+    _interrupted_delivery(d, 'amr_04', 45.0, 8.0)
+    _, cancels = tick(d, 9.0)
+    assert len(cancels) == 1 and d.sessions[cancels[0].task_id].cancel_reason == CANCEL_REQUIRED_SLOT
+    assert d.charge_slot_waiting == ['amr_04']
+
+
+def test_opportunity_interrupted_robot_is_not_counted_as_operable():
+    # 충전하러 갈 차례인 인터럽트 로봇은 일을 받지 않으니 수요 계산의 운영 가능 대수에서 뺀다
+    d = _opp_interrupt(min_in_service=0, reserve_robots=0)
+    robots_at(d, [90.0, 90.0], 6.0)
+    _interrupted_delivery(d, 'amr_01', 40.0, 6.0)
+    d.update_robot(robot('amr_01', (1.0, 0.0), mode=1, battery=40.0), '', 6.8)   # 아직 IDLE 보고 전
+    tick(d, 7.0)
+    assert d.last_demand.operable == 1
+
+
+def test_opportunity_never_stops_charging_by_peak_rule():
+    # #377 리뷰(지수 6): opportunity는 고정 피크를 받지 않아 stop_charging이 취소를 만들지 않는다 (회수는 charge_cancels만)
+    d = opp()
+    _three_charging(d)
+    for s in d.sessions.values():
+        d.update_robot(robot(s.robot_id, (0.0, -10.0), mode=CHARGING_MODE, battery=99.0), s.task_id, 30.0)
+    d.plan_charging(30.0, 30.0)
+    assert d.stop_charging(30.0) == []
+

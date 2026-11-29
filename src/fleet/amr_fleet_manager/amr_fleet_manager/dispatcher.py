@@ -551,14 +551,14 @@ class Dispatcher:
         t는 피크 대비용 일정 시각이다 (ChargeConfig.peaks와 같은 시계, 없으면 피크 대비를 끈다).
         """
         self.sched_t = t
+        if self.opportunity:
+            # 수시 충전: 인터럽트로 작업을 놓은 로봇도 _plan_required가 필수 충전으로 연다 (장부·출차 확인·비켜 세우기)
+            return self._plan_required(now)
         alive = self._alive(now)
-        # 배터리 부족 인터럽트로 작업을 놓은 로봇: 최소 운영 대수와 상관없이 가장 가까운 빈 충전기로 (자동 충전을 꺼도).
-        # 수시 충전에서도 먼저 본다 (그 뒤 opportunity 분기로 빠지면 인터럽트 로봇이 _charge_now에 남아 일도 못 받는다)
+        # 배터리 부족 인터럽트로 작업을 놓은 로봇: 최소 운영 대수와 상관없이 가장 가까운 빈 충전기로 (자동 충전을 꺼도)
         created = self._charge_interrupted(alive, now)
         if not self.config.charging_enabled or not self.config.chargers:
             return created
-        if self.config.charge.policy == POLICY_OPPORTUNITY:
-            return created + self._plan_required(now)
         for task_id, entry in list(self.tasks.items()):
             if entry.for_robot and not entry.assignee and entry.state == STATE_PENDING and entry.for_robot not in alive:
                 del self.tasks[task_id]
@@ -743,9 +743,10 @@ class Dispatcher:
                 del self.sessions[s.task_id]
                 self._event('cancel_unsent', s, detail='work')
         session_of = {s.robot_id: s for s in self.sessions.values()}
-        # 운영 가능: 정상(오류·E-Stop·격리 아님) + 할당 하한 이상 + 필수 충전 중 아님 (기회 충전 로봇은 넣는다)
+        # 운영 가능: 정상(오류·E-Stop·격리 아님) + 할당 하한 이상 + 필수 충전 중·인터럽트로 충전하러 갈 로봇 아님
+        # (기회 충전 로봇은 넣는다)
         operable = [r for rid, r in alive.items() if self._healthy(r)
-                    and r.info.battery_percent >= self.config.min_battery_percent
+                    and r.info.battery_percent >= self.config.min_battery_percent and rid not in self._charge_now
                     and not (rid in session_of and session_of[rid].reason == REASON_REQUIRED)]
         n = len(operable)
         if cfg.min_in_service > n and alive:
@@ -879,7 +880,8 @@ class Dispatcher:
         return out
 
     def _plan_required(self, now: float) -> list[ChargeTask]:
-        """assign() 전: 장부 정리 → 필수 충전(low_percent 밑) 예약 → 복귀 (plan_charging이 opportunity에서 부른다).
+        """assign() 전: 장부 정리 → 필수 충전(인터럽트 로봇, low_percent 밑) 예약 → 복귀 (plan_charging이 opportunity에서
+        부른다).
 
         필수 충전은 최소 운영 대수로 묶지 않는다 (안전한 에너지가 먼저, 부족은 경고). 빈 충전기가 없고 기회 충전 로봇이
         충전기를 잡고 있으면 그중 하나를 비켜 세운다. 충전기까지 갈 배터리가 없다고 추정되면 보내지 않고 알린다.
@@ -900,10 +902,14 @@ class Dispatcher:
                 s.reason = REASON_REQUIRED
                 self._event('reclassified', s)
         in_session = {s.robot_id for s in self.sessions.values()}
+        # 배터리 부족 인터럽트(3단계)로 작업을 놓은 로봇: 배터리 기준과 상관없이 필수 충전, 맨 앞에 본다
+        self._charge_now = {rid for rid in self._charge_now if rid in self.robots and rid not in in_session}
+        interrupted = sorted((alive[rid] for rid in self._charge_now if rid in alive),
+                             key=lambda r: (r.info.battery_percent, r.info.robot_id))
         reserved = self._reserved()
-        need = sorted((r for rid, r in alive.items() if rid not in in_session and rid not in reserved
-                       and self._healthy(r) and r.info.battery_percent < cfg.low_percent),
-                      key=lambda r: (r.info.battery_percent, r.info.robot_id))
+        need = interrupted + sorted((r for rid, r in alive.items() if rid not in in_session and rid not in reserved
+                                     and self._healthy(r) and r.info.battery_percent < cfg.low_percent),
+                                    key=lambda r: (r.info.battery_percent, r.info.robot_id))
         self.charge_waiting = []
         self.charge_slot_waiting = []
         created = []
@@ -937,9 +943,10 @@ class Dispatcher:
                 self._event('unreachable', robot_id=rid, station=station.name, battery=r.info.battery_percent,
                             detail='충전기까지 갈 배터리가 없다고 추정 → 보내지 않음, 운영자 확인 필요')
                 continue
+            self._charge_now.discard(rid)
             created.append(self._open_session(rid, station, REASON_REQUIRED, now))
         operable = sum(1 for rid, r in alive.items() if self._healthy(r) and rid not in in_session
-                       and r.info.battery_percent >= self.config.min_battery_percent)
+                       and rid not in self._charge_now and r.info.battery_percent >= self.config.min_battery_percent)
         if created and operable - len(created) < min(cfg.min_in_service, len(alive)):
             self._event('shortage', detail=f'필수 충전 때문에 운영 가능 {operable - len(created)}대 < 최소 '
                                            f'{cfg.min_in_service}대 (안전한 에너지 먼저)')
@@ -1158,7 +1165,10 @@ class Dispatcher:
                 and not self._is_opportunity(t.info.task_id)} | self._charge_now
 
     def _charge_interrupted(self, alive: dict[str, RobotEntry], now: float) -> list[ChargeTask]:
-        """인터럽트로 작업을 놓은 로봇에게 가장 가까운 빈 충전기 작업을 낸다. 빈 충전기가 없으면 다음에 다시 본다."""
+        """인터럽트로 작업을 놓은 로봇에게 가장 가까운 빈 충전기 작업을 낸다. 빈 충전기가 없으면 다음에 다시 본다.
+
+        수시 충전(opportunity)에서는 부르지 않는다: _plan_required가 같은 로봇을 필수 충전으로 연다.
+        """
         created = []
         for rid in sorted(self._charge_now):
             robot = alive.get(rid)
@@ -1172,13 +1182,10 @@ class Dispatcher:
                 continue
             if robot.task_id:
                 continue
-            # 예약 없이 충전기 위에 서 있는 다른 로봇 (충전을 마치고 일을 기다리는 로봇 등)의 자리는 뺀다.
-            # amr_fleet_core.plan_charging의 standing과 같은 규칙. 자동 충전을 끄면 충전을 마친 로봇이 대기 위치로
-            # 가지 않고 충전기 위에 남아, 다음 인터럽트 로봇이 같은 충전기로 갔다 (#336 리뷰)
-            standing = {s.name for s in self.config.chargers for other, r in alive.items()
-                        if other != rid and other not in charging
-                        and math.dist(r.info.xy, s.xy) <= self.config.charge.occupied_radius_m}
-            station = nearest_free(robot.info.xy, self.config.chargers, set(charging.values()) | standing)
+            # 충전 중·예약된 충전기와 다른 로봇이 서 있는 충전기(충전을 마치고 일을 기다리는 로봇 등)는 뺀다
+            # (_taken_chargers, 수시 충전과 같은 규칙). 자동 충전을 끄면 충전을 마친 로봇이 대기 위치로 가지 않고
+            # 충전기 위에 남아, 다음 인터럽트 로봇이 같은 충전기로 갔다 (#336 리뷰)
+            station = nearest_free(robot.info.xy, self.config.chargers, self._taken_chargers(alive, rid))
             if station is None:
                 continue
             self._charge_now.discard(rid)
