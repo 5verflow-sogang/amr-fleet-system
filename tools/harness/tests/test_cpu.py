@@ -199,6 +199,7 @@ def test_sampler_memory_by_role_and_per_process(tmp_path):
     write(1_000_000, 180, 40, 1200)
     row = sampler.sample(1.0)
     assert (row['mem_mb'], row['mem_mb_sim'], row['mem_mb_server'], row['mem_mb_robot_max']) == (1200, 300, 40, 180)
+    assert row['mem_mb_rss'] == 180 + 40 + 300      # cgroup(파일 캐시 포함)과 따로 RSS 합
     top = {name: (first, last, peak) for name, first, last, peak in sampler.top_memory()}
     assert top['amr_01/planner_server'] == (100, 180, 180)
     assert top['fleet_manager'] == (50, 40, 50)
@@ -206,7 +207,8 @@ def test_sampler_memory_by_role_and_per_process(tmp_path):
 
 def test_cpu_metrics_memory_growth(tmp_path):
     rows = [{**{k: '' for k in CSV_HEADER}, 'cores': '1', 'cpu_pct': '10', 'allowed_cores': '16',
-             'mem_mb': str(1000 + 10 * i), 'mem_mb_server': '50', 'mem_mb_robot_max': '200'} for i in range(20)]
+             'mem_mb': str(1000 + 10 * i), 'mem_mb_rss': '600', 'mem_mb_server': '50', 'mem_mb_robot_max': '200'}
+            for i in range(20)]
     with (tmp_path / 'cpu.csv').open('w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=CSV_HEADER)
         w.writeheader()
@@ -215,3 +217,4 @@ def test_cpu_metrics_memory_growth(tmp_path):
     assert out['sys.mem_mb.max'] == 1190
     assert out['sys.mem_mb.growth'] == pytest.approx(1185 - 1005)     # 마지막 2개 평균 − 처음 2개 평균
     assert out['sys.mem_mb_server.growth'] == 0
+    assert out['sys.mem_mb_rss.growth'] == 0        # 캐시만 늘면 RSS 판정은 0

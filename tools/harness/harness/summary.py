@@ -309,8 +309,9 @@ def cpu_metrics(run_dir: Path) -> dict[str, float]:
                 out[f'sys.cpu_ref_pct.{key}.mean'] = 100.0 * out[f'sys.cpu_cores.{key}.mean'] / REF_CORES
                 out[f'sys.cpu_ref_pct.{key}.p95'] = 100.0 * out[f'sys.cpu_cores.{key}.p95'] / REF_CORES
     out['sys.cpu_samples'] = len(cores)
-    # 메모리 (연속 운용 I15). 처음·마지막은 앞뒤 10 % 구간 평균, growth = 마지막 − 처음 (누수면 계속 커진다)
-    for key in ('mem_mb', 'mem_mb_server', 'mem_mb_robot_max'):
+    # 메모리 (연속 운용 I15). 처음·마지막은 앞뒤 10 % 구간 평균, growth = 마지막 − 처음 (누수면 계속 커진다).
+    # 누수 판정은 mem_mb_rss (mem_mb는 cgroup이라 파일 캐시가 쌓여도 커진다)
+    for key in ('mem_mb', 'mem_mb_rss', 'mem_mb_server', 'mem_mb_robot_max'):
         values = _floats(rows, key)
         if values:
             k = max(1, len(values) // 10)
