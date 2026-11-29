@@ -16,6 +16,13 @@
   완료 = 작업표 state가 COMPLETED(2)가 된 시각. 종류는 task_type이 TYPE_COLLECT(3)면 회수 호출.
 - 1막 회수 대기: 회수 호출마다 할당 − 요청 (평균, 최대, 끝까지 미할당 수)
 - 2막 기아 시간: 일반 작업이 기다리는데 일반 작업이 하나도 할당되지 않은 가장 긴 구간 (collect_aging.starvation과 같은 식)
+
+2차 측정 1-1·1-2 (11/16 재측정 계획 3장, order_metrics)
+- 주문: 목표 자리(1-1 stall_6, 1-2 stall_5)를 pickup 또는 dropoff로 가진 첫 작업
+- 주 지표 = 요청 → 배식대 앞 1.5 m: 맡은 로봇 중심이 목표 자리(stations_restaurant.yaml 좌표) 1.5 m 안에 처음 든 시각 − 요청.
+  못 들면 "녹화 끝 이상"으로 두고 하한(녹화 끝 − 요청)을 낸다 (censored)
+- 멈춘 횟수·시간은 "주문 → 도킹 시작"까지만 센다. 도킹을 못 했으면 주문 뒤 300 s까지 (녹화 길이에 따라 달라지지 않게)
+- 로봇 전체 이동 거리: 모든 로봇 자세 차분의 합. 0 m면 무효 실행이다 (계획 3.1)
 """
 
 from __future__ import annotations
@@ -215,3 +222,67 @@ def scene2(tasks: dict[str, TableTask], cutoff: float, window: Optional[tuple[fl
                 'assign_order': [k.task_id for k in sorted((k for k in tasks.values() if k.assign is not None),
                                                            key=lambda k: k.assign)]})
     return out
+
+
+# ---------------------------------------------------------------- 2차 측정 1-1·1-2 (11/16 재측정 계획 3장)
+ARRIVE_RADIUS_M = 1.5
+STOP_CAP_S = 300.0
+
+
+def first_within(track: Sequence[tuple[float, float, float]], xy: tuple[float, float], radius: float,
+                 t0: float) -> Optional[float]:
+    """[(t, x, y)]에서 t0 이후 xy의 radius 안에 처음 든 시각. 없으면 None."""
+    for t, x, y in sorted(track):
+        if t >= t0 and math.hypot(x - xy[0], y - xy[1]) <= radius:
+            return t
+    return None
+
+
+def phase_time(task_id: str, statuses: Sequence[dict], phase: str) -> Optional[float]:
+    """task_id가 phase 단계를 처음 보고한 시각."""
+    return min((s['t'] for s in statuses if s['task_id'] == task_id and s['phase'] == phase), default=None)
+
+
+def moved_m(robot_states: dict[str, list]) -> float:
+    """모든 로봇이 움직인 거리 합 (m)."""
+    total = 0.0
+    for track in robot_states.values():
+        pts = sorted(track)
+        total += sum(math.hypot(x1 - x0, y1 - y0) for (_, x0, y0), (_, x1, y1) in zip(pts, pts[1:]))
+    return round(total, 2)
+
+
+def order_task(tasks: dict[str, TableTask], station: str) -> Optional[TableTask]:
+    """station을 pickup 또는 dropoff로 가진 첫 작업 (요청 순)."""
+    return min((k for k in tasks.values() if station in (k.pickup, k.dropoff)), key=lambda k: k.request, default=None)
+
+
+def order_metrics(tasks: dict[str, TableTask], statuses: Sequence[dict], robot_states: dict[str, list],
+                  station: str, station_xy: tuple[float, float], end: float, radius: float = ARRIVE_RADIUS_M,
+                  stop_cap_s: float = STOP_CAP_S, **stop_kw) -> Optional[dict]:
+    """주문 하나의 2차 측정 지표. 주문이 없으면 None (무효 실행).
+
+    end = 녹화 끝 시각. 반환:
+    - arrive_s / request_to_arrive_s: 1.5 m 안에 든 시각과 요청부터 걸린 시간 (못 들면 None)
+    - censored: 녹화 끝까지 못 들었다. 그때 request_to_arrive_s 자리에 하한 lower_bound_s(녹화 끝 − 요청)를 쓴다
+    - dock_s: 도킹 시작 시각, stop_window_end_s: 멈춤을 센 구간 끝 (도킹 시작, 없으면 요청 + stop_cap_s, 녹화 끝을 넘지 않음)
+    - stop_window_complete: 정해진 구간이 녹화 안에 다 들었나 (제한 시간에 끊긴 실행은 False일 수 있다)
+    - stops, stop_s, ...: stops()와 같다 (그 로봇 자세가 있을 때만)
+    """
+    task = order_task(tasks, station)
+    if task is None:
+        return None
+    track = robot_states.get(task.assignee) if task.assignee else None
+    arrive = first_within(track, station_xy, radius, task.request) if track else None
+    dock = phase_time(task.task_id, statuses, 'docking')
+    planned_end = dock if dock is not None else task.request + stop_cap_s
+    window_end = min(planned_end, end)
+    row = {'task_id': task.task_id, 'robot': task.assignee, 'station': station, 'request_s': round(task.request, 2),
+           'arrive_s': None if arrive is None else round(arrive, 2),
+           'request_to_arrive_s': None if arrive is None else round(arrive - task.request, 2),
+           'censored': arrive is None, 'lower_bound_s': None if arrive is not None else round(end - task.request, 2),
+           'dock_s': None if dock is None else round(dock, 2), 'stop_window_end_s': round(window_end, 2),
+           'stop_window_complete': planned_end <= end}
+    if track and window_end > task.request:
+        row.update(stops(track, task.request, window_end, arrived=dock is not None, **stop_kw))
+    return row

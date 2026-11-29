@@ -12,6 +12,9 @@
 - 0초: 0초 단계는 after.near로 "먼저 비는 로봇이 하역 2 m 앞"에 맞추므로 실제 속도와 상관없이 그 로봇이 0초 직후 빈다.
   다만 2막은 2인석 배달이 60 s 기다린 뒤라야 하므로 4호 작업이 그보다 먼저 끝나면 안 된다 - 관측 평균(약 0.2 m/s)의
   평균보다 조금 빠른 V_CHECK 0.25 m/s로도 0초(약 66 s) 뒤 10 s 넘게 남는 길이를 요구한다 (2막만 쓴다)
+
+옛 배치 기록: 배치 v2(배식대 buffet_1·2)와 예전 걷는 손님 파일 기준 계산이다 (plan_tools.py 머리말). 손님 파일을 #370에서
+지워 지금 dev에서는 까닭을 알리고 끝난다. 다시 보려면 #355 이전 커밋에서 돌린다.
 """
 import argparse
 import itertools
@@ -26,6 +29,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from detour import costmap, load_map, plan  # noqa: E402
+from plan_tools import old_guest_file  # noqa: E402
 
 ORDER = ['amr_05', 'amr_04', 'amr_03', 'amr_02', 'amr_01']
 BOOTHS = ['b01', 'b02', 'b03']
@@ -348,7 +352,7 @@ def search(R, key_robot, forbid, key_min, key_max, gap, iterations, seed=1):
 def s12(R):
     """1-2 시작 작업 2건: 1호보다 동쪽 로봇이 가까운 픽업, 좁은 동쪽 좌석을 안 지나고, 1-2 화면(서쪽, x < -6)과 핵심 자리
     (buffet_2, t11)에서 떨어진 자리. 1-2 손님 파일(peak_scene12) 경로 1 m 안 자리는 뺀다."""
-    peak = guest_near(R.st, R.ws / 'simulation/amr_gazebo/config/dynamic_obstacles_restaurant_peak_scene12.yaml')
+    peak = guest_near(R.st, old_guest_file(R.ws, 'dynamic_obstacles_restaurant_peak_scene12.yaml'))   # 옛 배치 기록 (머리말)
     robots = {k: tuple(v[:2]) for k, v in yaml.safe_load(
         open(R.ws / 'bringup/amr_bringup/config/robots_restaurant_s12.yaml'))['robots'].items()}
     R.robots = robots
@@ -379,8 +383,9 @@ def main():
     ap.add_argument('--astar', required=True)
     ap.add_argument('--iterations', type=int, default=20000)
     a = ap.parse_args()
+    normal_file = old_guest_file(a.ws, 'dynamic_obstacles_restaurant.yaml')   # 옛 배치 기록 (머리말). 지도·costmap 계산 전에 확인
     R = Routes(a.ws, a.astar)
-    normal = guest_near(R.st, R.ws / 'simulation/amr_gazebo/config/dynamic_obstacles_restaurant.yaml')
+    normal = guest_near(R.st, normal_file)
     if a.act == 's12':
         print(json.dumps(s12(R), indent=1))
         return
