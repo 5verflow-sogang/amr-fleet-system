@@ -13,6 +13,8 @@
 #   a      n2d-standard-16 (템플릿 그대로). Gazebo 시나리오
 #   b1~b4  c2d-standard-8. 가짜 로봇 시나리오(fleet_fake)를 나눠 돌릴 때 (연구 1)
 #   c1·c2  n2-standard-16. 식당 시연 녹화(demo_*) 켬/끔 한 쌍 (서울 N2D 한도 16 증설이 거절돼 N2, 한도 200)
+#   s1     n2-standard-32 일반(비 Spot) VM, 최대 20시간. 연속 4시간 운용(test-plan I15)만. 다른 슬롯과 합쳐 80을 넘으면
+#          VM 생성이 실패하니 다른 실험이 적을 때(밤) 돌린다
 # a + c 둘 + b 넷 = 80 vCPU.
 # 지연을 재는 실험은 기계가 다르면 값이 달라지므로 한 실험의 조건은 같은 종류 슬롯(b끼리)에서 돌린다.
 # GitHub는 같은 concurrency 그룹에서 대기 실행을 1개만 남기고 앞의 대기 실행을 취소한다.
@@ -33,7 +35,8 @@ run-name: >-
     contains(format(' {0} ', github.event.inputs.params), ' slot=b3 ') && 'b3 (c2d-8)' ||
     contains(format(' {0} ', github.event.inputs.params), ' slot=b4 ') && 'b4 (c2d-8)' ||
     contains(format(' {0} ', github.event.inputs.params), ' slot=c1 ') && 'c1 (n2-16)' ||
-    contains(format(' {0} ', github.event.inputs.params), ' slot=c2 ') && 'c2 (n2-16)' || 'a (n2d-16)' }} · ${{
+    contains(format(' {0} ', github.event.inputs.params), ' slot=c2 ') && 'c2 (n2-16)' ||
+    contains(format(' {0} ', github.event.inputs.params), ' slot=s1 ') && 's1 (n2-32 일반)' || 'a (n2d-16)' }} · ${{
     github.triggering_actor }}
 
 on:
@@ -88,7 +91,8 @@ concurrency:
       contains(format(' {0} ', github.event.inputs.params), ' slot=b3 ') && 'b3' ||
       contains(format(' {0} ', github.event.inputs.params), ' slot=b4 ') && 'b4' ||
       contains(format(' {0} ', github.event.inputs.params), ' slot=c1 ') && 'c1' ||
-      contains(format(' {0} ', github.event.inputs.params), ' slot=c2 ') && 'c2' || 'a' }}
+      contains(format(' {0} ', github.event.inputs.params), ' slot=c2 ') && 'c2' ||
+      contains(format(' {0} ', github.event.inputs.params), ' slot=s1 ') && 's1' || 'a' }}
   cancel-in-progress: false
 
 env:
@@ -126,7 +130,9 @@ jobs:
             # 시연 녹화용 (11/6). 16코어 Spot 시간당 약 375원. 기존 b 실험과 기종이 섞이지 않게 슬롯을 나눴다.
             # N2D(약 283원)는 서울 한도 16에서 증설 요청이 자동 거절돼(11/2·11/6) 한도 200인 N2를 쓴다
             c1|c2) machine=n2-standard-16 ;;
-            *) echo "::error::slot은 a, b1~b4, c1·c2: $slot"; exit 1 ;;
+            # 연속 운용: 5대 식당 RTF가 16코어에서 약 0.25라 코어를 늘린다 (시뮬레이션 4시간 = 실제 16시간을 줄이려고)
+            s1) machine=n2-standard-32 ;;
+            *) echo "::error::slot은 a, b1~b4, c1·c2, s1: $slot"; exit 1 ;;
           esac
           echo "slot $slot → $machine"
           echo "machine=$machine" >> "$GITHUB_OUTPUT"
@@ -158,18 +164,50 @@ jobs:
           # 템플릿의 startup-script를 같이 넘기지 않으면 러너가 설치되지 않아 작업이 대기열에 머문다
           gcloud compute instance-templates describe "$TEMPLATE" --project "$PROJECT_ID" --format=json \
             | jq -er '.properties.metadata.items[] | select(.key == "startup-script") | .value' > startup.sh
-          # 템플릿의 Spot·최대 실행 시간·디스크는 그대로 두고 VM 종류만 슬롯에 맞춘다
-          gcloud compute instances create "$NAME" \
-            --project "$PROJECT_ID" --zone "$ZONE" \
-            --source-instance-template "$TEMPLATE" --machine-type "$MACHINE" \
-            --labels "purpose=fleet-runner,run=${GITHUB_RUN_ID},scenario=${scenario_label},slot=${SLOT}" \
-            --metadata-from-file jit-config=jit-config.txt,startup-script=startup.sh
+          if [ "$SLOT" = s1 ]; then
+            # s1(연속 운용)만 일반 VM, 최대 20시간: Spot은 중간에 회수될 수 있고 템플릿 최대 실행 시간(5시간)이 짧다.
+            # gcloud --provisioning-model=STANDARD는 템플릿의 preemptible: true와 충돌해 거절되고 --no-preemptible도
+            # 먹지 않아(11/29 확인), API로 scheduling 전체를 넘긴다. 디스크·서비스 계정·네트워크는 템플릿 그대로
+            jq -n --arg name "$NAME" --arg mt "zones/$ZONE/machineTypes/$MACHINE" \
+              --rawfile jit jit-config.txt --rawfile ss startup.sh \
+              --arg run "$GITHUB_RUN_ID" --arg scenario "$scenario_label" --arg slot "$SLOT" \
+              '{name: $name, machineType: $mt,
+                scheduling: {provisioningModel: "STANDARD", preemptible: false, automaticRestart: false,
+                             onHostMaintenance: "MIGRATE", instanceTerminationAction: "DELETE",
+                             maxRunDuration: {seconds: "72000"}},
+                metadata: {items: [{key: "jit-config", value: $jit}, {key: "startup-script", value: $ss}]},
+                labels: {purpose: "fleet-runner", run: $run, scenario: $scenario, slot: $slot}}' > vm.json
+            op=$(curl -sf -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+              -H "Content-Type: application/json" -d @vm.json \
+              "https://compute.googleapis.com/compute/v1/projects/$PROJECT_ID/zones/$ZONE/instances?sourceInstanceTemplate=global/instanceTemplates/$TEMPLATE" \
+              | jq -er .name)
+            # 한도 초과 같은 실패는 작업(operation) 결과로 온다. 끝날 때까지 기다려 오류를 본다
+            for _ in $(seq 60); do
+              [ "$(gcloud compute operations describe "$op" --zone "$ZONE" --project "$PROJECT_ID" \
+                   --format='value(status)')" = DONE ] && break
+              sleep 2
+            done
+            err=$(gcloud compute operations describe "$op" --zone "$ZONE" --project "$PROJECT_ID" \
+              --format='value(error.errors[0].message)')
+            if [ -n "$err" ]; then echo "::error::s1 VM 생성 실패: $err"; exit 1; fi
+            gcloud compute instances describe "$NAME" --zone "$ZONE" --project "$PROJECT_ID" \
+              --format='value(status,scheduling.provisioningModel)'
+            rm vm.json
+          else
+            # 템플릿의 Spot·최대 실행 시간·디스크는 그대로 두고 VM 종류만 슬롯에 맞춘다
+            gcloud compute instances create "$NAME" \
+              --project "$PROJECT_ID" --zone "$ZONE" \
+              --source-instance-template "$TEMPLATE" --machine-type "$MACHINE" \
+              --labels "purpose=fleet-runner,run=${GITHUB_RUN_ID},scenario=${scenario_label},slot=${SLOT}" \
+              --metadata-from-file jit-config=jit-config.txt,startup-script=startup.sh
+          fi
           rm jit-config.txt startup.sh
 
   fleet-test:
     needs: start-runner
     runs-on: [self-hosted, linux, "${{ needs.start-runner.outputs.name }}"]
-    timeout-minutes: 240
+    # 자체 러너 작업은 GitHub 기준 최대 5일. s1(연속 운용)은 VM 최대 실행 시간(20시간)보다 조금 짧게
+    timeout-minutes: ${{ needs.start-runner.outputs.slot == 's1' && 1180 || 240 }}
     outputs:
       dest: ${{ steps.upload.outputs.dest }}
     env:

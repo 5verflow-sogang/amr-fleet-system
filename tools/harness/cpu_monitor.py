@@ -5,7 +5,8 @@
 
 열: time, cores(컨테이너가 쓴 코어 수), allowed_cores, cpu_pct(쓸 수 있는 코어 대비 %), host_cpu_pct(VM 전체, 참고),
 cores_<묶음>(sim·nav2·localization·fleet·perception·other). 계산은 harness/cpu.py.
-끝날 때 같은 폴더에 cpu_procs.csv(프로세스별 평균 코어 수, 큰 순서 40개)를 남긴다.
+끝날 때 같은 폴더에 cpu_procs.csv(프로세스별 평균 코어 수, 큰 순서 40개)와 mem_procs.csv(프로세스별 처음·마지막·최대
+RSS MB, 마지막이 큰 순서 40개. 연속 운용 누수 확인)를 남긴다. 메모리 열은 mem_mb(컨테이너)·mem_mb_<역할>.
 """
 
 import argparse
@@ -61,6 +62,11 @@ def main(argv=None) -> int:
         writer.writerow(['process', 'group', 'cpu_s', 'mean_cores'])
         for name, group, sec, cores in sampler.top_processes(time.time() - started):
             writer.writerow([name, group, f'{sec:.1f}', f'{cores:.3f}'])
+    with out.with_name('mem_procs.csv').open('w', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        writer.writerow(['process', 'first_mb', 'last_mb', 'max_mb'])
+        for name, first, last, peak in sampler.top_memory():
+            writer.writerow([name, f'{first:.1f}', f'{last:.1f}', f'{peak:.1f}'])
     return 0
 
 

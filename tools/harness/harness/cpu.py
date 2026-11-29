@@ -7,6 +7,8 @@
 - 사용률: 사용 코어 수 ÷ 컨테이너가 쓸 수 있는 코어 수(cgroup cpu.max, 없으면 CPU 수). docker --cpus로 기준 기기를 흉내 낼 수 있다
 - 호스트 사용률: /proc/stat (컨테이너 안에서도 VM 전체 값). 참고용
 - 묶음별 코어 수: /proc/<pid>/stat의 utime+stime을 명령줄로 묶는다 (시뮬레이터를 뺀 값을 보고하려고)
+- 메모리 (연속 4시간 운용, I15): 컨테이너 cgroup memory.current(없으면 프로세스 RSS 합)와 역할별 RSS 합 (MB).
+  프로세스별 처음·마지막·최대 RSS는 top_memory()로 본다 (누수는 마지막 − 처음)
 """
 
 from __future__ import annotations
@@ -37,7 +39,9 @@ ROBOT_NS = re.compile(r'__ns:=/?(amr_\d+)')
 # launch 프로세스는 여러 노드를 띄우는 관리 프로세스라 서버 몫이 아니다(other)
 SERVER = re.compile(r'(amr_fleet_manager/fleet_manager\b|__node:=fleet_manager\b)')
 CSV_HEADER = (['time', 'cores', 'allowed_cores', 'cpu_pct', 'host_cpu_pct'] + [f'cores_{g}' for g in GROUP_NAMES]
-              + ['cores_server', 'cores_tool', 'cores_robot_max', 'cores_robot_mean'])
+              + ['cores_server', 'cores_tool', 'cores_robot_max', 'cores_robot_mean']
+              + ['mem_mb', 'mem_mb_sim', 'mem_mb_server', 'mem_mb_robot_max'])
+MB = 1024 * 1024
 
 
 def classify(cmdline: str) -> str:
@@ -109,6 +113,11 @@ def parse_proc_stat(text: str) -> Tuple[int, int]:
     return total - idle, total
 
 
+def parse_statm_rss(statm: str, page_size: int) -> int:
+    """/proc/<pid>/statm 두 번째 필드(상주 페이지 수) → RSS (byte)."""
+    return int(statm.split()[1]) * page_size
+
+
 def parse_pid_ticks(stat: str) -> int:
     """/proc/<pid>/stat → utime + stime (tick). 프로세스 이름에 공백·괄호가 있을 수 있어 마지막 ')' 뒤를 나눈다."""
     rest = stat[stat.rindex(')') + 2:].split()
@@ -130,6 +139,11 @@ class Sampler:
         # 프로세스 이름(proc_label)별 누적 CPU 시간 (s). 끝날 때 cpu_procs.csv로 남겨 어느 노드가 먹는지 본다
         self.proc_seconds: Dict[str, float] = {}
         self.proc_group: Dict[str, str] = {}
+        self.page_size = os.sysconf('SC_PAGE_SIZE') if hasattr(os, 'sysconf') else 4096
+        # 프로세스 이름별 RSS (byte): 처음 본 값, 마지막 값, 최대 (같은 이름이 여럿이면 합)
+        self.mem_first: Dict[str, int] = {}
+        self.mem_last: Dict[str, int] = {}
+        self.mem_max: Dict[str, int] = {}
 
     # --- 읽기 (테스트에서 root를 가짜 폴더로) ---
     def _read(self, rel: str) -> Optional[str]:
@@ -142,6 +156,10 @@ class Sampler:
         text = self._read('sys/fs/cgroup/cpu.stat')
         return parse_cgroup_usage_us(text) if text else None
 
+    def read_cgroup_memory(self) -> Optional[int]:
+        text = self._read('sys/fs/cgroup/memory.current')
+        return int(text) if text and text.strip().isdigit() else None
+
     def allowed_cores(self) -> float:
         text = self._read('sys/fs/cgroup/cpu.max')
         return parse_cpu_max(text, self.cpu_count) if text else float(self.cpu_count)
@@ -150,8 +168,8 @@ class Sampler:
         text = self._read('proc/stat')
         return parse_proc_stat(text) if text else None
 
-    def read_pids(self) -> Iterable[Tuple[int, str, int]]:
-        """(pid, 명령줄, tick). 읽는 사이 끝난 프로세스는 건너뛴다."""
+    def read_pids(self) -> Iterable[Tuple[int, str, int, int]]:
+        """(pid, 명령줄, tick, RSS byte). 읽는 사이 끝난 프로세스는 건너뛴다. statm이 없으면 RSS 0."""
         proc = self.root / 'proc'
         for entry in proc.iterdir() if proc.is_dir() else ():
             if not entry.name.isdigit():
@@ -161,14 +179,20 @@ class Sampler:
                 ticks = parse_pid_ticks((entry / 'stat').read_text())
             except (OSError, ValueError, IndexError):
                 continue
-            yield int(entry.name), cmdline, ticks
+            try:
+                rss = parse_statm_rss((entry / 'statm').read_text(), self.page_size)
+            except (OSError, ValueError, IndexError):
+                rss = 0
+            yield int(entry.name), cmdline, ticks, rss
 
     # --- 한 번 측정 ---
     def sample(self, now: float) -> Optional[dict]:
         """첫 호출은 기준만 잡고 None. 이후 호출마다 지난 호출 이후 구간의 사용량."""
         cgroup = self.read_cgroup_usage_us()
         host = self.read_host()
-        pids = {pid: (cmd, ticks) for pid, cmd, ticks in self.read_pids()}
+        read = list(self.read_pids())
+        pids = {pid: (cmd, ticks) for pid, cmd, ticks, _ in read}
+        mem = self._memory(read)
         row = None
         if self.prev_time is not None and now > self.prev_time:
             dt = now - self.prev_time
@@ -199,10 +223,38 @@ class Sampler:
                    'host_cpu_pct': host_pct, **{f'cores_{g}': v for g, v in groups.items()},
                    'cores_server': roles.get('server', 0.0), 'cores_tool': roles.get('tool', 0.0),
                    'cores_robot_max': max(robots, default=0.0),
-                   'cores_robot_mean': sum(robots) / len(robots) if robots else 0.0}
+                   'cores_robot_mean': sum(robots) / len(robots) if robots else 0.0, **mem}
         self.prev_time, self.prev_cgroup, self.prev_host = now, cgroup, host
         self.prev_pids = {pid: ticks for pid, (_, ticks) in pids.items()}
         return row
+
+    def _memory(self, read) -> dict:
+        """이번 측정의 메모리 열 (MB). 프로세스 이름별 처음·마지막·최대 RSS도 갱신한다."""
+        by_label: Dict[str, int] = {}
+        roles: Dict[str, int] = {}
+        sim = 0
+        for _, cmd, _, rss in read:
+            label = proc_label(cmd)
+            by_label[label] = by_label.get(label, 0) + rss
+            r = role(cmd)
+            roles[r] = roles.get(r, 0) + rss
+            if classify(cmd) == 'sim':
+                sim += rss
+        for label, rss in by_label.items():
+            self.mem_first.setdefault(label, rss)
+            self.mem_last[label] = rss
+            self.mem_max[label] = max(self.mem_max.get(label, 0), rss)
+        total = self.read_cgroup_memory()
+        if total is None:
+            total = sum(by_label.values())
+        robots = [v for k, v in roles.items() if k.startswith('amr_')]
+        return {'mem_mb': total / MB, 'mem_mb_sim': sim / MB, 'mem_mb_server': roles.get('server', 0) / MB,
+                'mem_mb_robot_max': max(robots, default=0) / MB}
+
+    def top_memory(self, limit: int = 40) -> list:
+        """마지막 RSS가 큰 순서로 [(이름, 처음 MB, 마지막 MB, 최대 MB)]. 누수는 마지막 − 처음으로 본다."""
+        rows = sorted(self.mem_last.items(), key=lambda kv: -kv[1])[:limit]
+        return [(name, self.mem_first[name] / MB, last / MB, self.mem_max[name] / MB) for name, last in rows]
 
     def top_processes(self, elapsed_s: float, limit: int = 40) -> list:
         """누적 CPU 시간이 큰 순서로 [(이름, 묶음, CPU 시간 s, 평균 코어 수)]."""
