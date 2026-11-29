@@ -110,6 +110,34 @@ ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacle
   - 패턴 기본값은 `charger_*`, `wait_*`이다.
 - 로그에 충전·복귀를 낼 때와 충전 차례를 기다리는 로봇이 바뀔 때를 남긴다.
 
+### 수시 충전 (`charging.policy: opportunity`, 푸드코트 명세 A)
+
+푸드코트 프로필(`config/fleet_manager_foodcourt.yaml`)에서만 켠다. 기본 `legacy`는 위 자동 충전·아래 피크 대비 그대로이고 코드 경로도 따로다.
+opportunity에서는 고정 피크(`charging.peaks`)를 쓰지 않는다 (설정돼 있으면 경고하고 뺀다).
+
+한 번 배정할 때의 순서 (`dispatcher.py` 수시 충전 절, 한 스레드에서 같은 장부를 본다):
+
+1. 정리: 죽은 로봇의 보내지 않은 작업을 지우고, 충전기 반경을 벗어난 로봇의 충전기를 놓는다(출차 확인)
+2. 필수 충전: `low_percent`(30 %) 미만 유휴 로봇을 빈 충전기로. 최소 운영 대수로 묶지 않고 부족은 로그로 알린다. 충전기까지 갈 배터리가 없다고 추정되면 보내지 않는다. 빈 충전기가 없으면 기회 충전 하나를 비켜 세운다(취소 뒤 대기 위치로)
+3. 일반 업무: 기존 배정 그대로 (우선순위·aging·claim·에너지 검사)
+4. 수요: 필요 대수 = `max(min_in_service, 진행 + 대기 작업, ceil(λ × T̄ / target_utilization) + reserve_robots)`. 모자라면 기회 충전만 회수한다. 실제 대기 작업이 있으면 `min_charge_s`를 무시하고 그 작업을 맡을 수 있는 로봇부터, 예측만으로는 `recall_min_percent` 이상·`min_charge_s` 지난 로봇만
+5. 기회 충전: `min_idle_s` 이상 놀고 `opportunity_start_percent`(85 %) 밑, cooldown 아님, 맡을 작업 없음, 순이득(`amr_fleet_core.energy.opportunity_gain`) ≥ `min_net_gain_percent`이면 가장 가까운 빈 충전기로 (100 %까지)
+6. 충전기 위에 서서 충전하지 않는 유휴 로봇은 대기 위치로 비켜 준다 (85 % 이상, 필수 충전 대기, cooldown 끝)
+
+- 충전 장부(`Dispatcher.sessions`): 로봇·작업·충전기·이유(필수/기회)·만든 시각·충전 시작·취소 번호·취소 이유. 단계(reserved → go_charge → docking → charging, cancel_pending)는 작업 장부와 로봇 보고에서 읽는다
+- 취소는 `ACTION_CANCEL`을 같은 번호로 최종 보고까지 재전송한다. 재전송 한도를 넘으면 그 로봇을 격리해 업무를 주지 않는다. 로봇이 그 작업 없이 IDLE을 보고하면 취소된 것으로 정리한다
+- 취소·완료 뒤 로봇이 IDLE을 보고해야 새 명령(업무·충전·복귀)을 준다. 회수한 로봇이 업무를 받으면 그 이동이 곧 출차이고 RETURN은 보내지 않는다
+- 기회 충전 작업 ID는 `charge_opp_<로봇>_<번호>` (필수는 예전과 같은 `charge_<로봇>_<번호>`)
+- 시작 로그에 스테이션 파일·map 원점·충전기 좌표를 찍는다. 충전 결정은 한 줄씩(같은 경고는 30 s에 한 번), 수요 요약은 바뀔 때만
+
+```bash
+# 식당 + 푸드코트 수시 충전 (Fleet만)
+ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true \
+    extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+# 가짜 로봇 비교 (legacy L / 수시 O, 주문 burst 또는 rush)
+tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set load=rush --label o_rush
+```
+
 ### 피크 대비 충전 (`charging.peaks`, 4단계)
 
 자동 충전을 켜고 피크 시간대를 주면 시간대마다 충전 규칙을 바꾼다. 시각은 서버 시작부터 잰 노드 시계(s)이고, 작업 생성기 `profile`의 바쁜 구간과 같은 시각으로 맞춘다. 생성기는 서버가 뜬 뒤 수 초 늦게 시작한다.

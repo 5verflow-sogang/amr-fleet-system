@@ -1,0 +1,49 @@
+# 푸드코트 수시 충전 프로필 (기능 개선 명세 A). fleet_manager.yaml 위에 식당 설정과 같이 얹는다:
+#   ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true \
+#       extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+#   ros2 launch amr_bringup system.launch.py ... fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+#
+# 동작 (amr_fleet_core charging, amr_fleet_manager dispatcher plan_opportunity):
+# - 30 % 밑(필수)은 빈 충전기만 있으면 보낸다. 최소 운영 대수로 묶지 않는다 (안전한 에너지가 먼저, 부족은 로그)
+# - 일반 업무를 먼저 맡긴 뒤, 업무 뒤 min_idle_s 이상 놀고 opportunity_start_percent 밑인 로봇을 충전한다 (100 %까지)
+# - 필요 대수 = max(min_in_service, 진행 + 대기 작업, ceil(λ × T̄ / target_utilization) + reserve_robots).
+#   로봇 수 − 필요 대수만큼만 기회 충전에 쓴다 (충전기 3개 이하)
+# - 대기 작업이 생기거나 필요 대수가 늘면 기회 충전만 취소해 업무로 돌린다 (필수 충전은 자동 취소 안 함)
+# - 충전을 끝낸 로봇은 위치가 충전기 반경(0.5 m)을 벗어나야 그 충전기를 놓는다 (로봇 BT에 출차 단계는 없다)
+# 시간은 노드 시계 s (use_sim_time이면 시뮬레이션 시간), SOC %, 변화량 %p.
+fleet_manager:
+  ros__parameters:
+    charging:
+      enabled: true
+      policy: opportunity
+      stations_file: stations_restaurant.yaml
+      # 식당 정답 지도는 map = world
+      map_origin_in_world: [0.0, 0.0, 0.0]
+      # 필수 충전 기준 (기존 경계 그대로: 30 % 미만만 필수)
+      low_percent: 30.0
+      # 운영 최소 대수 (5대 중 2대). 로봇 수보다 크면 로봇 수로 묶고 경고한다
+      min_in_service: 2
+      # 이 값 밑이면 유휴 시 기회 충전. 너무 자주 충전기로 가면 95로 올려 본다
+      opportunity_start_percent: 85.0
+      # 돌발 주문용 예비 대수 (수요 추정에만 더한다)
+      reserve_robots: 1
+      demand_window_s: 120.0
+      # 실측 전 평균 업무 시간 임시값 (완료 작업이 쌓이면 이동평균으로 바뀐다)
+      service_time_default_s: 60.0
+      target_utilization: 0.8
+      min_idle_s: 5.0
+      min_charge_s: 10.0
+      cooldown_s: 15.0
+      min_net_gain_percent: 2.0
+      plan_period_s: 1.0
+      # 순이득 계산용 (실측 전 추정값). 식당은 도킹 장치가 없어 충전기 자세까지 주행 후 충전한다
+      dock_s: 5.0
+      exit_s: 5.0
+      # 예상 유휴 시간 상한 (작업이 없을 때도 무한대로 보지 않는다)
+      idle_horizon_s: 300.0
+      # 대기 작업 없이 예측만으로 회수할 때 기회 충전 로봇에게 요구하는 배터리 (low 30 + 여유 5)
+      recall_min_percent: 35.0
+    energy:
+      # 수시 충전은 에너지 예측 배정과 같이 쓴다 (회수할 로봇이 대기 작업을 끝내고 충전기까지 갈 수 있는지 본다).
+      # 소모율은 로봇 BT(amr_bt battery.*)와 같은 fleet_manager.yaml 값. 충전 목표 100 %는 로봇 기본과 같다
+      enabled: true

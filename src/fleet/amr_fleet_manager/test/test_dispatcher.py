@@ -1051,3 +1051,378 @@ def test_server_charge_tasks_never_interrupted():
 def test_negative_interrupt_reserve_rejected():
     with pytest.raises(ValueError):
         make(interrupt_reserve_percent=-1.0)
+
+
+# ---- 수시 충전 (charging.policy=opportunity, 명세 AT01~AT10) ----
+
+from amr_fleet_core.charging import REASON_OPPORTUNITY, REASON_REQUIRED  # noqa: E402
+
+from amr_fleet_manager.dispatcher import CANCEL_DEMAND, CANCEL_REQUIRED_SLOT  # noqa: E402
+
+CHARGING_MODE, ERROR_MODE, ESTOP_MODE = 2, 3, 4
+OPP_CHARGERS = tuple(Station(f'charger_c{i}', (float(2 * i), -10.0)) for i in (1, 2, 3))
+OPP_WAITS = tuple(Station(f'wait_{i}', (20.0, float(i))) for i in (1, 2, 3, 4, 5))
+# 로봇 배터리 모델과 같게: 1 m당 0.05 % + 정지 0.002 %/s, 1 m/s, 직선, 충전 0.5 %/s
+OPP_ENERGY = EnergyModel(move_per_m=0.05, idle_per_s=0.002, speed_mps=1.0, path_factor=1.0, reserve_percent=5.0,
+                         charge_per_s=0.5)
+
+
+def opp(**charge):
+    charge = {'low_percent': 30.0, 'min_in_service': 2, **charge}
+    return make(charging_enabled=True, energy_check=True, energy=OPP_ENERGY, min_battery_percent=20.0,
+                charge=ChargeConfig(policy='opportunity', **charge), chargers=OPP_CHARGERS, wait_stations=OPP_WAITS)
+
+
+def job(task_id, pickup=(1.0, 0.0), dropoff=(5.0, 5.0)):
+    return TaskInfo(task_id=task_id, task_type=0, dropoff_xy=dropoff, pickup_xy=pickup, priority=0, created=0.0)
+
+
+def tick(d, now):
+    """노드 _assign()과 같은 순서. (할당 명령, 취소 명령)."""
+    d.plan_charging(now, now)
+    commands, _ = d.assign(now, aging_now=now)
+    d.plan_opportunity(now)
+    commands += d.dispatch_directed(now)
+    return commands, d.charge_cancels(now)
+
+
+def robots_at(d, batteries, now, xy=None, mode=IDLE, idle_for=10.0):
+    """amr_01.. 을 (i, 0)에 둔다. 처음 보는 로봇은 idle_for 초 전부터 놀았다고 본다 (min_idle_s를 넘기게)."""
+    for i, b in enumerate(batteries, start=1):
+        rid = f'amr_0{i}'
+        info = robot(rid, xy(i) if xy else (float(i), 0.0), mode=mode, battery=b)
+        if rid not in d.robots and idle_for > 0:
+            d.update_robot(info, '', now - idle_for)
+        d.update_robot(info, d.robots[rid].task_id if rid in d.robots else '', now)
+
+
+def charging_now(d, now):
+    """보낸 충전 작업을 로봇이 받아 충전기 위에서 충전 중이라고 보고한다."""
+    by_name = {s.name: s.xy for s in OPP_CHARGERS}
+    for s in list(d.sessions.values()):
+        task = d.tasks[s.task_id]
+        if not task.assignee:
+            continue
+        d.on_ack(s.robot_id, task.assignment_id, True, now=now)
+        d.on_status(s.task_id, s.robot_id, STATE_IN_PROGRESS, now=now, phase='charging')
+        r = d.robots[s.robot_id].info
+        d.update_robot(robot(s.robot_id, by_name[s.station], mode=CHARGING_MODE, battery=r.battery_percent),
+                       s.task_id, now)
+
+
+def opp_sessions(d):
+    return sorted(s.robot_id for s in d.sessions.values() if s.reason == REASON_OPPORTUNITY)
+
+
+def test_opportunity_config_checks_battery_order():
+    with pytest.raises(ValueError):           # min_battery <= low
+        make(charge=ChargeConfig(policy='opportunity', low_percent=30.0), min_battery_percent=35.0)
+    with pytest.raises(ValueError):           # opportunity_start <= 충전 목표
+        make(charge=ChargeConfig(policy='opportunity', opportunity_start_percent=95.0),
+             energy=EnergyModel(charge_target_percent=90.0))
+
+
+def test_at01_idle_fleet_charges_up_to_three_keeps_two_available():
+    d = opp()
+    robots_at(d, [50.0, 60.0, 70.0, 80.0, 75.0], 0.0, idle_for=0.0)
+    assert tick(d, 0.0) == ([], [])                        # 마지막 업무 뒤 min_idle_s(5 s) 전
+    robots_at(d, [50.0, 60.0, 70.0, 80.0, 75.0], 6.0)
+    commands, cancels = tick(d, 6.0)
+    assert sorted(c.robot_id for c in commands) == ['amr_01', 'amr_02', 'amr_03'] and cancels == []
+    assert all(c.task_id.startswith('charge_opp_') for c in commands)
+    assert opp_sessions(d) == ['amr_01', 'amr_02', 'amr_03']
+    assert len({s.station for s in d.sessions.values()}) == 3          # 충전기 3개에 한 대씩
+    assert d.last_demand.required == 2                                 # max(최소 2, 0, 0 + 예비 1)
+
+
+def test_at02_normal_tasks_first_then_spare_robots_charge():
+    d = opp()
+    robots_at(d, [50.0, 60.0, 70.0, 80.0, 75.0], 6.0)
+    d.add_task(job('t1', (1.0, 0.0)), received_at=6.0)
+    d.add_task(job('t2', (2.0, 0.0)), received_at=6.0)
+    commands, _ = tick(d, 6.0)
+    assert [(c.task_id, c.robot_id) for c in commands[:2]] == [('t1', 'amr_01'), ('t2', 'amr_02')]
+    # λ = 2/120 → ceil(1/60 × 60 / 0.8) + 1 = 3대 필요 → 5대 중 2대만 충전, 1대(amr_04, 가장 높음)는 남긴다
+    assert d.last_demand.required == 3
+    assert opp_sessions(d) == ['amr_03', 'amr_05']
+
+
+def test_at03_soc_boundaries():
+    d = opp()
+    robots_at(d, [29.9, 30.0, 85.0, 100.0], 6.0)
+    tick(d, 6.0)
+    reasons = {s.robot_id: (s.reason, s.task_id.split('_amr')[0]) for s in d.sessions.values()}
+    # 30 % 미만만 필수 (기존 경계 그대로), 30 %는 기회 충전 후보, 85 %·100 %는 새 기회 충전 제외
+    assert reasons == {'amr_01': (REASON_REQUIRED, 'charge'), 'amr_02': (REASON_OPPORTUNITY, 'charge_opp')}
+
+
+def test_at03_insufficient_gain_skips_opportunity_but_not_required():
+    # 쉴 시간이 10 s뿐이면 충전기까지 가서 채울 수 없다 (순이득 < 2 %p). 필수 충전에는 이 규칙을 안 쓴다
+    d = opp(idle_horizon_s=10.0)
+    robots_at(d, [25.0, 50.0, 60.0], 6.0)
+    tick(d, 6.0)
+    assert [(s.robot_id, s.reason) for s in d.sessions.values()] == [('amr_01', REASON_REQUIRED)]
+
+
+def _three_charging(d):
+    robots_at(d, [50.0, 60.0, 70.0, 80.0, 75.0], 6.0)
+    tick(d, 6.0)
+    charging_now(d, 7.0)
+    for rid in ('amr_04', 'amr_05'):
+        d.update_robot(robot(rid, (float(rid[-1]), 0.0), battery=d.robots[rid].info.battery_percent), '', 7.0)
+
+
+def test_at04_burst_cancels_only_needed_and_no_double_assignment():
+    d = opp()
+    _three_charging(d)
+    for i in (1, 2, 3):
+        d.add_task(job(f't{i}', (4.0, 0.0)), received_at=8.0)
+    commands, cancels = tick(d, 8.0)
+    assert sorted(c.task_id for c in commands) == ['t1', 't2']            # 가용 2대가 먼저 맡는다
+    # 대기 1건 → 1대만 취소. 충전 중인 로봇 중 배터리 높은 쪽(amr_03 70 %)
+    assert [(c.robot_id, c.first) for c in cancels] == [('amr_03', True)]
+    session = d.sessions[cancels[0].task_id]
+    assert session.cancel_reason == CANCEL_DEMAND
+    # 취소 확인 전에는 그 로봇에게 업무를 주지 않는다. 같은 번호로 재전송
+    commands, again = tick(d, 8.5)
+    assert commands == [] and again == []                                  # 재전송 간격 1 s 전
+    commands, again = tick(d, 9.1)
+    assert commands == [] and [(c.assignment_id, c.first) for c in again] == [(cancels[0].assignment_id, False)]
+    assert d.tasks['t3'].assignee == ''
+    # 로봇이 취소 완료를 보고하고 IDLE이 되면 바로 t3를 맡는다. 대기 위치 복귀(RETURN)는 보내지 않는다
+    d.on_status(cancels[0].task_id, 'amr_03', STATE_FAILED, ERROR_CANCELED, now=9.5)
+    assert tick(d, 9.5) == ([], [])                                       # 아직 RobotState가 충전 중
+    d.update_robot(robot('amr_03', (6.0, -10.0), battery=72.0), '', 10.0)
+    commands, _ = tick(d, 10.0)
+    assert [(c.task_id, c.robot_id) for c in commands] == [('t3', 'amr_03')]
+    assert not any(t.info.task_type == TYPE_RETURN for t in d.tasks.values())
+    # 의도한 충전 중단은 실패 재할당으로 세지 않는다
+    assert d.tasks[cancels[0].task_id].state == STATE_FAILED and d.tasks[cancels[0].task_id].failures == 0
+
+
+def test_at05_only_required_charging_keeps_safety_and_reports_shortage():
+    d = opp()
+    robots_at(d, [25.0, 24.0, 23.0], 6.0)
+    tick(d, 6.0)
+    assert sorted(s.reason for s in d.sessions.values()) == [REASON_REQUIRED] * 3
+    assert any(e.kind == 'shortage' for e in d.charge_events)
+    charging_now(d, 7.0)
+    d.add_task(job('t1'), received_at=8.0)
+    commands, cancels = tick(d, 8.0)
+    assert commands == [] and cancels == []                    # 필수 충전은 자동 취소하지 않는다
+    assert d.tasks['t1'].assignee == ''
+
+
+def test_at05_waiting_required_robot_may_still_serve_if_energy_allows():
+    d = opp()
+    robots_at(d, [25.0, 24.0, 23.0, 22.0, 90.0], 6.0)
+    tick(d, 6.0)
+    assert d.charge_slot_waiting == ['amr_01']                 # 충전기 3개 → 가장 높은 25 %가 기다린다
+    assert not any(e.kind == 'cancel' for e in d.charge_events)
+
+
+def test_at06_reservations_never_collide_and_cancel_is_idempotent():
+    d = opp()
+    # 두 로봇이 같은 충전기 옆: 서로 다른 충전기를 받는다. 예약 없이 c3 위에 선 로봇이 있으면 c3는 쓰지 않는다
+    for now in (0.0, 6.0):
+        d.update_robot(robot('amr_01', (2.0, -9.0), battery=50.0), '', now)
+        d.update_robot(robot('amr_02', (2.0, -9.2), battery=55.0), '', now)
+        d.update_robot(robot('amr_09', (6.0, -10.0), mode=CHARGING_MODE, battery=40.0), 'old_task', now)
+        d.update_robot(robot('amr_05', (9.0, 0.0), battery=90.0), '', now)
+        d.update_robot(robot('amr_06', (9.0, 1.0), battery=90.0), '', now)
+    tick(d, 6.0)
+    stations = sorted(s.station for s in d.sessions.values())
+    assert stations == ['charger_c1', 'charger_c2']
+    # 보내기 전 예약은 취소 명령 없이 지운다
+    d2 = opp()
+    robots_at(d2, [50.0, 60.0, 70.0, 80.0, 75.0], 6.0)
+    d2.plan_charging(6.0)
+    d2.assign(6.0)
+    d2.plan_opportunity(6.0)                                   # 만들기만 하고 보내지 않음
+    unsent = sorted(d2.sessions)
+    d2.add_task(job('t1', (4.0, 0.0)), received_at=6.5)
+    d2.add_task(job('t2', (4.0, 0.0)), received_at=6.5)
+    d2.add_task(job('t3', (4.0, 0.0)), received_at=6.5)
+    commands, cancels = tick(d2, 6.5)
+    assert cancels == [] and any(e.kind == 'cancel_unsent' for e in d2.charge_events)
+    assert len(set(unsent) - set(d2.tasks)) >= 1
+    # 취소 ACK나 같은 최종 보고가 두 번 와도 장부가 바뀌지 않는다
+    d3 = opp()
+    _three_charging(d3)
+    for i in (1, 2, 3):
+        d3.add_task(job(f't{i}', (4.0, 0.0)), received_at=8.0)
+    _, cancels = tick(d3, 8.0)
+    assert d3.on_ack('amr_03', cancels[0].assignment_id, True, now=8.1) is False
+    assert d3.on_status(cancels[0].task_id, 'amr_03', STATE_FAILED, ERROR_CANCELED, now=8.2) is True
+    assert d3.on_status(cancels[0].task_id, 'amr_03', STATE_FAILED, ERROR_CANCELED, now=8.3) is False
+
+
+def test_at07_unreachable_full_offline_estop_and_cooldown():
+    d = opp()
+    # 충전기까지 갈 배터리가 없다고 추정되면 보내지 않고 알린다 (100 m × 0.052 %/m = 5.2 % > 2 %)
+    d.update_robot(robot('amr_01', (100.0, 0.0), battery=2.0), '', 6.0)
+    # E-Stop·오류 로봇은 충전하러 보내지 않고 운영 가능으로 세지 않는다
+    d.update_robot(robot('amr_02', (1.0, 0.0), mode=ESTOP_MODE, battery=15.0), '', 6.0)
+    d.update_robot(robot('amr_03', (2.0, 0.0), mode=ERROR_MODE, battery=50.0), '', 6.0)
+    # 상태가 끊긴 로봇도 마찬가지
+    d.update_robot(robot('amr_04', (3.0, 0.0), battery=50.0), '', 0.0)
+    tick(d, 6.0)
+    assert d.sessions == {}
+    assert [e.robot_id for e in d.charge_events if e.kind == 'unreachable'] == ['amr_01']
+    # 충전기 3개가 모두 필수 충전 중이면 기회 충전 없이 기다린다
+    d = opp()
+    robots_at(d, [25.0, 24.0, 23.0, 22.0, 60.0], 6.0)
+    tick(d, 6.0)
+    assert opp_sessions(d) == [] and d.charge_slot_waiting == ['amr_01']
+    # 취소한 로봇은 cooldown_s(15 s) 동안 다시 기회 충전에 들어가지 않는다
+    d = opp()
+    _three_charging(d)
+    for i in (1, 2, 3):
+        d.add_task(job(f't{i}', (4.0, 0.0)), received_at=8.0)
+    _, cancels = tick(d, 8.0)
+    d.on_status(cancels[0].task_id, 'amr_03', STATE_FAILED, ERROR_CANCELED, now=8.5)
+    d.tasks.pop('t3')                                          # 그 사이 주문이 사라졌다
+    d.update_robot(robot('amr_03', (6.0, -10.0), battery=72.0), '', 9.0)
+    tick(d, 20.0 - 10.0)
+    assert 'amr_03' not in opp_sessions(d)
+
+
+def test_at09_full_charge_returns_or_goes_to_work_without_return():
+    by_name = {s.name: s.xy for s in OPP_CHARGERS}
+    for with_work in (False, True):
+        d = opp(min_in_service=0, reserve_robots=0)              # 한 대로 보기 쉽게
+        robots_at(d, [80.0], 6.0)
+        tick(d, 6.0)
+        (s,) = d.sessions.values()
+        charging_now(d, 7.0)
+        d.on_status(s.task_id, 'amr_01', STATE_COMPLETED, now=100.0)
+        assert d.exiting == {'amr_01': s.station}                 # 출차 확인 전까지 충전기를 잡는다
+        if with_work:
+            d.add_task(job('t1', (2.0, -8.0)), received_at=100.0)
+        assert tick(d, 100.0) == ([], [])                         # 아직 RobotState가 충전 중이면 아무것도 안 보낸다
+        d.update_robot(robot('amr_01', by_name[s.station], battery=100.0), '', 100.5)
+        commands, _ = tick(d, 100.5)
+        if with_work:
+            assert [c.task_id for c in commands] == ['t1']
+            assert not any(t.info.task_type == TYPE_RETURN for t in d.tasks.values())
+        else:
+            assert [d.tasks[c.task_id].info.task_type for c in commands] == [TYPE_RETURN]
+        # 위치가 반경을 벗어나야 충전기를 놓는다
+        d.update_robot(robot('amr_01', (by_name[s.station][0], -9.0), battery=100.0), commands[0].task_id, 101.0)
+        tick(d, 101.0)
+        assert d.exiting == {}
+
+
+def test_at09_charger_held_until_robot_physically_leaves():
+    d = opp(min_in_service=0, reserve_robots=0)
+    robots_at(d, [80.0], 6.0)
+    tick(d, 6.0)
+    (s,) = d.sessions.values()
+    charging_now(d, 7.0)
+    d.on_status(s.task_id, 'amr_01', STATE_COMPLETED, now=8.0)
+    # 상태가 끊긴 채(마지막 위치 = 충전기)로도 그 충전기는 다른 로봇에게 가지 않는다
+    for i, rid in enumerate(('amr_02', 'amr_03', 'amr_04'), start=1):
+        d.update_robot(robot(rid, (float(i), 0.0), battery=25.0), '', 20.0)
+    tick(d, 20.0)
+    assert s.station not in {x.station for x in d.sessions.values()}
+    assert d.charge_slot_waiting == ['amr_04']
+
+
+def test_at10_cancel_without_final_status_quarantines_then_recovers():
+    d = opp()
+    _three_charging(d)
+    for i in (1, 2, 3):
+        d.add_task(job(f't{i}', (4.0, 0.0)), received_at=8.0)
+    _, cancels = tick(d, 8.0)
+    sent = 1
+    now = 8.0
+    while 'amr_03' not in d.quarantine:
+        now += 1.0
+        _, again = tick(d, now)
+        sent += len(again)
+        robots_at(d, [], now)
+        d.update_robot(robot('amr_03', (6.0, -10.0), mode=CHARGING_MODE, battery=75.0), cancels[0].task_id, now)
+    assert sent == 1 + d.config.max_resends + 1 and any(e.kind == 'cancel_timeout' for e in d.charge_events)
+    assert d.tasks['t3'].assignee != 'amr_03'
+    # 로봇이 그 작업 없이 IDLE을 보고하면(최종 보고 유실) 취소된 것으로 정리하고 다시 쓴다
+    d.update_robot(robot('amr_03', (6.0, -10.0), battery=75.0), '', now + 0.5)
+    assert 'amr_03' not in d.quarantine and cancels[0].task_id not in d.sessions
+    assert any(e.kind == 'cancel_inferred' for e in d.charge_events)
+
+
+def test_at10_restart_and_decentral_switch_never_double_book():
+    # 서버 재시작: 장부는 비었지만 로봇이 옛 충전 작업으로 충전기 위에 있다 → 그 충전기를 다른 로봇에게 주지 않는다
+    d = opp()
+    d.update_robot(robot('amr_01', (2.0, -10.0), mode=CHARGING_MODE, battery=60.0), 'charge_amr_01_0007', 6.0)
+    robots_at(d, [], 6.0)
+    for i, rid in enumerate(('amr_02', 'amr_03', 'amr_04', 'amr_05'), start=2):
+        d.update_robot(robot(rid, (float(i), 0.0), battery=50.0), '', 6.0)
+    tick(d, 6.0)
+    assert 'charger_c1' not in {s.station for s in d.sessions.values()}
+    assert 'amr_01' not in {s.robot_id for s in d.sessions.values()}
+    # 분산 전환: 그 로봇의 충전 작업이 끝나기 전에는 충전기를 놓지 않고, 운영 가능으로 세지 않는다
+    d = opp()
+    _three_charging(d)
+    d.set_robot_mode('amr_01', True)
+    held = {s.station for s in d.sessions.values()}
+    robots_at(d, [50.0, 60.0, 70.0, 25.0, 75.0], 8.0)
+    tick(d, 8.0)
+    assert held <= {s.station for s in d.sessions.values()}
+    assert d.last_demand.operable == 4
+
+
+def test_required_robot_gets_charger_from_opportunity_robot():
+    # 충전기 3개를 기회 충전이 다 쓰는 중에 놀던 로봇이 30 % 밑 → 기회 충전 하나를 비켜 세우고, 그 로봇이
+    # 충전기를 떠난 뒤 필수 충전을 보낸다
+    d = opp()
+    _three_charging(d)
+    d.update_robot(robot('amr_04', (4.0, 0.0), battery=25.0), '', 8.0)
+    _, cancels = tick(d, 8.0)
+    assert len(cancels) == 1 and d.sessions[cancels[0].task_id].cancel_reason == CANCEL_REQUIRED_SLOT
+    victim = d.sessions[cancels[0].task_id]
+    d.on_status(victim.task_id, victim.robot_id, STATE_FAILED, ERROR_CANCELED, now=8.5)
+    station_xy = next(s.xy for s in OPP_CHARGERS if s.name == victim.station)
+    d.update_robot(robot(victim.robot_id, station_xy, battery=80.0), '', 9.0)
+    d.update_robot(robot('amr_04', (4.0, 0.0), battery=25.0), '', 9.0)
+    commands, _ = tick(d, 9.0)
+    # 비켜 준 로봇은 대기 위치로 가고, 아직 충전기 위라 필수 충전은 기다린다
+    assert [d.tasks[c.task_id].info.task_type for c in commands] == [TYPE_RETURN]
+    assert d.charge_slot_waiting == ['amr_04']
+    d.update_robot(robot(victim.robot_id, (station_xy[0], -8.0), battery=80.0), commands[0].task_id, 10.0)
+    d.update_robot(robot('amr_04', (4.0, 0.0), battery=25.0), '', 10.0)
+    commands, _ = tick(d, 10.0)
+    assert [(c.robot_id, d.sessions[c.task_id].reason) for c in commands] == [('amr_04', REASON_REQUIRED)]
+
+
+def test_predicted_recall_respects_min_charge_but_urgent_does_not():
+    d = opp(min_charge_s=30.0, reserve_robots=3)
+    _three_charging(d)
+    # 대기 작업 없이 예측만 늘었다 (예비 3대로 필요 대수 ↑): 충전 시작 30 s 전이면 회수하지 않는다
+    _, cancels = tick(d, 8.0)
+    assert cancels == []
+    _, cancels = tick(d, 40.0)
+    assert len(cancels) >= 1
+
+
+def test_legacy_policy_never_touches_opportunity_state():
+    d = charging(n=3)
+    _five(d, [25.0, 12.0, 28.0, 18.0, 22.0])
+    d.plan_charging(0.0)
+    d.assign(0.0)
+    assert d.plan_opportunity(0.0) == [] and d.sessions == {} and d.charge_cancels(0.0) == []
+
+
+def test_no_recall_when_no_charging_robot_can_take_the_waiting_task():
+    # 대기 작업이 너무 멀어 어느 로봇도 배터리가 모자라면, 맡지도 못할 기회 충전 로봇을 회수하지 않는다
+    d = opp()
+    _three_charging(d)
+    # 최소 충전 시간(10 s)이 지난 뒤라 예측 회수 조건만으로는 막히지 않는다
+    by_name = {s.name: s.xy for s in OPP_CHARGERS}
+    for s in d.sessions.values():
+        d.update_robot(robot(s.robot_id, by_name[s.station], mode=CHARGING_MODE, battery=90.0), s.task_id, 30.0)
+    for rid in ('amr_04', 'amr_05'):
+        d.update_robot(robot(rid, (float(rid[-1]), 0.0), battery=80.0), '', 30.0)
+    d.add_task(job('far', (4.0, 0.0), dropoff=(2000.0, 0.0)), received_at=30.0)
+    commands, cancels = tick(d, 30.0)
+    assert commands == [] and cancels == [] and d.tasks['far'].assignee == ''
+    assert d.last_demand.queued == 1 and d.last_demand.recalling == 0
