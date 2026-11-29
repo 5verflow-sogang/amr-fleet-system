@@ -49,3 +49,18 @@ def test_vertical_aisles_split_at_table_column_centres(zones):
     # 각 통로의 가운데 줄(x -7.275, -4.225, -1.175, 1.875)은 그 구역 안에 있다
     for x, z in zip([-7.275, -4.225, -1.175, 1.875], aisles):
         assert z.area[0] < x < z.area[1]
+
+
+
+def test_ceiling_cctv_coverage_covers_every_zone():
+    # 혼잡도 source:=cctv 식당: 천장 CCTV 다섯 대의 12 m 시야가 12개 구역을 모두 min_coverage(0.9) 이상 덮는다
+    from amr_fleet_core.cctv_fusion import coverage_fraction
+    from amr_fleet_core.congestion import zones_from_dict
+    config = Path(__file__).resolve().parents[1] / 'config'
+    zones = zones_from_dict(yaml.safe_load((config / 'congestion_zones_restaurant.yaml').read_text(encoding='utf-8')))
+    cams = yaml.safe_load((config / 'cctv_coverage_restaurant.yaml').read_text(encoding='utf-8'))['cameras']
+    params = yaml.safe_load((config / 'congestion_cctv_restaurant.yaml').read_text(encoding='utf-8'))
+    min_coverage = params['congestion']['ros__parameters']['cctv']['min_coverage']
+    polys = [[tuple(p) for p in poly] for poly in cams.values()]
+    cover = {z.zone_id: coverage_fraction(z.area, polys) for z in zones}
+    assert min(cover.values()) >= min_coverage, cover

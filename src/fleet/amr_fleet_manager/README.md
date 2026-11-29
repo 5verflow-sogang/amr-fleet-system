@@ -56,7 +56,9 @@
 
 | 종류 | 이름 | 타입 | 설명 |
 | --- | --- | --- | --- |
-| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | 손님 정답 위치 (frame `world`). `<id>`는 `obstacles_file`에서 읽는다 |
+| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | `source:=ground_truth`(기본): 손님 정답 위치 (frame `world`). `<id>`는 `obstacles_file`에서 읽는다 |
+| Subscribe | `/fleet/cctv_people` | `amr_msgs/msg/CctvPeople` | `source:=cctv`: 고정 카메라 사람 관측 (`amr_cctv_perception`). 정답 위치는 구독하지 않는다 |
+| Publish | `/fleet/congestion_health` | `diagnostic_msgs/msg/DiagnosticArray` | `source:=cctv`: 구역 valid·unknown, 카메라 ok·stale·invalid·no_data |
 | Publish | `/fleet/congestion` | `amr_msgs/msg/ZoneCongestionArray` | `rate_hz`(2 Hz)마다 모든 구역 |
 | Publish | `/fleet/congestion_mask` | `nav_msgs/msg/OccupancyGrid` | 같은 주기, transient local |
 | Publish | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | `nav2_msgs/msg/CostmapFilterInfo` | 시작할 때 한 번, transient local |
@@ -73,7 +75,14 @@
 ros2 launch amr_fleet_manager congestion.launch.py                                  # 물류센터 가짜 구역 + 동적 장애물 5개
 ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant guests:=peak    # 식당: 구역 12개, 일과 손님 20명(기본 10 + 몰림 10), map = world
 ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacles_file:=<손님 yaml> map_origin_in_world:='[x, y, yaw]'
+ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant source:=cctv    # 식당: 천장 CCTV 인식 입력
 ```
+
+**CCTV 입력 (`source:=cctv`, 푸드코트 명세 B)**: 카메라별 마지막 정상 묶음(`cctv.stale_timeout_s` 안)만 쓰고, 그 카메라들의 시야
+(`config/cctv_coverage_restaurant.yaml`)가 구역을 `cctv.min_coverage` 이상 덮어야 센다. 아니면 unknown: `max(마지막 정상 값,
+cctv.unknown_congestion)`을 평활 없이 바로 쓴다 (0명으로 세지 않는다). 다시 보이면 첫 새 값으로 시작한다. 여러 카메라가 같은 사람을
+보면 일대일로 합친다(`amr_fleet_core.cctv_fusion`, 같은 카메라끼리·먼 시각끼리는 안 합친다). 식당 값은
+`config/congestion_cctv_restaurant.yaml`. 정의는 [api.md 4-7절](../../../docs/api.md#4-7-푸드코트-수시-충전과-cctv-혼잡도-1129).
 
 전체 API 명세는 [docs/api.md](../../../docs/api.md)에 반영한다.
 

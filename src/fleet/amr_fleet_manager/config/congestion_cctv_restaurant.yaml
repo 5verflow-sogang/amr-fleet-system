@@ -1,0 +1,20 @@
+# 혼잡도 노드 source:=cctv 식당 값 (congestion.launch.py site:=restaurant source:=cctv가 얹는다). 근거는
+# amr_cctv_perception README의 Gazebo 측정 (천장 CCTV, COCO yolov8n, 12 m 안: 재현율 0.5~0.6, 발 위치 오차 평균
+# 0.2~0.3 m · p90 약 0.6 m, 인식 1 Hz).
+congestion:
+  ros__parameters:
+    cctv:
+      # 카메라 다섯 대를 차례로 추론해 한 카메라 묶음 간격이 맥 CPU + Gazebo에서 약 3 s였다 (11/29 통합 실행, 추론 한 장
+      # 0.5~0.7 s). 한 바퀴 늦어도 끊김으로 보지 않게 5 s (명세 시작값 2.0 s는 카메라 한 대 5 Hz 기준)
+      stale_timeout_s: 5.0
+      # 관측 불가 구역 혼잡도 (보수적 감속·비용 가중 시작값)
+      unknown_congestion: 0.7
+      # 시야가 구역을 이만큼 덮어야 센다. 다섯 대 12 m 시야의 가장 좁은 구역이 0.95라 반올림에 흔들리지 않게 0.9
+      min_coverage: 0.9
+      # 두 카메라가 같은 사람을 본 위치 차이. 통합 실행 bag으로 고른 값 (12 m 유효 거리·유지 1 s와 함께 구역 인원 비
+      # 1.01, 구역 절대 오차 0.40명. 명세 시작값 0.4 m·거리 무제한이면 1.88배로 같은 사람을 두 번 셌다, README)
+      fusion_distance_m: 1.2
+      # 카메라를 차례로 추론해 묶음 시각이 카메라마다 다르다 (한 장 0.5~0.7 s)
+      fusion_time_window_s: 0.6
+      # 잠깐 놓쳐 마지막 관측 위치로 유지한 사람(age_s)을 이 시간까지 센다 (amr_cctv_perception tracker.hold_s와 같게)
+      max_person_age_s: 1.0

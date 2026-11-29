@@ -1,7 +1,13 @@
-"""혼잡도 노드: 손님(동적 장애물) 정답 위치 → 구역별 혼잡도 + Nav2 costmap 마스크. 정의는 docs/api.md 4-5절.
+"""혼잡도 노드: 사람 위치 → 구역별 혼잡도 + Nav2 costmap 마스크. 정의는 docs/api.md 4-5절.
 
-인식 결과가 아니라 시뮬레이터 정답 위치(/dynamic_obstacles/<id>/ground_truth/odom, frame "world")를 쓴다.
-시연이 인식 불안정에 흔들리지 않게 하려는 것이다 (7주차 결정). world → map은 map_origin_in_world로 옮긴다.
+입력(source)은 둘 중 하나만 쓴다 (출력 토픽·마스크 발행자는 이 노드 하나):
+- ground_truth (기본): 시뮬레이터 정답 위치(/dynamic_obstacles/<id>/ground_truth/odom, frame "world"). 시연이 인식
+  불안정에 흔들리지 않게 하려는 것이다 (7주차 결정). world → map은 map_origin_in_world로 옮긴다.
+- cctv: 고정 카메라 사람 인식(/fleet/cctv_people, amr_cctv_perception). 정답 위치는 구독하지 않는다. 카메라별 마지막
+  정상 묶음이 cctv.stale_timeout_s 안이고 그 카메라들의 시야(cctv.coverage_file)가 구역을 cctv.min_coverage 이상 덮어야
+  그 구역을 센다. 아니면 unknown: max(마지막 정상 값, cctv.unknown_congestion)을 바로 쓴다 (0명으로 세지 않는다).
+  구역·카메라 상태는 /fleet/congestion_health(diagnostic_msgs/DiagnosticArray)로 따로 낸다. 카메라 여러 대가 같은 사람을
+  보면 amr_fleet_core.cctv_fusion으로 한 명으로 합친다.
 """
 
 from __future__ import annotations
@@ -10,8 +16,10 @@ from pathlib import Path
 
 import rclpy
 import yaml
-from amr_fleet_core.congestion import CongestionTracker, Mask, ZoneValue, make_mask, zones_from_dict
-from amr_msgs.msg import ZoneCongestion, ZoneCongestionArray
+from amr_fleet_core.cctv_fusion import Observation, coverage_fraction, fuse
+from amr_fleet_core.congestion import ZONE_VALID, CongestionTracker, Mask, ZoneValue, make_mask, zones_from_dict
+from amr_msgs.msg import CctvPeople, ZoneCongestion, ZoneCongestionArray
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import CostmapFilterInfo
 from nav_msgs.msg import Odometry, OccupancyGrid
 from rclpy.executors import ExternalShutdownException
@@ -23,6 +31,21 @@ from .task_gen import world_to_map
 # nav2_msgs/msg/CostmapFilterInfo.type
 FILTER_KEEPOUT = 0
 FILTER_SPEED_PERCENT = 1
+
+
+SOURCES = ('ground_truth', 'cctv')
+
+
+def load_coverage(path: str) -> dict[str, list[tuple[float, float]]]:
+    """카메라 시야 파일: {cameras: {이름: [[x, y], ...]}} (map 좌표 다각형). 꼭짓점이 3개 미만이면 ValueError."""
+    data = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
+    out = {}
+    for cam, poly in (data.get('cameras') or {}).items():
+        pts = [(float(p[0]), float(p[1])) for p in poly]
+        if len(pts) < 3:
+            raise ValueError(f'{path}: {cam} 시야 다각형은 꼭짓점 3개 이상')
+        out[str(cam)] = pts
+    return out
 
 
 def load_obstacle_ids(path: str) -> list[str]:
@@ -77,6 +100,20 @@ class CongestionNode(Node):
         speed_base = self.declare_parameter('speed_filter.base', 100.0).value
         speed_multiplier = self.declare_parameter('speed_filter.multiplier', -0.5).value
 
+        self._source = self.declare_parameter('source', 'ground_truth').value
+        if self._source not in SOURCES:
+            raise ValueError(f'source는 {SOURCES} 중 하나: {self._source}')
+        # CCTV 입력 (source:=cctv)
+        cctv_topic = self.declare_parameter('cctv.topic', '/fleet/cctv_people').value
+        self._cctv_stale_s = self.declare_parameter('cctv.stale_timeout_s', 2.0).value
+        self._unknown_value = self.declare_parameter('cctv.unknown_congestion', 0.7).value
+        self._min_coverage = self.declare_parameter('cctv.min_coverage', 0.95).value
+        coverage_file = self.declare_parameter('cctv.coverage_file', '').value
+        self._fusion_m = self.declare_parameter('cctv.fusion_distance_m', 0.4).value
+        self._fusion_s = self.declare_parameter('cctv.fusion_time_window_s', 0.2).value
+        # 잠깐 놓쳐 마지막 관측 위치로 유지한 사람(CctvPerson.age_s > 0)을 이 시간까지 센다 (0이면 이번 프레임에 보인 사람만)
+        self._max_age = self.declare_parameter('cctv.max_person_age_s', 0.0).value
+
         if not zones_file:
             raise ValueError('zones_file이 필요하다 (혼잡도 구역 파일, api.md 4-5절)')
         zones = zones_from_dict(yaml.safe_load(Path(zones_file).read_text(encoding='utf-8')))
@@ -84,15 +121,35 @@ class CongestionNode(Node):
             raise ValueError(f'구역이 없다: {zones_file}')
         self._areas = [z.area for z in zones]
         self._tracker = CongestionTracker(zones, alpha)
-        ids = [i for i in obstacle_ids if i] or (load_obstacle_ids(obstacles_file) if obstacles_file else [])
-        if not ids:
-            raise ValueError('손님 id가 없다: obstacles_file 또는 obstacle_ids를 준다')
 
         # 손님 id → (수신 시각 [s], map 좌표)
         self._people: dict[str, tuple[float, tuple[float, float]]] = {}
-        for oid in ids:
-            self.create_subscription(Odometry, f'/dynamic_obstacles/{oid}/ground_truth/odom',
-                                     lambda msg, oid=oid: self._on_odom(oid, msg), 10)
+        # 카메라 → (받은 시각 [s], 마지막 묶음)
+        self._batches: dict[str, tuple[float, CctvPeople]] = {}
+        self._health_pub = None
+        self._zone_coverage = [0.0] * len(zones)
+        self._unknown_logged = None
+        if self._source == 'ground_truth':
+            ids = [i for i in obstacle_ids if i] or (load_obstacle_ids(obstacles_file) if obstacles_file else [])
+            if not ids:
+                raise ValueError('손님 id가 없다: obstacles_file 또는 obstacle_ids를 준다')
+            for oid in ids:
+                self.create_subscription(Odometry, f'/dynamic_obstacles/{oid}/ground_truth/odom',
+                                         lambda msg, oid=oid: self._on_odom(oid, msg), 10)
+            source_note = f'손님 정답 위치 {len(ids)}명'
+        else:
+            if not coverage_file:
+                raise ValueError('source:=cctv에는 cctv.coverage_file(카메라 시야 다각형)이 필요하다')
+            self._coverage = load_coverage(coverage_file)
+            if not self._coverage:
+                raise ValueError(f'카메라 시야가 없다: {coverage_file}')
+            self.create_subscription(CctvPeople, cctv_topic, self._on_cctv,
+                                     QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))
+            self._health_pub = self.create_publisher(
+                DiagnosticArray, '/fleet/congestion_health',
+                QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))
+            source_note = (f'CCTV {cctv_topic} (카메라 시야 {sorted(self._coverage)}, stale {self._cctv_stale_s:g} s, '
+                           f'unknown {self._unknown_value:g}, 시야 ≥ {self._min_coverage:g})')
 
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -112,19 +169,79 @@ class CongestionNode(Node):
             self._info_pubs.append(pub)
 
         self.create_timer(1.0 / rate_hz, self._tick)
-        self.get_logger().info(
-            f'혼잡도: 구역 {len(zones)}개 ({zones_file}), 손님 {len(ids)}명, {rate_hz} Hz')
+        self.get_logger().info(f'혼잡도 [{self._source}]: 구역 {len(zones)}개 ({zones_file}), {source_note}, {rate_hz} Hz')
 
     def _on_odom(self, oid: str, msg: Odometry):
         p = msg.pose.pose.position
         x, y, _ = world_to_map((p.x, p.y, 0.0), self._origin)
         self._people[oid] = (self.get_clock().now().nanoseconds * 1e-9, (x, y))
 
+    def _on_cctv(self, msg: CctvPeople):
+        if msg.camera_id not in self._coverage:
+            self.get_logger().warn(f'시야 파일에 없는 카메라 묶음은 쓰지 않는다: {msg.camera_id}',
+                                   throttle_duration_sec=30.0)
+            return
+        self._batches[msg.camera_id] = (self.get_clock().now().nanoseconds * 1e-9, msg)
+
+    def _cctv_people(self, t: float) -> tuple[list, list[bool], dict]:
+        """신선한 정상 카메라 묶음의 사람과 구역별 관측 여부, 카메라별 상태."""
+        fresh, state = {}, {}
+        for cam in self._coverage:
+            got = self._batches.get(cam)
+            if got is None:
+                state[cam] = 'no_data'
+                continue
+            received, msg = got
+            stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            if t - received > self._cctv_stale_s or t - stamp > self._cctv_stale_s or received > t + 1.0:
+                state[cam] = 'stale'
+            elif not msg.valid:
+                state[cam] = 'invalid'
+            else:
+                state[cam] = 'ok'
+                fresh[cam] = msg
+        obs = [Observation(cam, m.header.stamp.sec + m.header.stamp.nanosec * 1e-9, (p.position.x, p.position.y),
+                           p.confidence) for cam, m in fresh.items() for p in m.people if p.age_s <= self._max_age]
+        people = [p.xy for p in fuse(obs, self._fusion_m, self._fusion_s,
+                                     {c: self._coverage[c] for c in fresh})] if len(fresh) > 1 else [o.xy for o in obs]
+        polygons = [self._coverage[c] for c in fresh]
+        self._zone_coverage = [coverage_fraction(a, polygons) for a in self._areas]
+        observed = [c >= self._min_coverage for c in self._zone_coverage]
+        return people, observed, state
+
+    def _publish_health(self, values: list[ZoneValue], state: dict, stamp):
+        arr = DiagnosticArray()
+        arr.header.stamp = stamp
+        for cam, st in state.items():
+            d = DiagnosticStatus(name=f'congestion/camera/{cam}', hardware_id=cam, message=st,
+                                 level=DiagnosticStatus.OK if st == 'ok' else DiagnosticStatus.WARN)
+            arr.status.append(d)
+        for v, cover in zip(values, self._zone_coverage):
+            d = DiagnosticStatus(name=f'congestion/zone/{v.zone_id}', message=v.health,
+                                 level=DiagnosticStatus.OK if v.health == ZONE_VALID else DiagnosticStatus.WARN)
+            d.values = [KeyValue(key='people_count', value=str(v.people_count)),
+                        KeyValue(key='value', value=f'{v.value:.3f}'), KeyValue(key='coverage', value=f'{cover:.2f}')]
+            arr.status.append(d)
+        self._health_pub.publish(arr)
+
     def _tick(self):
         now = self.get_clock().now()
         t = now.nanoseconds * 1e-9
-        people = [xy for seen, xy in self._people.values() if t - seen <= self._stale_s]
-        values = self._tracker.update(people)
+        if self._source == 'cctv':
+            people, observed, state = self._cctv_people(t)
+            values = self._tracker.update(people, observed, self._unknown_value)
+            unknown = [v.zone_id for v in values if v.health != ZONE_VALID]
+            if unknown != self._unknown_logged:
+                self._unknown_logged = unknown
+                if unknown:
+                    self.get_logger().warn(f'관측 불가 구역 {unknown} → 혼잡도 max(마지막 값, {self._unknown_value:g}) '
+                                           f'(카메라 {state})')
+                else:
+                    self.get_logger().info(f'모든 구역 관측 정상 (카메라 {state})')
+            self._publish_health(values, state, now.to_msg())
+        else:
+            people = [xy for seen, xy in self._people.values() if t - seen <= self._stale_s]
+            values = self._tracker.update(people)
         stamp = now.to_msg()
         self._congestion_pub.publish(to_array_msg(values, self._areas, self._frame_id, stamp))
         mask = make_mask(self._tracker.zones, [v.value for v in values], self._resolution, self._max_value,
