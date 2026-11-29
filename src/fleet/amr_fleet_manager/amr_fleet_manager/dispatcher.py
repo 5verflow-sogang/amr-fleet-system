@@ -45,6 +45,8 @@ LOADED_PHASES = ('loading', 'move_to_dropoff', 'unloading')
 CANCEL_DEMAND = 'demand'                # 업무 수요 (실제 대기 작업 또는 예측 부족)
 CANCEL_REQUIRED_SLOT = 'required_slot'  # 필수 충전 로봇에게 충전기를 비켜 준다
 CANCEL_BUSY_TARGET = 'busy_target'      # 바쁠 때 busy_target_percent까지 충전한 필수 충전을 업무로 돌린다
+# route_time 경고(RouteEvent)를 같은 작업·같은 종류마다 이 간격 [s, assign()의 now]에 한 번만 낸다
+ROUTE_WARN_INTERVAL_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -326,6 +328,17 @@ class ChargeEvent:
 
 
 @dataclass(frozen=True)
+class RouteEvent:
+    """노드가 경고로 남길 경로 시간 비용(route_time) 문제 1건. 같은 작업·종류는 ROUTE_WARN_INTERVAL_S에 한 번."""
+
+    # unreachable: 대기 작업에 경로가 닿는 후보 로봇이 없다 (그 작업은 큐에 남는다)
+    # fallback: 계산 한도(route_budget_s)를 넘어 직선 시간으로 대신한 구간이 있었다 (task_id 없음, detail에 수)
+    kind: str
+    task_id: str = ''
+    detail: str = ''
+
+
+@dataclass(frozen=True)
 class DemandSnapshot:
     """마지막 수시 충전 계획의 수요 계산 (로그·시험용)."""
 
@@ -353,6 +366,10 @@ class Dispatcher:
         # route_time: 정적 지도 경로 계획기 (노드가 넣는다). 없으면 euclidean으로 돌아간다
         self.route: Optional[RoutePlanner] = None
         self._congestion_areas: list[CongestedArea] = []
+        # route_time 경고 (노드가 꺼내 로그로 남긴다). (종류, task_id) → 마지막으로 낸 시각, 마지막 경고까지 센 대체 수
+        self.route_events: list[RouteEvent] = []
+        self._route_warned: dict[tuple[str, str], float] = {}
+        self._fallbacks_reported = 0
         # 넣은 순서를 유지한다 (작업표 방송 순서)
         self.tasks: dict[str, TaskEntry] = {}
         self.robots: dict[str, RobotEntry] = {}
@@ -454,6 +471,48 @@ class Dispatcher:
     def _exit_extra(self, robot: RobotInfo) -> float:
         """출차 중인 로봇은 충전기에서 빠져나오는 시간을 더한다 (route_time)."""
         return self.config.charge.exit_s if robot.robot_id in self.exiting else 0.0
+
+    def _route_warnings(self, queued: list[TaskInfo], unassigned: list[str], robots: list[RobotInfo],
+                        now: float) -> None:
+        """route_time 배정 뒤: 경로가 닿는 후보가 없는 작업과 직선 시간 대체를 route_events에 낸다 (#379 리뷰 1).
+
+        경로가 없는 짝은 feasible에서 빠져 그 작업이 조용히 큐에 남는다. 로봇이 모자라 남은 작업은 경고하지 않는다.
+        판정은 RoutePlanner.reachable(덩어리 비교)이라 시간 지도를 새로 구하지 않는다.
+        """
+        self._route_warned = {k: t for k, t in self._route_warned.items() if now - t < ROUTE_WARN_INTERVAL_S}
+        left = set(unassigned)
+        for info in queued:
+            key = ('unreachable', info.task_id)
+            if info.task_id not in left or key in self._route_warned:
+                continue
+            detail = self._route_unreachable(info, robots)
+            if detail is not None:
+                self._route_warned[key] = now
+                self.route_events.append(RouteEvent('unreachable', info.task_id, detail))
+        added = self.route.fallbacks - self._fallbacks_reported
+        if added > 0 and ('fallback', '') not in self._route_warned:
+            self._route_warned[('fallback', '')] = now
+            self._fallbacks_reported = self.route.fallbacks
+            self.route_events.append(RouteEvent(
+                'fallback', detail=f'{added}구간 (한도 {self.config.route_budget_s:g} s, 누적 {self.route.fallbacks})'))
+
+    def _route_unreachable(self, info: TaskInfo, robots: list[RobotInfo]) -> Optional[str]:
+        """이 작업에 경로가 닿는 후보 로봇이 없으면 까닭 한 줄, 있으면 None."""
+        planner = self.route
+
+        def at(xy):
+            return f'({xy[0]:.2f}, {xy[1]:.2f})'
+
+        for label, xy in (('시작점', info.start_xy), ('배달지', info.dropoff_xy)):
+            if planner.node_of(xy) is None:
+                return f'{label} {at(xy)}이 통행 칸에서 {planner.snap_m:g} m 넘게 떨어져 있다'
+        if info.pickup_xy is not None and not planner.reachable(info.pickup_xy, info.dropoff_xy):
+            return f'픽업 {at(info.pickup_xy)} → 배달지 {at(info.dropoff_xy)} 경로가 없다'
+        if any(planner.reachable(r.xy, info.start_xy) for r in robots):
+            return None
+        off = sorted(r.robot_id for r in robots if planner.node_of(r.xy) is None)
+        return (f'후보 {len(robots)}대 모두 시작점 {at(info.start_xy)}까지 경로가 없다'
+                + (f' (통행 칸에서 {planner.snap_m:g} m 넘게 떨어진 로봇: {", ".join(off)})' if off else ''))
 
     def add_task(self, info: TaskInfo, payload: Any = None, for_robot: str = '', station: str = '',
                  received_at: Optional[float] = None) -> bool:
@@ -716,6 +775,8 @@ class Dispatcher:
         result = self._assign_fn(queued, candidates, cost_fn, feasible, aging=aging)
         # 픽업 자리에 선 로봇이 그 작업을 못 맡았으면(배터리 등) 그 로봇도 비키게 한다
         self._evict_standing([info for info in queued if info.task_id not in result.assignments], now, pickup=True)
+        if route_cost is not None:
+            self._route_warnings(queued, result.unassigned, candidates, now)
         call_id = self._next_call_id
         self._next_call_id += 1
         by_id = {r.robot_id: r for r in candidates}

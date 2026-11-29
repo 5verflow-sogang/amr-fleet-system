@@ -1,13 +1,17 @@
 """경로 시간 비용 route_time (C.2, CT02). ROS 없이 돈다."""
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, assign_nearest
 from amr_fleet_core.assignment.route import RoutePlanner, make_route_time_cost
 from amr_fleet_core.walkable import OccupancyMap
+
+REPO = Path(__file__).resolve().parents[4]
 
 
 def corridor(width_m=20.0, height_m=4.0, res=0.05, walls=()):
@@ -77,3 +81,49 @@ def test_stations_off_the_walkable_area_snap_within_range():
     assert math.isfinite(p.travel_s((2.0, 2.0), (10.0, 1.7)))
     assert p.node_of((10.0, 0.5)) is None                                      # 1 m 안에 통행 칸 없음
     assert math.isinf(p.travel_s((2.0, 2.0), (10.0, 0.5)))
+
+
+def test_disconnected_pairs_stay_unreachable_even_when_budget_is_used_up():
+    # 벽으로 나뉜 두 덩어리: 덩어리 비교라 시간 지도 없이 안다. 계산 한도를 다 써도 직선 시간으로 살리지 않는다
+    p = planner(corridor(walls=[(9.8, 10.2, 0.0, 4.0)]))
+    assert p.components == 2
+    assert p.reachable((2.0, 2.0), (8.0, 2.0)) and not p.reachable((2.0, 2.0), (12.0, 2.0))
+    p.begin(0.0)
+    assert math.isinf(p.travel_s((2.0, 2.0), (12.0, 2.0)))
+    assert p.travel_s((2.0, 2.0), (8.0, 2.0)) is None                  # 같은 덩어리는 한도 초과 → 호출 측 대체
+    cost, feasible = make_route_time_cost(p)
+    far = TaskInfo(task_id='far', task_type=2, dropoff_xy=(12.0, 2.0), priority=0, created=0.0)
+    assert not feasible(robot('A', (2.0, 2.0)), far) and p.fallbacks == 0
+    # 혼잡도는 속도만 줄이고 길을 막지 않는다 (min_speed_mps)
+    p.set_congestion([((0.0, 9.0, 0.0, 4.0), 1.0)])
+    assert p.reachable((2.0, 2.0), (8.0, 2.0))
+
+
+def test_no_walkable_cell_fails_at_construction():
+    with pytest.raises(ValueError, match='통행 칸이 없다'):
+        planner(corridor(width_m=2.0, height_m=0.5))                  # 폭 0.5 m: clearance 0.3 m로는 설 곳이 없다
+
+
+def test_check_stops_reports_off_graph_and_side_pocket_stops():
+    # 왼쪽 18 m가 본 덩어리, 오른쪽 끝 1.6 m는 벽으로 막힌 작은 덩어리
+    p = planner(corridor(walls=[(18.0, 18.4, 0.0, 4.0)]))
+    assert p.components == 2 and p.main_nodes > p.nodes // 2
+    assert p.check_stops({'stall': (2.0, 2.0), 'table': (10.0, 3.9)}) == []        # 벽 옆도 1 m 안 칸에 붙는다
+    problems = p.check_stops({'ok': (2.0, 2.0), 'pocket': (19.2, 2.0), 'wall': (18.2, 2.0)})
+    assert len(problems) == 2
+    assert problems[0].startswith('pocket (19.20, 2.00): 본 덩어리')
+    # 벽 한가운데(18.2)는 더 가까운 오른쪽 작은 덩어리 칸(0.5 m)에 붙는다 - 본 덩어리(0.7 m)가 1 m 안에 있어도 알린다
+    assert problems[1].startswith('wall (18.20, 2.00): ')
+    assert '통행 칸이 없다' in p.check_stops({'far': (10.0, 30.0)})[0]
+
+
+def test_restaurant_stops_attach_to_main_component():
+    # 식당 정답 지도(서빙 로봇 clearance 0.32 m, 0.2 m 격자)에서 스테이션 전부가 본 덩어리에 0.2 m 안으로 붙는다.
+    # 작은 덩어리는 매장 뒤 주방 칸들(통로와 안 이어짐) - 지도·clearance_m을 바꾸면 이 시험과 노드 시작 경고가 알린다
+    p = RoutePlanner(OccupancyMap.from_yaml(str(REPO / 'src/localization/amr_mapping/maps/restaurant_gt.yaml')))
+    stations = yaml.safe_load((REPO / 'src/fleet/amr_fleet_manager/config/stations_restaurant.yaml').read_text(
+        encoding='utf-8'))['stations']
+    stops = {name: (pose[0], pose[1]) for name, pose in stations.items()}
+    assert len(stops) >= 38 and p.check_stops(stops) == []
+    assert max(p.attach(xy)[1] for xy in stops.values()) < 0.2
+    assert p.main_nodes > 0.9 * p.nodes

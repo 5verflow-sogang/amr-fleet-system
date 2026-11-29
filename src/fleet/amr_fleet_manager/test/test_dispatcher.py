@@ -1663,6 +1663,70 @@ def test_route_time_without_map_falls_back_to_euclidean():
     assert rows[0].cost_fn == 'euclidean'
 
 
+def test_route_time_warns_when_no_candidate_can_reach_a_task_rate_limited():
+    # 벽으로 A만 막혔다 (#379 리뷰 1: 경로 없음은 조용히 큐에 남았다)
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner(walls=[(4.0, 4.4, 0.0, 4.0)]))
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=0, dropoff_xy=(10.0, 0.5), pickup_xy=(10.0, 2.0), priority=0,
+                        created=0.0))
+    commands, _ = d.assign(0.0)
+    assert commands == [] and d.tasks['t'].assignee == ''
+    assert [(e.kind, e.task_id) for e in d.route_events] == [('unreachable', 't')]
+    assert '후보 1대 모두' in d.route_events[0].detail
+    # 같은 작업은 30 s에 한 번
+    d.route_events.clear()
+    d.update_robot(robot('A', (2.0, 2.0)), '', 10.0)
+    d.assign(10.0)
+    assert d.route_events == []
+    d.update_robot(robot('A', (2.0, 2.0)), '', 31.0)
+    d.assign(31.0)
+    assert [(e.kind, e.task_id) for e in d.route_events] == [('unreachable', 't')]
+    # 통행 칸에서 snap_m 넘게 떨어진 로봇은 이름을 적는다
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner())
+    d.update_robot(robot('C', (10.0, 30.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=2, dropoff_xy=(10.0, 2.0), priority=0, created=0.0))
+    d.assign(0.0)
+    assert len(d.route_events) == 1 and d.route_events[0].detail.endswith('떨어진 로봇: C)')
+    # 작업 자체의 구간이 끊겼으면 그 까닭 (픽업 → 배달지)
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner(walls=[(9.8, 10.2, 0.0, 4.0)]))
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=0, dropoff_xy=(15.0, 2.0), pickup_xy=(5.0, 2.0), priority=0,
+                        created=0.0))
+    d.assign(0.0)
+    assert '픽업 (5.00, 2.00) → 배달지 (15.00, 2.00) 경로가 없다' in d.route_events[0].detail
+
+
+def test_route_time_does_not_warn_when_robots_are_just_busy():
+    # 로봇이 모자라 남은 작업은 경로가 있으니 경고하지 않는다
+    d = route_dispatcher()
+    d.add_task(TaskInfo(task_id='u', task_type=2, dropoff_xy=(12.0, 2.0), priority=0, created=0.0))
+    d.add_task(TaskInfo(task_id='v', task_type=2, dropoff_xy=(14.0, 2.0), priority=0, created=0.0))
+    commands, _ = d.assign(0.0)
+    assert len(commands) == 2 and d.route_events == []
+
+
+def test_route_time_reports_straight_line_fallbacks_rate_limited():
+    # 계산 한도 0: 모든 구간을 직선 시간으로 대신한다. 배정은 되고 경고 한 줄 (누적 수)
+    d = make(cost_fn='route_time', route_budget_s=0.0)
+    d.set_route_planner(corridor_planner())
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=2, dropoff_xy=(12.0, 2.0), priority=0, created=0.0))
+    commands, rows = d.assign(0.0)
+    assert [c.robot_id for c in commands] == ['A'] and rows[0].cost == pytest.approx(10.0 / 0.5)
+    assert [e.kind for e in d.route_events] == ['fallback'] and d.route_events[0].detail.startswith('1구간')
+    d.route_events.clear()
+    for k, now in enumerate((5.0, 40.0)):
+        d.update_robot(robot('A', (2.0, 2.0)), '', now)
+        d.update_robot(robot(f'B{k}', (3.0, 2.0)), '', now)
+        d.add_task(TaskInfo(task_id=f't{k}', task_type=2, dropoff_xy=(12.0, 2.0), priority=0, created=now))
+        d.assign(now)
+    # 5 s 것은 30 s 안이라 묶였다가 40 s에 같이 센다
+    assert [e.kind for e in d.route_events] == ['fallback'] and d.route_events[0].detail.startswith('2구간')
+
+
 # ---- 바쁠 때 필수 충전 끝내기 (busy_target_percent) ----
 
 def _three_required_charging(d, now=7.0):

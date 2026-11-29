@@ -8,19 +8,23 @@
 
 비용 [s] = 시간(로봇 → 시작점) + 시간(픽업 → 배달지, 픽업 작업만) + service_s (+ 호출 측이 더하는 출차 시간).
 Nav2 액션을 부르지 않는다: scipy 최단 경로(Dijkstra)로 목표점에서의 시간 지도를 한 번 구해 캐시한다. 캐시 키는
-(목표 칸, 혼잡도 버전). 혼잡도가 quantum 넘게 바뀌면 버전이 오르고, ttl_s가 지나도 다시 구한다.
+(목표 칸, 혼잡도 버전). 혼잡도를 quantum 단위로 반올림한 값이 바뀌면 버전이 오른다 (ttl_s가 지나도 다시 구하지만 그래프가
+버전에만 달려 같은 값이 나온다).
 
-- 경로 없음(물리적 unreachable): 시간 inf → 그 (로봇, 작업)을 후보에서 뺀다 (feasible False).
+- 경로 없음(물리적 unreachable): 시간 inf → 그 (로봇, 작업)을 후보에서 뺀다 (feasible False). 칸 속도는 min_speed_mps 밑으로
+  내려가지 않아 혼잡도는 길을 막지 않는다: 경로 없음 = 두 칸이 그래프의 다른 덩어리(연결 성분)다. 덩어리는 시작할 때 한 번
+  구해 두고(reachable), 시간 지도를 구하기 전에 본다 - 계산 한도를 넘어도 다른 덩어리 짝을 직선 시간으로 살리지 않는다.
 - 계산 시간 초과(budget_s, 한 번 배정에서 새로 구하는 시간 합): 그 짝은 직선 시간(거리 / speed_mps)으로 대신하고
   fallbacks에 센다. 물리적 unreachable과 섞지 않는다.
 - 로봇·스테이션이 통행 칸 밖(테이블 앞 정차 자세 등)이면 snap_m 안의 가장 가까운 통행 칸에서 잰다. 그 안에 없으면 unreachable.
+  check_stops는 정차 자리들이 가장 큰 덩어리(본 덩어리)에 붙는지 본다 (노드가 시작할 때 경고).
 """
 
 from __future__ import annotations
 
 import math
 import time
-from typing import Callable, Optional, Sequence
+from typing import Callable, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -67,6 +71,17 @@ class RoutePlanner:
             length.append(np.full(ok.sum(), self.cell * math.hypot(dr, dc)))
         self._src, self._dst = np.concatenate(src), np.concatenate(dst)
         self._len = np.concatenate(length)
+        if self.nodes == 0:
+            raise ValueError(f'통행 칸이 없다 (clearance_m {clearance_m:g} m, cell_m {cell_m:g} m): 지도·clearance_m 확인')
+        # 연결 성분 (경로 없음 판정, 정차 자리 점검). 본 덩어리 = 칸이 가장 많은 덩어리
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        adjacency = coo_matrix((np.ones(len(self._src)), (self._src, self._dst)), shape=(self.nodes, self.nodes))
+        components, self._comp = connected_components(adjacency, directed=False)
+        self.components = int(components)
+        sizes = np.bincount(self._comp)
+        self.main = int(np.argmax(sizes))
+        self.main_nodes = int(sizes[self.main])
         self._snap_cells = int(math.ceil(snap_m / self.cell))
         self._areas: tuple = ()
         self.version = 0
@@ -96,8 +111,13 @@ class RoutePlanner:
         """한 번 배정의 시작: 새 시간 지도를 구하는 데 쓸 시간 한도 [s]."""
         self._budget_left = budget_s
 
-    def node_of(self, xy: Point) -> Optional[int]:
-        """xy에 가장 가까운 통행 칸 (snap_m 안). 없으면 None."""
+    @property
+    def snap_m(self) -> float:
+        """통행 칸 밖 점을 붙이는 거리 [m] (snap_m을 칸 크기로 올린 값)."""
+        return self._snap_cells * self.cell
+
+    def attach(self, xy: Point) -> tuple[Optional[int], float]:
+        """xy에 가장 가까운 통행 칸과 그 칸 중심까지 거리 [m] (snap_m 안). 없으면 (None, inf)."""
         c = int(math.floor((xy[0] - self.origin[0]) / self.cell))
         r = int(math.floor((xy[1] - self.origin[1]) / self.cell))
         best, best_d = None, math.inf
@@ -110,12 +130,37 @@ class RoutePlanner:
                 d = math.dist(xy, self.xy[n])
                 if d < best_d:
                     best, best_d = int(n), d
-        return best if best is not None and best_d <= k * self.cell + 1e-9 else None
+        return (best, best_d) if best is not None and best_d <= self.snap_m + 1e-9 else (None, math.inf)
+
+    def node_of(self, xy: Point) -> Optional[int]:
+        """xy에 가장 가까운 통행 칸 (snap_m 안). 없으면 None."""
+        return self.attach(xy)[0]
+
+    def reachable(self, a: Point, b: Point) -> bool:
+        """a → b 경로가 있는지 (두 점이 통행 칸에 붙고 같은 덩어리). 혼잡도와 상관없고 시간 지도를 구하지 않는다."""
+        na, nb = self.node_of(a), self.node_of(b)
+        return na is not None and nb is not None and self._comp[na] == self._comp[nb]
+
+    def check_stops(self, stops: Mapping[str, Point]) -> list[str]:
+        """정차 자리(이름 → map 좌표)가 본 덩어리에 붙는지. 문제 있는 자리마다 한 줄 (없으면 빈 목록).
+
+        지도나 clearance_m이 바뀌어 통로가 끊기면 그 자리로 가는 작업이 조용히 배정되지 않는다 (#379 리뷰 5).
+        """
+        problems = []
+        for name, xy in stops.items():
+            n, d = self.attach(xy)
+            where = f'{name} ({xy[0]:.2f}, {xy[1]:.2f})'
+            if n is None:
+                problems.append(f'{where}: {self.snap_m:g} m 안에 통행 칸이 없다')
+            elif self._comp[n] != self.main:
+                size = int(np.count_nonzero(self._comp == self._comp[n]))
+                problems.append(f'{where}: 본 덩어리({self.main_nodes}칸) 밖 {size}칸짜리 덩어리에 붙는다 ({d:.2f} m)')
+        return problems
 
     def travel_s(self, a: Point, b: Point, now: float = 0.0) -> Optional[float]:
         """a → b 예상 시간 [s]. 경로 없음(또는 통행 칸 밖)이면 inf. 시간 한도를 넘어 못 구했으면 None (호출 측이 대신한다)."""
         na, nb = self.node_of(a), self.node_of(b)
-        if na is None or nb is None:
+        if na is None or nb is None or self._comp[na] != self._comp[nb]:
             return math.inf
         field = self._field(nb, now)
         if field is None:

@@ -32,6 +32,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
+from .fleet_manager_node import resolve_package_path
 from .task_gen import world_to_map
 
 # nav2_msgs/msg/CostmapFilterInfo.type
@@ -132,6 +133,8 @@ class CongestionNode(Node):
             map_file = self.declare_parameter('walkable.map_file', '').value
             if not map_file:
                 raise ValueError('metric:=walkable에는 walkable.map_file(정적 지도 yaml)이 필요하다')
+            # Fleet 서버 assignment.route.map_file과 같이 package://<패키지>/<경로>도 받는다
+            map_file = resolve_package_path(map_file)
             rater = WalkableCongestion(
                 zones, OccupancyMap.from_yaml(map_file),
                 clearance_m=self.declare_parameter('walkable.clearance_m', 0.32).value,

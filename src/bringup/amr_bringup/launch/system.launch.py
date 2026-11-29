@@ -16,6 +16,9 @@
     ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
         congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
         fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml   # 푸드코트: CCTV 혼잡도 + 수시 충전
+    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
+        congestion:=restaurant congestion_metric:=walkable cost_fn:=route_time \
+        fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml     # 통행 영역 혼잡도 + 경로 시간 비용
     ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
         localization:=ground_truth                                         # 식당 시연 녹화 전용 - KPI에는 안 씀
 
@@ -134,7 +137,7 @@ def _system(context):
         actions.append(_launch('amr_fleet_manager', 'congestion.launch.py', site=arg('congestion'),
                                zones_file='', obstacles_file=obstacles,
                                map_origin_in_world=arg('map_origin_in_world'), use_sim_time='true',
-                               source=arg('congestion_source')))
+                               source=arg('congestion_source'), metric=arg('congestion_metric')))
         if arg('congestion_source') == 'cctv':
             # 고정 카메라 인식 (정답 위치 대신). 천장 CCTV(amr_gazebo cctv_cameras_restaurant.yaml)는 월드가 뜬 뒤 한 번,
             # 녹화 카메라(demo_cameras)와 다른 모델 이름(cctv_cameras)으로 스폰해 녹화 하네스와 같이 써도 겹치지 않는다
@@ -253,17 +256,20 @@ def generate_launch_description():
         ('congestion', 'none', '혼잡도 노드 site: none / warehouse / restaurant. 손님 파일은 dynamic_obstacles_file을 같이 쓴다'),
         ('congestion_source', 'ground_truth', '혼잡도 사람 입력: ground_truth(손님 정답 위치) / cctv(고정 카메라 인식, '
                                               '식당 천장 CCTV. 카메라·인식 노드를 같이 띄운다). congestion:=restaurant 필요'),
+        ('congestion_metric', 'count', '혼잡도 원시 값: count(구역 안 사람 수 / capacity) / walkable(정적 지도 통행 칸만, '
+                                       '0.7 인원 + 0.3 점유, 식당 지도 restaurant_gt). congestion.launch metric'),
         ('cctv_cameras', 'cctv_sw,cctv_s,cctv_se,cctv_nw,cctv_ne',
          'congestion_source:=cctv 천장 CCTV (amr_gazebo cctv_cameras_restaurant.yaml 이름, 쉼표)'),
         ('cctv_spawn_camera', 'true', 'congestion_source:=cctv에서 천장 CCTV를 이 launch가 스폰할지 (밖에서 띄우면 false)'),
         ('cctv_device', '', 'CCTV 인식 장치 cpu / cuda:0. 비우면 amr_cctv_perception config (cpu)'),
         ('algorithm', 'nearest', '할당 알고리즘'),
         ('cost_fn', 'euclidean', '할당 비용: euclidean / congestion (식당 혼잡도, congestion:=restaurant로 혼잡도 노드를 같이 띄운다) / '
-                                 'route_time (정적 지도 경로 시간, 푸드코트 프로필의 지도)'),
+                                 'route_time (정적 지도 경로 시간. fleet_params_file에 fleet_manager_route.yaml을 더한다)'),
         ('congestion_weight', '3.0', '혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),
         ('fleet_params_file', '', 'Fleet 서버 설정 덮어쓰기 yaml (fleet_manager.launch.py extra_params_file). 쉼표로 여러 개, '
                                   '상대 이름이면 amr_fleet_manager config/ 아래. 식당 장면 2 aging: fleet_manager_restaurant.yaml, '
-                                  '푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml'),
+                                  '푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml, '
+                                  '경로 시간 비용(cost_fn:=route_time): 뒤에 ,fleet_manager_route.yaml'),
         ('stations_file', '', 'Fleet 서버 충전기·대기 위치 스테이션 파일 (world 좌표). 비우면 Fleet 설정 파일 값 '
                               '(물류센터 stations.yaml, 푸드코트 프로필은 stations_restaurant.yaml). 상대 이름이면 amr_fleet_manager config/ 아래'),
         ('delay_ms', '100.0', '서버 → 로봇 지연 (원 명세 "통신 지연 100ms 반영")'),

@@ -331,8 +331,8 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 | --- | --- | --- |
 | 수시 충전 (A) | `fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml` (system.launch) 또는 `extra_params_file:=...` (fleet_manager.launch) | `charging.policy: legacy` (예전 자동 충전) |
 | CCTV 혼잡도 (B) | system.launch `congestion:=restaurant congestion_source:=cctv` (천장 CCTV 스폰 + `amr_cctv_perception` + 혼잡도 `source:=cctv`) | `congestion_source:=ground_truth` |
-| 통행 영역 혼잡도 (C.1) | congestion.launch `metric:=walkable` | `metric:=count` |
-| 경로 시간 비용 (C.2) | `cost_fn:=route_time` + 프로필의 `assignment.route.map_file` | `cost_fn:=euclidean` |
+| 통행 영역 혼잡도 (C.1) | system.launch `congestion:=restaurant congestion_metric:=walkable` 또는 congestion.launch `metric:=walkable` | `congestion_metric:=count` (`metric:=count`) |
+| 경로 시간 비용 (C.2) | `cost_fn:=route_time` + `fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml` (수시 충전까지: `...,fleet_manager_foodcourt.yaml,fleet_manager_route.yaml`). 경로 프로필은 충전·에너지 설정을 바꾸지 않는다 | `cost_fn:=euclidean` |
 
 `fleet_manager.launch.py`의 충전·에너지 인자(`charging`, `charging_policy`, `charge_low_percent`, `min_in_service`, `stations_file`,
 `map_origin_in_world`, `peaks` 등)는 이제 **비우면 넘기지 않는다**. 예전에는 launch 기본값이 `extra_params_file` 뒤에 덮어써
@@ -378,7 +378,12 @@ CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 6
 **경로 시간 비용 (`cost_fn:=route_time`)**: 비용 [s] = 정적 지도 경로 시간(로봇 → 시작점) + 경로 시간(픽업 → 배달지) + `route.service_s`
 (+ 출차 중이면 `charge.exit_s`). 칸 속도 = `speed_mps × (1 − slowdown × 혼잡도)`(0.45 = 속도 필터와 같은 비율). 경로가 없는 짝은
 후보에서 빼고, 계산 한도(`route.budget_s`)를 넘은 짝은 직선 시간으로 대신한다(`assignments.csv`의 `cost_fn` 열은 `route_time`).
-battery_weight 항은 m 단위라 같이 쓰려면 단위를 맞춰야 한다 (푸드코트 프로필은 0).
+지도·값은 `config/fleet_manager_route.yaml` (`assignment.route.*`, 정차 자리 점검용 식당 스테이션).
+
+- 경로가 닿는 후보 로봇이 없는 대기 작업은 "경로 없음 → 배정 보류" 경고(작업마다 30 s에 한 번), 직선 시간 대체는 "경로 계산 한도 초과" 경고(30 s에 한 번, 구간 수)
+- 시작할 때: 통행 칸이 0개면 멈춘다. 스테이션이 경로 그래프의 본 덩어리(가장 큰 연결 성분)에 `snap_m`(1 m) 안으로 안 붙으면 경고한다 (식당 정답 지도: 통행 칸 5129개, 덩어리 8개, 본 덩어리 4695칸, 스테이션 40곳 모두 0.13 m 안)
+- `assignment.battery_weight > 0`과 같이 켜지 않는다: 배터리 항은 m 단위라 초 단위 비용과 섞인다 (켜면 시작 경고, 경로 프로필은 0)
+- 에너지 예측 배정(`energy.enabled`)은 아직 직선 거리 × `path_factor`(1.3)로 본다 (경로 시간과 다른 길이)
 
 ## 5. 패키지별 인터페이스
 

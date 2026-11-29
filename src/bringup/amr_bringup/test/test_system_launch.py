@@ -287,3 +287,13 @@ def test_cctv_congestion_starts_camera_and_perception_only_when_asked():
     assert include_args(context, actions, 'site')['source'] == 'ground_truth'
     with pytest.raises(Exception):
         include_args(context, actions, 'camera_ids')
+
+
+def test_congestion_metric_reaches_congestion_node():
+    # 통행 영역 혼잡도(metric:=walkable)를 system.launch에서 켠다 (#379 리뷰 3). 기본은 예전 count
+    module = load_module()
+    context = context_with_defaults(module, num_robots=1, congestion='restaurant', congestion_metric='walkable',
+                                    map_origin_in_world='[0, 0, 0]')
+    assert include_args(context, module._system(context), 'site')['metric'] == 'walkable'
+    context = context_with_defaults(module, num_robots=1, congestion='restaurant')
+    assert include_args(context, module._system(context), 'site')['metric'] == 'count'
