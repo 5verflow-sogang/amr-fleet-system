@@ -14,7 +14,8 @@
         congestion:=restaurant cost_fn:=congestion congestion_filter:=keepout \
         enable_camera:=amr_01                                               # 식당 5대 (혼잡도 켬, 1호만 카메라)
     ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
-        fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml   # 푸드코트: 수시 충전
+        congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
+        fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml   # 푸드코트: CCTV 혼잡도 + 수시 충전
     ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
         localization:=ground_truth                                         # 식당 시연 녹화 전용 - KPI에는 안 씀
 
@@ -44,7 +45,10 @@ cmd_vel 체인: cmd_vel_nav(Nav2) → 구역 클라이언트 → cmd_vel_zone_li
 전역:
     amr_gazebo world            월드, /clock
     amr_gazebo dynamic_obstacles  (dynamic_obstacles:=true)
-    amr_fleet_manager congestion  (congestion:=restaurant 등) 혼잡도 노드. 손님 스폰과 같은 손님 파일·지도 원점을 쓴다
+    amr_fleet_manager congestion  (congestion:=restaurant 등) 혼잡도 노드. 손님 스폰과 같은 손님 파일·지도 원점을 쓴다.
+                                 congestion_source:=cctv면 정답 위치 대신 고정 카메라 인식(/fleet/cctv_people)을 센다
+    amr_gazebo demo_cameras      (congestion_source:=cctv, cctv_spawn_camera:=true) 고정 카메라 cctv_cameras 스폰·브리지
+    amr_cctv_perception          (congestion_source:=cctv) 고정 카메라 사람 인식 → /fleet/cctv_people
     amr_fleet_manager           Fleet 서버 (use_sim_time:=true: 구역 lease를 로봇과 같은 시계로)
     amr_fault_injector          서버 → 로봇 지연·손실 (로봇 목록을 robots.yaml에서 넘긴다)
 """
@@ -129,7 +133,19 @@ def _system(context):
         # 좁은 통로 구역)이 하위 launch로 보여 혼잡도 노드가 그 파일을 읽고 죽는다 (KeyError 'area', 11/6 녹화 스모크)
         actions.append(_launch('amr_fleet_manager', 'congestion.launch.py', site=arg('congestion'),
                                zones_file='', obstacles_file=obstacles,
-                               map_origin_in_world=arg('map_origin_in_world'), use_sim_time='true'))
+                               map_origin_in_world=arg('map_origin_in_world'), use_sim_time='true',
+                               source=arg('congestion_source')))
+        if arg('congestion_source') == 'cctv':
+            # 고정 카메라 인식 (정답 위치 대신). 천장 CCTV(amr_gazebo cctv_cameras_restaurant.yaml)는 월드가 뜬 뒤 한 번,
+            # 녹화 카메라(demo_cameras)와 다른 모델 이름(cctv_cameras)으로 스폰해 녹화 하네스와 같이 써도 겹치지 않는다
+            if flag('cctv_spawn_camera'):
+                cctv_config = os.path.join(get_package_share_directory('amr_gazebo'), 'config',
+                                           'cctv_cameras_restaurant.yaml')
+                actions.append(TimerAction(period=interval, actions=[
+                    _launch('amr_gazebo', 'demo_cameras.launch.py', config=cctv_config, name='cctv_cameras',
+                            cameras=arg('cctv_cameras'), use_sim_time='true')]))
+            actions.append(_launch('amr_cctv_perception', 'cctv.launch.py', camera_ids=arg('cctv_cameras'),
+                                   device=arg('cctv_device'), use_sim_time='true'))
 
     for i, robot in enumerate(robots):
         pose = (robot.x, robot.y, robot.yaw)
@@ -233,6 +249,12 @@ def generate_launch_description():
         # Fleet
         ('fleet', 'true', 'Fleet 서버 + 장애 주입기'),
         ('congestion', 'none', '혼잡도 노드 site: none / warehouse / restaurant. 손님 파일은 dynamic_obstacles_file을 같이 쓴다'),
+        ('congestion_source', 'ground_truth', '혼잡도 사람 입력: ground_truth(손님 정답 위치) / cctv(고정 카메라 인식, '
+                                              '식당 천장 CCTV. 카메라·인식 노드를 같이 띄운다). congestion:=restaurant 필요'),
+        ('cctv_cameras', 'cctv_sw,cctv_s,cctv_se,cctv_nw,cctv_ne',
+         'congestion_source:=cctv 천장 CCTV (amr_gazebo cctv_cameras_restaurant.yaml 이름, 쉼표)'),
+        ('cctv_spawn_camera', 'true', 'congestion_source:=cctv에서 천장 CCTV를 이 launch가 스폰할지 (밖에서 띄우면 false)'),
+        ('cctv_device', '', 'CCTV 인식 장치 cpu / cuda:0. 비우면 amr_cctv_perception config (cpu)'),
         ('algorithm', 'nearest', '할당 알고리즘'),
         ('cost_fn', 'euclidean', '할당 비용: euclidean 또는 congestion (식당 혼잡도, congestion:=restaurant로 혼잡도 노드를 같이 띄운다)'),
         ('congestion_weight', '3.0', '혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),
