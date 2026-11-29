@@ -964,3 +964,90 @@ def test_restaurant_routine_files_are_up_to_date_and_valid(spec_name, out_name):
             for p in st['path']:
                 assert grid.segment_clear(prev, tuple(p), 0.3), (g['id'], st['name'], prev, p)
                 prev = tuple(p)
+
+
+# ---- start_trigger: 로봇이 다가오면 걷기 시작 / once: 한 번만 걷고 선다 ----
+
+TRIGGER = {'robot': 'amr_01', 'x': 5.0, 'y': 0.0, 'within_m': 2.0}
+
+
+def test_trigger_stands_until_robot_enters_then_keeps_walking():
+    m = ObstacleMotion({**_line(), 'start_trigger': TRIGGER}, random.Random(0))
+    assert m.step((0.0, 0.0), {}, 0.0) == (0.0, 0.0) and not m.started            # 로봇 GT가 아직 없다
+    assert m.step((0.0, 0.0), {'amr_01': (7.1, 0.0, math.pi, 0.5)}, 0.1) == (0.0, 0.0)   # 2.1 m: 밖
+    assert m.step((0.0, 0.0), {'amr_01': (6.9, 0.0, math.pi, 0.5)}, 0.2)[0] > 0 and m.started
+    # 한번 걷기 시작하면 로봇이 멀어지거나 GT가 끊겨도 계속 걷는다
+    assert m.step((0.1, 0.0), {'amr_01': (20.0, 0.0, math.pi, 0.5)}, 0.3)[0] > 0
+    assert m.step((0.2, 0.0), {}, 0.4)[0] > 0
+
+
+def test_trigger_ignores_other_robots():
+    m = ObstacleMotion({**_line(), 'start_trigger': TRIGGER}, random.Random(0))
+    assert m.step((0.0, 0.0), {'amr_02': (5.0, 0.0, 0.0, 0.5)}, 0.0) == (0.0, 0.0) and not m.started
+
+
+@pytest.mark.parametrize('pattern', ['straight', 'curve'])
+def test_once_stops_at_the_end(pattern):
+    m = ObstacleMotion({**_line(x1=3.0, pattern=pattern), 'once': True}, random.Random(0))
+    xy = (0.0, 0.0)
+    for _ in range(int(30 / DT)):
+        vx, vy = m.step(xy)
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+    assert m.finished and math.dist(xy, (3.0, 0.0)) < 0.15 + 0.5 * DT
+    assert m.step(xy) == (0.0, 0.0)
+
+
+def test_once_after_turn_back_stops_at_the_start():
+    # 멈춘 로봇이 길을 막아 돌아서면 처음 점에서 선다 (다시 로봇 쪽으로 가지 않는다)
+    spec = {**_line(), 'once': True, 'yield_to_robots': ['amr_01'], 'yield_patience_s': 1.0}
+    m = ObstacleMotion(spec, random.Random(0))
+    parked = {'amr_01': (3.0, 0.0, 0.0, 0.0)}
+    xy, t = (0.0, 0.0), 0.0
+    for _ in range(int(40 / DT)):
+        vx, vy = m.step(xy, parked, t)
+        xy, t = (xy[0] + vx * DT, xy[1] + vy * DT), t + DT
+    assert m.turn_backs == 1 and m.finished and math.dist(xy, (0.0, 0.0)) < 0.15 + 0.5 * DT
+
+
+def test_without_once_still_shuttles():
+    m = ObstacleMotion(_line(x1=3.0), random.Random(0))
+    xy = (0.0, 0.0)
+    for _ in range(int(9 / DT)):           # 3 m / 0.5 m/s = 6 s 뒤 되돌아온다
+        vx, vy = m.step(xy)
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+    assert not m.finished and xy[0] < 2.0
+
+
+@pytest.mark.parametrize('bad', [
+    {'robot': 'amr_01', 'x': 0.0, 'y': 0.0},                                  # within_m 없음
+    {'robot': 'amr_01', 'x': 0.0, 'y': 0.0, 'within_m': 0.0},
+    {'robot': '', 'x': 0.0, 'y': 0.0, 'within_m': 1.0},
+    {'robot': 'amr_01', 'x': 0.0, 'y': 0.0, 'within_m': 1.0, 'delay_s': 2.0},  # 모르는 키
+    'amr_01',
+])
+def test_rejects_bad_trigger(bad):
+    with pytest.raises(ValueError):
+        ObstacleMotion({**_line(), 'start_trigger': bad}, random.Random(0))
+
+
+@pytest.mark.parametrize('spec', [
+    {**_line(), 'once': 'yes'},
+    {'id': 'g', 'type': 'customer', 'pattern': 'random', 'speed_range_mps': [0.5, 0.5], 'once': True,
+     'spawn': {'x': 0.0, 'y': 0.0}, 'waypoints': [{'x': 0.0, 'y': 0.0}, {'x': 2.0, 'y': 2.0}]},
+])
+def test_rejects_bad_once(spec):
+    with pytest.raises(ValueError):
+        ObstacleMotion(spec, random.Random(0))
+
+
+@pytest.mark.parametrize('spec', [
+    {**_stand('s', 0.0, 0.0), 'start_trigger': {**TRIGGER, 'x': 0.0}},
+    {**_routine(), 'start_trigger': {**TRIGGER, 'x': 0.0}},
+], ids=['stand', 'routine'])
+def test_trigger_holds_stand_and_routine_too(spec):
+    # 출발 신호는 stand·routine 분기보다 먼저 본다 (뒤에 두면 그 패턴은 신호 전에도 걷는다)
+    m = ObstacleMotion(spec, random.Random(0))
+    xy = (-1.0, 0.0)
+    assert m.step(xy, {'amr_01': (3.0, 0.0, math.pi, 0.5)}, 0.0) == (0.0, 0.0)       # 신호 점에서 3 m: 밖
+    assert not m.started and not m.dwelling and m.evades == 0
+    assert m.step(xy, {'amr_01': (1.5, 0.0, math.pi, 0.5)}, 0.1)[0] > 0 and m.started
