@@ -147,7 +147,9 @@ dot -Tpng frames_*.gv -o tf_tree.png
 | 혼잡도 | `/fleet/congestion` | 토픽 | `amr_msgs/msg/ZoneCongestionArray` | `amr_fleet_manager` `congestion_node` | `amr_fleet_manager`(할당), 대시보드 | 2 Hz ([4-5절](#4-5-혼잡도-d1-115-민지-제안)) |
 | 혼잡도 | `/fleet/congestion_mask` | 토픽 (transient local) | `nav_msgs/msg/OccupancyGrid` | `amr_fleet_manager` `congestion_node` | Nav2 costmap 필터 (keepout·speed) | 2 Hz |
 | 혼잡도 | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | 토픽 (transient local) | `nav2_msgs/msg/CostmapFilterInfo` | `amr_fleet_manager` `congestion_node` | Nav2 costmap 필터 | 시작할 때 한 번 |
+| 혼잡도 | `/fleet/congestion_health` | 토픽 | `diagnostic_msgs/msg/DiagnosticArray` | `amr_fleet_manager` `congestion_node` (`source:=cctv`) | 운영자·로그 | 2 Hz, 구역·카메라 상태 ([4-7절](#4-7-푸드코트-수시-충전과-cctv-혼잡도-1129)) |
 | CCTV | `/fleet/cctv_people` | 토픽 | `amr_msgs/msg/CctvPeople` | `amr_cctv_perception` `cctv_node` | `congestion_node` (`source:=cctv`) | 카메라마다 인식 주기 (식당 1 Hz) |
+| CCTV | `/fleet/cctv_status` | 토픽 | `diagnostic_msgs/msg/DiagnosticArray` | `amr_cctv_perception` `cctv_node` | 운영자·로그 | 1 Hz |
 | 로봇 | `docking/dock` | 액션 | `amr_msgs/action/Dock` | `amr_docking` | `amr_bt` | BT가 요청할 때 |
 | 로봇 | `aruco_pose` | 토픽 | `geometry_msgs/msg/PoseWithCovarianceStamped` | `amr_docking` `aruco_localizer` | `kidnap_recovery` (연결 예정, 민지) | 위치를 잃었을 때(복구 상태 ≠ tracking) 마커판이 보이면 최대 5 Hz |
 
@@ -321,13 +323,14 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 
 ### 4-7. 푸드코트 수시 충전과 CCTV 혼잡도 (11/29)
 
-> 상태: 구현·테스트 (기능 개선 명세 A). 기본값은 모두 예전 동작이고 푸드코트 프로필에서만 켠다.
+> 상태: 구현·테스트 (기능 개선 명세 A·B). 기본값은 모두 예전 동작이고 푸드코트 프로필에서만 켠다.
 
 **켜는 법**
 
 | 기능 | 켜기 | 끄기(기본) |
 | --- | --- | --- |
 | 수시 충전 (A) | `fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml` (system.launch) 또는 `extra_params_file:=...` (fleet_manager.launch) | `charging.policy: legacy` (예전 자동 충전) |
+| CCTV 혼잡도 (B) | system.launch `congestion:=restaurant congestion_source:=cctv` (천장 CCTV 스폰 + `amr_cctv_perception` + 혼잡도 `source:=cctv`) | `congestion_source:=ground_truth` |
 
 `fleet_manager.launch.py`의 충전·에너지 인자(`charging`, `charging_policy`, `charge_low_percent`, `min_in_service`, `stations_file`,
 `map_origin_in_world`, `peaks` 등)는 이제 **비우면 넘기지 않는다**. 예전에는 launch 기본값이 `extra_params_file` 뒤에 덮어써
@@ -354,6 +357,18 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 | `people[].position` | map 바닥 좌표 (z = 0) |
 | `people[].track_id` | 카메라·실행 안에서만 이어지는 임시 번호 |
 | `people[].age_s` | 마지막 실제 관측 뒤 시간. 0이면 이번 프레임에 보임, > 0이면 잠깐 놓친 사람을 마지막 관측 위치로 유지 |
+
+**혼잡도 `source:=cctv`** (식당 값 `congestion_cctv_restaurant.yaml`)
+
+| 항목 | 정의 |
+| --- | --- |
+| 쓰는 묶음 | 카메라별 마지막 묶음이 `valid`이고 받은 지 `cctv.stale_timeout_s`(식당 5 s) 안. 사람은 `age_s ≤ cctv.max_person_age_s`(1 s)만. 여러 카메라가 같은 사람을 보면 일대일로 합친다 (`cctv.fusion_distance_m` 1.2 m, `fusion_time_window_s` 0.6 s, 같은 카메라끼리는 안 합친다). 인식 노드는 카메라에서 12 m 넘는 사람을 버린다 |
+| 셀 수 있는 구역 | 그 카메라들의 시야(`cctv_coverage_restaurant.yaml`: 화면 ∩ 12 m)가 구역을 `cctv.min_coverage`(0.9) 이상 덮을 때 |
+| 관측 불가 구역 | `value = max(마지막 정상 값, cctv.unknown_congestion)`(0.7)을 평활 없이 바로. 다시 보이면 첫 새 값(raw)으로 시작. 마스크 63이라 치명 아님 |
+| 상태 | `/fleet/congestion_health`. `ZoneCongestion`은 그대로라 대시보드·할당은 바뀌지 않는다 |
+| 끊김 | 카메라만 끊기면 구역이 unknown(보수 값)으로 계속 발행된다. 혼잡도 노드 자체가 죽으면 Fleet은 예전처럼 `congestion_timeout_s` 뒤 직선 거리로 돌아가고, 마스크는 latched라 마지막 것이 남는다 (정답 위치 모드와 같다). 로봇 LiDAR·안전 노드는 늘 따로 돈다 |
+
+CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 68 % 속도). keepout은 예전 시연용으로 그대로 둔다.
 
 ## 5. 패키지별 인터페이스
 
@@ -446,7 +461,9 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 
 | 종류 | 이름 | 타입 | 설명 |
 | --- | --- | --- | --- |
-| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | 손님 정답 위치. `<id>`는 동적 장애물 설정 파일에서 읽는다 |
+| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | `source:=ground_truth`(기본): 손님 정답 위치. `<id>`는 동적 장애물 설정 파일에서 읽는다 |
+| Subscribe | `/fleet/cctv_people` | `amr_msgs/msg/CctvPeople` | `source:=cctv`: 고정 카메라 사람 관측. 이때는 정답 위치를 구독하지 않는다 |
+| Publish | `/fleet/congestion_health` | `diagnostic_msgs/msg/DiagnosticArray` | `source:=cctv`: 구역별 valid·unknown(관측 불가)과 카메라별 ok·stale·invalid·no_data |
 | Publish | `/fleet/congestion` | `amr_msgs/msg/ZoneCongestionArray` | 2 Hz |
 | Publish | `/fleet/congestion_mask` | `nav_msgs/msg/OccupancyGrid` | 2 Hz, transient local |
 | Publish | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | `nav2_msgs/msg/CostmapFilterInfo` | 시작할 때 한 번, transient local |
