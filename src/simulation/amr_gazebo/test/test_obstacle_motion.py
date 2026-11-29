@@ -1034,6 +1034,8 @@ def test_rejects_bad_trigger(bad):
     {**_line(), 'once': 'yes'},
     {'id': 'g', 'type': 'customer', 'pattern': 'random', 'speed_range_mps': [0.5, 0.5], 'once': True,
      'spawn': {'x': 0.0, 'y': 0.0}, 'waypoints': [{'x': 0.0, 'y': 0.0}, {'x': 2.0, 'y': 2.0}]},
+    {**_stand('s', 0.0, 0.0), 'once': True},       # straight·curve만 (stand·routine은 받아 놓고 무시하지 않게 거부)
+    {**_routine(), 'once': True},
 ])
 def test_rejects_bad_once(spec):
     with pytest.raises(ValueError):

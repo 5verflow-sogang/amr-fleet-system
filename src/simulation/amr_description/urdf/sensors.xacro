@@ -183,8 +183,9 @@
   </xacro:if>
 
   <!--
-    라벨 카메라 (YOLO 학습 데이터 수집 전용, label_camera:=true). RGBD 카메라와 같은 링크·화각·해상도라
-    같은 시각의 RGB 영상과 픽셀이 맞는다. Label 플러그인이 붙은 모델마다 화면에 보이는 부분의 2D 상자를 낸다
+    라벨 카메라 (YOLO 학습 데이터 수집 전용, label_camera:=true). RGBD 카메라와 같은 링크·화각·해상도·클립이라
+    같은 시각의 RGB 영상과 픽셀이 맞는다. 먼 클립도 RGB와 같은 rgb_range_max라 RGB에 보이는 먼 사람에게도 상자가 붙는다.
+    Label 플러그인이 붙은 모델마다 화면에 보이는 부분의 2D 상자를 낸다
     (가려진 부분은 빼고, 모델 단위로 하나). ROS: /<ns>/camera/labels (vision_msgs/Detection2DArray)
   -->
   <xacro:if value="${label_camera}">
@@ -204,7 +205,7 @@
         </image>
         <clip>
           <near>${rgbd['range_min']}</near>
-          <far>${rgbd['range_max']}</far>
+          <far>${rgbd['rgb_range_max']}</far>
         </clip>
       </camera>
     </sensor>

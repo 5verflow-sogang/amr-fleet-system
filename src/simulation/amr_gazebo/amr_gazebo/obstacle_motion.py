@@ -211,7 +211,7 @@ class ObstacleMotion:
         self.once = spec.get('once', False)
         if not isinstance(self.once, bool):
             raise ValueError(f'{self.id}: once는 true 또는 false여야 한다: {self.once!r}')
-        if self.once and self.pattern == 'random':
+        if self.once and self.pattern not in ('straight', 'curve'):
             raise ValueError(f'{self.id}: once는 straight·curve 패턴만 쓸 수 있다')
         self.finished = False    # once: 경로 끝에 닿아 선 뒤
 
