@@ -130,3 +130,23 @@ def test_restaurant_zones_do_not_overlap(restaurant):
     for i, a in enumerate(zones):
         for b in zones[i + 1:]:
             assert not any(pz._overlap(ra, rb) for ra in a.rects for rb in b.rects)
+
+
+def test_crossing_has_one_junction_zone_at_the_center():
+    """가로·세로 통로가 만나는 곳은 교차점 구역이다. 가로로 지나는 로봇과 세로로 지나는 로봇이 둘 다 이 구역을 받아야 해서
+    교차점에서 동시에 있지 못한다."""
+    stations = {'w': (1.0, 6.0), 'e': (11.0, 6.0), 's': (6.0, 1.0), 'n': (6.0, 11.0)}
+    (zone,) = pz.permit_zones(crossing_passages(), stations)
+    (j,) = zone.junctions
+    assert pz._inside(j, (6.0, 6.0))
+    assert max(j[1] - j[0], j[3] - j[2]) <= 1.5             # 교차점만 (통로 전체가 아니다)
+    ids = [zid for zid, _, _ in pz.zone_ids([zone])]
+    assert ids[-1] == 'narrow_01_j1' and all(zid.startswith('narrow_01_') for zid in ids)
+
+
+def test_restaurant_center_junction_and_groups(restaurant):
+    _, _, zones = restaurant
+    junctions = [j for z in zones for j in z.junctions]
+    assert any(pz._inside(j, (7.45, 1.15)) for j in junctions)      # 6인석 가운데 십자 교차점
+    text = (FLEET_CONFIG / 'zones_restaurant.yaml').read_text(encoding='utf-8')
+    assert text.count('group: narrow_01') == text.count('- id: ')

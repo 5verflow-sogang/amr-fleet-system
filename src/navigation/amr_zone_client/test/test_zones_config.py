@@ -56,3 +56,13 @@ def test_load_zone_with_several_rects_and_move_them_all():
     [moved] = transform_zones([z], 0.0, -1.5, 0.0)
     assert moved.area == pytest.approx((7.2, 7.7, -3.15, -0.4))
     assert moved.extra_areas[0] == pytest.approx((4.45, 7.4, -0.6, -0.05))
+
+
+def test_load_zone_group():
+    with tempfile.NamedTemporaryFile('w', suffix='.yaml', delete=False) as f:
+        f.write('zones:\n  - id: n_s1\n    group: n\n    area_world: [0, 1, 0, 1]\n'
+                '  - id: solo\n    area_world: [2, 3, 0, 1]\n')
+        path = f.name
+    zones = load_zone_configs(path)
+    assert [(z.zone_id, z.group) for z in zones] == [('n_s1', 'n'), ('solo', '')]
+    assert transform_zones(zones, 1.0, 0.0, 0.0)[0].group == 'n'

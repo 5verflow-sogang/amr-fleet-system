@@ -29,9 +29,9 @@ from __future__ import annotations
 
 import argparse
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import yaml
@@ -62,9 +62,11 @@ class Grid:
 
 @dataclass
 class Zone:
-    rects: List[Rect]           # 통로 구간마다 사각형 하나. 하나라도 안이면 구역 안
+    """이어진 통로망 하나. 통로 구간(rects)과 교차점(junctions)이 각각 정원 1 구역이 된다 (to_yaml, group으로 묶는다)."""
+    rects: List[Rect]           # 통로 구간마다 사각형 하나
     width_m: float              # 가장 좁은 곳이 아니라 덩어리 안 통로 폭의 최댓값 (묶인 통로 중 가장 넓은 것)
     stations: List[str]
+    junctions: List[Rect] = field(default_factory=list)   # 구간 사각형이 겹치는 곳
 
     @property
     def bbox(self) -> Rect:
@@ -262,11 +264,46 @@ def permit_zones(grid: Grid, stations: Dict[str, Tuple[float, float]], *, max_wi
             width = max(pieces[i][1] for i in range(len(pieces)) if root(i) == g)
             rects.sort()
             zones.append(Zone(rects, round(width, 2),
-                              sorted(n for n, p in stations.items() if any(_inside(r, p) for r in rects))))
+                              sorted(n for n, p in stations.items() if any(_inside(r, p) for r in rects)),
+                              [tuple(round(float(v), 3) for v in j) for j in _junctions(rects)]))
     zones.sort(key=lambda z: (z.bbox[0], z.bbox[2]))
     if debug is not None:
         debug.update(narrow=narrow, on_path=on_path)
     return zones
+
+
+def _junctions(rects: Sequence[Rect], gap_m: float = 0.3) -> List[Rect]:
+    """구간 사각형끼리 겹치는 곳. 서로 gap_m 안에 있는 겹침은 한 교차점으로 묶는다 (십자 교차점은 겹침 4개)."""
+    inter = []
+    for i, a in enumerate(rects):
+        for b in rects[i + 1:]:
+            if _overlap(a, b):
+                inter.append((max(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), min(a[3], b[3])))
+    near = lambda a, b: _overlap((a[0] - gap_m, a[1] + gap_m, a[2] - gap_m, a[3] + gap_m), b)   # noqa: E731
+    out: List[Rect] = []
+    while inter:
+        group = [inter.pop()]
+        grown = True
+        while grown:
+            grown = False
+            for r in list(inter):
+                if any(near(r, g) for g in group):
+                    group.append(r)
+                    inter.remove(r)
+                    grown = True
+        out.append((min(r[0] for r in group), max(r[1] for r in group),
+                    min(r[2] for r in group), max(r[3] for r in group)))
+    return sorted(out)
+
+
+def zone_ids(zones: List[Zone]) -> List[Tuple[str, str, Rect]]:
+    """(구역 id, 통로망 group, 사각형). 구간 narrow_NN_sK, 교차점 narrow_NN_jK."""
+    out = []
+    for i, z in enumerate(zones, 1):
+        group = f'narrow_{i:02d}'
+        out += [(f'{group}_s{k}', group, r) for k, r in enumerate(z.rects, 1)]
+        out += [(f'{group}_j{k}', group, r) for k, r in enumerate(z.junctions, 1)]
+    return out
 
 
 def to_yaml(zones: List[Zone], header: str) -> str:
@@ -274,16 +311,10 @@ def to_yaml(zones: List[Zone], header: str) -> str:
     if not zones:
         lines[-1] = 'zones: []'
     fmt = lambda r: f'[{r[0]:g}, {r[1]:g}, {r[2]:g}, {r[3]:g}]'     # noqa: E731
-    for i, z in enumerate(zones, 1):
-        where = ', '.join(z.stations) if z.stations else '없음'
-        lines += [f'  - id: narrow_{i:02d}', '    capacity: 1']
-        if len(z.rects) == 1:
-            lines.append(f'    area_world: {fmt(z.rects[0])}')
-        else:
-            lines.append('    areas_world:')
-            lines += [f'      - {fmt(r)}' for r in z.rects]
-        lines.append(f'    description: 통로 폭 {z.width_m:.2f} m 이하, 통로 {len(z.rects)}구간 {z.area_m2:.1f} m². '
-                     f'안의 정차 자리 {where}')
+    for zid, group, r in zone_ids(zones):
+        kind = '교차점' if zid.rsplit('_', 1)[1].startswith('j') else '통로 구간'
+        lines += [f'  - id: {zid}', '    capacity: 1', f'    group: {group}', f'    area_world: {fmt(r)}',
+                  f'    description: {kind} {r[1] - r[0]:.2f} x {r[3] - r[2]:.2f} m']
     return '\n'.join(lines) + '\n'
 
 
@@ -303,12 +334,11 @@ def draw_png(path: Path, grid: Grid, zones: List[Zone], stations: Dict[str, Tupl
     def px(x, y):
         return (x - ox) / res * scale, (h - (y - oy) / res) * scale
 
-    for i, z in enumerate(zones, 1):
-        for r in z.rects:
-            (a, b), (c, d) = px(r[0], r[3]), px(r[1], r[2])
-            draw.rectangle([a, b, c, d], outline=(30, 60, 220), width=3)
-        a, b = px(z.bbox[0], z.bbox[3])
-        draw.text((a + 4, b - 14), f'narrow_{i:02d}', fill=(30, 60, 220))
+    for zid, _, r in zone_ids(zones):
+        junction = zid.rsplit('_', 1)[1].startswith('j')
+        (a, b), (c, d) = px(r[0], r[3]), px(r[1], r[2])
+        draw.rectangle([a, b, c, d], outline=(230, 120, 0) if junction else (30, 60, 220), width=3)
+        draw.text((a + 3, b + 2), zid.rsplit('_', 1)[1], fill=(200, 90, 0) if junction else (30, 60, 220))
     for (x, y) in stations.values():
         a, b = px(x, y)
         draw.ellipse([a - 3, b - 3, a + 3, b + 3], fill=(20, 140, 60))
@@ -336,17 +366,19 @@ def main(argv=None) -> int:
     if a.png:
         draw_png(a.png, grid, zones, stations, debug)
     for i, z in enumerate(zones, 1):
-        print(f'narrow_{i:02d} {len(z.rects)}구간 {z.area_m2:.1f} m² {z.rects} 폭 {z.width_m} m, 정차 자리 {z.stations}')
+        print(f'narrow_{i:02d} 구간 {len(z.rects)}개·교차점 {len(z.junctions)}개 {z.area_m2:.1f} m², 폭 {z.width_m} m, '
+              f'정차 자리 {z.stations}')
     return 0
 
 
-HEADER = """구역 허가(ZoneRequest/ZoneGrant) 대상 구역, 식당. 한 번에 한 대만 들어간다.
+HEADER = """구역 허가(ZoneRequest/ZoneGrant) 대상 구역, 식당. 구역마다 한 번에 한 대만 들어간다.
 자동 생성: amr_fleet_core.traffic.permit_zones ({map}, {stations}). 손으로 고치지 말고 다시 만든다.
 기준: 통로 폭 < {max_width:g} m, 정차 자리 사이 최단 경로가 {min_length:g} m 이상 지나는 곳, 긴 방향 양 끝 여유 {end_margin:g} m,
-남북·동서 통로 구간마다 사각형 하나, 겹치는 구간은 한 구역으로, 정차 자리는 뺀다. 검토 그림: 같은 이름의 .png (--png로 다시 그린다)
+남북·동서 통로 구간(_sK)과 구간이 겹치는 교차점(_jK)이 각각 구역이고, 이어진 통로망은 group으로 묶는다. 정차 자리는 뺀다.
+검토 그림: 같은 이름의 .png (--png로 다시 그린다)
 
 area_world: [x_min, x_max, y_min, y_max] (m, Gazebo world 좌표 = 식당 map 좌표). 로봇 측 규칙은 zones.yaml과 같다.
-areas_world: 사각형 여러 개로 된 구역. 로봇이 하나라도 안에 있으면 구역 안이다 (amr_zone_client)."""
+group: 같은 통로망. 구역 클라이언트는 통로망에 들어가기 전에 경로가 지나는 group 구역을 한꺼번에 허가받는다."""
 
 if __name__ == '__main__':
     raise SystemExit(main())

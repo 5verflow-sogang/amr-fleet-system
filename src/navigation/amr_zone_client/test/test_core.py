@@ -990,3 +990,82 @@ def test_enter_timeout_zero_keeps_waiting_with_the_grant():
         core.update(float(t), straight_path(4.4, 10.0), (4.4, 0.0))
         core.on_grant(float(t), 'amr_01', 'z1', 1, GRANT_GRANTED, t + 5.0, 0, 'amr_01')
     assert core.phase('z1') is Phase.APPROACHING
+
+
+# 통로망 묶음 예약 (group): A(x 5~6), B(x 7~8)가 경로 위, C는 경로 밖. 통로망에 들어가기 전에 A·B를 한꺼번에 받는다
+NET = [ZoneConfig('A', (5.0, 6.0, -1.0, 1.0), group='g'), ZoneConfig('B', (7.0, 8.0, -1.0, 1.0), group='g'),
+       ZoneConfig('C', (5.0, 6.0, 3.0, 4.0), group='g')]
+
+
+def grant(core, zone, rid, t, lease=100.0):
+    core.on_grant(t, 'amr_01', zone, rid, GRANT_GRANTED, t + lease, 0, 'amr_01')
+
+
+def test_bundle_requests_every_zone_on_the_path_at_once():
+    core = make_core(zones=NET)
+    outgoing, cap, _, _ = core.update(0.0, straight_path(2.0, 10.0), (2.0, 0.0))
+    assert sorted((o.zone_id, o.type) for o in outgoing) == [('A', TYPE_ACCESS), ('B', TYPE_ACCESS)]   # C는 안 지난다
+    assert cap == pytest.approx(speed_cap_for_stop(3.0, 0.5, 1.0))       # 통로망 입구(A, 3 m)에서 선다
+
+
+def test_bundle_waits_at_the_entrance_until_every_zone_is_granted():
+    core = make_core(zones=NET)
+    core.update(0.0, straight_path(2.0, 10.0), (2.0, 0.0))
+    grant(core, 'A', core.request_id('A'), 0.1)
+    _, cap, _, _ = core.update(0.2, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert cap == pytest.approx(speed_cap_for_stop(0.6, 0.5, 1.0))       # A만 받으면 아직 A 입구에서 (B를 기다린다)
+    grant(core, 'B', core.request_id('B'), 0.3)
+    _, cap, _, _ = core.update(0.4, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert cap is None
+
+
+def test_bundle_releases_each_zone_as_the_robot_leaves_it():
+    core = make_core(zones=NET)
+    core.update(0.0, straight_path(2.0, 12.0), (2.0, 0.0))
+    grant(core, 'A', core.request_id('A'), 0.1)
+    grant(core, 'B', core.request_id('B'), 0.1)
+    core.update(1.0, straight_path(5.5, 12.0), (5.5, 0.0))
+    assert core.phase('A') is Phase.INSIDE and core.phase('B') is Phase.APPROACHING
+    outgoing, cap, _, _ = core.update(2.0, straight_path(6.5, 12.0), (6.5, 0.0))       # A를 나와 B로 가는 중
+    assert [o.zone_id for o in outgoing if o.type == TYPE_RELEASE] == ['A'] and cap is None
+    assert core.phase('B') is Phase.APPROACHING                                          # B는 계속 쥔다 (연장 재전송)
+    core.update(3.0, straight_path(7.5, 12.0), (7.5, 0.0))
+    assert core.phase('B') is Phase.INSIDE
+    outgoing, _, _, _ = core.update(4.0, straight_path(8.5, 12.0), (8.5, 0.0))
+    assert [(o.zone_id, o.type) for o in outgoing] == [('B', TYPE_RELEASE)]
+
+
+def test_bundle_granted_but_stuck_outside_releases_everything():
+    core = make_core(zones=NET, enter_timeout_s=30.0)
+    core.update(0.0, straight_path(2.0, 10.0), (2.0, 0.0))
+    grant(core, 'A', core.request_id('A'), 1.0)
+    grant(core, 'B', core.request_id('B'), 20.0)      # 묶음이 다 된 시각은 20 s
+    _, _, _, errors = core.update(45.0, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert not errors                                  # 20 s부터 25 s - 아직
+    _, _, _, errors = core.update(51.0, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert errors and core.phase('A') is Phase.BLOCKED and core.phase('B') is Phase.BLOCKED
+    outgoing, _, _, _ = core.update(51.1, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert sorted((o.zone_id, o.type) for o in outgoing) == [('A', TYPE_RELEASE), ('B', TYPE_RELEASE)]
+
+
+def test_bundle_inside_the_network_does_not_time_out():
+    core = make_core(zones=NET, enter_timeout_s=30.0)
+    core.update(0.0, straight_path(2.0, 12.0), (2.0, 0.0))
+    grant(core, 'A', core.request_id('A'), 0.1)
+    grant(core, 'B', core.request_id('B'), 0.1)
+    core.update(1.0, straight_path(5.5, 12.0), (5.5, 0.0))
+    _, _, _, errors = core.update(60.0, straight_path(5.6, 12.0), (5.6, 0.0))      # A 안에서 오래 걸려도 B는 쥔다
+    assert not errors and core.phase('B') is Phase.APPROACHING
+
+
+def test_bundle_revoked_releases_the_rest_and_asks_again_after_retry():
+    core = make_core(zones=NET, retry_period_s=5.0)
+    core.update(0.0, straight_path(2.0, 10.0), (2.0, 0.0))
+    grant(core, 'A', core.request_id('A'), 0.1)
+    core.on_grant(0.2, 'amr_01', 'B', core.request_id('B'), GRANT_REVOKED, None, 3, 'amr_02')   # 교착 해소
+    outgoing, _, _, _ = core.update(0.3, straight_path(3.0, 10.0), (3.0, 0.0))
+    assert ('A', TYPE_RELEASE) in [(o.zone_id, o.type) for o in outgoing] and core.phase('A') is Phase.IDLE
+    core.update(0.4, straight_path(3.0, 10.0), (3.0, 0.0))                         # B 반납 (BLOCKED)
+    outgoing, _, _, _ = core.update(5.5, straight_path(3.0, 10.0), (3.0, 0.0))     # B 재시도
+    outgoing += core.update(5.6, straight_path(3.0, 10.0), (3.0, 0.0))[0]          # 다음 틱에 A도 다시
+    assert sorted((o.zone_id, o.type) for o in outgoing) == [('A', TYPE_ACCESS), ('B', TYPE_ACCESS)]

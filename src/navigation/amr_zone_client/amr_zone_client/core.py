@@ -11,6 +11,14 @@
 - 사각형 여러 개(areas)로 된 구역은 하나라도 안이면 구역 안이다. 사각형 사이 틈(교차로 등)으로 잠깐 나와도
   경로가 lookahead_m 안에서 같은 구역으로 다시 들어가면 반납하지 않는다.
 
+통로망 묶음 예약 (group이 같은 구역들: 식당 통로 구간·교차점)
+- 통로망 밖에서는 경로가 지나갈 group 구역(통로망 입구에서 group 크기만큼 안)을 한꺼번에 요청하고, 하나라도 허가가
+  없으면 통로망 입구 정지선에서 선다. 구간을 하나씩 받으며 들어가면 서로 다른 구간의 두 로봇이 상대 구간을 기다리며
+  통로 안에서 막힌다 (11/29 5대 블록 집중, 구역 끔: 서가로·중앙북 두 로봇이 각각 530 s).
+- 통로망 안에서는 구역마다 자기 경계로 본다. 지나간 구역은 나가는 즉시 반납한다.
+- 진입 시간 초과는 묶음이 다 허가된 뒤 통로망 밖에 있는 동안만 센다. 넘으면 묶음 전체를 반납한다.
+- 묶음끼리 서로 기다리면(교착) 서버가 한쪽 허가를 회수하고, 그 로봇은 묶음을 다 반납했다가 retry_period_s 뒤 다시 요청한다.
+
 경로 이탈
 - 아직 안 들어간 구역(APPROACHING·BLOCKED)이 경로(lookahead_m 안)에서 빠져도, 로봇이 trigger_distance_m(직선) 안이고
   drop_grace_s가 안 지났으면 요청과 정지 상한(직선 거리 기준)을 유지한다. Nav2가 잠깐 낸 우회 경로로 허가 없이
@@ -73,6 +81,7 @@ class ZoneConfig:
     zone_id: str
     area: Rect
     extra_areas: Tuple[Rect, ...] = ()     # areas_world의 나머지 사각형
+    group: str = ''                        # 같은 통로망 (묶음 예약). 비우면 혼자 다룬다
 
     @property
     def areas(self) -> Tuple[Rect, ...]:
@@ -159,6 +168,16 @@ class ZoneClientCore:
         self._last_robot_xy: Optional[Point] = None     # on_grant(REVOKED)가 "이미 안인지" 판단에 쓴다
         self._revoked_zone_id: Optional[str] = None     # 복구 중인 구역. 그동안 다른 구역은 건드리지 않는다
         self._yield: Optional[_Yield] = None
+        # 통로망 group → 구역 id, group 크기(모든 사각형을 감싸는 상자의 대각선, 묶음 범위·경로 검사 거리)
+        self._groups: Dict[str, List[str]] = {}
+        for z in config.zones:
+            if z.group:
+                self._groups.setdefault(z.group, []).append(z.zone_id)
+        self._group_extent: Dict[str, float] = {}
+        for g, ids in self._groups.items():
+            rects = [r for i in ids for r in self._zones[i].areas]
+            self._group_extent[g] = math.hypot(max(r[1] for r in rects) - min(r[0] for r in rects),
+                                               max(r[3] for r in rects) - min(r[2] for r in rects))
 
     @property
     def zone_ids(self) -> List[str]:
@@ -236,12 +255,18 @@ class ZoneClientCore:
         speed_cap: Optional[float] = None
         backing_linear_x: Optional[float] = None
         errors: List[str] = []
+        # lookahead_m 밖은 "경로에 없음". 멀리 다시 지나는 곳까지 찾으면 drop_grace_s 카운트가 영영 시작되지 않는다.
+        # 통로망 구역은 묶음을 정하려고 group 크기만큼 더 본다
+        remaining_of = {
+            zone_id: remaining_distance_to_rects(
+                path_xy, robot_xy, spec.areas, self._lookahead_m + self._group_extent.get(spec.group, 0.0))
+            for zone_id, spec in self._zones.items()}
+        views = self._group_views(robot_xy, remaining_of)
         for zone_id, spec in self._zones.items():
             state = self._state[zone_id]
             if revoked_zone is not None and zone_id != revoked_zone and state.phase is Phase.IDLE:
                 continue
-            # lookahead_m 밖은 "경로에 없음". 멀리 다시 지나는 곳까지 찾으면 drop_grace_s 카운트가 영영 시작되지 않는다
-            remaining = remaining_distance_to_rects(path_xy, robot_xy, spec.areas, self._lookahead_m)
+            remaining = self._effective_remaining(zone_id, spec, remaining_of, views)
             zone_outgoing, zone_cap, zone_backing, zone_errors = self._update_zone(
                 zone_id, spec, state, now, remaining, robot_xy, safety_cap)
             outgoing.extend(zone_outgoing)
@@ -251,8 +276,13 @@ class ZoneClientCore:
             if zone_backing is not None:
                 backing_linear_x = zone_backing
 
-        if revoked_zone is not None and self._state[revoked_zone].phase is Phase.IDLE:
-            self._revoked_zone_id = None
+        errors += self._bundle_enter_timeout(now, views)
+
+        if revoked_zone is not None:
+            phase = self._state[revoked_zone].phase
+            # 통로망 구역은 다시 요청하면(재시도) 풀어서 묶음의 다른 구역도 다시 요청하게 한다
+            if phase is Phase.IDLE or (self._zones[revoked_zone].group and phase is Phase.APPROACHING):
+                self._revoked_zone_id = None
 
         if self._yield is not None:
             if backing_linear_x is not None:
@@ -261,6 +291,52 @@ class ZoneClientCore:
                 backing_linear_x = self._update_yield(now, robot_xy, safety_cap, yield_blocked)
 
         return outgoing, combine_caps(speed_cap, safety_cap), backing_linear_x, errors
+
+    def _group_views(self, robot_xy: Point, remaining_of: Dict[str, Optional[float]]) -> dict:
+        """group → (통로망 안인지, 통로망 입구까지 남은 거리(안이면 0, 경로에 없으면 None), 묶음으로 필요한 구역)."""
+        views = {}
+        for g, ids in self._groups.items():
+            inside = any(point_in_rects(robot_xy, self._zones[z].areas) for z in ids)
+            hits = [remaining_of[z] for z in ids if remaining_of[z] is not None]
+            entry = 0.0 if inside else (min(hits) if hits else None)
+            needed = set() if entry is None else {
+                z for z in ids if remaining_of[z] is not None and remaining_of[z] <= entry + self._group_extent[g]}
+            views[g] = (inside, entry, needed)
+        return views
+
+    def _effective_remaining(self, zone_id: str, spec: ZoneConfig, remaining_of: Dict[str, Optional[float]],
+                             views: dict) -> Optional[float]:
+        """구역 상태 기계에 넘길 남은 거리. 통로망 밖이면 묶음의 모든 구역이 통로망 입구 거리를 쓴다
+        (함께 요청하고, 하나라도 허가가 없으면 입구에서 선다). 묶음에 없는 구역은 경로에 없는 것으로 본다."""
+        if not spec.group:
+            return remaining_of[zone_id]
+        inside, entry, needed = views[spec.group]
+        if zone_id not in needed:
+            return None
+        return remaining_of[zone_id] if inside else entry
+
+    def _bundle_enter_timeout(self, now: float, views: dict) -> List[str]:
+        """묶음이 다 허가됐는데 통로망 밖에서 enter_timeout_s를 넘기면 묶음 전체를 반납하고 줄 뒤로."""
+        errors: List[str] = []
+        if self._config.enter_timeout_s <= 0:
+            return errors
+        for g, (inside, _, needed) in views.items():
+            states = [self._state[z] for z in sorted(needed)]
+            if inside or not states or not all(
+                    st.phase is Phase.APPROACHING and st.granted_at is not None and self._has_valid_grant(st, now)
+                    for st in states):
+                continue
+            waited = now - max(st.granted_at for st in states)
+            if waited <= self._config.enter_timeout_s:
+                continue
+            for st in states:
+                st.phase = Phase.BLOCKED
+                st.pending_release = True
+                st.grant = st.lease_expiry = st.granted_at = None
+                st.last_sent = now
+            errors.append(f'통로망 {g} 묶음({", ".join(sorted(needed))})을 받고 {waited:.0f} s 동안 못 들어감 - '
+                          f'반납하고 {self._config.retry_period_s:g} s 뒤 다시 요청')
+        return errors
 
     def _update_yield(self, now: float, robot_xy: Point, safety_cap: Optional[float],
                       blocked: bool) -> Optional[float]:
@@ -336,7 +412,7 @@ class ZoneClientCore:
                 return outgoing, None, None, []
             if inside and self._has_valid_grant(state, now):
                 state.phase = Phase.INSIDE
-            elif (self._config.enter_timeout_s > 0 and state.granted_at is not None
+            elif (self._config.enter_timeout_s > 0 and not spec.group and state.granted_at is not None
                     and now - state.granted_at > self._config.enter_timeout_s):
                 # 허가를 쥐고 입구 앞에서 막혔다: 반납하고 줄 뒤로 (BLOCKED → retry_period_s 뒤 새 id)
                 waited = now - state.granted_at

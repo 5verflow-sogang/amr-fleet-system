@@ -23,7 +23,7 @@ def load_zone_configs(path: str) -> List[ZoneConfig]:
     configs = []
     for zone in data.get('zones') or []:
         rects = [tuple(float(v) for v in r) for r in (zone.get('areas_world') or [zone['area_world']])]
-        configs.append(ZoneConfig(str(zone['id']), rects[0], tuple(rects[1:])))
+        configs.append(ZoneConfig(str(zone['id']), rects[0], tuple(rects[1:]), str(zone.get('group') or '')))
     return configs
 
 
@@ -40,4 +40,4 @@ def transform_zones(configs: Sequence[ZoneConfig], tx: float, ty: float, yaw: fl
         corners = [(c * x - s * y + tx, s * x + c * y + ty) for x in (x_min, x_max) for y in (y_min, y_max)]
         xs, ys = [p[0] for p in corners], [p[1] for p in corners]
         return (min(xs), max(xs), min(ys), max(ys))
-    return [ZoneConfig(z.zone_id, move(z.area), tuple(move(r) for r in z.extra_areas)) for z in configs]
+    return [ZoneConfig(z.zone_id, move(z.area), tuple(move(r) for r in z.extra_areas), z.group) for z in configs]
