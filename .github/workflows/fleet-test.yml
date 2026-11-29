@@ -177,16 +177,24 @@ jobs:
                              maxRunDuration: {seconds: "72000"}},
                 metadata: {items: [{key: "jit-config", value: $jit}, {key: "startup-script", value: $ss}]},
                 labels: {purpose: "fleet-runner", run: $run, scenario: $scenario, slot: $slot}}' > vm.json
-            op=$(curl -sf -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+            # -f를 쓰지 않는다: API가 거절하면 이유(.error.message)가 응답 본문에만 있다
+            resp=$(curl -s -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
               -H "Content-Type: application/json" -d @vm.json \
-              "https://compute.googleapis.com/compute/v1/projects/$PROJECT_ID/zones/$ZONE/instances?sourceInstanceTemplate=global/instanceTemplates/$TEMPLATE" \
-              | jq -er .name)
+              "https://compute.googleapis.com/compute/v1/projects/$PROJECT_ID/zones/$ZONE/instances?sourceInstanceTemplate=global/instanceTemplates/$TEMPLATE")
+            op=$(jq -r '.name // empty' <<<"$resp" 2>/dev/null || true)
+            if [ -z "$op" ]; then
+              msg=$(jq -r '.error.message // empty' <<<"$resp" 2>/dev/null || true)
+              echo "::error::s1 VM 생성 요청 거절: ${msg:-${resp:-응답 없음}}"; exit 1
+            fi
             # 한도 초과 같은 실패는 작업(operation) 결과로 온다. 끝날 때까지 기다려 오류를 본다
+            status=
             for _ in $(seq 60); do
-              [ "$(gcloud compute operations describe "$op" --zone "$ZONE" --project "$PROJECT_ID" \
-                   --format='value(status)')" = DONE ] && break
+              status=$(gcloud compute operations describe "$op" --zone "$ZONE" --project "$PROJECT_ID" \
+                --format='value(status)' || true)   # 한 번 못 읽어도 다음 차례에 다시 본다
+              [ "$status" = DONE ] && break
               sleep 2
             done
+            if [ "$status" != DONE ]; then echo "::error::s1 VM 생성이 120 s 안에 안 끝남 (작업 $op: ${status:-상태 없음})"; exit 1; fi
             err=$(gcloud compute operations describe "$op" --zone "$ZONE" --project "$PROJECT_ID" \
               --format='value(error.errors[0].message)')
             if [ -n "$err" ]; then echo "::error::s1 VM 생성 실패: $err"; exit 1; fi

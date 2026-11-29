@@ -1,10 +1,12 @@
 # 연속 4시간 운용(restaurant_soak, test-plan I15)용 작업 일정: 매장 6곳에서 식당 테이블 전부(4인석 t·6인석 L·부스 b·2인석 c)로
-# 15 s마다 배달을 넣어 4시간 내내 일이 끊기지 않게 한다 (14400 s / 15 s = 960건, 여유 있게 1000).
+# 45 s마다 배달을 넣어 4시간 내내 일이 끊기지 않게 한다 (14400 s / 45 s = 320건, 여유 있게 400).
+# 간격: 11/29 스모크(run 46240687656)에서 배달 1건(배정 → 완료)이 시뮬레이션 평균 165 s(64~248 s, 11건)라 5대가 다 일해도
+# 33 s에 1건이 한계다. 15 s면 대기 작업이 끝없이 쌓여 포화만 보인다. 45 s면 5대 73 %, 충전으로 4대일 때 92 %
 # 형식은 amr_fleet_manager config/scenarios/basic.yaml, 이름은 stations_restaurant.yaml
-count: 1000
+count: 400
 start_delay_s: 5.0
 arrival: fixed
-interval_s: 15.0
+interval_s: 45.0
 flows:
   - type: delivery
     pickup: [stall_*]

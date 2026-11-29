@@ -1,0 +1,24 @@
+# 연속 4시간 운용(restaurant_soak)용 시작 배터리 (amr_bt.yaml 위에 얹는다). 소모율은 압축하지 않은 기본값 그대로다.
+#   ros2 launch amr_bringup system.launch.py ... bt_params_file:=amr_bt_battery_soak.yaml
+# 다섯 대가 모두 100 %에서 시작하면 거의 같이 충전 기준(30 %) 밑으로 내려가 필수 충전이 겹친다(#377에서 본 조건).
+# 15 %p씩 다르게 두어 첫 충전 차례를 시간에 따라 흩는다 (#383 리뷰)
+/amr_01/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 100.0
+/amr_02/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 85.0
+/amr_03/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 70.0
+/amr_04/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 55.0
+/amr_05/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 40.0
