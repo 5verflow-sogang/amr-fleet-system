@@ -333,12 +333,14 @@ class ObstacleMotion:
             return all((rx - xy[0]) * ux + (ry - xy[1]) * uy <= 0.0
                        and math.dist(goal, (rx, ry)) >= far_enough for rx, ry in near)
 
-        self.turn_backs += 1
-        self._stuck_since = None
+        # turn_backs는 실제로 돌아설 때만 센다. 갈 데가 없어 서 있기만 할 때 올리면 노드가 "돌아선다" 로그를
+        # KEEP_AWAY_PATIENCE_S마다 찍어, 로그로 센 돌아선 횟수가 부풀었다 (#371 지수·예연 리뷰)
         candidates = [self._random_goal() for _ in range(KEEP_AWAY_GOAL_TRIES)]
         for goal in candidates:
             if math.dist(goal, xy) >= REACH_TOLERANCE and ok(goal):
                 self._goal = goal
+                self.turn_backs += 1
+                self._stuck_since = None
                 return True
         # 구석에 몰려 로봇 반대쪽에 갈 데가 없다 (통로 끝에서 로봇이 그 끝으로 올 때). 사람처럼 로봇 옆으로 지나간다:
         # 차체에 안 닿고(blocks_path) 도착하면 반경 밖인 목표 중 로봇 중심에서 가장 멀리 지나가는 것.
@@ -356,6 +358,8 @@ class ObstacleMotion:
                 best, best_gap = goal, gap
         if best is not None:
             self._goal, self._passing = best, tuple(near_named)
+            self.turn_backs += 1
+            self._stuck_since = None
             return True
         # 그것도 없다: 그 자리에 서 있다가 다시 찾는다. 전에는 로봇 반대쪽 영역 끝을 목표로 했는데, 구석에서는 그 점이
         # 제자리 REACH_TOLERANCE 안이라 다음 걸음에 무작위 목표로 바뀌어 바로 다시 섰다 (aisle_3 배치 500번 중 399번)

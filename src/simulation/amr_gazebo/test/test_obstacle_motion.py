@@ -744,7 +744,7 @@ def test_guest_with_nowhere_to_go_stands_and_tries_again():
         assert m.step(xy, robot, t) == (0.0, 0.0)
         t += DT
     assert m.goal == (0.2, 0.0) and m.keeping_away and not m._passing
-    assert m.turn_backs >= 2          # 기다림마다 다시 찾아봤다
+    assert m.turn_backs == 0          # 서 있기만 했다 (돌아선 것으로 세지 않아 노드가 "돌아선다"를 찍지 않는다)
 
 
 def test_negative_keep_away_rejected():
