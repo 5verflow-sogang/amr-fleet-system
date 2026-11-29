@@ -198,6 +198,8 @@ def notes(run: dict) -> str:
     out = []
     if meta.get('outcome') == 'timeout':
         out.append('제한 시간에 끊김')
+    elif meta.get('outcome') == 'error':
+        out.append('오류로 끝남')     # 기동 뒤 오류(시뮬레이터 멈춤, 후처리 실패 등)는 무효 기준이 아니라 쓰되 표시만
     if not o.get('stop_window_complete', True):
         out.append('멈춤 구간 일부만 녹화')
     if o.get('robot'):

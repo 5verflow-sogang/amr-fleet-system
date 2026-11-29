@@ -136,3 +136,9 @@ def test_summary_md_end_to_end(tmp_path):
 def test_summary_warns_on_mixed_commits():
     rows = [run('1-1', 'on', 101, 40.0, sha='aaa1111'), run('1-1', 'off', 101, 90.0, sha='bbb2222')]
     assert '경고' in ag.summary_md(rows)
+
+
+def test_notes_mark_runs_that_ended_with_an_error():
+    r = run('1-1', 'on', 101, 40.0, outcome='error')
+    assert ag.notes(r) == '오류로 끝남, amr_01'
+    assert ag.notes(run('1-1', 'on', 101, 40.0)) == 'amr_01'
