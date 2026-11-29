@@ -152,3 +152,16 @@ def test_battery_default_does_not_drain_and_clamps_empty():
     b = Battery(BatteryConfig(initial_percent=1.0, move_per_m=1.0))
     b.update(1.0, 5.0, False)
     assert b.percent == 0.0 and b.empty
+
+
+def test_carrying_from_loading_until_done():
+    # 짐을 싣기 시작한 뒤부터 끝날 때까지: 가짜 로봇이 서버 취소를 거절하는 구간 (amr_bt TaskContext::carrying과 같다)
+    run = TaskRun((0.0, 0.0), pickup=(1.0, 0.0), dropoff=(2.0, 0.0), speed=1.0, dwell_s=1.0)
+    seen = {}
+    while not run.done:
+        seen.setdefault(run.phase, run.carrying)
+        run.step(0.25)
+    assert seen == {'move_to_pickup': False, 'loading': True, 'move_to_dropoff': True, 'unloading': True}
+    assert not run.carrying
+    # 픽업이 없는 작업(충전·복귀)은 언제나 취소를 받는다
+    assert not TaskRun((0.0, 0.0), None, (1.0, 0.0), speed=1.0, dwell_s=0.0).carrying

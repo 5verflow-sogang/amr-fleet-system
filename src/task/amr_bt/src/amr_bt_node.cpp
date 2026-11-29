@@ -424,6 +424,15 @@ private:
       // Ack보다 먼저 정리를 끝낸다 (FAILED 발행 → 작업 비움). 그래야 바로 뒤 새 할당을 ALREADY_BUSY로 거부하지 않는다.
       // 하던 작업이 아니면 이미 끝난 것이므로 그대로 수락한다. 가짜 로봇(fake_robot_node)과 같은 순서다.
       // FAILED에 ASSIGN_CANCELED를 붙여 서버가 다시 할당하지 않게 한다 (#107, 가짜 로봇과 같음)
+      // 짐을 실은 배송은 끊지 않고 거절한다 (TaskContext::carrying, 가짜 로봇과 같음)
+      if (ctx_->busy() && ctx_->task->task_id == msg.task.task_id && ctx_->carrying()) {
+        reply.result = TaskAssignmentAck::RESULT_REJECTED;
+        reply.error_code = ErrorInfo::ASSIGN_ALREADY_BUSY;
+        reply.error_message = "cargo loaded (phase " + ctx_->phase + ")";
+        RCLCPP_WARN(
+          get_logger(), "작업 취소 거절: %s는 짐을 실었다 (%s)", msg.task.task_id.c_str(), ctx_->phase.c_str());
+        return reply;
+      }
       if (cancel_task(tree_, *ctx_, msg.task.task_id, canceled_error())) {
         RCLCPP_INFO(get_logger(), "작업 취소: %s", msg.task.task_id.c_str());
       }
