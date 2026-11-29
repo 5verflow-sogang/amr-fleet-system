@@ -96,6 +96,22 @@ def remaining_distance_to_rect(
     return None
 
 
+def point_in_rects(xy: Point, rects: Sequence[Rect]) -> bool:
+    return any(point_in_rect(xy, r) for r in rects)
+
+
+def distance_to_rects(xy: Point, rects: Sequence[Rect]) -> float:
+    return min(distance_to_rect(xy, r) for r in rects)
+
+
+def remaining_distance_to_rects(
+    path_xy: Sequence[Point], robot_xy: Point, rects: Sequence[Rect], max_distance: Optional[float] = None,
+) -> Optional[float]:
+    """사각형 여러 개로 된 구역: 경로가 처음 닿는 사각형까지 (remaining_distance_to_rect의 최솟값)."""
+    hits = [d for d in (remaining_distance_to_rect(path_xy, robot_xy, r, max_distance) for r in rects) if d is not None]
+    return min(hits) if hits else None
+
+
 def speed_cap_for_stop(remaining_to_boundary: float, stop_margin: float, decel: float) -> float:
     """경계에서 stop_margin만큼 앞에 정지하기 위한 선속도 상한 (등가감속 decel 기준)."""
     remaining_to_stopline = remaining_to_boundary - stop_margin

@@ -575,6 +575,39 @@ TEST_F(TaskCycleTest, NewTaskRightAfterCancel)
   EXPECT_EQ(seq, expected);
 }
 
+// 짐을 싣기 시작하면 carrying(): amr_bt_node가 서버 취소를 거절한다. 그 전(이동·픽업 도킹)과 작업이 끝난 뒤는 아니다
+TEST_F(TaskCycleTest, CarryingFromLoadingUntilTaskEnds)
+{
+  ctx->assign(make_task("task_c", Task::TYPE_DELIVERY));
+  run(3.0);
+  ASSERT_EQ(ctx->phase, "move_to_pickup");
+  EXPECT_FALSE(ctx->carrying());
+  for (int i = 0; i < 2000 && ctx->busy() && ctx->phase != "loading"; ++i) {
+    run(0.1);
+  }
+  ASSERT_EQ(ctx->phase, "loading");
+  EXPECT_TRUE(ctx->carrying());
+  for (int i = 0; i < 2000 && ctx->busy() && ctx->phase != "move_to_dropoff"; ++i) {
+    run(0.1);
+  }
+  ASSERT_EQ(ctx->phase, "move_to_dropoff");
+  EXPECT_TRUE(ctx->carrying());
+  run(600.0);
+  ASSERT_FALSE(ctx->busy());
+  EXPECT_FALSE(ctx->carrying());
+  // 다음 작업은 다시 싣기 전부터 시작한다
+  ctx->assign(make_task("task_d", Task::TYPE_DELIVERY));
+  EXPECT_FALSE(ctx->carrying());
+}
+
+// 픽업이 없는 작업(충전·복귀)은 언제나 취소를 받는다
+TEST_F(TaskCycleTest, ChargeAndReturnNeverCarrying)
+{
+  ctx->assign(make_task("return_c", Task::TYPE_RETURN, "", "wait_1"));
+  run(3.0);
+  EXPECT_FALSE(ctx->carrying());
+}
+
 // 도킹 중 취소: Dock.action 목표도 취소한다
 TEST_F(TaskCycleTest, CancelDuringDocking)
 {

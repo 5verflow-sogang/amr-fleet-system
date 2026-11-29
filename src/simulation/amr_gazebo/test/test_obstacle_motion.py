@@ -376,15 +376,23 @@ def test_peak_guests_are_the_default_guests_plus_a_crowd_that_holds_the_west_ais
         x0, x1, y0, y1 = zones[zone]['area']
         return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
 
-    # 처음 자리에서 200 s 넘게 머문다: 장면의 핵심 구간(1-1 약 140 s, 1-2 180 s) 동안 몰림이 그대로다
+    # 처음 자리에서 510 s 넘게 머문다: 0초(약 150 s [가정]) + 2차 측정 녹화 360 s 동안 몰림이 그대로다
     for g in crowd:
         first = g['steps'][0]
-        assert first['path'] == [[g['spawn']['x'], g['spawn']['y']]] and first['wait_s'][0] >= 200.0, g['id']
+        assert first['path'] == [[g['spawn']['x'], g['spawn']['y']]] and first['wait_s'][0] >= 510.0, g['id']
         assert first['evade_dirs'], g['id']                                          # 로봇이 오면 비킬 곳이 있다
     start = [(g['spawn']['x'], g['spawn']['y']) for g in crowd]
     assert sum(inside('west_aisle', p) for p in start) == 4 > zones['west_aisle']['capacity']   # 혼잡도 1.0
     assert sum(inside('stall_east', p) for p in start) == 1                          # 1-1 켬 3호 비용 13.29 (1/3, 12구역)
     assert not any(inside('buffet_line', p) for p in start)
+    # 1-2 우회 통로(aisle_1)는 비어 있다: 몰림 손님이 처음에 서지 않고, 기본 손님이 그 통로 쪽 자리에 앉지 않는다.
+    # 전에는 crowd_07 + 앉은 손님 셋으로 3.3명(정원 3)이라 서쪽 통로와 우회로가 같이 막혔다 (#370 민지)
+    assert not any(inside('aisle_1', p) for p in start)
+    # 우회 통로 남쪽 입구 모퉁이(1-2 켬 로봇이 남쪽 통로에서 북쪽으로 꺾는 곳)에도 서지 않는다: 몰림 손님은 녹화 내내
+    # 제자리라 여기 서면 로봇이 입구에 낀다 (1차 측정, #382 리뷰)
+    assert min(math.dist(p, (-7.275, -5.6)) for p in start) > 1.2
+    assert sum(inside('south_west', p) for p in start) == 3          # crowd_02·03·06: 구역 인원은 그대로
+    assert not [(g['id'], s['name']) for g in base for s in g['steps'] if inside('aisle_1', s['path'][-1])]
     # 기본 손님은 처음에 서쪽 통로·매장 앞에 없다 (1-1 0초의 혼잡도는 몰림 손님이 정한다)
     assert not [g['id'] for g in base for z in ('west_aisle', 'stall_west', 'stall_east', 'buffet_line')
                 if inside(z, (g['spawn']['x'], g['spawn']['y']))]

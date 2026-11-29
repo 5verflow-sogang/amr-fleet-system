@@ -133,6 +133,11 @@ class FakeRobot(Node):
 
     def _handle(self, msg: TaskAssignment) -> tuple[int, ErrorInfo]:
         if msg.action == TaskAssignment.ACTION_CANCEL:
+            if (self._task is not None and self._task.task_id == msg.task.task_id
+                    and self._run is not None and self._run.carrying):
+                # 짐을 실은 배송은 끊지 않는다 (amr_bt와 같다). 취소가 늦게 닿은 배터리 인터럽트가 실은 짐을 버리지 않게
+                return TaskAssignmentAck.RESULT_REJECTED, ErrorInfo(
+                    code=ErrorInfo.ASSIGN_ALREADY_BUSY, message=f'cargo loaded (phase {self._run.phase})')
             if self._task is not None and self._task.task_id == msg.task.task_id:
                 self._finish(TaskStatus.STATE_FAILED, ErrorInfo(code=ErrorInfo.ASSIGN_CANCELED, message='canceled'))
             return TaskAssignmentAck.RESULT_ACCEPTED, ErrorInfo()

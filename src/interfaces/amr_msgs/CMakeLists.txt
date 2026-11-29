@@ -38,6 +38,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   # fleet: 혼잡도
   "msg/ZoneCongestion.msg"
   "msg/ZoneCongestionArray.msg"
+  # 고정 카메라(CCTV) 사람 관측 (기능 개선 명세 B.2)
+  "msg/CctvPerson.msg"
+  "msg/CctvPeople.msg"
   # task
   "action/Dock.action"
   DEPENDENCIES builtin_interfaces geometry_msgs std_msgs

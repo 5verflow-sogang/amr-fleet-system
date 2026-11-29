@@ -94,6 +94,9 @@ BT::NodeStatus ReportPhase::tick()
     throw BT::RuntimeError("ReportPhase: phase 포트가 없다: ", phase.error());
   }
   ctx_->phase = phase.value();
+  if (ctx_->phase == "loading") {
+    ctx_->loaded = true;
+  }
   ctx_->report(TaskStatus::STATE_IN_PROGRESS, ctx_->phase, ErrorInfo(), false);
   return BT::NodeStatus::SUCCESS;
 }

@@ -72,6 +72,13 @@ fleet_manager:
       # 기다려야 하는 경우 그 대기 시간 × idle_per_s를 필요 배터리에 더한다 (대기 시간은 충전 중인 로봇의 남은 시간으로 추정)
       charge_per_s: 0.5
       charge_target_percent: 100.0
+    # 작업 중 배터리 부족 인터럽트 (배터리 인지 운영 3단계). 배송을 맡은 로봇이 아직 픽업 전인데 남은 경로 + 가장 가까운
+    # 충전기까지 갈 배터리(energy 모델, 여유만 아래 값)가 없으면 그 작업을 취소해 큐로 되돌리고 로봇을 바로 충전하러 보낸다.
+    # 충전기는 charging.stations_file에서 고른다 (자동 충전을 꺼도 쓴다)
+    interrupt:
+      enabled: false
+      # 판단 여유 (%). 배정 여유(energy.reserve_percent)보다 작게 둬 배정 직후 바로 끊기지 않게 한다
+      reserve_percent: 2.0
     # 이 시간 동안 RobotState가 안 오면 할당 후보에서 뺀다 (노드 시계 s: use_sim_time이면 시뮬레이션 시간)
     robot_timeout_s: 3.0
     resend:
