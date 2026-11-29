@@ -276,7 +276,8 @@ class FleetManager(Node):
             return
         if interrupting and msg.state == TaskStatus.STATE_FAILED and msg.error.code == ErrorInfo.ASSIGN_CANCELED:
             self.get_logger().warn(
-                f'{msg.robot_id}가 {msg.task_id} 인터럽트 취소 완료: 작업은 다시 할당, 로봇은 바로 충전')
+                f'{msg.robot_id}가 {msg.task_id} 인터럽트 취소 완료: 작업은 다시 할당, 로봇은 바로 충전 '
+                f'(이 작업 {task.interrupts}번째, 전체 {self._dispatcher.interrupt_count}건)')
             self._assign()
             return
         handed_over = bool(task.assignee) and task.assignee != before

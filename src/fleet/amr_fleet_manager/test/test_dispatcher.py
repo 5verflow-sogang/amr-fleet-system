@@ -968,15 +968,64 @@ def test_loaded_task_not_interrupted(phase):
     assert d.interrupt_low_battery(0.0) == []
 
 
-def test_interrupt_withdrawn_when_robot_loads_or_finishes():
+def test_interrupt_stops_resending_when_robot_loads_and_ends_on_completion():
     d = _interrupt()
     _running(d, battery=40.0)
     assert d.interrupt_low_battery(0.0)
-    # 취소가 닿기 전에 짐을 실었다: 더 보내지 않고, 이후 보고는 평소대로
+    # 취소가 닿기 전에 짐을 실었다(로봇은 취소를 거절한다): 더 보내지 않고, 끝까지 가면 평소처럼 완료
     d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=0.5, phase='loading')
-    assert d.interrupt_low_battery(2.0) == [] and d.interrupting() == set()
+    assert d.interrupt_low_battery(2.0) == []
+    assert d.interrupting() == {'t1'}          # 끝 보고가 올 때까지 표시는 남긴다
     d.on_status('t1', 'amr_01', STATE_COMPLETED, now=3.0)
     assert d.tasks['t1'].state == STATE_COMPLETED and d.tasks['t1'].interrupts == 0
+    assert d.interrupting() == set() and d.interrupt_count == 0
+    assert d.plan_charging(3.0) == []
+
+
+def test_late_cancel_after_robot_starts_docking_still_requeues_and_charges():
+    # 취소가 가는 사이 로봇이 픽업 도킹을 시작했다. 로봇은 단계를 보지 않고 받은 취소로 멈춘다 (짐은 아직 안 실었다).
+    # 전에는 서버가 표시를 먼저 지워 이 취소 완료가 평소 규칙을 탔고, 작업이 FAILED로 남았다 (#336 리뷰 1)
+    d = _interrupt()
+    _running(d, battery=40.0)
+    assert d.interrupt_low_battery(0.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=0.1, phase='docking')
+    assert d.interrupt_low_battery(1.5) == []                 # 재전송은 멈춘다
+    assert d.on_status('t1', 'amr_01', STATE_FAILED, ERROR_CANCELED, now=1.6)
+    t1 = d.tasks['t1']
+    assert (t1.state, t1.assignee, t1.failures, t1.interrupts) == (STATE_PENDING, '', 0, 1)
+    assert d.interrupt_count == 1 and d.interrupting() == set()
+    assert [(o.robot_id, o.task_type) for o in d.plan_charging(1.6)] == [('amr_01', TYPE_CHARGE)]
+    d.update_robot(robot('amr_02', (1.0, 1.0)), '', 2.0)
+    d.assign(2.0)
+    assert d.tasks['t1'].assignee == 'amr_02'
+
+
+def test_reclaim_drops_the_interrupt_so_the_next_robot_can_be_interrupted():
+    # 인터럽트 취소를 보낸 로봇이 죽어 작업을 회수했다: 옛 취소를 계속 보내지 않고, 새로 맡은 로봇에게는 새 번호로 보낸다
+    d = _interrupt(reclaim_timeout_s=5.0)
+    _running(d, battery=40.0)
+    first = d.interrupt_low_battery(0.0)
+    assert first and d.interrupting() == {'t1'}
+    assert d.reclaim_lost(10.0) == [('t1', 'amr_01')]
+    assert d.interrupting() == set()
+    assert d.interrupt_low_battery(11.0) == []                # 큐에 있는 동안 빈 robot_id로 보내지 않는다
+    d.update_robot(robot('amr_02', (0.0, 0.0), battery=40.0), '', 11.0)
+    commands, _ = d.assign(11.0)
+    assert [(c.robot_id, c.task_id) for c in commands] == [('amr_02', 't1')]
+    d.on_status('t1', 'amr_02', STATE_IN_PROGRESS, now=11.0, phase='move_to_pickup')
+    again = d.interrupt_low_battery(11.5)
+    assert [(c.robot_id, c.task_id, c.first) for c in again] == [('amr_02', 't1', True)]
+    assert again[0].assignment_id != first[0].assignment_id
+
+
+def test_interrupted_robot_skips_a_charger_another_robot_is_standing_on():
+    # 자동 충전을 끄면 충전을 마친 로봇이 충전기 위에 남는다. 그 자리로는 보내지 않는다 (#336 리뷰 3)
+    d = _interrupt()
+    _running(d, battery=40.0)
+    d.interrupt_low_battery(0.0)
+    d.on_status('t1', 'amr_01', STATE_FAILED, ERROR_CANCELED, now=1.0)
+    d.update_robot(robot('amr_02', (0.0, -10.0), battery=100.0), '', 1.0)      # charger_c1 위에 서 있다
+    assert [(o.robot_id, o.station) for o in d.plan_charging(1.0)] == [('amr_01', 'charger_c2')]
 
 
 def test_robot_failure_during_interrupt_counts_as_normal_failure():

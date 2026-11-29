@@ -225,6 +225,7 @@ class Dispatcher:
         self.charge_waiting: list[str] = []
         # 3단계 인터럽트: 취소를 보낸 배송 작업 → (명령 번호, 마지막 발송), 취소가 끝나 바로 충전하러 보낼 로봇
         self._interrupting: dict[str, tuple[int, float]] = {}
+        self.interrupt_count = 0      # 인터럽트로 작업을 되돌린 횟수 (전체. 작업별은 TaskEntry.interrupts)
         self._charge_now: set[str] = set()
 
     # ---- 입력 ----
@@ -324,6 +325,7 @@ class Dispatcher:
             del self._interrupting[task_id]
             if state == STATE_FAILED and error_code == ERROR_CANCELED:
                 task.interrupts += 1
+                self.interrupt_count += 1
                 self._release(task_id, robot_id)
                 task.phase = ''
                 self._charge_now.add(robot_id)
@@ -521,7 +523,11 @@ class Dispatcher:
 
         지금 위치에서 그 작업을 끝내고 가장 가까운 충전기까지 갈 배터리가 없으면 취소한다. 같은 작업에는 같은 명령
         번호로 resend_interval_s마다 다시 보낸다. 로봇이 취소 완료(FAILED + ASSIGN_CANCELED)를 보고하면 on_status가
-        작업을 큐로 되돌리고 로봇을 충전하러 보낸다. 그 전에 로봇이 짐을 싣는 단계로 넘어가면 취소를 거둔다.
+        작업을 큐로 되돌리고 로봇을 충전하러 보낸다. 그 전에 로봇이 픽업 도킹·짐 싣기로 넘어가면 재전송만 멈춘다.
+        표시(_interrupting)는 그 작업의 끝 보고가 올 때까지 남긴다: 이미 떠난 취소는 거둘 수 없어서, 로봇이 그 취소로
+        멈추면(FAILED + ASSIGN_CANCELED) 그것도 인터럽트 취소 완료로 받아 큐로 되돌려야 한다. 표시를 먼저 지우면 그
+        보고가 평소 취소 규칙을 타 작업이 FAILED로 남는다 (#336 리뷰). 짐을 실은 로봇은 취소를 거절하고 끝까지 간다
+        (amr_bt·가짜 로봇): 그때는 COMPLETED가 표시를 지운다.
         """
         if not self.config.interrupt_enabled or not self.config.chargers:
             return []
@@ -530,9 +536,11 @@ class Dispatcher:
         for task_id, entry in self.tasks.items():
             sent = self._interrupting.get(task_id)
             if sent is not None:
-                if entry.state in FINISHED or entry.phase not in self.config.interruptible_phases:
-                    # 그 사이 끝났거나 짐을 실었다: 끝까지 하게 둔다 (로봇은 이미 받은 취소로 멈췄을 수 있다)
+                if entry.state in FINISHED or not entry.assignee:
                     del self._interrupting[task_id]
+                elif entry.phase not in self.config.interruptible_phases:
+                    # 그 사이 픽업 도킹·짐 싣기로 넘어갔다: 더 보내지 않는다. 표시는 끝 보고까지 남긴다 (위 설명)
+                    pass
                 elif now - sent[1] >= self.config.resend_interval_s:
                     self._interrupting[task_id] = (sent[0], now)
                     out.append(Outgoing(sent[0], entry.assignee, task_id, first=False))
@@ -553,7 +561,7 @@ class Dispatcher:
         return out
 
     def interrupting(self) -> set[str]:
-        """인터럽트 취소를 보내고 완료 보고를 기다리는 작업."""
+        """인터럽트 취소를 보내고 끝 보고(취소 완료·완료·실패)를 기다리는 작업."""
         return set(self._interrupting)
 
     def interrupt_need(self, task_id: str) -> Optional[float]:
@@ -667,7 +675,13 @@ class Dispatcher:
                 continue
             if robot.task_id:
                 continue
-            station = nearest_free(robot.info.xy, self.config.chargers, set(charging.values()))
+            # 예약 없이 충전기 위에 서 있는 다른 로봇 (충전을 마치고 일을 기다리는 로봇 등)의 자리는 뺀다.
+            # amr_fleet_core.plan_charging의 standing과 같은 규칙. 자동 충전을 끄면 충전을 마친 로봇이 대기 위치로
+            # 가지 않고 충전기 위에 남아, 다음 인터럽트 로봇이 같은 충전기로 갔다 (#336 리뷰)
+            standing = {s.name for s in self.config.chargers for other, r in alive.items()
+                        if other != rid and other not in charging
+                        and math.dist(r.info.xy, s.xy) <= self.config.charge.occupied_radius_m}
+            station = nearest_free(robot.info.xy, self.config.chargers, set(charging.values()) | standing)
             if station is None:
                 continue
             self._charge_now.discard(rid)
@@ -766,7 +780,12 @@ class Dispatcher:
             robot.load += 1
 
     def _release(self, task_id: str, robot_id: str) -> None:
-        """작업을 큐로 되돌리고 로봇을 비운다. 전달되지 않은 할당이므로 load에서도 뺀다."""
+        """작업을 큐로 되돌리고 로봇을 비운다. 전달되지 않은 할당이므로 load에서도 뺀다.
+
+        그 로봇에게 보내던 인터럽트 취소도 버린다: 남겨 두면 큐에 있는 동안 빈 robot_id로 다시 보내고, 새로 맡은
+        로봇에게는 옛 명령 번호로 가서(로봇은 지난 번호로 보고 무시) 그 작업에서 새 인터럽트가 나가지 않는다.
+        """
+        self._interrupting.pop(task_id, None)
         task = self.tasks.get(task_id)
         if task is not None and task.assignee == robot_id and task.state not in FINISHED:
             task.state = STATE_PENDING

@@ -148,6 +148,21 @@ ros2 launch amr_fleet_manager fake_robots.launch.py count:=5 \
 ros2 launch amr_fleet_manager task_generator.launch.py
 ```
 
+### 작업 중 배터리 부족 인터럽트 (`interrupt.enabled`, 3단계)
+
+배송을 맡은 로봇이 아직 픽업 전(단계 `''`·`move_to_pickup`)인데 "지금 위치 → 픽업 → 배달지 → 가장 가까운 충전기"를 갈 배터리가 없으면, 서버가 그 작업을 취소(`ACTION_CANCEL`)한다.
+
+- 필요 배터리는 에너지 예측 배정과 같은 모델(`energy.*`)로 계산하고, 여유만 `interrupt.reserve_percent`(2 %)를 쓴다. 배정 여유(5 %)보다 작게 둬 배정 직후 바로 끊기지 않게 한다.
+- 로봇이 취소 완료(FAILED + `ASSIGN_CANCELED`)를 보고하면 작업은 큐로 되돌리고(재시도로 세지 않는다), 로봇은 최소 운영 대수와 상관없이 가장 가까운 빈 충전기로 보낸다. 자동 충전을 꺼도 보낸다.
+  - 다른 로봇이 충전 중이거나 예약 없이 서 있는 충전기는 뺀다. 빈 충전기가 없으면 기다리고, 그동안 배송은 주지 않는다.
+- 취소를 보낸 뒤 로봇이 픽업 도킹·짐 싣기로 넘어가면 재전송만 멈춘다. 이미 떠난 취소는 거둘 수 없다:
+  - 로봇이 짐을 싣기 전에 그 취소를 받으면 멈추고, 서버는 그것도 인터럽트 취소 완료로 받아 큐로 되돌린다.
+  - 로봇이 짐을 실은 뒤(`loading`부터)에 받으면 거절하고(Ack `REJECTED`, `ASSIGN_ALREADY_BUSY`) 끝까지 배달한다. amr_bt와 가짜 로봇 모두 같다.
+- 서버가 낸 충전·복귀 작업은 끊지 않는다. 취소가 아닌 다른 실패는 원래 재시도 규칙을 따른다.
+- 작업을 회수(`reclaim_timeout_s`)하거나 다른 로봇에게 넘기면 보내던 인터럽트 취소는 버린다.
+- 횟수는 로그 "인터럽트 취소 완료 (이 작업 N번째, 전체 M건)"에 남는다.
+- launch 인자는 `interrupt:=true`, `interrupt_reserve_percent`다. 충전기(`charging.stations_file`)가 있어야 한다.
+
 ### 확인과 재전송
 
 | 상황 | 서버 동작 |
@@ -273,6 +288,8 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 | `energy.speed_mps` | `0.5` | 평균 주행 속도. 가는 동안의 정지 소모를 거리로 바꾼다. launch 인자 `energy_speed_mps` |
 | `energy.path_factor` | `1.3` | 직선 거리 → 경로 길이 비율 (가짜 로봇은 직선이라 1.0). launch 인자 `energy_path_factor` |
 | `energy.reserve_percent` | `5.0` | 충전기에 닿았을 때 남길 여유 (%) |
+| `interrupt.enabled` | `false` | 작업 중 배터리 부족 인터럽트 (위 '작업 중 배터리 부족 인터럽트'). launch 인자 `interrupt` |
+| `interrupt.reserve_percent` | `2.0` | 인터럽트 판단에 쓰는 여유 (%). `energy.reserve_percent`보다 작게. launch 인자 `interrupt_reserve_percent` |
 | `energy.charge_per_s`, `energy.charge_target_percent` | `0.5`, `100.0` | 충전 중인 로봇이 언제 끝날지(충전 차례 대기 시간) 추정에 쓴다. 로봇과 같게 |
 | `assignment.battery_weight` | `0.0` | 비용 + 이 값 × (필요 배터리 / 남은 배터리) [m]. 0이면 끔. launch 인자 `battery_weight` |
 | `charging.peaks` | `[0.0]` | 피크 시간대 `[시작, 끝, ...]` (서버 시작부터 노드 시계 s). `[0.0]`이면 끔. launch 인자 `peaks` |
