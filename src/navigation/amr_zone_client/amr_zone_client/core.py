@@ -6,6 +6,8 @@
 - 새 진입마다 request_id +1. 재전송·연장(대기 중·구역 안)은 같은 id. 대기(QUEUED) 중엔 서버가 GRANTED를 줄 때까지 기다린다.
 - 구역 밖에서 lease가 지나면 정지선 감속을 다시 건다. 구역 안에서 지나면 멈추지 않고 빠져나가 반납한다(서버도 반납까지 쥔다).
 - REJECTED면 진입하지 않고, 경로에 구역이 남아 있으면 retry_period_s 뒤 새 id로 재시도한다.
+- 허가를 받고 enter_timeout_s 안에 못 들어가면(입구 앞에서 막힘) 반납하고 retry_period_s 뒤 새 id로 줄 뒤에 다시 선다.
+  허가를 쥔 채 서 있으면 기다리는 로봇 전부가 멈춘다 (11/29 5대 블록 집중: 950~1,100 s)
 - 사각형 여러 개(areas)로 된 구역은 하나라도 안이면 구역 안이다. 사각형 사이 틈(교차로 등)으로 잠깐 나와도
   경로가 lookahead_m 안에서 같은 구역으로 다시 들어가면 반납하지 않는다.
 
@@ -93,7 +95,8 @@ class _ZoneState:
     last_sent: Optional[float] = None
     last_remaining: Optional[float] = None     # 이번 틱 경계까지 남은 거리 (waiting 판정)
     off_path_since: Optional[float] = None     # 경로에서 빠지기 시작한 시각 (drop_grace_s)
-    pending_release: bool = False              # REVOKED(밖) 뒤 다음 틱에 보낼 RELEASE
+    pending_release: bool = False              # REVOKED(밖)·진입 시간 초과 뒤 다음 틱에 보낼 RELEASE
+    granted_at: Optional[float] = None         # 밖에서 허가를 받은 시각 (enter_timeout_s)
     # BACKING 진행 상태. on_grant는 위치를 몰라 phase만 바꾸고 첫 틱에 채운다
     backing_start_xy: Optional[Point] = None
     backing_since: Optional[float] = None
@@ -127,7 +130,8 @@ class ZoneClientConfig:
     waiting_margin_m: float = 0.15         # 정지점에서 이만큼 안이면 'waiting' (그 전엔 감속 중이라 'approaching')
     decel_mps2: float = 1.0
     resend_period_s: float = 1.0
-    retry_period_s: float = 5.0            # REJECTED·REVOKED 뒤 재시도 간격
+    retry_period_s: float = 5.0            # REJECTED·REVOKED·진입 시간 초과 뒤 재시도 간격
+    enter_timeout_s: float = 30.0          # 허가를 받고 이만큼 못 들어가면 반납. 0이면 끔
     drop_grace_s: float = 3.0              # 경로에서 빠진 구역을 놓기 전 기다리는 시간
     lookahead_m: Optional[float] = None    # 구역 검사 거리. None이면 trigger_distance_m + 2 m
     max_linear_velocity_mps: float = 2.0   # "제한 없음" 기준값 (nav2 max_vel_x와 같게)
@@ -296,6 +300,7 @@ class ZoneClientCore:
     def _update_zone(self, zone_id: str, spec: ZoneConfig, state: _ZoneState, now: float,
                       remaining: Optional[float], robot_xy: Point, safety_cap: Optional[float]):
         outgoing: List[OutgoingRequest] = []
+        errors: List[str] = []
         inside = point_in_rects(robot_xy, spec.areas)
         dropped_from_path = remaining is None and not inside
         detouring = False
@@ -331,6 +336,18 @@ class ZoneClientCore:
                 return outgoing, None, None, []
             if inside and self._has_valid_grant(state, now):
                 state.phase = Phase.INSIDE
+            elif (self._config.enter_timeout_s > 0 and state.granted_at is not None
+                    and now - state.granted_at > self._config.enter_timeout_s):
+                # 허가를 쥐고 입구 앞에서 막혔다: 반납하고 줄 뒤로 (BLOCKED → retry_period_s 뒤 새 id)
+                waited = now - state.granted_at
+                state.phase = Phase.BLOCKED
+                state.pending_release = True
+                state.grant = None
+                state.lease_expiry = None
+                state.granted_at = None
+                state.last_sent = now
+                errors.append(f'구역 {zone_id} 허가를 받고 {waited:.0f} s 동안 못 들어감 - 반납하고 '
+                              f'{self._config.retry_period_s:g} s 뒤 다시 요청')
             elif now - state.last_sent >= self._config.resend_period_s:
                 # 허가 없이 경계를 넘었어도 같은 id로 계속 요청 (상한은 remaining=0이라 0)
                 outgoing.append(OutgoingRequest(zone_id, state.request_id, TYPE_ACCESS))
@@ -373,7 +390,7 @@ class ZoneClientCore:
         if state.phase in (Phase.APPROACHING, Phase.BLOCKED) and not self._has_valid_grant(state, now) \
                 and remaining is not None:
             speed_cap = speed_cap_for_stop(remaining, self._config.stop_margin_m, self._config.decel_mps2)
-        return outgoing, speed_cap, None, []
+        return outgoing, speed_cap, None, errors
 
     def _update_backing(self, zone_id: str, state: _ZoneState, now: float, inside: bool,
                          robot_xy: Point, safety_cap: Optional[float]):
@@ -438,6 +455,8 @@ class ZoneClientCore:
             return None
         state.grant = grant
         state.lease_expiry = lease_expiry
+        if grant == GRANT_GRANTED and state.phase is Phase.APPROACHING and state.granted_at is None:
+            state.granted_at = now
         if grant == GRANT_REJECTED and state.phase is Phase.APPROACHING:
             state.phase = Phase.BLOCKED
             state.last_sent = now

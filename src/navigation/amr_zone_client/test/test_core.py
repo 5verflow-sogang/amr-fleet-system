@@ -946,3 +946,47 @@ def test_split_zone_is_released_in_the_gap_when_the_path_turns_away():
     away = [(6.5, 0.1 * i) for i in range(1, 60)]     # 틈에서 북쪽으로 빠져나간다
     outgoing, _, _, _ = core.update(0.2, away, (6.5, 0.0))
     assert [(o.zone_id, o.type) for o in outgoing] == [('net', TYPE_RELEASE)]
+
+
+# 허가를 받고도 못 들어감 (enter_timeout_s, 11/29 5대 블록 집중: 허가를 쥔 로봇이 입구 앞에서 멈춰 3대가 1,000 s 기다림)
+
+
+def _granted_at_door(core, t=1.0, lease_s=5.0):
+    path = straight_path(2.0, 10.0)
+    core.update(0.0, path, (2.0, 0.0))
+    core.on_grant(t, 'amr_01', 'z1', 1, GRANT_GRANTED, t + lease_s, 0, 'amr_01')
+    return path
+
+
+def test_holder_stuck_at_the_door_releases_and_queues_again():
+    core = make_core(enter_timeout_s=30.0, retry_period_s=5.0)
+    _granted_at_door(core, t=1.0)
+    for t in range(2, 31):                                  # 4.4 m에서 움직이지 못한다 (lease는 재전송으로 연장)
+        core.update(float(t), straight_path(4.4, 10.0), (4.4, 0.0))
+        core.on_grant(float(t), 'amr_01', 'z1', 1, GRANT_GRANTED, t + 5.0, 0, 'amr_01')
+    assert core.phase('z1') is Phase.APPROACHING
+    outgoing, cap, _, errors = core.update(31.5, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert core.phase('z1') is Phase.BLOCKED and errors
+    assert cap == pytest.approx(speed_cap_for_stop(0.6, 0.5, 1.0))      # 허가가 없으니 다시 정지선 감속
+    outgoing, _, _, _ = core.update(31.6, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert [(o.request_id, o.type) for o in outgoing] == [(1, TYPE_RELEASE)]
+    outgoing, _, _, _ = core.update(36.6, straight_path(4.4, 10.0), (4.4, 0.0))
+    assert [(o.request_id, o.type) for o in outgoing] == [(2, TYPE_ACCESS)]      # 새 id로 줄 뒤에
+
+
+def test_holder_that_enters_in_time_keeps_the_grant():
+    core = make_core(enter_timeout_s=30.0)
+    path = _granted_at_door(core, t=1.0, lease_s=100.0)
+    core.update(20.0, path, (5.5, 0.0))
+    assert core.phase('z1') is Phase.INSIDE
+    _, _, _, errors = core.update(60.0, path, (5.5, 0.0))
+    assert core.phase('z1') is Phase.INSIDE and not errors
+
+
+def test_enter_timeout_zero_keeps_waiting_with_the_grant():
+    core = make_core(enter_timeout_s=0.0)
+    _granted_at_door(core, t=1.0)
+    for t in range(2, 100, 5):
+        core.update(float(t), straight_path(4.4, 10.0), (4.4, 0.0))
+        core.on_grant(float(t), 'amr_01', 'z1', 1, GRANT_GRANTED, t + 5.0, 0, 'amr_01')
+    assert core.phase('z1') is Phase.APPROACHING
