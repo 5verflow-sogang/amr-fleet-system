@@ -4,6 +4,7 @@
 마지막 시험은 가짜 rosbag을 실제로 써서 analyze.py 전체를 돌린다 (rosbag2_py·amr_msgs가 있는 컨테이너에서만, 없으면 건너뛴다).
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -345,3 +346,105 @@ def test_analyze_stops_with_a_clear_message_when_no_scene_folder(tmp_path):
     (tmp_path / 'demo_smoke').mkdir()
     with pytest.raises(SystemExit, match='demo_s12-on'):
         analyze.main([str(tmp_path)])
+
+
+# ---------------------------------------------------------------- 2차 측정 1-1·1-2 (order_metrics)
+def _toward(t0, x0, v, n, hz=2.0):
+    """x0에서 x로 v m/s, n 표본."""
+    return [(t0 + i / hz, x0 + v * i / hz, 0.0) for i in range(n)]
+
+
+def test_order_arrival_is_first_pose_within_radius_after_request():
+    task = _task(pickup='stall_5', dropoff='t11')          # 요청 100 s, amr_01
+    track = _toward(100.0, 0.0, 0.5, 41)                     # 100 ~ 120 s, x 0 → 10
+    st = [{'t': 119.0, 'task_id': 'd1', 'state': 1, 'phase': 'docking'}]
+    row = dm.order_metrics({'d1': task}, st, {'amr_01': track}, 'stall_5', (10.0, 0.0), end=130.0)
+    assert row['arrive_s'] == pytest.approx(117.0)           # x 8.5 = 10 − 1.5
+    assert row['request_to_arrive_s'] == pytest.approx(17.0)
+    assert row['censored'] is False and row['lower_bound_s'] is None
+    assert row['dock_s'] == 119.0 and row['stop_window_end_s'] == 119.0 and row['stop_window_complete']
+
+
+def test_order_unreached_is_censored_at_the_recording_end_and_stops_count_to_300_s():
+    task = _task(pickup='stall_5', dropoff='t11')
+    track = _track([(2, 0.4), (400, 0)])                      # 102 s 뒤 계속 멈춤
+    row = dm.order_metrics({'d1': task}, [], {'amr_01': track}, 'stall_5', (50.0, 0.0), end=460.0)
+    assert row['censored'] and row['request_to_arrive_s'] is None
+    assert row['lower_bound_s'] == pytest.approx(360.0)
+    assert row['stop_window_end_s'] == pytest.approx(400.0)  # 도킹 없음 → 요청 + 300 s
+    assert row['stop_window_complete']
+    assert row['stops'] == 1 and row['stop_s'] == pytest.approx(298.0)   # 끝까지 멈춘 구간도 셈
+
+
+def test_order_cut_run_marks_the_stop_window_incomplete():
+    task = _task(pickup='stall_5', dropoff='t11')
+    row = dm.order_metrics({'d1': task}, [], {'amr_01': _track([(5, 0.4)])}, 'stall_5', (50.0, 0.0), end=200.0)
+    assert row['stop_window_end_s'] == 200.0 and not row['stop_window_complete']
+
+
+def test_order_takes_the_first_task_at_the_station_and_none_without_one():
+    early = _task(task_id='a', pickup='stall_6', dropoff='t01', created=90.0)
+    late = _task(task_id='b', pickup='stall_6', dropoff='t02', created=95.0)
+    other = _task(task_id='c', pickup='b03', dropoff='return_2', created=80.0)
+    assert dm.order_task({'a': early, 'b': late, 'c': other}, 'stall_6').task_id == 'a'
+    assert dm.order_metrics({'c': other}, [], {}, 'stall_6', (0, 0), end=10.0) is None
+
+
+def test_order_unassigned_task_is_censored_without_stops():
+    row = dm.order_metrics({'d1': _task(assignee='', pickup='stall_5')}, [], {'amr_01': _track([(5, 0.4)])},
+                           'stall_5', (0.5, 0.0), end=200.0)
+    assert row['censored'] and 'stops' not in row
+
+
+def test_moved_m_sums_every_robot():
+    poses = {'amr_01': [(0, 0, 0), (1, 3, 4)], 'amr_02': [(0, 1, 1), (1, 1, 1)], 'amr_03': [(0, 0, 0), (1, 0, 2)]}
+    assert dm.moved_m(poses) == pytest.approx(7.0)
+
+
+@pytest.mark.parametrize('meta, bag, order, moved, want', [
+    ({'startup_failure': True, 'error': '준비 확인 실패'}, None, None, 0.0, '기동 실패 (준비 확인 실패)'),
+    ({}, None, None, 0.0, '기동 실패 (rosbag 없음)'),
+    ({}, 'bag', None, 5.0, '주문이 안 들어감'),
+    ({}, 'bag', {'x': 1}, 0.0, '로봇 전체 이동 0 m (0.0 m)'),
+    ({'outcome': 'timeout'}, 'bag', {'x': 1}, 5.0, None),        # 제한 시간에 끊겨도 무효가 아니다
+])
+def test_invalid_reason_follows_plan_rules(meta, bag, order, moved, want):
+    assert analyze.invalid_reason(meta, bag, order, moved) == want
+
+
+def test_run_order_puts_failed_attempts_before_the_kept_attempt(tmp_path):
+    names = ['demo_s11-on_20261129-010000_00', 'demo_s11-on_20261129-010000_00_fail1',
+             'demo_s11-on_20261129-010000_01', 'demo_s11-on_20261129-010000_00_fail2']
+    for n in names:
+        (tmp_path / n).mkdir()
+    got = sorted((tmp_path / n for n in names), key=analyze.run_order)
+    assert [p.name for p in got] == ['demo_s11-on_20261129-010000_00_fail1', 'demo_s11-on_20261129-010000_00_fail2',
+                                     'demo_s11-on_20261129-010000_00', 'demo_s11-on_20261129-010000_01']
+
+
+def test_read_meta_keeps_seed_outcome_and_commit(tmp_path):
+    (tmp_path / 'meta.json').write_text(json.dumps({'seed': 101, 'scene_seed': 101, 'outcome': 'timeout',
+                                                    'git_sha': 'abc1234', 'params': {'x': 1}}), encoding='utf-8')
+    assert analyze.read_meta(tmp_path) == {'seed': 101, 'scene_seed': 101, 'outcome': 'timeout', 'git_sha': 'abc1234'}
+    assert analyze.read_meta(tmp_path / 'none') == {}
+
+
+def test_stations_file_has_both_targets():
+    st = analyze.read_stations(analyze.STATIONS)
+    assert all(t in st for t in analyze.TARGETS.values())
+
+
+def test_analyze_second_round_on_fake_bags_flat_harness_layout(tmp_path):
+    # 하네스 로컬 폴더 그대로: results/demo_s12-on_<시각>_<nn>/{rosbag, meta.json}
+    run = tmp_path / 'demo_s12-on_20261129-010000_00'
+    _write_bag(run / 'rosbag', '1-2')
+    meta = {'seed': 101, 'scene_seed': 101, 'outcome': 'completed'}
+    (run / 'meta.json').write_text(json.dumps(meta), encoding='utf-8')
+    stations = tmp_path / 'stations.yaml'
+    stations.write_text('stations:\n  stall_5: [3.0, 0.0, 0.0]\n', encoding='utf-8')
+    out = tmp_path / 'results.md'
+    assert analyze.main([str(tmp_path), '--out', str(out), '--stations', str(stations)]) == 0
+    (r,) = json.loads(out.with_suffix('.json').read_text(encoding='utf-8'))
+    assert r['scene_dir'] == 'demo_s12-on' and r['meta']['seed'] == 101 and r['invalid'] is None
+    # 가짜 bag: 11 s 뒤 표본(0.5 s)마다 x가 0.2 m씩 → 처음 x ≥ 1.5(자리 3.0에서 1.5 m 안)는 15 s (x 1.6), 요청 10 s
+    assert r['order']['request_to_arrive_s'] == pytest.approx(5.0)

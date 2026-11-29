@@ -28,13 +28,21 @@ params:
   duration_s: 60
   # 장면별로 바꾸는 값 (장면 시나리오가 덮어쓴다)
   robots: robots_restaurant.yaml                 # amr_bringup config/ 시작 위치
-  # 손님(amr_gazebo config/). 혼잡도 노드도 같은 파일을 센다. 피크: peak_1~3 서쪽 통로(1-2), peak_4~6 배식대 앞(1-1)
-  guests: dynamic_obstacles_restaurant_peak.yaml
-  staff: none                                   # 직원: 띄우지 않음 (11/8 매장 안 직원 빼기, 홀 손님만). 쓰려면 dynamic_obstacles_restaurant_staff.yaml
+  # 손님(amr_gazebo config/). 혼잡도 노드도 같은 파일을 센다. 식당 기본은 일과 손님 10명 (pattern routine: 키오스크 결제 →
+  # 착석, 앉아 있다가 물·자판기·셀프 코너·반납 → 다시 착석. 일과는 guest_routines_restaurant.yaml). 세로 통로 aisle_3이
+  # 3.3명(정원 3), aisle_1이 2.3명 안팎이다 (congestion_zones_restaurant.yaml 머리말). 혼잡도 기능을 보이는 1-1·1-2는 여기에 몰림 손님 10명을 더한 _routine_peak.yaml(20명, 모두 센다)을
+  # 쓴다 - 몰림 손님도 일과가 있다 (처음 200 s 남짓은 서쪽 통로 등 제자리, 그 뒤 자리·셀프 코너를 오간다).
+  # 예전 걷는 손님 파일(직선 왕복·무작위: _restaurant·_peak·_peak_scene12)과 서 있기만 하던 손님 파일(_peak_stand)은 지웠다
+  guests: dynamic_obstacles_restaurant_routine.yaml
+  # 혼잡도에 세지 않는 사람 (같은 형식). 기본은 띄우지 않는다 (11/8 매장 안 직원 빼기, 홀 손님만).
+  # 매장 직원: dynamic_obstacles_restaurant_staff.yaml
+  staff: none
   cost_fn: euclidean                             # 1-1 켬: congestion
   congestion_weight: "3.0"
   congestion_filter: none                        # 1-2 켬: keepout
-  cameras: top,west,stalls                       # amr_gazebo config/demo_cameras_restaurant.yaml 이름
+  # 탑뷰만 (11/12): west·stalls는 카메라 앞 손님·기둥이 화면 1/3을 가려 못 썼고, 카메라 하나가 RTF를 0.13 → 0.08로 떨어뜨린다.
+  # 다른 뷰가 필요하면 눈높이(1.6 m) 대신 2.8 m 천장 각도로 (amr_gazebo config/demo_cameras_restaurant.yaml 이름)
+  cameras: top
   robot_camera: "false"                          # 로봇 시점: amr_01 등 (카메라 하나마다 RTF가 더 떨어진다)
   # YOLO 인식: 카메라를 켠 로봇(robot_camera)에서만 뜬다. 서빙 몸체라 식당 프로필(COCO 원본, 사람만, amr_detection
   # detection_restaurant.yaml). 결과 /amr_0N/perception/objects(상자·확신도·거리, 촬영 시각)를 rosbag에 남겨 로봇 시점 영상에 그린다
@@ -72,6 +80,7 @@ processes:
       cost_fn:={cost_fn} congestion_weight:={congestion_weight} congestion_filter:={congestion_filter} nav2_composition:=true
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
       enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       zone_client:={permit_zones} zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml
       zone_stop_margin_m:=1.0
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}

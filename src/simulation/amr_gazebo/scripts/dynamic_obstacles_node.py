@@ -22,6 +22,7 @@ from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
+from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
 from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist
 
 # 다른 노드 장애물 odom 토픽을 찾는 주기 [s]
@@ -52,6 +53,17 @@ class DynamicObstacles(Node):
         # 손님끼리 본다 (식당 시연). 끄면 예전처럼 서로 겹쳐 지나간다 (물류센터 회피 시험 조건)
         self._avoid_peers = bool(self.declare_parameter('avoid_peers', False).value)
 
+        # 지도 yaml (map_server 형식, map = world인 지도만: 식당 restaurant_gt). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이
+        # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
+        # 그 뒤로는 로봇이 keep_away_m 안에 있는 손님만 주기마다 칸 몇 개를 본다
+        free_map = self.declare_parameter('free_map', '').value
+        side_clear = None
+        if free_map:
+            grid = GridMap.load(free_map)
+
+            def side_clear(a, b):
+                return grid.segment_clear(a, b, EVADE_CLEARANCE_M)
+
         with open(config, encoding='utf-8') as f:
             specs = yaml.safe_load(f)['obstacles']
         if only:
@@ -68,7 +80,8 @@ class DynamicObstacles(Node):
         for spec in specs:
             oid = spec['id']
             self._motions[oid] = ObstacleMotion(spec, random.Random(master.random()),
-                                                keep_away_m=keep_away_m if keep_away_robots else 0.0)
+                                                keep_away_m=keep_away_m if keep_away_robots else 0.0,
+                                                side_clear=side_clear)
             self._cmd_pub[oid] = self.create_publisher(Twist, f'/dynamic_obstacles/{oid}/cmd_vel', 10)
             self.create_subscription(
                 Odometry, f'/dynamic_obstacles/{oid}/ground_truth/odom',
@@ -94,6 +107,7 @@ class DynamicObstacles(Node):
             + (f', 로봇 {keep_away_m:g} m 안이면 섬: {", ".join(keep_away_robots)}'
                if keep_away_m > 0 and keep_away_robots else '')
             + (', 손님끼리 봄' if self._avoid_peers else '')
+            + (f', 비킬 쪽 지도 확인: {free_map}' if free_map else '')
             + (f', 멈춘 로봇에 비킴: {", ".join(yield_to)}' if yield_to else ''))
 
     def _on_odom(self, oid: str, msg: Odometry):

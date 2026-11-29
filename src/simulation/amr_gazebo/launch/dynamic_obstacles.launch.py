@@ -83,6 +83,7 @@ def _obstacles(context):
                                      if r.strip()] or [''],
                 'only': only or [''],
                 'avoid_peers': LaunchConfiguration('avoid_peers').perform(context).lower() == 'true',
+                'free_map': LaunchConfiguration('free_map').perform(context),
                 'use_sim_time': use_sim_time,
             }],
             output='screen',
@@ -111,6 +112,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'avoid_peers', default_value='false',
             description='손님끼리 본다: 앞에 다른 장애물이 있으면 서고, 비킬 때 다른 장애물 자리를 피한다 (다른 이동 노드 것 포함)'),
+        DeclareLaunchArgument(
+            'free_map', default_value='',
+            description='지도 yaml (map = world인 지도만). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이 막혔으면 선다. 비우면 안 본다'),
         DeclareLaunchArgument(
             'name', default_value='dynamic_obstacles',
             description='이동 노드 이름 (브리지는 <name>_bridge). 파일 두 개(손님·직원)를 같이 띄울 때 하나를 바꾼다'),

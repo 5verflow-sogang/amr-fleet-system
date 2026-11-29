@@ -12,7 +12,10 @@
 지표 (정의는 demo_metrics.py):
 - 1-2: /fleet/task_table(요청 시각·자리), /fleet/task_status(도착), /fleet/robot_states(멈춘 횟수)
 - 2: /fleet/task_table 만 쓴다. 1막 회수 대기, 2막 기아 시간
-- 1-1: 아직 지표가 없어 작업 수만
+- 1-1·1-2 2차 측정 (order): 목표 자리(1-1 stall_6, 1-2 stall_5, --target) 1.5 m 도착, 도킹 시작까지 멈춘 횟수,
+  로봇 전체 이동 거리. 무효(기동 실패, 이동 0 m, 주문 없음)면 invalid에 이유를 쓴다. 짝 비교는 aggregate.py
+- 실행 폴더의 meta.json(하네스)에서 seed·결과(outcome)·git 커밋·시작 시각을 옮겨 둔다
+- 하네스 로컬 폴더(results/demo_s11-on_<시각>_<nn>[_failN]/)도 받는다: 이름 앞부분이 장면 폴더 이름이다
 --act2 START END (요청 첫 시각 기준 s)를 주면 기아 시간을 그 구간과 겹치는 것만 본다. 안 주면 녹화 전체.
 """
 
@@ -22,11 +25,22 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import demo_metrics as dm  # noqa: E402
 
 RUN_DIR = re.compile(r'^demo_(?P<scene>s?[0-9][0-9a-z_-]*?)-(?P<mode>on|off)$')
-RUN_STAMP = re.compile(r'_(\d{8}-\d{6})_(\d+)$')
+RUN_STAMP = re.compile(r'_(\d{8}-\d{6})_(\d+)(?:_fail(\d+))?$')
+# 하네스 로컬 결과 폴더: <장면 폴더 이름>_<시각>_<nn>[_failN] (tools/harness/run.py)
+FLAT_RUN = re.compile(r'^(?P<scene_dir>demo_.+-(?:on|off))_\d{8}-\d{6}_\d+(?:_fail\d+)?$')
+REPO = Path(__file__).resolve().parents[2]
+STATIONS = REPO / 'src/fleet/amr_fleet_manager/config/stations_restaurant.yaml'
+# 2차 측정 주문의 목표 자리 (tools/harness/tasks/demo_s11.yaml, demo_s12.yaml의 0초 요청 pickup)
+TARGETS = {'1-1': 'stall_6', '1-2': 'stall_5'}
+MOVED_MIN_M = 0.1          # 로봇 전체 이동이 이보다 작으면 "이동 0 m" 무효 (정답 위치라 서 있으면 0이다)
+META_KEYS = ('seed', 'scene_seed', 'label', 'outcome', 'error', 'startup_failure', 'git_sha', 'started_at',
+             'duration_wall_s', 'real_time_factor')
 MEASURE_BAG = 'rosbag'
 CAMERA_BAG = 'camera_bag'
 TOPICS = ('/fleet/task_table', '/fleet/task_status', '/fleet/robot_states')
@@ -65,9 +79,12 @@ def find_bag(run):
 
 
 def run_order(run):
-    """오래된 것부터 정렬하는 열쇠: 이름의 시각·번호(하네스 실행 id), 없으면 폴더 수정 시각."""
+    """오래된 것부터 정렬하는 열쇠: 이름의 시각·번호(하네스 실행 id), 없으면 폴더 수정 시각.
+    같은 반복의 _failN 시도는 성공한 마지막 시도보다 앞이다 (run.py가 실패 시도를 _failN으로 옮기고 다시 돈다)."""
     m = RUN_STAMP.search(run.name)
-    return (1, m[1], int(m[2]), 0.0) if m else (0, '', 0, run.stat().st_mtime)
+    if not m:
+        return (0, '', 0, 0, run.stat().st_mtime)
+    return (1, m[1], int(m[2]), int(m[3]) if m[3] else 1 << 30, 0.0)
 
 
 def run_dirs(scene_dir):
@@ -76,6 +93,38 @@ def run_dirs(scene_dir):
         return [scene_dir]
     subs = [p for p in scene_dir.iterdir() if p.is_dir() and p.name != CAMERA_BAG]
     return sorted(subs, key=run_order) or [scene_dir]
+
+
+def read_meta(run):
+    """하네스 meta.json (실행 폴더, 없으면 그 아래 첫 것)에서 META_KEYS만. 없으면 {}."""
+    path = run / 'meta.json'
+    if not path.is_file():
+        path = next((p for p in sorted(run.rglob('meta.json')) if CAMERA_BAG not in p.relative_to(run).parts), None)
+    if path is None:
+        return {}
+    try:
+        meta = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return {k: meta.get(k) for k in META_KEYS if k in meta}
+
+
+def read_stations(path):
+    data = yaml.safe_load(Path(path).read_text(encoding='utf-8'))['stations']
+    return {str(k): (float(v[0]), float(v[1])) for k, v in data.items()}
+
+
+def invalid_reason(meta, bag, order, moved):
+    """재측정 계획 3.1의 무효 기준. 무효가 아니면 None."""
+    if meta.get('startup_failure'):
+        return f"기동 실패 ({meta.get('error') or meta.get('outcome')})"
+    if bag is None:
+        return '기동 실패 (rosbag 없음)'
+    if order is None:
+        return '주문이 안 들어감'
+    if moved < MOVED_MIN_M:
+        return f'로봇 전체 이동 0 m ({moved} m)'
+    return None
 
 
 def _sec(stamp):
@@ -110,16 +159,31 @@ def read_bag(bag):
     return table, statuses, poses, last
 
 
-def analyze_run(scene_dir, run, station, act2, stop_kw):
-    scene, mode = parse_run_name(scene_dir.name)
-    name = scene_dir.name if run == scene_dir else f'{scene_dir.name}/{run.name}'
-    base = {'run': name, 'scene_dir': scene_dir.name, 'run_id': run.name, 'scene': scene, 'mode': mode}
+def analyze_run(scene_dir, run, station, act2, stop_kw, targets=None, stations=None):
+    """scene_dir = 장면 폴더 이름(str) 또는 폴더. targets·stations가 있으면 1-1·1-2 2차 지표(order)도 낸다."""
+    scene_name_ = scene_dir if isinstance(scene_dir, str) else scene_dir.name
+    scene, mode = parse_run_name(scene_name_)
+    name = scene_name_ if run == scene_dir else f'{scene_name_}/{run.name}'
+    base = {'run': name, 'scene_dir': scene_name_, 'run_id': run.name, 'scene': scene, 'mode': mode,
+            'meta': read_meta(run)}
+    second = bool(targets and stations and scene in targets)
     bag = find_bag(run)
     if bag is None:
-        return {**base, 'error': 'rosbag 없음'}
+        out = {**base, 'error': 'rosbag 없음'}
+        if second:
+            out['invalid'] = invalid_reason(base['meta'], None, None, 0.0)
+        return out
     table, statuses, poses, last = read_bag(bag)
     tasks = dm.fold_table(table)
-    out = {**base, 'bag': str(bag), 'tasks': len(tasks)}
+    out = {**base, 'bag': str(bag), 'tasks': len(tasks), 'recording_end_s': round(last, 2)}
+    if second:
+        target = targets[scene]
+        if target not in stations:
+            raise SystemExit(f'정차 자리 파일에 {target}이 없다')
+        order = dm.order_metrics(tasks, statuses, poses, target, stations[target], end=last, **stop_kw)
+        out['order'] = order
+        out['moved_m'] = dm.moved_m(poses)
+        out['invalid'] = invalid_reason(base['meta'], bag, order, out['moved_m'])
     if scene == '1-2':
         out['scene12'] = dm.scene12(tasks, statuses, poses, station=station, end=last, **stop_kw)
     elif scene.startswith('2'):
@@ -169,17 +233,36 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('runs', help='runs/ (demo_<장면>-<on|off>/<실행 id>/ 폴더들이 있는 곳)')
     ap.add_argument('--out', help='표(.md). 같은 이름 .json에 실행 id마다 원값')
-    ap.add_argument('--station', default='stall_5', help='1-2 도착 자리')
+    ap.add_argument('--station', default='stall_5', help='1-2 도착 자리 (1차 지표 scene12: 작업 단계 기준)')
+    ap.add_argument('--target', action='append', default=[], metavar='SCENE=STATION',
+                    help=f'2차 지표(order)의 목표 자리. 기본 {TARGETS}')
+    ap.add_argument('--stations', default=str(STATIONS), help='정차 자리 좌표 (world = 식당 map)')
     ap.add_argument('--act2', nargs=2, type=float, metavar=('START', 'END'), help='2막 구간 (첫 요청 기준 s)')
     ap.add_argument('--stop-speed', type=float, default=0.05)
     ap.add_argument('--stop-min-s', type=float, default=1.0)
     ap.add_argument('--all', action='store_true', help='표에 실행 id 전부 (기본은 장면 폴더마다 가장 최근 실행)')
     a = ap.parse_args(argv)
-    scenes = sorted(p for p in Path(a.runs).iterdir() if p.is_dir() and parse_run_name(p.name))
-    if not scenes:
+    targets = dict(TARGETS)
+    for item in a.target:
+        scene, _, station = item.partition('=')
+        if not station:
+            raise SystemExit(f'--target은 장면=자리 (예: 1-1=stall_6): {item}')
+        targets[scene] = station
+    stations = read_stations(a.stations)
+    root = Path(a.runs)
+    scenes = sorted(p for p in root.iterdir() if p.is_dir() and parse_run_name(p.name))
+    flat = {}
+    for p in root.iterdir():
+        m = FLAT_RUN.match(p.name) if p.is_dir() else None
+        if m and parse_run_name(m['scene_dir']):
+            flat.setdefault(m['scene_dir'], []).append(p)
+    if not scenes and not flat:
         raise SystemExit(f'{a.runs}에 demo_<장면>-<on|off>/ 폴더가 없다 (예: demo_s12-on/<실행 id>/)')
     stop_kw = {'stop_speed': a.stop_speed, 'stop_min_s': a.stop_min_s}
-    results = [analyze_run(s, r, a.station, a.act2, stop_kw) for s in scenes for r in run_dirs(s)]
+    results = [analyze_run(s, r, a.station, a.act2, stop_kw, targets, stations) for s in scenes for r in run_dirs(s)]
+    for scene_dir in sorted(flat):
+        results += [analyze_run(scene_dir, r, a.station, a.act2, stop_kw, targets, stations)
+                    for r in sorted(flat[scene_dir], key=run_order)]
     md = table_md(results if a.all else latest(results))
     print(md)
     if a.out:
