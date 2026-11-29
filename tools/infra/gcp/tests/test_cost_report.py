@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cost_report import build_payload, crossed  # noqa: E402
+from cost_report import build_payload, crossed, won  # noqa: E402
 
 DAY = dt.date(2026, 11, 6)
 
@@ -38,3 +38,14 @@ def test_unknown_run_label_still_listed():
     # 라벨은 있는데 실행 목록에 없는 VM (index.csv에 줄이 안 남은 실패 실행)
     p = build_payload(DAY, 1000, 0, 1000, 100000, [], [{'run_id': '1', 'scenario': None, 'label': None, 'cost': 5.0}])
     assert p['embeds'][0]['fields'][0]['value'] == '?·? (#1): 5원'
+
+
+def test_net_line_and_no_negative_zero():
+    """크레딧이 비용을 덮는 계정(무료 체험): 금액은 크레딧 전, 둘째 줄에 크레딧 뒤 청구액. 반올림 0인 음수는 '0원'."""
+    p = build_payload(DAY, 86657, 80000, 1234.4, 100000, [('Compute Engine', 1200.0)],
+                      [{'run_id': '7', 'scenario': 'restaurant_soak', 'label': 'smoke', 'cost': 310.0}],
+                      mtd_net=79012.0, yday_net=-0.3)
+    lines = p['content'].splitlines()
+    assert lines[0] == '💰 GCP 비용 11/06(KST): 어제 **1,234원** · 이번 달 누적 **86,657원** / 예산 100,000원 (87%)'
+    assert lines[1] == '🎟️ 크레딧 뒤 실제 청구: 어제 0원 · 이번 달 79,012원'
+    assert won(-0.3) == '0원' and won(-12.0) == '-12원'
