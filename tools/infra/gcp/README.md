@@ -227,6 +227,11 @@ FROM `amr-fleet.fleet_ops.runs` ORDER BY finished_at DESC LIMIT 20
 - 설정: 저장소 secret `COST_DISCORD_WEBHOOK`(받을 채널 웹훅), variable `GCP_BUDGET_KRW`(없으면 100000)
 - 바로 보기: Actions → GCP Cost Report → Run workflow. 로컬: `python3 tools/infra/gcp/cost_report.py --dry-run`
 - 결제 데이터는 몇 시간 늦게 들어와 어제 비용이 덜 잡힐 수 있다 (다음 날 누적에는 들어간다)
+- 금액은 크레딧 차감 전이다 (GCP 예산 알림과 같은 기준). 크레딧 뒤 실제 청구액은 둘째 줄에 적는다. 무료 체험 크레딧
+  계정은 크레딧 뒤 금액이 늘 0이라 그 기준이면 얼마나 쓰는지 안 보인다
+- 결제 계정을 바꾸면 계정마다 내보내기 테이블(`gcp_billing_export_v1_<계정>`)이 생긴다. 와일드카드로 모두 합쳐 읽는다.
+  새 계정에도 BigQuery 내보내기(같은 `billing_export` 데이터셋)를 켜야 하고, 예산은 `terraform.tfvars`의 `billing_account_id`를
+  바꿔 다시 적용한다
 
 ### AI 점검 (디스코드)
 
