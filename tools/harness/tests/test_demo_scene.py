@@ -197,6 +197,9 @@ def _check_first_to_finish(scene, first):
     return path
 
 
+# 대기 자리가 북동쪽 대기 구역으로 옮겨져(11/29, #381) demo_s2a.yaml의 시작 작업 배정 순서와 path_m이 맞지 않는다.
+# 장면을 새 대기 자리 기준으로 다시 짜면 이 표시를 지운다 (strict라 장면이 맞아지면 이 표시 때문에 실패해 알려 준다)
+@pytest.mark.xfail(strict=True, reason='demo_s2a 시작 작업이 옛 대기 줄(동쪽 벽 x 11.2) 기준이다. 새 대기 자리로 다시 짜야 한다 (#381)')
 def test_act1_robot_2_finishes_first_by_more_than_10m():
     # 연우 시나리오: 켬이면 다음에 일을 마친 2호가 회수에 바로 배정된다
     _check_first_to_finish('demo_s2a.yaml', 'amr_02')
