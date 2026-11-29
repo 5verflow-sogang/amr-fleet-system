@@ -168,6 +168,12 @@ class TaskRun:
     def phase(self) -> str:
         return '' if self.done else self._legs[self._index].phase
 
+    @property
+    def carrying(self) -> bool:
+        """짐을 싣기 시작한 뒤인지 (픽업이 있는 작업의 loading부터). 이때는 서버 취소를 거절한다 (amr_bt와 같다)."""
+        phases = [leg.phase for leg in self._legs]
+        return 'loading' in phases and not self.done and self._index >= phases.index('loading')
+
     def step(self, dt: float, hold_at_boundary: bool = False) -> bool:
         """dt초만큼 진행한다. 단계가 바뀌었으면 True.
 

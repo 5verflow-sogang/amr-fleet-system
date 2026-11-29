@@ -96,6 +96,7 @@ struct TaskContext
   std::optional<amr_msgs::msg::Task> task;   // 수락한 작업. 없으면 IDLE
   amr_msgs::msg::ErrorInfo failure;          // FAILED로 끝낼 때 보낼 원인 (코드 + 설명)
   std::string phase;                         // 지금 단계 (TaskStatus.phase)
+  bool loaded = false;                       // 이 작업에서 짐 싣기(phase loading)를 시작했는지 (ReportPhase가 켠다)
 
   bool busy() const {return task.has_value();}
 
@@ -107,9 +108,14 @@ struct TaskContext
            task->task_type == amr_msgs::msg::Task::TYPE_COLLECT);
   }
 
+  // 짐을 실은 배송인지. 이때는 서버 취소(ACTION_CANCEL)를 거절하고 끝까지 간다: 취소가 늦게 닿은 배터리 부족
+  // 인터럽트(픽업 전에만 끊는다)가 실은 짐을 버리지 않게 한다 (#336 리뷰). 픽업 도킹까지는 취소를 받는다
+  bool carrying() const {return is_delivery() && loaded;}
+
   void assign(const amr_msgs::msg::Task & t)
   {
     task = t;
+    loaded = false;
     task_since = now ? now() : 0.0;
     failure = amr_msgs::msg::ErrorInfo();
     phase.clear();
@@ -127,6 +133,7 @@ struct TaskContext
   {
     task.reset();
     phase.clear();
+    loaded = false;
   }
 };
 
