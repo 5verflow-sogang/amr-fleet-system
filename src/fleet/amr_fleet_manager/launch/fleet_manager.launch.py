@@ -122,7 +122,8 @@ def generate_launch_description():
             description='할당 알고리즘: nearest / load_balance / hungarian'),
         DeclareLaunchArgument(
             'cost_fn', default_value='euclidean',
-            description='할당 비용: euclidean / congestion (직선 거리 + 혼잡 구역 통과 벌점, /fleet/congestion 구독)'),
+            description='할당 비용: euclidean / congestion (직선 거리 + 혼잡 구역 통과 벌점, /fleet/congestion 구독) / '
+                        'route_time (정적 지도 경로 시간 [s], 혼잡도로 감속, assignment.route.map_file 필요)'),
         DeclareLaunchArgument(
             'congestion_weight', default_value='3.0',
             description='혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),

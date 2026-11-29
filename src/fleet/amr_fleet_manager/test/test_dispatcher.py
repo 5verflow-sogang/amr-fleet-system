@@ -1598,6 +1598,71 @@ def test_no_predicted_recall_for_a_task_only_busy_robots_can_take():
     assert (d.last_demand.queued, d.last_demand.servable, d.last_demand.required) == (1, 0, 3)
 
 
+# ---- 경로 시간 비용 route_time (명세 C.2) ----
+
+import numpy as np  # noqa: E402
+from amr_fleet_core.assignment.route import RoutePlanner  # noqa: E402
+from amr_fleet_core.walkable import OccupancyMap  # noqa: E402
+
+
+def corridor_planner(walls=()):
+    free = np.ones((80, 400), dtype=bool)          # 20 x 4 m, 0.05 m
+    for x0, x1, y0, y1 in walls:
+        free[int(y0 / 0.05):int(y1 / 0.05), int(x0 / 0.05):int(x1 / 0.05)] = False
+    return RoutePlanner(OccupancyMap(0.05, (0.0, 0.0), free), clearance_m=0.3, speed_mps=0.5)
+
+
+def route_dispatcher(walls=()):
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner(walls))
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.update_robot(robot('B', (19.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=0, dropoff_xy=(10.0, 0.5), pickup_xy=(10.0, 2.0), priority=0,
+                        created=0.0))
+    return d
+
+
+def test_route_time_follows_congestion_and_logs_cost_in_seconds():
+    d = route_dispatcher()
+    commands, rows = d.assign(0.0)
+    assert [(c.robot_id, r.cost_fn) for c, r in zip(commands, rows)] == [('A', 'route_time')]
+    assert rows[0].cost == pytest.approx(16.0 + 3.0, abs=1.5)        # 8 m + 1.5 m / 0.5 m/s
+    d = route_dispatcher()
+    d.set_congestion([((3.0, 9.0, 0.0, 4.0), 1.0)], 0.0)
+    commands, _ = d.assign(0.0)
+    assert [c.robot_id for c in commands] == ['B']                      # 짧지만 혼잡한 A 대신 B
+    # 혼잡도가 오래되면(3 s) 혼잡 없이 경로 시간만 본다
+    d = route_dispatcher()
+    d.set_congestion([((3.0, 9.0, 0.0, 4.0), 1.0)], 0.0)
+    d.update_robot(robot('A', (2.0, 2.0)), '', 10.0)
+    d.update_robot(robot('B', (19.0, 2.0)), '', 10.0)
+    commands, _ = d.assign(10.0)
+    assert [c.robot_id for c in commands] == ['A']
+
+
+def test_route_time_excludes_unreachable_and_adds_exit_time():
+    # A 쪽이 벽으로 막혔다: A는 후보에서 빠지고 B가 맡는다
+    d = route_dispatcher(walls=[(4.0, 4.4, 0.0, 4.0)])
+    commands, _ = d.assign(0.0)
+    assert [c.robot_id for c in commands] == ['B']
+    # 출차 중인 로봇은 충전기에서 빠져나오는 시간(charge.exit_s)을 더한다
+    d = route_dispatcher()
+    d.exiting['A'] = 'charger_c1'
+    name, cost = d._current_cost_fn(0.0)
+    task = d.tasks['t'].info
+    plain = route_dispatcher()._current_cost_fn(0.0)[1]
+    assert name == 'route_time' and cost(d.robots['A'].info, task) == pytest.approx(
+        plain(d.robots['A'].info, task) + d.config.charge.exit_s)
+
+
+def test_route_time_without_map_falls_back_to_euclidean():
+    d = make(cost_fn='route_time')
+    d.update_robot(robot('A', (0.0, 0.0)), '', 0.0)
+    d.add_task(task('t1', (3.0, 0.0)))
+    _, rows = d.assign(0.0)
+    assert rows[0].cost_fn == 'euclidean'
+
+
 # ---- 바쁠 때 필수 충전 끝내기 (busy_target_percent) ----
 
 def _three_required_charging(d, now=7.0):

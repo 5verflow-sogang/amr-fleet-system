@@ -47,6 +47,19 @@ fleet_manager:
       # 필수 충전 세 대가 충전기를 100 %까지(약 140 s) 잡아 남은 로봇이 충전을 기다리다 일할 로봇이 0대가 됐다
       # (rush seed 1). 60 %면 30 %에서 약 60 s. 한가할 때는 늘 100 %까지 (실측 전 시작값)
       busy_target_percent: 60.0
+    assignment:
+      # 경로 시간 비용 (cost_fn:=route_time일 때만 쓴다, 명세 C.2). 비용 = 정적 지도 경로 시간 [s] (혼잡도로 감속)
+      route:
+        map_file: package://amr_mapping/maps/restaurant_gt.yaml
+        # 로봇 중심이 설 수 있는 곳: 서빙 로봇 반폭 0.27 m + 여유 0.05 m
+        clearance_m: 0.32
+        cell_m: 0.2
+        # 평균 주행 속도 (식당 순항 최대 0.8 m/s, amr_bringup nav2_profile. 회전·감속·정차를 넣은 평균은 더 낮다)
+        speed_mps: 0.5
+        # 혼잡도 1 → 속도 55 % (속도 필터 base 100, multiplier -0.5, 마스크 90과 같다)
+        slowdown: 0.45
+        min_speed_mps: 0.1
+        budget_s: 0.2
     energy:
       # 수시 충전은 에너지 예측 배정과 같이 쓴다 (회수할 로봇이 대기 작업을 끝내고 충전기까지 갈 수 있는지 본다).
       # 소모율은 로봇 BT(amr_bt battery.*)와 같은 fleet_manager.yaml 값. 충전 목표 100 %는 로봇 기본과 같다

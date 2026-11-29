@@ -19,10 +19,12 @@ import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, has_pickup
+from amr_fleet_core.assignment.route import RoutePlanner
 from amr_fleet_core.charging import ChargeConfig, Station
 from amr_fleet_core.energy import EnergyModel
 from amr_fleet_core.deadlock import BACK, StandoffConfig, StandoffDetector
 from amr_fleet_core.traffic import Decision, ZoneManager
+from amr_fleet_core.walkable import OccupancyMap
 from amr_msgs.msg import (ErrorInfo, FleetHeartbeat, FleetTaskTable, RobotFleetMode, RobotState, Task,
                           TaskAssignment, TaskAssignmentAck, TaskRecord, TaskStatus, ZoneCongestionArray, ZoneGrant,
                           ZoneRequest)
@@ -86,6 +88,15 @@ def resolve_config_path(path: str, config_dir: str) -> str:
     if not path or os.path.isabs(path) or not config_dir:
         return path
     return os.path.join(config_dir, path)
+
+
+def resolve_package_path(path: str) -> str:
+    """package://<패키지>/<경로>면 그 패키지 share 아래 파일. 그 밖은 그대로."""
+    prefix = 'package://'
+    if not path.startswith(prefix):
+        return path
+    package, _, rest = path[len(prefix):].partition('/')
+    return os.path.join(get_package_share_directory(package), rest)
 
 
 def format_charge_event(e: ChargeEvent) -> str:
@@ -207,7 +218,28 @@ class FleetManager(Node):
             aging_rate=self.declare_parameter('assignment.aging_rate', 0.0).value,
             interrupt_enabled=interrupt,
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
+            route_service_s=self.declare_parameter('assignment.route.service_s', 0.0).value,
+            route_budget_s=self.declare_parameter('assignment.route.budget_s', 0.2).value,
         ))
+        # 경로 시간 비용 (cost_fn route_time, 명세 C.2): 정적 지도를 읽어 경로 계획기를 넣는다
+        if self._dispatcher.config.cost_fn == 'route_time':
+            map_file = self.declare_parameter('assignment.route.map_file', '').value
+            if not map_file:
+                raise ValueError('cost_fn route_time에는 assignment.route.map_file(정적 지도 yaml)이 필요하다')
+            map_file = resolve_package_path(map_file)
+            planner = RoutePlanner(
+                OccupancyMap.from_yaml(map_file),
+                clearance_m=self.declare_parameter('assignment.route.clearance_m', 0.32).value,
+                cell_m=self.declare_parameter('assignment.route.cell_m', 0.2).value,
+                speed_mps=self.declare_parameter('assignment.route.speed_mps', 0.5).value,
+                min_speed_mps=self.declare_parameter('assignment.route.min_speed_mps', 0.1).value,
+                slowdown=self.declare_parameter('assignment.route.slowdown', 0.45).value,
+                snap_m=self.declare_parameter('assignment.route.snap_m', 1.0).value)
+            self._dispatcher.set_route_planner(planner)
+            self.get_logger().info(
+                f'경로 시간 비용: 지도 {map_file}, 통행 칸 {planner.nodes}개 ({planner.cell:g} m), 속도 '
+                f'{planner.speed:g} m/s × (1 − {planner.slowdown:g} × 혼잡도), 계산 한도 '
+                f'{self._dispatcher.config.route_budget_s:g} s (넘으면 직선 시간)')
         self._charge_waiting: list[str] = []
         self._stuck: set[str] = set()
         self._stalled_loaded: set[str] = set()
@@ -255,7 +287,7 @@ class FleetManager(Node):
         # 하이브리드: 서버와 끊겨 분산 모드로 도는 로봇 (amr_fleet_decentralized, architecture.md 5-2절)
         self.create_subscription(RobotFleetMode, '/fleet/robot_modes', self._on_robot_mode, qos)
         # 혼잡도 반영 할당 (식당 시연 1-1, api.md 4-5절). 끈 쪽은 구독하지 않아 켬/끔 조건이 섞이지 않는다
-        if self._dispatcher.config.cost_fn == 'congestion':
+        if self._dispatcher.config.cost_fn in ('congestion', 'route_time'):
             self.create_subscription(ZoneCongestionArray, '/fleet/congestion', self._on_congestion, qos)
 
         # 재전송·heartbeat 주기는 네트워크 쪽 시간이라 use_sim_time과 상관없이 실제 시간으로 잰다

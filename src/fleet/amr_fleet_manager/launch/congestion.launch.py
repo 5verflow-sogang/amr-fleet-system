@@ -78,6 +78,20 @@ def _node(context):
         'use_sim_time': arg('use_sim_time').lower() == 'true',
         'source': source,
     }
+    if arg('metric') == 'walkable':
+        # 통행 영역 혼잡도 (명세 C.1): 정적 지도. 비우면 site 기본 (식당 amr_mapping restaurant_gt.yaml)
+        map_file = arg('map_file')
+        if not map_file:
+            if site != 'restaurant':
+                raise ValueError(f'{site}에 기본 지도가 없다: map_file을 준다')
+            try:
+                map_file = os.path.join(get_package_share_directory('amr_mapping'), 'maps', 'restaurant_gt.yaml')
+            except PackageNotFoundError:
+                raise ValueError('amr_mapping이 없다: map_file을 직접 준다')
+        params['metric'] = 'walkable'
+        params['walkable.map_file'] = map_file
+    elif arg('metric') != 'count':
+        raise ValueError(f'metric은 count 또는 walkable: {arg("metric")}')
     if source == 'cctv':
         params['cctv.coverage_file'] = coverage
         if arg('unknown_congestion'):
@@ -111,6 +125,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'coverage_file', default_value='',
             description='source:=cctv 카메라 시야 다각형 yaml. 비우면 site 기본 (식당 cctv_coverage_restaurant.yaml)'),
+        DeclareLaunchArgument(
+            'metric', default_value='count',
+            description='원시 값: count(구역 안 사람 수 / capacity) / walkable(정적 지도의 통행 칸만, 0.7 인원 + 0.3 점유)'),
+        DeclareLaunchArgument('map_file', default_value='', description='metric:=walkable 정적 지도 yaml. 비우면 site 기본'),
         DeclareLaunchArgument(
             'unknown_congestion', default_value='',
             description='source:=cctv 관측 불가 구역 혼잡도 (0~1). 비우면 노드 기본 0.7'),

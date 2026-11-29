@@ -258,7 +258,8 @@ def generate_launch_description():
         ('cctv_spawn_camera', 'true', 'congestion_source:=cctv에서 천장 CCTV를 이 launch가 스폰할지 (밖에서 띄우면 false)'),
         ('cctv_device', '', 'CCTV 인식 장치 cpu / cuda:0. 비우면 amr_cctv_perception config (cpu)'),
         ('algorithm', 'nearest', '할당 알고리즘'),
-        ('cost_fn', 'euclidean', '할당 비용: euclidean 또는 congestion (식당 혼잡도, congestion:=restaurant로 혼잡도 노드를 같이 띄운다)'),
+        ('cost_fn', 'euclidean', '할당 비용: euclidean / congestion (식당 혼잡도, congestion:=restaurant로 혼잡도 노드를 같이 띄운다) / '
+                                 'route_time (정적 지도 경로 시간, 푸드코트 프로필의 지도)'),
         ('congestion_weight', '3.0', '혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),
         ('fleet_params_file', '', 'Fleet 서버 설정 덮어쓰기 yaml (fleet_manager.launch.py extra_params_file). 쉼표로 여러 개, '
                                   '상대 이름이면 amr_fleet_manager config/ 아래. 식당 장면 2 aging: fleet_manager_restaurant.yaml, '

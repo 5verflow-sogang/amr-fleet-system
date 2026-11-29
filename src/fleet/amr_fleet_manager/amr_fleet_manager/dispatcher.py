@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional
 from amr_fleet_core.assignment import (ALGORITHMS, COST_FNS, Aging, CongestedArea, CostFn, RobotInfo, TaskInfo,
                                        euclidean_cost, filter_candidates, make_congestion_cost, sort_by_priority)
 
+from amr_fleet_core.assignment.route import RoutePlanner, make_route_time_cost
 from amr_fleet_core.assignment.types import MODE_CHARGING, MODE_ERROR, MODE_ESTOP, MODE_IDLE
 from amr_fleet_core.charging import (PHASE_CANCEL_PENDING, PHASE_CHARGING, PHASE_DOCKING, PHASE_GO_CHARGE,
                                      PHASE_RESERVED, POLICY_OPPORTUNITY, REASON_OPPORTUNITY, REASON_REQUIRED,
@@ -117,6 +118,10 @@ class DispatcherConfig:
     # 혼잡도는 set_congestion으로 넣는다(노드가 /fleet/congestion을 구독). 식당 시연 1-1 켬/끔 비교
     cost_fn: str = 'euclidean'
     congestion_weight: float = 3.0
+    # route_time (명세 C.2): 비용 = 경로 시간 [s] + 이 값 (업무 처리 시간. 로봇마다 같아 고르는 데는 안 바뀐다) +
+    # 출차 중인 로봇은 charge.exit_s. 지도는 set_route_planner. 한 번 배정에서 경로를 새로 구하는 시간 한도 [s]
+    route_service_s: float = 0.0
+    route_budget_s: float = 0.2
     # 혼잡도를 이 시간 [s] 동안 못 받으면 직선 거리로 돌아간다. 혼잡도 노드가 죽었을 때 마지막 값으로 계속 벌점을 주지 않게
     congestion_timeout_s: float = 3.0
     # 자동 충전 배정 (배터리 인지 운영 1단계, amr_fleet_core charging). 끄면(기본) 지금처럼 하한 밑 로봇을 빼기만 한다
@@ -345,6 +350,9 @@ class Dispatcher:
         # 혼잡도 반영 비용과 그 혼잡도를 받은 시각 (cost_fn이 congestion일 때만)
         self._congestion_cost: Optional[CostFn] = None
         self._congestion_at = -math.inf
+        # route_time: 정적 지도 경로 계획기 (노드가 넣는다). 없으면 euclidean으로 돌아간다
+        self.route: Optional[RoutePlanner] = None
+        self._congestion_areas: list[CongestedArea] = []
         # 넣은 순서를 유지한다 (작업표 방송 순서)
         self.tasks: dict[str, TaskEntry] = {}
         self.robots: dict[str, RobotEntry] = {}
@@ -417,16 +425,35 @@ class Dispatcher:
     # ---- 입력 ----
 
     def set_congestion(self, areas: list[CongestedArea], now: float) -> None:
-        """구역별 혼잡도 (/fleet/congestion 한 장). cost_fn이 congestion일 때만 할당에 쓴다."""
+        """구역별 혼잡도 (/fleet/congestion 한 장). cost_fn이 congestion·route_time일 때만 할당에 쓴다."""
         if self.config.cost_fn == 'congestion':
             self._congestion_cost = make_congestion_cost(areas, self.config.congestion_weight)
             self._congestion_at = now
+        elif self.config.cost_fn == 'route_time':
+            self._congestion_areas = list(areas)
+            self._congestion_at = now
+
+    def set_route_planner(self, planner: RoutePlanner) -> None:
+        self.route = planner
 
     def _current_cost_fn(self, now: float) -> tuple[str, CostFn]:
-        """이번 할당에 쓸 (이름, 비용 함수). 혼잡도를 아직 못 받았거나 오래됐으면 euclidean."""
+        """이번 할당에 쓸 (이름, 비용 함수). 혼잡도를 아직 못 받았거나 오래됐으면 euclidean.
+
+        route_time은 혼잡도가 오래되면 혼잡도 없이 경로 시간만 쓴다 (지도가 없으면 euclidean).
+        """
+        if self.config.cost_fn == 'route_time' and self.route is not None:
+            fresh = now - self._congestion_at <= self.config.congestion_timeout_s
+            self.route.set_congestion(self._congestion_areas if fresh else [], now)
+            self.route.begin(self.config.route_budget_s)
+            cost, _ = make_route_time_cost(self.route, self.config.route_service_s, self._exit_extra, now)
+            return 'route_time', cost
         if self._congestion_cost is not None and now - self._congestion_at <= self.config.congestion_timeout_s:
             return 'congestion', self._congestion_cost
         return 'euclidean', euclidean_cost
+
+    def _exit_extra(self, robot: RobotInfo) -> float:
+        """출차 중인 로봇은 충전기에서 빠져나오는 시간을 더한다 (route_time)."""
+        return self.config.charge.exit_s if robot.robot_id in self.exiting else 0.0
 
     def add_task(self, info: TaskInfo, payload: Any = None, for_robot: str = '', station: str = '',
                  received_at: Optional[float] = None) -> bool:
@@ -671,6 +698,7 @@ class Dispatcher:
             return commands + self._assign_directed(TYPE_RETURN, now), retry_rows
 
         cost_name, cost_fn = self._current_cost_fn(now)
+        route_cost = cost_fn if cost_name == 'route_time' else None
         cost_fn = make_battery_cost(cost_fn, self.config.chargers, self.config.energy, self.config.battery_weight)
         feasible = None
         if self.config.energy_check:
@@ -678,6 +706,12 @@ class Dispatcher:
             feasible = make_energy_feasible(self.config.chargers, self.config.energy, queue,
                                             self.config.charge.low_percent if queue is not None else None)
         self._evict_standing(queued, now, pickup=False)
+        if route_cost is not None:
+            # 경로가 없는 (로봇, 작업)은 뺀다 (물리적 unreachable). 계산 시간 초과는 직선 시간으로 대신하고 빼지 않는다
+            energy_ok = feasible
+
+            def feasible(robot, task, energy_ok=energy_ok):
+                return math.isfinite(route_cost(robot, task)) and (energy_ok is None or energy_ok(robot, task))
         feasible = self._not_standing_on(feasible, now)
         result = self._assign_fn(queued, candidates, cost_fn, feasible, aging=aging)
         # 픽업 자리에 선 로봇이 그 작업을 못 맡았으면(배터리 등) 그 로봇도 비키게 한다

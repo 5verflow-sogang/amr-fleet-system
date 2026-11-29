@@ -68,6 +68,7 @@ ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav
     dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_peak.yaml \
     congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
     fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+# 경로 시간 비용까지: 위에 cost_fn:=route_time
 
 # 확인
 ros2 param get /fleet_manager charging.policy          # opportunity

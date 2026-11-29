@@ -10,6 +10,9 @@
   구역·카메라 상태와 실제로 본 사람 수(seen_count)는 /fleet/congestion_health(diagnostic_msgs/DiagnosticArray)로 따로 낸다.
   카메라 여러 대가 같은 사람을 보면 amr_fleet_core.cctv_fusion으로 한 명으로 합친다. 인식 노드가 한 주기 묶음을 같이
   내므로(amr_cctv_perception pipeline.run_cycle) 카메라마다 마지막 묶음끼리 합치면 같은 주기끼리다.
+
+원시 값(metric): count(기본, 구역 안 사람 수 / capacity) / walkable(정적 지도의 통행 가능 칸만 본다: 0.7 × 통로에 닿는
+사람 수 / capacity + 0.3 × 사람이 덮는 통로 비율, amr_fleet_core.walkable, 명세 C.1). 두 입력 어느 쪽과도 쓴다.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import rclpy
 import yaml
 from amr_fleet_core.cctv_fusion import Observation, coverage_fraction, fuse
 from amr_fleet_core.congestion import ZONE_VALID, CongestionTracker, Mask, ZoneValue, make_mask, zones_from_dict
+from amr_fleet_core.walkable import OccupancyMap, WalkableCongestion
 from amr_msgs.msg import CctvPeople, ZoneCongestion, ZoneCongestionArray
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import CostmapFilterInfo
@@ -122,7 +126,24 @@ class CongestionNode(Node):
         if not zones:
             raise ValueError(f'구역이 없다: {zones_file}')
         self._areas = [z.area for z in zones]
-        self._tracker = CongestionTracker(zones, alpha)
+        metric = self.declare_parameter('metric', 'count').value
+        rater = None
+        if metric == 'walkable':
+            map_file = self.declare_parameter('walkable.map_file', '').value
+            if not map_file:
+                raise ValueError('metric:=walkable에는 walkable.map_file(정적 지도 yaml)이 필요하다')
+            rater = WalkableCongestion(
+                zones, OccupancyMap.from_yaml(map_file),
+                clearance_m=self.declare_parameter('walkable.clearance_m', 0.32).value,
+                person_radius_m=self.declare_parameter('walkable.person_radius_m', 0.3).value,
+                w_density=self.declare_parameter('walkable.w_density', 0.7).value,
+                w_occupancy=self.declare_parameter('walkable.w_occupancy', 0.3).value)
+            self.get_logger().info(
+                f'통행 영역 혼잡도 ({map_file}): 구역별 통행 면적 '
+                + ', '.join(f'{z.zone_id} {rater.walkable_area_m2(k):.1f} m²' for k, z in enumerate(zones)))
+        elif metric != 'count':
+            raise ValueError(f'metric은 count 또는 walkable: {metric}')
+        self._tracker = CongestionTracker(zones, alpha, rater)
 
         # 손님 id → (수신 시각 [s], map 좌표)
         self._people: dict[str, tuple[float, tuple[float, float]]] = {}
