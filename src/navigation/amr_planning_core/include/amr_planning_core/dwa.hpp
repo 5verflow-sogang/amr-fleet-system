@@ -113,6 +113,14 @@ struct DwaConfig
   double clearance_weight = 0.1;
   double velocity_weight = 0.1;
 
+  // true면 움직이는 샘플의 clearance를 모두 같은 길이로 잰다: 이번 주기 가장 빠른 샘플이 가는 길이(창의 최대 |v| x
+  // 궤적 시간)까지, 짧은 궤적은 끝 자세에서 그 방향으로 곧게 늘여 풋프린트 최대 셀 비용을 본다. false(기본)면 각
+  // 궤적이 간 만큼만 본다 - 그러면 빠른 샘플만 sim_time 안에 좁은 빈틈의 내접 팽창(253)까지 닿아 손해를 보고, 서 있던
+  // 로봇이 빈틈 입구 앞에서 1.25 cm/s로 기어간다(폭 1.0 m 식당 aisle_5, 11/29 restaurant_aisle 북쪽행 3회 모두 20~40 s).
+  // 늘이는 쪽은 곡률이 아니라 끝 방향이라 느리게 크게 도는 샘플(호가 제자리에서 말린다)이 싸지지 않는다.
+  // 제자리 회전(v≈0)과 회전 모드의 회전 후보는 그대로다. 충돌·허용 속도 판정은 실제 궤적 그대로
+  bool clearance_common_length = false;
+
   // 목표까지 이 거리(미터) 이내면 kGoalReached. 전역 경로의 다음 지점(웨이포인트)
   // 추종이 목적이라 각도 허용오차는 따로 두지 않는다(최종 도킹 정밀도는 범위 밖).
   double goal_tolerance = 0.15;
@@ -321,6 +329,11 @@ private:
   bool evaluateFootprint(
     const Grid & grid, double x, double y, double yaw, double * max_cell_cost,
     double margin = 0.0) const;
+
+  // clearance_common_length: 궤적 끝 자세에서 direction(+1 전진, -1 후진) 쪽으로 length만큼 곧게 늘인 구간의
+  // 풋프린트 최대 셀 비용(evaluateFootprint와 같은 샘플링, 간격은 격자 해상도의 2배). length ≤ 0이면 0
+  double straightExtensionMaxCellCost(
+    const Grid & grid, const TrajectoryPoint & from, double direction, double length) const;
 
   // dynamicObstacleCollides의 내부 버전. 충돌 여부와 함께(비충돌 시) 가장 가까운
   // 장애물의 표면까지 거리(음수 없음, 장애물이 없으면 +inf)를 돌려준다.
