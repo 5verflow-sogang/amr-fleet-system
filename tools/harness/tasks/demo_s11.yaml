@@ -10,7 +10,8 @@
 # buffet_2가 아니라 buffet_1인 까닭: buffet_2(-8.1, 4.15)는 3호가 직선 9.6 m로 1호(10.0 m)보다 가까워 끔에서도 3호가 간다.
 # 시작 작업: 픽업을 매장으로 두면 3호(3번 매장 앞)가 가장 가까워 가져간다. 그래서 동쪽 테이블 회수로 2·4·5호만 묶는다.
 # 대기 자리가 북동쪽 대기 구역(y 5.2)으로 옮겨져(11/29) 픽업을 그 앞 자리로 바꿨다. 최소거리 배정이면 낸 순서대로
-# b02 → 4호(4.7 m), L01 → 2호(2.6 m, 3호 5.2 m), b01 → 5호(2.9 m, 3호 8.7 m). 켬에서 cafe 구역이 붐벼도 같다 (test_demo_scene.py).
+# L02 → 4호(2.4 m), L01 → 2호(2.6 m, 3호 5.2 m), b02 → 5호(9.2 m, 3호 11.7 m). 켬에서 cafe 구역이 붐벼도 L01은 2호가 받는다 (test_demo_scene.py).
+# (구역 허가 시연용 배치로 b01이 없어지고 b02가 남동쪽으로 가서 b02·L01·b01에서 다시 바꿨다)
 # 세 대가 한 모퉁이에 모이지 않게 잡았다: 4호가 먼저 부스 통로 안쪽(b02)으로 들어가 남쪽으로 빠지고, 5호는 그 뒤 b01, 2호는 6인석
 # 서쪽(L01)에서 4인석-6인석 통로로 내려간다. b01·b02·L02로 잡았을 때는 2호(L02 정차)와 4호(b01 정차)가 1.9 m 거리에서 서로의 나가는 길을
 # 막아 둘 다 135 s 못 움직였다 (11/29 로컬 1-1 네 번)
@@ -23,9 +24,9 @@ steps:
   - name: busy
     gap_s: 0.5
     tasks:
-      - {id: s11_busy_b02, type: collect, pickup: b02, dropoff: return_2}   # amr_04
+      - {id: s11_busy_l02, type: collect, pickup: L02, dropoff: return_2}   # amr_04
       - {id: s11_busy_l01, type: delivery, pickup: L01, dropoff: c01}       # amr_02
-      - {id: s11_busy_b01, type: collect, pickup: b01, dropoff: return_1}   # amr_05
+      - {id: s11_busy_b02, type: collect, pickup: b02, dropoff: return_1}   # amr_05
   # 2·4·5호가 모두 할당받은 것을 작업표로 확인하고 3 s 뒤 = 0초 (/demo/t0)
   - name: request
     after: {assigned: 3, delay_s: 3, timeout_s: 60}

@@ -310,7 +310,7 @@ def _congestion_cost(values, weight=3.0):
 def test_scene11_start_tasks_go_to_robots_2_4_5_and_leave_1_and_3_idle():
     owners = _busy_owners('demo_s11.yaml', S11_ROBOTS)
     assert {r: v[0] for r, v in owners.items()} == {
-        'amr_04': 's11_busy_b02', 'amr_02': 's11_busy_l01', 'amr_05': 's11_busy_b01'}
+        'amr_04': 's11_busy_l02', 'amr_02': 's11_busy_l01', 'amr_05': 's11_busy_b02'}
     steps = ds.load_scene(TASKS / 'demo_s11.yaml')
     core = [s for s in steps if s.t0]
     assert [(t.task_id, t.type, t.pickup, t.dropoff) for t in core[0].tasks] == [
