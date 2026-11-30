@@ -942,6 +942,71 @@ def test_routine_turn_back_steps_to_previous_point():
     assert m.peer_turn_backs == 1 and m.goal == (2.0, 0.0)
 
 
+def _walking_routine(path):
+    """첫 자리(0, 0)에서 path를 따라 걸어 마지막 경유점으로 가기 시작한 일과 손님 (keep_away_m 1.2).
+    (손님, 위치, 시각). 위치는 끝에서 두 번째 경유점을 막 지난 자리다."""
+    m = ObstacleMotion(_routine(steps=[{'name': 'seat', 'path': [[0.0, 0.0]], 'wait_s': [0.1, 0.1]},
+                                       {'name': 'go', 'path': path, 'wait_s': [100.0, 100.0]}], loop_from=1),
+                       random.Random(0), keep_away_m=1.2)
+    xy, t = (0.0, 0.0), 0.0
+    while not (m.step_name == 'go' and m._pi == len(path) - 1):
+        vx, vy = m.step(xy, {}, t)
+        xy, t = (xy[0] + vx * DT, xy[1] + vy * DT), t + DT
+    return m, xy, t
+
+
+def _walk_to(m, xy, t, robots, seconds):
+    """seconds 동안 걷고 (위치, 시각, 돌아선 뒤 0.5 s 안에 다시 선 횟수)."""
+    restops, last_turn, turns = 0, None, m.turn_backs
+    for _ in range(int(seconds / DT)):
+        r = robots(t) if callable(robots) else robots
+        vx, vy = m.step(xy, r, t)
+        xy = (xy[0] + vx * DT, xy[1] + vy * DT)
+        t += DT
+        if m.turn_backs != turns:
+            turns, last_turn = m.turn_backs, t
+        elif m.keeping_away and last_turn is not None and t - last_turn < 0.5:
+            restops, last_turn = restops + 1, None
+    return xy, t, restops
+
+
+def test_routine_retreat_from_robot_does_not_stop_again():
+    # 11/30 1-2 켬 seed 101 (routine_10): 경유점을 막 지나 로봇과 마주 서면, 직전 경유점이 0.15 m 안이라 돌아서기가
+    # 바로 끝나 다시 로봇 쪽으로 서기를 5 s마다 되풀이했다 (18번 중 17번, 로봇 70 s 정지)
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_CLEAR_M, KEEP_AWAY_PATIENCE_S
+    m, xy, t = _walking_routine([[2.0, 0.0], [4.0, 0.0], [6.0, 0.0]])
+    assert math.dist(xy, (4.0, 0.0)) < 0.2
+    robot = {'amr_01': (xy[0] + 0.88, 0.0, math.pi, 0.0)}        # 손님 앞 0.88 m에 선 로봇
+    xy, t, restops = _walk_to(m, xy, t, robot, KEEP_AWAY_PATIENCE_S + 10.0)
+    assert m.turn_backs == 1 and restops == 0
+    assert math.dist(xy, robot['amr_01'][:2]) >= 1.2 + KEEP_AWAY_CLEAR_M - 0.05
+    # 로봇이 그대로면 다시 걸어가 또 서지 않고 물러난 자리에서 기다린다
+    xy2, t, _ = _walk_to(m, xy, t, robot, 10.0)
+    assert math.dist(xy, xy2) < 0.05 and m.turn_backs == 1
+
+
+def test_routine_resumes_after_robot_passes():
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_PATIENCE_S
+    m, xy, t = _walking_routine([[2.0, 0.0], [4.0, 0.0], [6.0, 0.0]])
+    t_pass, x0 = t + KEEP_AWAY_PATIENCE_S + 10.0, xy[0] + 0.88
+
+    def robot(tt):                                               # 서 있다가 손님 옆(서쪽)으로 지나가 멀어진다
+        if tt < t_pass:
+            return {'amr_01': (x0, 0.0, math.pi, 0.0)}
+        return {'amr_01': (x0 - 0.4 * (tt - t_pass), 0.6, math.pi, 0.4)}
+    xy, t, _ = _walk_to(m, xy, t, robot, 60.0)
+    assert m.dwelling and m.step_name == 'go' and math.dist(xy, (6.0, 0.0)) < 0.2
+
+
+def test_routine_retreat_stops_short_on_long_leg():
+    # 경유점 사이가 길어도(식당 경로는 8 m 구간이 있다) 끝까지 되돌아가지 않고 로봇에서 1.7 m 밖에서 선다
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_CLEAR_M, KEEP_AWAY_PATIENCE_S
+    m, xy, t = _walking_routine([[-8.0, 0.0], [4.0, 0.0], [6.0, 0.0]])
+    robot = {'amr_01': (xy[0] + 0.88, 0.0, math.pi, 0.0)}
+    xy, t, _ = _walk_to(m, xy, t, robot, KEEP_AWAY_PATIENCE_S + 15.0)
+    assert 1.2 + KEEP_AWAY_CLEAR_M - 0.05 <= math.dist(xy, robot['amr_01'][:2]) < 1.2 + KEEP_AWAY_CLEAR_M + 0.3
+
+
 def test_rejects_bad_routine():
     for bad in ({'steps': []}, {'loop_from': 3},
                 {'steps': [{'name': 'a', 'path': [], 'wait_s': [1, 2]}]},
