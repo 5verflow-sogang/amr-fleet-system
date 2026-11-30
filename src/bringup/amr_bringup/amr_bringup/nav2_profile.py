@@ -21,6 +21,10 @@ _RESTAURANT_FOOTPRINT = (
 # 식당 순항 속도 [m/s]. 물류센터 DWA max_v(0.5)는 Nav KPI 기준 속도라 그대로 두고 식당만 올린다.
 # 사람이 가까우면 안전 노드가 따로 묶는다(amr_safety config/safety.yaml warning_speed_limit)
 _RESTAURANT_MAX_V = 0.8
+# DWA clearance를 모든 샘플에서 같은 길이로 잰다 (amr_planning_core DwaConfig::clearance_common_length). 각 궤적이 간 만큼만 보면
+# 폭 1.0 m 빈틈(aisle_5, 풋프린트 옆이 늘 내접 팽창 안) 입구 앞에 서 있던 로봇이 빠른 샘플만 손해를 봐 1.25 cm/s로 20~40 s
+# 기어갔다 (11/29 restaurant_aisle 북쪽행 3회 모두, navigation.md 4-13)
+_RESTAURANT_CLEARANCE_COMMON_LENGTH = True
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
@@ -54,6 +58,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'footprint_half_length': _RESTAURANT_HALF_LENGTH,
             'footprint_half_width': _RESTAURANT_HALF_WIDTH,
             'max_v': _RESTAURANT_MAX_V,
+            'clearance_common_length': _RESTAURANT_CLEARANCE_COMMON_LENGTH,
         },
     }
 

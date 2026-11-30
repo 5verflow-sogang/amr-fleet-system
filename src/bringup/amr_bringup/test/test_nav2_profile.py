@@ -40,6 +40,15 @@ def test_restaurant_profile_matches_serving_robot_footprint(nav2_params):
     assert nav2_params['controller_server']['ros__parameters']['DWA']['max_v'] == pytest.approx(0.5)
 
 
+def test_restaurant_profile_scores_clearance_over_common_length_warehouse_keeps_each_trajectory(nav2_params):
+    # 식당만 clearance를 같은 길이로 잰다 (폭 1.0 m 빈틈 입구 앞 기어가기). 물류센터는 False(각 궤적 그대로)
+    assert profile_overrides(nav2_params, 'restaurant')['DWA']['clearance_common_length'] is True
+    assert nav2_params['controller_server']['ros__parameters']['DWA']['clearance_common_length'] is False
+    dwa = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    assert dwa['clearance_common_length'] is False
+
+
 def test_unknown_profile_is_rejected(nav2_params):
     with pytest.raises(ValueError):
         profile_overrides(nav2_params, 'cafeteria')

@@ -1,0 +1,4 @@
+# 식당 좁은 통로 aisle_5 통과 (restaurant_aisle): 4인석 t05 정차 자리(stations_restaurant.yaml t05)에서 출발해
+# 동쪽으로 돌아 바로 aisle_5 북쪽 빈틈(폭 1.0 m)으로 들어간다. 기본 목표 (4.75, -3.0)
+robots:
+  amr_01: [3.4, 2.73, -1.57079633]

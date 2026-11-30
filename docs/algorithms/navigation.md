@@ -258,6 +258,7 @@ python3 experiments/planner_compare/compare.py --out /tmp/planner_compare   # pa
 | `avoid_margin_add` / `avoid_weight_scale` / `avoid_rollout_time` | 0.4 m / 2.0 / 3.0 s | 4-10절. 회피 모드에서 안전 여유 더하기, 동적 가중치 곱, 궤적 시뮬레이션 길이 |
 | `avoid_ttc_enter_s` / `avoid_exit_hold_s` / `avoid_risk_timeout_s` (플러그인) | 3.0 / 0.5 / 0.3 s | 4-10절. 켜기 TTC, 끄기 전 유지 시간, collision_risks 끊김 판정 |
 | `passing_*` (플러그인, `PassingConfig`) | 꺼짐 (창고 스택 yaml 켬) | 4-11절. 정면 비켜 지나가기. 스택 값: 여유 0.4 m, 옆 이탈 상한 0.9 m, 나가기·들어오기 0.6 m, 추종 기준 0.8 s·0.2 m |
+| `clearance_common_length` | false (식당 프로필 true) | 4-13절. 움직이는 샘플의 clearance를 이번 주기 가장 빠른 샘플이 가는 길이까지 같은 길이로 잰다 |
 
 **샘플 수 (10/27, 창고 스택 `nav2_params.yaml` 10 x 15):** `computeVelocityCommand` 한 번 계산 시간을 재고
 (x86 8코어, 다른 부하 없음, 3 x 3 m local costmap + 통로 벽·inflation, 90° 꺾이는 경로, max_v 0.5, 300회 중앙값),
@@ -561,6 +562,33 @@ Dynamic Street Scenarios in a Frenet Frame", ICRA 2010의 옆 이탈 계획을 �
 길이·여유)는 그대로다. 상태는 `dwa/passing`(`std_msgs/Bool`, transient local)으로 바뀔 때 발행하고 INFO 로그를 남긴다.
 
 **연구 2**(C API `DwaParams`)는 `PassingManeuver`를 부르지 않는다. 플러그인에서만 쓰고, `passing_enabled` 기본은 false다.
+
+### 4-13. 좁은 빈틈 입구 앞 기어가기 (`clearance_common_length`, 11/29)
+
+**현상:** 식당 맵 aisle_5(4인석 의자와 6인석 벤치 사이, LiDAR 높이 0.38 m에서 빈틈 1.007 m)를 손님 없이 지날 때, 남쪽
+끝에 서 있다 북쪽으로 출발하면 입구 (4.76, -2.6~-2.3)에서 1.25 cm/s로 20~40 s 기어갔다(`restaurant_aisle` 북쪽행 3회 모두,
+`Failed to make progress` 회당 2번). 그동안 안전 노드는 레벨 0이었고 `cmd_vel_nav`부터 0.0125 m/s였다. 전역 경로는 통로
+가운데(x 4.75~4.84)로 지났고, "유효한 궤적 없음"도 회피 모드도 없었다 - 궤적을 버린 게 아니라 고르는 점수가 문제였다.
+
+**원인:** 서빙 로봇(0.565 x 0.537 m)을 가운데 두면 옆이 0.235 m라 빈틈 안 풋프린트 셀은 늘 내접 팽창(253, 내접 반경
+0.2685 + `footprint_padding` 0.01)이다. clearance 비용은 각 궤적이 간 만큼의 풋프린트 최대 셀 비용이라, 정지 상태에서
+253 띠까지 0.3 m 남았을 때 `sim_time` 2 s 안에 그 띠에 닿는 건 창 위쪽(빠른) 샘플뿐이다. 빠른 샘플만 clearance 손해를 보고
+1.25 cm/s 샘플이 이긴다. 그 샘플은 `kMinMovingSpeed`(1e-3)보다 빨라 4-3절 정지 heading 벌점도 안 받는다. 녹화한 costmap으로
+한 주기를 다시 돌리면 0.0125 m/s가 그대로 나오고, `clearance_weight` 0이면 0.1125, 0.02~0.1은 모두 기어갔다.
+
+**대응:** `clearance_common_length`가 true면 움직이는 샘플(|v| ≥ `kMinMovingSpeed`, 회전 모드 회전 후보 제외)의
+clearance를 같은 길이 - 이번 주기 창의 최대 |v| x 궤적 시간 - 로 잰다. 짧은 궤적은 끝 자세에서 그 방향(후진이면 뒤)으로
+곧게 늘여(격자 해상도 2배 간격) 풋프린트 최대 셀 비용을 더 본다. 늘이는 쪽은 곡률이 아니라 끝 방향이다 - 곡률대로 늘였더니
+느리게 크게 도는 샘플의 호가 제자리에서 말려 싸 보여 더 나빠졌다. 충돌·허용 속도(4-7절) 판정은 실제 궤적 그대로다.
+
+- 단위 시험(`RestaurantGapEntrance*`): 폭 1.0 m 빈틈 앞 0~0.4 m에서 출발. 기존 채점은 빈틈 통과에 7~27 s, 같은 길이면
+  3.3~3.8 s이고 충돌 없음. 넓은 통로(2 m) 가운데 붙기는 둘 다 같다(`CommonClearanceLengthStillPrefersTheMiddleOfAWideAisle`)
+- Gazebo(`restaurant_aisle`, 손님 없음): 북쪽행 109~135 s(진행 실패 회당 2번) → 59~73 s(0번), 남쪽행 65~75 s(0번)
+- 식당 프로필(`nav2_profile.py`)만 켠다. 물류센터 스택·연구 2는 false 그대로다
+
+**남은 것 (12/2~ 주행 보완):** t05 정지점에서 출발해 aisle_5 북쪽 입구로 꺾어 들어갈 때 DWA가 고른 느린 호(v 0.011,
+w -0.32 - 4-7절 허용 속도 안이라 "닿지만 설 수 있다")를 안전 노드가 진행 경로 0.3 m 띠 안이라 매 주기 정지시켜 70~80 s
+교착했다(3회 모두, BT 후진 복구로 풀림). 안전 노드가 세울 동작을 DWA가 먼저 거르는 방안을 그때 본다.
 
 ## 5. Pure Pursuit · Stanley · PID
 
