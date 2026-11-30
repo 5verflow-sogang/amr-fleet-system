@@ -66,6 +66,15 @@ def test_keepout_filter_appends_to_base_plugins_and_uses_congestion_node_topic()
     assert overrides['keepout_filter']['filter_info_topic'] == '/fleet/congestion_keepout_info'
 
 
+def test_keepout_filter_can_use_a_per_robot_info_topic():
+    # 혼잡도 노드에 robots를 주면 로봇별 정보 토픽 (그 로봇이 있는 구역·목적지 구역을 푼 마스크)
+    overrides = congestion_filter_overrides('keepout', keepout_info_topic='/amr_01/congestion_keepout_info')
+    assert overrides['keepout_filter']['filter_info_topic'] == '/amr_01/congestion_keepout_info'
+    # 속도 필터는 공용 그대로
+    assert congestion_filter_overrides('speed', keepout_info_topic='/amr_01/x')['speed_filter']['filter_info_topic'] \
+        == '/fleet/congestion_speed_info'
+
+
 def test_speed_filter_appends_to_base_plugins_and_uses_congestion_node_topic():
     overrides = congestion_filter_overrides('speed')
     assert overrides['plugins'] == ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer', 'speed_filter']
