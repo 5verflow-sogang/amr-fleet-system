@@ -222,7 +222,7 @@ def test_act2_robot_4_is_the_only_one_working():
     assert core['after']['near'] == {'task': 'b_busy_t03', 'within_m': 2.0} and core.get('t0')
     # 1-2·2막 핵심 자리와 그 1 m 안은 시작 작업에 쓰지 않는다
     st = stations()
-    core_names = ['stall_5', 't11', 'c01', 't01', 't06', 't08', 't12', 't14', 'return_1', 'return_2']
+    core_names = ['stall_6', 't11', 'c01', 't01', 't06', 't08', 't12', 't14', 'return_1', 'return_2']
     start = [n for t in busy for n in (t['pickup'], t['dropoff'])]
     assert not [(a, b) for a in start for b in core_names if ds.stations_near(st, a, b)]
 
@@ -255,16 +255,16 @@ def test_scene12_start_tasks_go_to_robots_4_and_5_and_the_request_to_robot_1():
     owners = _busy_owners('demo_s12.yaml', S12_ROBOTS)
     # 동쪽 픽업(t15, L03)이라 1호(서쪽 입구 옆)보다 4·5호가 가깝다
     assert [owners[r][0] for r in ('amr_04', 'amr_05')] == ['s12_busy_c01', 's12_busy_L04'] and len(owners) == 2
-    # 핵심 요청 픽업(stall_5, v3 전 buffet_2)은 남은 로봇 중 1호가 가장 가깝다
+    # 핵심 요청 픽업(stall_6, v3 전 buffet_2)은 남은 로봇 중 1호가 가장 가깝다
     st = stations()
     robots = {k: tuple(v[:2]) for k, v in yaml.safe_load(S12_ROBOTS.read_text(encoding='utf-8'))['robots'].items()}
     idle = {k: v for k, v in robots.items() if k not in owners}
-    assert min(idle, key=lambda r: math.dist(idle[r], st['stall_5'][:2])) == 'amr_01'
+    assert min(idle, key=lambda r: math.dist(idle[r], st['stall_6'][:2])) == 'amr_01'
     steps = ds.load_scene(TASKS / 'demo_s12.yaml')
     core = [s for s in steps if s.t0]
     assert len(core) == 1
     assert [(t.task_id, t.type, t.pickup, t.dropoff) for t in core[0].tasks] == [
-        ('s12_buffet2_t11', 'delivery', 'stall_5', 't11')]
+        ('s12_buffet2_t11', 'delivery', 'stall_6', 't11')]
 
 
 def test_scene12_request_is_sent_with_t0_after_the_two_start_tasks_are_assigned():

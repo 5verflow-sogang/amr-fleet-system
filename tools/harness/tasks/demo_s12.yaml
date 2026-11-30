@@ -23,4 +23,7 @@ steps:
     after: {assigned: 2, delay_s: 3, timeout_s: 60}
     t0: true
     tasks:
-      - {id: s12_buffet2_t11, type: delivery, pickup: stall_5, dropoff: t11}   # v3: 배식대 2번 자리(buffet_2)가 없어져 바로 동쪽 매장 5 (id는 유지)
+      # v3: 배식대 2번 자리(buffet_2, x -8.1)가 없어졌다. 바로 동쪽 매장 5(x -7.5)는 우회 통로(x -7.275)로 가는 길이 서쪽 통로보다
+      # 짧아(12.3 m < 12.5 m) 끔도 우회 통로로 갔다 (11/30 2차 측정 20쌍 모두). 서쪽 끝 매장 6(x -10.5)이면 서쪽 통로가
+      # 약 10 m, 우회 통로가 약 15.8 m라 "지름길은 붐비고 우회로는 비었다"가 다시 선다 (id는 유지)
+      - {id: s12_buffet2_t11, type: delivery, pickup: stall_6, dropoff: t11}

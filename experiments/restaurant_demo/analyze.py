@@ -12,7 +12,7 @@
 지표 (정의는 demo_metrics.py):
 - 1-2: /fleet/task_table(요청 시각·자리), /fleet/task_status(도착), /fleet/robot_states(멈춘 횟수)
 - 2: /fleet/task_table 만 쓴다. 1막 회수 대기, 2막 기아 시간
-- 1-1·1-2 2차 측정 (order): 목표 자리(1-1 stall_6, 1-2 stall_5, --target) 1.5 m 도착, 도킹 시작까지 멈춘 횟수,
+- 1-1·1-2 2차 측정 (order): 목표 자리(1-1 stall_6, 1-2 stall_6, --target) 1.5 m 도착, 도킹 시작까지 멈춘 횟수,
   로봇 전체 이동 거리. 무효(기동 실패, 이동 0 m, 주문 없음)면 invalid에 이유를 쓴다. 짝 비교는 aggregate.py
 - 실행 폴더의 meta.json(하네스)에서 seed·결과(outcome)·git 커밋·시작 시각을 옮겨 둔다
 - 하네스 로컬 폴더(results/demo_s11-on_<시각>_<nn>[_failN]/)도 받는다: 이름 앞부분이 장면 폴더 이름이다
@@ -37,7 +37,7 @@ FLAT_RUN = re.compile(r'^(?P<scene_dir>demo_.+-(?:on|off))_\d{8}-\d{6}_\d+(?:_fa
 REPO = Path(__file__).resolve().parents[2]
 STATIONS = REPO / 'src/fleet/amr_fleet_manager/config/stations_restaurant.yaml'
 # 2차 측정 주문의 목표 자리 (tools/harness/tasks/demo_s11.yaml, demo_s12.yaml의 0초 요청 pickup)
-TARGETS = {'1-1': 'stall_6', '1-2': 'stall_5'}
+TARGETS = {'1-1': 'stall_6', '1-2': 'stall_6'}   # 1-2는 11/30 매장 5 → 6 (tasks/demo_s12.yaml). 이전 실행은 --target 1-2=stall_5
 MOVED_MIN_M = 0.1          # 로봇 전체 이동이 이보다 작으면 "이동 0 m" 무효 (정답 위치라 서 있으면 0이다)
 META_KEYS = ('seed', 'scene_seed', 'label', 'outcome', 'error', 'startup_failure', 'git_sha', 'started_at',
              'duration_wall_s', 'real_time_factor')
