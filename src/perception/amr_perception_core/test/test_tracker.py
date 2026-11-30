@@ -305,6 +305,50 @@ def test_maneuver_association_comes_before_tentative_tracks():
     assert stale.last_update == pytest.approx(1.0)
 
 
+def _walker_and_stale_static(defer):
+    """+x로 걷는 동적 트랙과, 옆 (1.6, 0.4)에서 0.3~0.9 s만 보이고 사라져 1 s 넘게 예측만 하는 확정 정적 트랙."""
+    tracker = MultiTargetTracker(TrackerConfig(maneuver_max_speed=1.5, max_coast_time=2.0, maneuver_defer_age=defer))
+    for k in range(20):
+        tracker.step(k * 0.1, [(0.1 * k, 0.0)] + ([(1.6, 0.4)] if 3 <= k <= 9 else []))
+    walker, stale = sorted(tracker.tracks, key=lambda track: track.kf.position[1])
+    assert walker.is_dynamic and stale.confirmed and not stale.is_dynamic
+    assert stale.last_update == pytest.approx(0.9)
+    return tracker, walker, stale
+
+
+def test_maneuver_association_comes_before_stale_confirmed_tracks():
+    # 식당 정면 접근: 뒤돌아선 작업자의 측정을 근처에서 예측만 하던 정적 트랙이 가져가면 그 트랙은 동적이 늦게 된다
+    tracker, walker, stale = _walker_and_stale_static(defer=0.25)
+    tracker.step(2.0, [(1.7, 0.0)])                   # 1.9에서 돌아섬: 걷던 트랙 게이트 밖, 정적 트랙 게이트 안
+    assert walker.last_update == pytest.approx(2.0)
+    assert walker.is_dynamic and walker.kf.velocity[0] < 0.0
+    assert stale.last_update == pytest.approx(0.9)
+
+
+def test_without_defer_stale_confirmed_track_takes_turnback_measurement():
+    # 끄면(코어 기본) 예전 동작: 확정 트랙 게이트가 보조 연관보다 먼저라 넓은 게이트의 정적 트랙이 가져간다
+    tracker, walker, stale = _walker_and_stale_static(defer=0.0)
+    tracker.step(2.0, [(1.7, 0.0)])
+    assert stale.last_update == pytest.approx(2.0)
+    assert walker.last_update == pytest.approx(1.9)
+
+
+def test_defer_keeps_recently_seen_static_track_first():
+    # 계속 보이는 정적 물체 측정은 보조 연관보다 먼저 그 물체 몫이다 (미루는 건 오래 예측만 한 트랙뿐)
+    tracker = MultiTargetTracker(TrackerConfig(maneuver_max_speed=1.5, max_coast_time=2.0, maneuver_defer_age=0.25))
+    for k in range(21):
+        tracker.step(k * 0.1, [(0.1 * k, 0.0), (2.0, 0.25)])
+    walker, still = sorted(tracker.tracks, key=lambda track: track.kf.position[1])
+    tracker.step(2.1, [(2.0, 0.25), (10.0, 10.0)])   # 걷던 트랙이 사라진 프레임, 정지 물체는 걷던 트랙이 갈 수 있는 거리 안
+    assert still.last_update == pytest.approx(2.1)
+    assert walker.last_update == pytest.approx(2.0)
+
+
+def test_rejects_negative_maneuver_defer_age():
+    with pytest.raises(ValueError):
+        TrackerConfig(maneuver_defer_age=-0.1)
+
+
 def test_maneuver_association_restarts_velocity_from_last_two_measurements():
     tracker = MultiTargetTracker(MANEUVER)
     _walk(tracker)

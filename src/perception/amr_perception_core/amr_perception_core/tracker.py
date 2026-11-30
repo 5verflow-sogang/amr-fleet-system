@@ -57,6 +57,11 @@ class TrackerConfig:
     maneuver_margin: float = 0.15
     maneuver_max_age: float = 0.5
     maneuver_max_radius: float = 0.4
+    # maneuver_defer_age [s]: 이보다 오래 측정을 못 받은(예측만 하는) 확정 트랙은 보조 연관 뒤에 짝짓는다 (0이면 끔: 확정
+    # 트랙 모두 보조 연관 앞). 오래 예측만 한 트랙은 공분산이 커져 게이트가 넓다. 돌아선 사람의 측정을 근처에서 예측만 하던
+    # 정적 트랙이 먼저 가져가면, 그 트랙은 빈 공간 증거가 없어(사람이 3 s 안에 지나간 칸을 되밟는다) 0.8~1.5 s 동안 동적이
+    # 되지 못했다 (식당 정면 접근 접촉 12회 중 5회, 11/18 녹화 재생). 계속 보이는 정적 물체는 그대로 보조 연관보다 먼저다
+    maneuver_defer_age: float = 0.0
     # 동적 입구 - 실제 이동: 속력·증거 조건에 더해, 입구 기준 자리에서 이 거리 [m] 이상 옮겨 가야 동적으로 판정한다
     # (0이면 끔). 식당 테이블·의자 다리에 0.6 m/s로 다가가자 보이는 면이 바뀌어 군집 중심이 0.25~0.33 m/s로
     # 0.5 s(약 0.15 m) 미끄러져 속력·증거 조건을 다 넘었다 (11/17 녹화).
@@ -101,7 +106,7 @@ class TrackerConfig:
             raise ValueError('dynamic_pause_frames는 dynamic_release_frames 이상이어야 한다')
         if not 0.0 < self.radius_smoothing <= 1.0:
             raise ValueError(f'radius_smoothing은 (0, 1] 범위여야 한다: {self.radius_smoothing}')
-        for name in ('maneuver_max_speed', 'maneuver_margin', 'dynamic_min_displacement',
+        for name in ('maneuver_max_speed', 'maneuver_margin', 'maneuver_defer_age', 'dynamic_min_displacement',
                      'dynamic_release_speed', 'dynamic_release_max_displacement'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0.0):
@@ -368,18 +373,27 @@ class MultiTargetTracker:
 
     def _associate(self, zs: List[np.ndarray], t: float
                    ) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]], List[int]]:
-        """확정 트랙 → 보조 연관(동적 트랙) → 미확정 트랙 순서로, 게이트 안에서 가까운 쌍부터 짝짓는다.
+        """확정 트랙 → 보조 연관(동적 트랙) → 오래 예측만 한 확정 트랙 → 미확정 트랙 순서로, 게이트 안에서 가까운 쌍부터
+        짝짓는다.
 
-        보조 연관을 미확정 트랙보다 먼저 한다: 잡음으로 생겨 오래 예측만 한 미확정 트랙은 게이트가 넓어서,
-        돌아선 사람의 측정을 확정 트랙보다 먼저 가져가 새 ID를 만들 수 있다.
+        보조 연관을 미확정 트랙과 오래 예측만 한 확정 트랙(maneuver_defer_age)보다 먼저 한다: 둘 다 게이트가 넓어서,
+        돌아선 사람의 측정을 걷던 트랙보다 먼저 가져가 동적이 아닌 트랙으로 만들 수 있다.
         게이트 짝 목록, 보조 연관 짝 목록 (각각 (트랙 index, 측정 index)), 짝이 없는 측정 index를 돌려준다.
         """
         used_measurements, matches, maneuver = set(), [], []
         z_all = np.array(zs).reshape(-1, 2)
-        for confirmed in (True, False):
+        defer = self.config.maneuver_defer_age
+
+        def seen_recently(track: Track) -> bool:
+            return defer <= 0.0 or t - track.last_update <= defer
+
+        passes = ((lambda track: track.confirmed and seen_recently(track), True),
+                  (lambda track: track.confirmed and not seen_recently(track), False),
+                  (lambda track: not track.confirmed, False))
+        for member, then_maneuver in passes:
             candidates = []
             for ti, track in enumerate(self._tracks):
-                if track.confirmed != confirmed or not zs:
+                if not member(track) or not zs:
                     continue
                 d2_all = track.kf.mahalanobis_sq_many(z_all)   # 트랙마다 S⁻¹ 한 번
                 for mi in np.flatnonzero(d2_all <= self.config.gate_mahalanobis_sq):
@@ -394,7 +408,7 @@ class MultiTargetTracker:
                 used_tracks.add(ti)
                 used_measurements.add(mi)
                 matches.append((ti, mi))
-            if confirmed:
+            if then_maneuver:
                 maneuver = self._associate_maneuver(zs, matches, used_measurements, t)
                 used_measurements.update(mi for _, mi in maneuver)
         unmatched = [mi for mi in range(len(zs)) if mi not in used_measurements]
