@@ -201,6 +201,26 @@ bool DwaPlanner::evaluateFootprint(
   return false;
 }
 
+double DwaPlanner::straightExtensionMaxCellCost(
+  const Grid & grid, const TrajectoryPoint & from, double direction, double length) const
+{
+  if (length <= 0.0) {
+    return 0.0;
+  }
+  const double ds = std::max(grid.resolution() * 2.0, 1e-3);
+  const int steps = static_cast<int>(std::ceil(length / ds));
+  const double cos_yaw = std::cos(from.yaw);
+  const double sin_yaw = std::sin(from.yaw);
+  double max_cost = 0.0;
+  for (int i = 1; i <= steps; ++i) {
+    const double s = direction * std::min(static_cast<double>(i) * ds, length);
+    double point_cost = 0.0;
+    evaluateFootprint(grid, from.x + s * cos_yaw, from.y + s * sin_yaw, from.yaw, &point_cost);
+    max_cost = std::max(max_cost, point_cost);
+  }
+  return max_cost;
+}
+
 bool DwaPlanner::footprintCollides(const Grid & grid, double x, double y, double yaw) const
 {
   double unused_cost = 0.0;
@@ -622,6 +642,14 @@ DwaCommand DwaPlanner::selectCommand(
         // 시뮬레이션해도(avoid_rollout_time) heading은 sim_time 시점까지만 본다 - 기준점(|v|*sim_time 앞)과 맞춘다.
         const TrajectoryPoint & trajectory_end =
           trajectory[std::min({free_steps, heading_steps, cost_steps}) - 1];
+        // clearance_common_length: 이번 주기 가장 빠른 샘플이 가는 길이까지 곧게 늘여 같은 길이로 잰다
+        if (config_.clearance_common_length && !turn_search && std::abs(v) >= kMinMovingSpeed) {
+          const double duration = config_.dt * static_cast<double>(trajectory.size());
+          const double common_length =
+            std::max(std::abs(sample_window.min_v), std::abs(sample_window.max_v)) * duration;
+          max_cell_cost = std::max(max_cell_cost, straightExtensionMaxCellCost(
+              grid, trajectory.back(), v < 0.0 ? -1.0 : 1.0, common_length - std::abs(v) * duration));
+        }
         // 동적 거리비용: 여유 밖 장애물은 궤적을 따라 잰 최소 거리, 이미 여유 안인 장애물은 설 수 있는
         // 마지막 점(궤적 끝)에서의 거리 - 둘 중 큰 쪽(#228 연우 리뷰)
         double dynamic_cost = dynamicObstacleCost(min_dynamic_surface_distance);

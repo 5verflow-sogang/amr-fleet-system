@@ -311,6 +311,10 @@ controller_server:
       # 비용 함수 가중치(docs/algorithms/navigation.md 4-3절 근거)
       heading_weight: 0.8
       clearance_weight: 0.1
+      # True면 움직이는 샘플의 clearance를 이번 주기 가장 빠른 샘플이 가는 길이로 맞춰 잰다(짧은 궤적은 끝 방향으로 곧게 늘임).
+      # False(물류센터 그대로)면 각 궤적이 간 만큼. 식당 프로필은 True (amr_bringup nav2_profile.py - 폭 1.0 m 빈틈 입구 앞에
+      # 서 있다 출발하면 빠른 샘플만 내접 팽창에 닿아 손해를 봐 1.25 cm/s로 기어갔다, navigation.md 4-13)
+      clearance_common_length: False
       velocity_weight: 0.1
       goal_tolerance: 0.15
       # 전역 경로에서 이 거리(m) 앞의 점을 "다음 지점" 목표로 추종한다(Pure Pursuit류).

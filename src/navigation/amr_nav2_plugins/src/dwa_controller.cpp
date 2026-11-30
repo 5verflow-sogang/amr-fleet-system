@@ -57,6 +57,7 @@ void DwaController::configure(
   declareAndGet(node, prefix + "footprint_half_width", config.footprint_half_width);
   declareAndGet(node, prefix + "heading_weight", config.heading_weight);
   declareAndGet(node, prefix + "clearance_weight", config.clearance_weight);
+  declareAndGet(node, prefix + "clearance_common_length", config.clearance_common_length);
   declareAndGet(node, prefix + "velocity_weight", config.velocity_weight);
   declareAndGet(node, prefix + "goal_tolerance", config.goal_tolerance);
   declareAndGet(node, prefix + "predict_dynamic_obstacles", config.predict_dynamic_obstacles);

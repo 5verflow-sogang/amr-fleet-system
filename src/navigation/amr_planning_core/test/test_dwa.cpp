@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -1924,6 +1926,157 @@ TEST(DwaPlannerTest, PassingTrackingReturnsToPathInShorterDistanceAtSpeed)
   // 평소 기준점(1.5 m 앞)은 1.5 m 거리로 뭉개져 늦게 붙는다. 추종 모드는 그보다 짧게 붙는다
   EXPECT_LT(passing.distance, 0.75 * normal.distance)
     << "평소 " << normal.distance << " m, 추종 모드 " << passing.distance << " m";
+}
+
+// --- 식당 좁은 빈틈 입구 앞 기어가기 (aisle_5, 11/29 restaurant_aisle) ---
+// 식당 서빙 로봇(0.565 x 0.537 m, 순항 0.8 m/s)이 폭 1.0 m 빈틈 입구 앞에 서 있다가 출발한다. 빈틈 안에서는 풋프린트
+// 옆이 장애물에서 0.235 m라 늘 내접 팽창(253) 안이다. 각 궤적이 간 만큼만 clearance를 보면, 서 있을 때 창 위쪽 샘플만
+// sim_time 안에 그 253 셀까지 닿아 손해를 보고 1.25 cm/s 샘플이 이긴다. Gazebo 북쪽행 3회 모두 20~40 s를 그렇게 갔다.
+
+// Nav2 InflationLayer와 같은 모양: 장애물 254, 내접 반경 안 253, 그 밖은 252 * exp(-f (d - 내접)), 반경 밖 0
+void inflateRects(
+  TestGrid & test_grid, std::size_t width, std::size_t height, double resolution,
+  const std::vector<std::array<double, 4>> & rects, double inscribed, double radius, double scaling)
+{
+  for (std::size_t cy = 0; cy < height; ++cy) {
+    for (std::size_t cx = 0; cx < width; ++cx) {
+      const double x = (static_cast<double>(cx) + 0.5) * resolution;
+      const double y = (static_cast<double>(cy) + 0.5) * resolution;
+      double d = std::numeric_limits<double>::infinity();
+      for (const auto & r : rects) {
+        const double dx = std::max({r[0] - x, 0.0, x - r[1]});
+        const double dy = std::max({r[2] - y, 0.0, y - r[3]});
+        d = std::min(d, std::hypot(dx, dy));
+      }
+      uint8_t cost = 0;
+      if (d <= 0.0) {
+        cost = 254;
+      } else if (d <= inscribed) {
+        cost = 253;
+      } else if (d <= radius) {
+        cost = static_cast<uint8_t>(252.0 * std::exp(-scaling * (d - inscribed)));
+      }
+      test_grid.setCell(static_cast<int>(cx), static_cast<int>(cy), cost);
+    }
+  }
+}
+
+DwaConfig makeRestaurantConfig()
+{
+  DwaConfig config;
+  config.max_v = 0.8;
+  config.v_samples = 10;
+  config.w_samples = 15;
+  config.footprint_half_length = 0.565 / 2.0;
+  config.footprint_half_width = 0.537 / 2.0;
+  config.lethal_cost_threshold = 254;
+  config.lookahead_distance = 0.5;
+  return config;
+}
+
+struct GapRun
+{
+  bool collided = false;
+  double through_s = -1.0;   // 앞 끝이 빈틈 끝(y 4.0)을 넘은 시각
+  double travel_2s = 0.0;    // 출발 2 s 동안 간 거리
+};
+
+// 북쪽(+y)으로 폭 1.0 m 빈틈(x [2.0, 3.0], y 2.0 ~ 4.0)을 지난다. 로봇은 빈틈 가운데 x 2.5, start_y에 북쪽을 보고 서 있다.
+// 국소 costmap과 같은 팽창(내접 0.2785 = 반폭 + footprint_padding 0.01, 반경 0.5, 감쇠 3)
+GapRun runRestaurantGap(const DwaConfig & config, double start_y)
+{
+  constexpr std::size_t kW = 100;
+  constexpr std::size_t kH = 120;
+  constexpr double kRes = 0.05;
+  TestGrid test_grid(kW, kH, kRes, 0);
+  inflateRects(
+    test_grid, kW, kH, kRes, {{0.0, 2.0, 2.0, 4.0}, {3.0, 5.0, 2.0, 4.0}}, 0.2785, 0.5, 3.0);
+  std::vector<Point2D> path;
+  appendLine(path, 2.5, start_y, 2.5, 5.5);
+  RobotState state;
+  state.x = 2.5;
+  state.y = start_y;
+  state.yaw = std::acos(-1.0) / 2.0;
+  const Grid grid = test_grid.grid();
+  const DwaPlanner planner(config);
+  GapRun result;
+  for (int step = 0; step < 600; ++step) {
+    const DwaCommand command = planner.computeVelocityCommand(state, path, grid);
+    if (command.status != DwaStatus::kOk) {
+      break;
+    }
+    state.x += command.v * std::cos(state.yaw) * config.dt;
+    state.y += command.v * std::sin(state.yaw) * config.dt;
+    state.yaw = wrapAngle(state.yaw + command.w * config.dt);
+    state.v = command.v;
+    state.w = command.w;
+    const double t = (step + 1) * config.dt;
+    if (step == 19) {
+      result.travel_2s = state.y - start_y;
+    }
+    if (planner.footprintCollides(grid, state.x, state.y, state.yaw)) {
+      result.collided = true;
+      break;
+    }
+    if (state.y + config.footprint_half_length > 4.0) {
+      result.through_s = t;
+      break;
+    }
+  }
+  return result;
+}
+
+TEST(DwaPlannerTest, RestaurantGapEntranceCrawlsWhenClearanceFollowsEachTrajectory)
+{
+  // 지금 기본 채점(각 궤적이 간 만큼): 입구 앞(앞 끝에서 내접 팽창까지 약 0.3 m)에 서 있으면 기어간다 - 고친 동작과 비교할 기준
+  const GapRun result = runRestaurantGap(makeRestaurantConfig(), 1.1);
+  EXPECT_FALSE(result.collided);
+  EXPECT_LT(result.travel_2s, 0.2);
+  EXPECT_GT(result.through_s, 15.0);
+}
+
+TEST(DwaPlannerTest, RestaurantGapEntranceDrivesThroughWithCommonClearanceLength)
+{
+  // clearance_common_length: 모든 샘플이 같은 길이로 253 셀을 보므로 빨리 가는 쪽이 이긴다. 순항으로 5 s 안에 지난다
+  for (double start_y : {1.0, 1.1, 1.2, 1.3, 1.4}) {
+    DwaConfig config = makeRestaurantConfig();
+    config.clearance_common_length = true;
+    const GapRun result = runRestaurantGap(config, start_y);
+    EXPECT_FALSE(result.collided) << "start_y " << start_y;
+    EXPECT_GT(result.travel_2s, 0.8) << "start_y " << start_y;
+    ASSERT_GT(result.through_s, 0.0) << "start_y " << start_y;
+    EXPECT_LT(result.through_s, 5.0) << "start_y " << start_y;
+  }
+}
+
+TEST(DwaPlannerTest, CommonClearanceLengthStillPrefersTheMiddleOfAWideAisle)
+{
+  // 길이를 맞춰도 clearance는 그대로 옆 여유를 본다: 폭 2.0 m 통로에서 벽 쪽으로 0.4 m 치우쳐 출발하면 가운데로 돌아온다
+  TestGrid test_grid(100, 120, 0.05, 0);
+  inflateRects(test_grid, 100, 120, 0.05, {{0.0, 1.5, 0.0, 6.0}, {3.5, 5.0, 0.0, 6.0}}, 0.2785, 0.5, 3.0);
+  const Grid grid = test_grid.grid();
+  for (bool common : {false, true}) {
+    DwaConfig config = makeRestaurantConfig();
+    config.clearance_common_length = common;
+    const DwaPlanner planner(config);
+    std::vector<Point2D> path;
+    appendLine(path, 2.5, 0.5, 2.5, 5.5);
+    RobotState state;
+    state.x = 2.1;
+    state.y = 0.5;
+    state.yaw = std::acos(-1.0) / 2.0;
+    for (int step = 0; step < 60; ++step) {
+      const DwaCommand command = planner.computeVelocityCommand(state, path, grid);
+      ASSERT_EQ(command.status, DwaStatus::kOk) << "common " << common;
+      state.x += command.v * std::cos(state.yaw) * config.dt;
+      state.y += command.v * std::sin(state.yaw) * config.dt;
+      state.yaw = wrapAngle(state.yaw + command.w * config.dt);
+      state.v = command.v;
+      state.w = command.w;
+      ASSERT_FALSE(planner.footprintCollides(grid, state.x, state.y, state.yaw));
+    }
+    EXPECT_NEAR(state.x, 2.5, 0.15) << "common " << common;
+  }
 }
 
 }  // namespace amr_planning_core

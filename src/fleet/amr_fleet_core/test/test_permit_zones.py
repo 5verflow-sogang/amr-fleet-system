@@ -105,12 +105,14 @@ def test_committed_restaurant_zones_match_the_map(restaurant):
 
 def test_restaurant_zone_covers_the_hand_drawn_central_aisle(restaurant):
     """11/16 restaurant_headon에서 손으로 그려 정면 대치 3/3을 푼 중앙 통로(experiments/restaurant_headon/zones_aisle.yaml)의
-    좁은 구간(로봇 중심선 x 7.45, 6인석 남북 끝 y -1.05~3.4)을 한 구역이 덮는다. 사각형 사이 틈(교차로)은 0.3 m보다 짧다
-    (구역 클라이언트는 틈을 지나도 경로가 다시 들어가면 허가를 쥐고 있는다)"""
+    좁은 구간을 한 구역이 덮는다. 사각형 사이 틈(교차로)은 0.3 m보다 짧다
+    (구역 클라이언트는 틈을 지나도 경로가 다시 들어가면 허가를 쥐고 있는다).
+    좌표는 #381 배치(6인석 x 6.6·9.306, 중앙 통로 중심선 x 7.95, 6인석 남북 끝 y -2.6~2.95) 기준이다.
+    손 구역 파일은 옛 배치(x 7.45, y -1.05~3.4) 그대로다"""
     _, _, zones = restaurant
-    ys = np.arange(-1.05, 3.4 + 1e-9, 0.01)
+    ys = np.arange(-2.6, 2.95 + 1e-9, 0.01)
     for z in zones:
-        covered = np.array([any(pz._inside(r, (7.45, y)) for r in z.rects) for y in ys])
+        covered = np.array([any(pz._inside(r, (7.95, y)) for r in z.rects) for y in ys])
         if covered.any():
             break
     gaps, run = [], 0

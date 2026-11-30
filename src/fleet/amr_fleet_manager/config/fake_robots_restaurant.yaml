@@ -21,17 +21,17 @@
 /amr_01/fake_robot:
   ros__parameters:
     start_xy: [-10.5, -5.6]
-# 2호·4호·5호: 동쪽 벽 대기 자리 (wait_1·wait_2·wait_3)
+# 2호·4호·5호: 북동쪽 대기 구역 (wait_1·wait_2·wait_3)
 /amr_02/fake_robot:
   ros__parameters:
-    start_xy: [11.2, -7.0]
+    start_xy: [6.9, 5.2]
 # 3호: 양식 매장 앞 (stall_3, 시나리오 1-1의 3호)
 /amr_03/fake_robot:
   ros__parameters:
     start_xy: [1.5, 4.0]
 /amr_04/fake_robot:
   ros__parameters:
-    start_xy: [11.2, -5.8]
+    start_xy: [8.0, 5.2]
 /amr_05/fake_robot:
   ros__parameters:
-    start_xy: [11.2, -4.6]
+    start_xy: [9.1, 5.2]
