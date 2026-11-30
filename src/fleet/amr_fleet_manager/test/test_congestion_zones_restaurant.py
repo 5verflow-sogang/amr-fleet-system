@@ -1,4 +1,4 @@
-"""식당 혼잡도 구역 파일(config/congestion_zones_restaurant.yaml) 점검: 12구역, 서로 겹치지 않음, 홀을 빈틈없이 덮음."""
+"""식당 혼잡도 구역 파일(config/congestion_zones_restaurant.yaml) 점검: 13구역, 서로 겹치지 않음, 홀을 빈틈없이 덮음."""
 
 import itertools
 from pathlib import Path
@@ -17,9 +17,9 @@ def zones():
         return zones_from_dict(yaml.safe_load(f))
 
 
-def test_twelve_zones_with_names_other_files_use(zones):
+def test_thirteen_zones_with_names_other_files_use(zones):
     ids = [z.zone_id for z in zones]
-    assert len(ids) == 12
+    assert len(ids) == 13
     # 손님 파일·1-2 우회 도구(scene_plan)·대시보드 테스트가 이 이름으로 찾는다
     assert {'buffet_line', 'west_aisle', 'cafe'} <= set(ids)
     assert [f'aisle_{i}' for i in range(1, 6)] == [i for i in ids if i.startswith('aisle_')]

@@ -37,3 +37,4 @@ params:
   duration_s: 180
   # Actions 워크플로는 이 파일 params에 있는 이름만 받는다. 2차 측정은 loading (demo_restaurant 머리말)
   stop_at_order_phase: ""
+  record_video: "true"
