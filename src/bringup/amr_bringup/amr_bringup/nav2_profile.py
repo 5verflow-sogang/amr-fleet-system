@@ -25,6 +25,11 @@ _RESTAURANT_MAX_V = 0.8
 # 폭 1.0 m 빈틈(aisle_5, 풋프린트 옆이 늘 내접 팽창 안) 입구 앞에 서 있던 로봇이 빠른 샘플만 손해를 봐 1.25 cm/s로 20~40 s
 # 기어갔다 (11/29 restaurant_aisle 북쪽행 3회 모두, navigation.md 4-13)
 _RESTAURANT_CLEARANCE_COMMON_LENGTH = True
+# 전역 costmap 팽창 반경 [m]. 공통값 0.55는 식당 넓은 통로(테이블 열 사이 의자~의자 1.65 m)에서 가운데 ±0.27 m가 전부
+# 비용 0이라 planner가 그 띠의 아무 끝(가장 짧은 쪽)으로 경로를 붙였다. 11/30 1-2 켬: 우회 통로 x -7.275 대신 -7.52를
+# 따라가다 t01 동쪽 의자 몇 cm 옆에서 DWA가 궤적을 못 찾아 105 s 섰다. 0.85면 통로 반폭(0.825)까지 비용이 남아
+# 가운데가 가장 싸다 (가운데 47, 0.24 m 옆 98). 폭 1.0 m 통로 가운데 비용은 그대로 126이다 (반폭 0.5 m가 0.55 안)
+_RESTAURANT_INFLATION_RADIUS = 0.85
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
@@ -46,6 +51,8 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'obstacle_layer': {'scan': {'max_obstacle_height': 2.0}},
             # 서빙 로봇(1.16 m)은 LiDAR로 서로 보여 위치 공유 레이어가 필요 없다
             'fleet_peer_layer': {'enabled': False},
+            # 넓은 통로에서 경로가 가운데로 가게 (위 _RESTAURANT_INFLATION_RADIUS)
+            'inflation_layer': {'inflation_radius': _RESTAURANT_INFLATION_RADIUS},
         },
         'local_costmap': {
             'footprint': _RESTAURANT_FOOTPRINT,

@@ -168,3 +168,19 @@ def test_fleet_peer_layer_off_only_in_restaurant(nav2_params):
     for costmap in ('global_costmap', 'local_costmap'):
         assert restaurant[costmap][costmap]['ros__parameters']['fleet_peer_layer'] == {'enabled': False}
         assert 'fleet_peer_layer' not in warehouse[costmap][costmap]['ros__parameters']
+
+
+def test_restaurant_global_inflation_centers_paths_in_wide_aisles(nav2_params):
+    # 식당만 전역 팽창 반경을 넓힌다: 의자~의자 1.65 m 통로의 반폭(0.825 m)까지 비용이 남아야 가운데가 가장 싸다
+    import math
+    base = nav2_params['global_costmap']['global_costmap']['ros__parameters']['inflation_layer']
+    radius = profile_overrides(nav2_params, 'restaurant')['global_costmap']['inflation_layer']['inflation_radius']
+    assert radius >= 1.65 / 2 and base['inflation_radius'] == 0.55
+    inscribed = 0.537 / 2
+
+    def cost(d):
+        return 0 if d > radius else 252 * math.exp(-base['cost_scaling_factor'] * (d - inscribed))
+    assert cost(0.825) < cost(0.825 - 0.1) < cost(0.825 - 0.24)
+    # 물류센터는 그대로, 지역 costmap도 그대로
+    assert 'inflation_layer' not in profile_overrides(nav2_params, 'warehouse').get('global_costmap', {})
+    assert 'inflation_layer' not in profile_overrides(nav2_params, 'restaurant')['local_costmap']
