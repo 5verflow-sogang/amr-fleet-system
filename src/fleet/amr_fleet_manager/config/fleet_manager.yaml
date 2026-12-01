@@ -17,6 +17,9 @@ fleet_manager:
       # 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 자리에서 막혔다 (11/2 fleet_stack, dock_a).
       # 0이면 끈다. 스테이션 간격(도크 5 m)보다 충분히 작게 둔다
       station_clearance_m: 1.0
+      # 짐을 실은 뒤(loading부터) 실패한 배송·회수의 재시도는 그 로봇에게만 다시 낸다 (로봇은 픽업을 건너뛴다, amr_bt
+      # NeedsPickup). false면 예전처럼 큐로 되돌려 아무 로봇이나 픽업부터 다시 한다. 그 로봇이 죽으면 큐로 되돌린다
+      retry_loaded_on_same_robot: true
       # 비용 함수. euclidean: 로봇 → 작업 시작점 직선 거리 /
       # congestion: 직선 거리 + congestion_weight × Σ(혼잡도 × 그 직선이 혼잡 구역 안을 지나는 길이) (식당 시연 1-1).
       # congestion이면 /fleet/congestion(혼잡도 노드)을 구독한다. 아직 못 받았으면 euclidean과 같다.

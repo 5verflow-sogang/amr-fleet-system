@@ -34,6 +34,8 @@ TYPE_CHARGE = 1
 TYPE_RETURN = 2
 # 서버가 만드는 충전·복귀 작업의 우선순위 (구역 허가 순서에서 배송보다 먼저)
 CHARGE_PRIORITY = 200
+# 짐을 실은 뒤의 단계 (TaskStatus.phase, 픽업이 있는 작업에서). 도킹은 픽업·하역 양쪽에 있어 넣지 않는다
+LOADED_PHASES = ('loading', 'move_to_dropoff', 'unloading')
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,11 @@ class DispatcherConfig:
     # 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 정차 자세로 들어가 막혔다 (11/2 fleet_stack-release_build,
     # dock_a). 0이면 끈다 (기본. 노드 설정은 1.0, 연구 1 가짜 로봇 실험은 지난 조건대로 끈다)
     station_clearance_m: float = 0.0
+    # 짐을 실은 뒤(loading부터) 실패한 배송·회수의 재시도는 그 로봇에게만 다시 낸다. 큐로 되돌리면 픽업 자리에 가까운
+    # 다른 로봇이 받아 픽업부터 다시 하고, 실은 로봇은 짐을 든 채 남는다 (11/30 restaurant_soak: 다시 배정된 177건 중
+    # 27건이 다른 로봇). 로봇은 같은 작업을 다시 받으면 픽업을 건너뛴다 (amr_bt NeedsPickup, 가짜 로봇도 같다).
+    # 그 로봇이 죽으면(reclaim_timeout_s) 큐로 되돌린다. False면 예전처럼 큐로
+    retry_loaded_on_same_robot: bool = True
     # 비용 함수 (COST_FNS). congestion: 직선 거리 + congestion_weight × Σ(혼잡도 × 혼잡 구역 통과 길이).
     # 혼잡도는 set_congestion으로 넣는다(노드가 /fleet/congestion을 구독). 식당 시연 1-1 켬/끔 비교
     cost_fn: str = 'euclidean'
@@ -142,6 +149,10 @@ class TaskEntry:
     phase: str = ''
     # 배터리 부족 인터럽트로 되돌린 횟수
     interrupts: int = 0
+    # 맡은 로봇이 짐을 실었는지 (loading 이후 단계를 보고한 적이 있다). 일반 배정으로 새 로봇에게 가면 지운다
+    loaded: bool = False
+    # 짐을 실은 뒤 실패해 이 로봇에게만 다시 낼 작업 (retry_loaded_on_same_robot). 큐의 일반 배정에서 뺀다
+    retry_robot: str = ''
 
 
 @dataclass
@@ -321,6 +332,8 @@ class Dispatcher:
         self._confirm(robot_id, task_id)
         if phase is not None:
             task.phase = phase
+            if task.info.pickup_xy is not None and phase in LOADED_PHASES:
+                task.loaded = True
         if task_id in self._interrupting and state in FINISHED:
             del self._interrupting[task_id]
             if state == STATE_FAILED and error_code == ERROR_CANCELED:
@@ -344,6 +357,9 @@ class Dispatcher:
             task.state = STATE_PENDING
             task.assignee = ''
             task.assignment_id = 0
+            # 짐을 실은 뒤 실패: 그 로봇에게만 다시 낸다 (로봇은 픽업을 건너뛴다)
+            if task.loaded and self.config.retry_loaded_on_same_robot and not task.for_robot:
+                task.retry_robot = robot_id
         else:
             task.state = state
         if state in FINISHED:
@@ -377,10 +393,13 @@ class Dispatcher:
                                     else STATE_IN_PROGRESS)
         # 서버가 낸 충전을 먼저 보낸다 (그 로봇에게 다른 작업을 주지 않게). 복귀는 할당 알고리즘 뒤
         commands = self._assign_directed(TYPE_CHARGE, now)
+        # 짐을 실은 채 실패한 작업은 그 로봇에게 다시 낸다 (일반 배정보다 먼저: 그 로봇이 다른 작업을 받지 않게)
+        retry_commands, retry_rows = self._assign_loaded_retries(now)
+        commands += retry_commands
         # aging은 받은 시각(received_at)으로 잰다. info.created(Task.created_time)는 기록용으로만 남긴다
         queued = self._station_free(
             [replace(t.info, created=t.received_at) for t in self.tasks.values()
-             if t.state == STATE_PENDING and not t.assignee and not t.for_robot],
+             if t.state == STATE_PENDING and not t.assignee and not t.for_robot and not t.retry_robot],
             aging)
         reserved = self._reserved()
         free = [
@@ -389,7 +408,7 @@ class Dispatcher:
         ]
         candidates = filter_candidates(free, self.config.min_battery_percent)
         if not queued or not candidates:
-            return commands + self._assign_directed(TYPE_RETURN, now), []
+            return commands + self._assign_directed(TYPE_RETURN, now), retry_rows
 
         cost_name, cost_fn = self._current_cost_fn(now)
         cost_fn = make_battery_cost(cost_fn, self.config.chargers, self.config.energy, self.config.battery_weight)
@@ -403,7 +422,7 @@ class Dispatcher:
         self._next_call_id += 1
         by_id = {r.robot_id: r for r in candidates}
 
-        rows = []
+        rows = retry_rows
         for info in queued:
             robot_id = result.assignments.get(info.task_id)
             if robot_id is None:
@@ -414,6 +433,7 @@ class Dispatcher:
             task.assignee = robot_id
             task.assignment_id = assignment_id
             task.phase = ''
+            task.loaded = False
             robot = self.robots[robot_id]
             robot.task_id = info.task_id
             robot.load += 1
@@ -739,6 +759,39 @@ class Dispatcher:
             commands.append(Outgoing(assignment_id, t.for_robot, task_id, first=True))
         return commands
 
+    def _assign_loaded_retries(self, now: float) -> tuple[list[Outgoing], list[AssignmentRow]]:
+        """짐을 실은 뒤 실패한 작업(retry_robot)을 그 로봇이 비어 있으면 다시 맡긴다. (명령, assignments.csv 행).
+
+        배터리 하한·에너지 검사·스테이션 예약은 보지 않는다: 짐이 이미 실려 있어 다른 로봇이 대신할 수 없다.
+        그 로봇의 상태가 reclaim_timeout_s 넘게 끊겼으면(죽음) 포기하고 큐로 되돌린다 (다른 로봇이 픽업부터 한다).
+        """
+        commands, rows = [], []
+        for t in self.tasks.values():
+            if not t.retry_robot or t.assignee or t.state != STATE_PENDING:
+                continue
+            robot = self.robots.get(t.retry_robot)
+            gone = robot is None or (self.config.reclaim_timeout_s > 0
+                                     and now - robot.last_seen >= self.config.reclaim_timeout_s)
+            if gone:
+                t.retry_robot = ''
+                t.loaded = False
+                continue
+            if not self._free(robot, now):
+                continue
+            assignment_id = self._next_assignment_id
+            self._next_assignment_id += 1
+            call_id = self._next_call_id
+            self._next_call_id += 1
+            t.assignee = t.retry_robot
+            t.assignment_id = assignment_id
+            robot.task_id = t.info.task_id
+            robot.load += 1
+            self._pending[assignment_id] = _PendingAck(t.retry_robot, t.info.task_id, now)
+            commands.append(Outgoing(assignment_id, t.retry_robot, t.info.task_id, first=True))
+            rows.append(AssignmentRow(call_id, self.config.algorithm, 'same_robot_retry', t.info.task_id,
+                                      t.retry_robot, 0.0))
+        return commands, rows
+
     def _station_free(self, queued: list[TaskInfo], aging: Optional[Aging] = None) -> list[TaskInfo]:
         """스테이션 예약(DispatcherConfig.station_clearance_m)에 걸리지 않는 작업만 남긴다 (순서는 그대로).
 
@@ -791,6 +844,9 @@ class Dispatcher:
             task.state = STATE_PENDING
             task.assignee = ''
             task.assignment_id = 0
+            # 그 로봇이 거절했거나 죽었다: 실은 짐에 기대지 않고 큐로 (다른 로봇이 픽업부터 한다)
+            task.retry_robot = ''
+            task.loaded = False
         robot = self.robots.get(robot_id)
         if robot is not None and robot.task_id == task_id:
             robot.task_id = ''
