@@ -108,6 +108,23 @@ private:
   // percentage면 config().max_v에 대한 비율.
   double speed_limit_ = -1.0;
   bool speed_limit_is_percentage_ = false;
+
+  // 탈출 (DwaPlanner::computeEscapeCommand). 움직이려는데(명령이 0이 아니거나 유효 궤적이 없음) 로봇이 서 있는
+  // 상태가 escape_after_s_ [s] 넘게 이어지고 풋프린트 escape_clear_margin_ [m] 안에 장애물이 있으면 시작한다. 그
+  // 여유 안에 장애물이 없어지거나, 멀어질 후보가 없거나, escape_max_s_ [s]가 지나면 끝낸다. escape_after_s_ 0 이하면 끈다.
+  // 0.20: 앞 0.2825 m인 몸의 모서리(0.39 m)가 제자리 회전에서 앞으로 0.11 m 더 나오고 안전 노드 side_margin이 0.05 m
+  double escape_after_s_ = 3.0;
+  double escape_clear_margin_ = 0.20;
+  double escape_max_s_ = 10.0;
+  // 움직이려는데 서 있기 시작한 시각, 탈출을 시작한 시각 (아니면 nanoseconds 0)
+  rclcpp::Time stalled_since_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time escape_started_{0, 0, RCL_ROS_TIME};
+
+  // 탈출 판정·명령. 탈출 중이면 true와 명령(cmd_vel)을 돌려준다. status는 이번 주기 평소 탐색 결과, v·w는 그 명령
+  bool escapeCommand(
+    const amr_planning_core::RobotState & state, const amr_planning_core::Grid & grid,
+    const geometry_msgs::msg::Twist & velocity, amr_planning_core::DwaStatus status, double v,
+    double w, geometry_msgs::msg::TwistStamped & cmd_vel);
 };
 
 }  // namespace amr_nav2_plugins

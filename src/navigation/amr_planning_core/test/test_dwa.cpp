@@ -2079,4 +2079,140 @@ TEST(DwaPlannerTest, CommonClearanceLengthStillPrefersTheMiddleOfAWideAisle)
   }
 }
 
+// ---- 탈출 (computeEscapeCommand) ----
+
+RobotState escapeState()
+{
+  RobotState state;
+  state.x = 1.5;
+  state.y = 1.5;
+  return state;
+}
+
+// 풋프린트 앞 끝(x 1.8)이 벽에 한 칸 물려 있다: 평소 탐색은 멀어지는 궤적도 첫 점부터 충돌이라 못 찾고(11/30 식당
+// 4시간 운용에서 테이블에 2 cm 붙은 로봇), 탈출은 곧게 물러난다
+TEST(DwaPlannerTest, EscapeBacksAwayFromObstacleTouchingTheFront)
+{
+  TestGrid test_grid(60, 60, 0.05);
+  test_grid.setRegion(1.76, 2.0, 1.0, 2.0, 254);
+  DwaPlanner planner;
+  const RobotState state = escapeState();
+  ASSERT_TRUE(planner.footprintCollides(test_grid.grid(), state.x, state.y, state.yaw));
+  EXPECT_EQ(
+    planner.computeVelocityCommand(state, Point2D{0.5, 1.5}, test_grid.grid()).status,
+    DwaStatus::kNoValidTrajectory);
+
+  const DwaCommand escape = planner.computeEscapeCommand(state, test_grid.grid());
+  EXPECT_EQ(escape.status, DwaStatus::kOk);
+  EXPECT_DOUBLE_EQ(escape.v, -planner.config().escape_speed);
+  EXPECT_DOUBLE_EQ(escape.w, 0.0);
+}
+
+// 뒤가 물려 있으면 앞으로 나온다
+TEST(DwaPlannerTest, EscapeMovesForwardWhenTheRearTouches)
+{
+  TestGrid test_grid(60, 60, 0.05);
+  test_grid.setRegion(1.0, 1.24, 1.0, 2.0, 254);
+  DwaPlanner planner;
+  const DwaCommand escape = planner.computeEscapeCommand(escapeState(), test_grid.grid());
+  EXPECT_EQ(escape.status, DwaStatus::kOk);
+  EXPECT_DOUBLE_EQ(escape.v, planner.config().escape_speed);
+  EXPECT_DOUBLE_EQ(escape.w, 0.0);
+}
+
+// 닿은 곳이 없어도 팽창 비용이 높은 쪽(장애물 가까이)에서 낮은 쪽으로 간다 - 의자 옆 4 cm처럼 lethal 셀에는
+// 안 닿았지만 유효 궤적이 없는 경우
+TEST(DwaPlannerTest, EscapeFollowsInflationCostDownhillWithoutContact)
+{
+  TestGrid test_grid(60, 60, 0.05);
+  test_grid.setRegion(1.86, 2.0, 1.0, 2.0, 254);   // 앞 끝에서 6 cm
+  test_grid.setRegion(1.61, 1.85, 1.0, 2.0, 200);  // 그 앞 팽창 비용
+  DwaPlanner planner;
+  const RobotState state = escapeState();
+  ASSERT_FALSE(planner.footprintCollides(test_grid.grid(), state.x, state.y, state.yaw));
+  const DwaCommand escape = planner.computeEscapeCommand(state, test_grid.grid());
+  EXPECT_EQ(escape.status, DwaStatus::kOk);
+  EXPECT_LT(escape.v, 0.0);
+}
+
+// 빈 곳에서는 줄일 비용이 없어 움직이지 않는다
+TEST(DwaPlannerTest, EscapeDoesNothingInFreeSpace)
+{
+  TestGrid test_grid(60, 60, 0.05);
+  DwaPlanner planner;
+  const DwaCommand escape = planner.computeEscapeCommand(escapeState(), test_grid.grid());
+  EXPECT_EQ(escape.status, DwaStatus::kNoValidTrajectory);
+  EXPECT_EQ(escape.v, 0.0);
+  EXPECT_EQ(escape.w, 0.0);
+}
+
+// 앞뒤가 다 막혀 어느 쪽으로 가도 닿는 셀이 늘면 움직이지 않는다 (다른 장애물에 더 파고들지 않는다)
+TEST(DwaPlannerTest, EscapeNeverAddsContactCells)
+{
+  TestGrid test_grid(60, 60, 0.05, /*default_cost=*/254);
+  DwaPlanner planner;
+  EXPECT_EQ(
+    planner.computeEscapeCommand(escapeState(), test_grid.grid()).status,
+    DwaStatus::kNoValidTrajectory);
+
+  TestGrid boxed(60, 60, 0.05);
+  boxed.setRegion(1.76, 2.0, 1.0, 2.0, 254);   // 앞은 한 칸 물렸다
+  boxed.setRegion(1.0, 1.19, 1.0, 2.0, 254);   // 뒤는 1 cm 뒤가 벽
+  boxed.setRegion(1.0, 2.0, 1.71, 2.0, 254);   // 왼쪽 1 cm
+  boxed.setRegion(1.0, 2.0, 1.0, 1.29, 254);   // 오른쪽 1 cm
+  EXPECT_EQ(
+    planner.computeEscapeCommand(escapeState(), boxed.grid()).status,
+    DwaStatus::kNoValidTrajectory);
+}
+
+// 탈출을 시작하고 끝낼 거리 판정: 풋프린트를 여유만큼 키운 사각형 안에 장애물이 있는지
+TEST(DwaPlannerTest, FootprintNearObstacleUsesTheMargin)
+{
+  TestGrid test_grid(60, 60, 0.05);
+  test_grid.setRegion(1.96, 2.2, 1.0, 2.0, 254);   // 앞 끝(x 1.8)에서 15 cm (격자 칸 x 1.95부터)
+  DwaPlanner planner;
+  const RobotState state = escapeState();
+  EXPECT_FALSE(planner.footprintNearObstacle(test_grid.grid(), state.x, state.y, state.yaw, 0.0));
+  EXPECT_FALSE(planner.footprintNearObstacle(test_grid.grid(), state.x, state.y, state.yaw, 0.05));
+  EXPECT_TRUE(planner.footprintNearObstacle(test_grid.grid(), state.x, state.y, state.yaw, 0.2));
+}
+
+// escape_speed 0이면 끈다
+TEST(DwaPlannerTest, EscapeDisabledByZeroSpeed)
+{
+  TestGrid test_grid(60, 60, 0.05);
+  test_grid.setRegion(1.76, 2.0, 1.0, 2.0, 254);
+  DwaConfig config;
+  config.escape_speed = 0.0;
+  DwaPlanner planner(config);
+  EXPECT_EQ(
+    planner.computeEscapeCommand(escapeState(), test_grid.grid()).status,
+    DwaStatus::kNoValidTrajectory);
+}
+
+// 탈출 명령을 따라가면 풋프린트가 장애물에서 떨어지고, 그 뒤에는 평소 탐색이 궤적을 찾는다
+TEST(DwaPlannerTest, EscapeClosedLoopFreesTheFootprintAndNormalSearchResumes)
+{
+  TestGrid test_grid(60, 60, 0.05);
+  test_grid.setRegion(1.76, 2.0, 1.0, 2.0, 254);
+  DwaPlanner planner(makeFastConfig());
+  RobotState state = escapeState();
+  const double dt = planner.config().dt;
+  int steps = 0;
+  while (planner.footprintCollides(test_grid.grid(), state.x, state.y, state.yaw) && steps < 200) {
+    const DwaCommand escape = planner.computeEscapeCommand(state, test_grid.grid());
+    ASSERT_EQ(escape.status, DwaStatus::kOk) << "step " << steps;
+    state.x += escape.v * std::cos(state.yaw) * dt;
+    state.y += escape.v * std::sin(state.yaw) * dt;
+    state.yaw += escape.w * dt;
+    ++steps;
+  }
+  EXPECT_FALSE(planner.footprintCollides(test_grid.grid(), state.x, state.y, state.yaw));
+  EXPECT_LT(steps, 40);                       // 0.05 m/s로 2 s 안
+  EXPECT_GT(state.x, 1.5 - 0.2);              // 20 cm 넘게 물러나지 않는다
+  EXPECT_EQ(
+    planner.computeVelocityCommand(state, Point2D{0.5, 1.5}, test_grid.grid()).status,
+    DwaStatus::kOk);
+}
+
 }  // namespace amr_planning_core

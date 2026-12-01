@@ -80,6 +80,12 @@ void DwaController::configure(
   declareAndGet(node, prefix + "avoid_margin_add", config.avoid_margin_add);
   declareAndGet(node, prefix + "avoid_weight_scale", config.avoid_weight_scale);
   declareAndGet(node, prefix + "avoid_rollout_time", config.avoid_rollout_time);
+  declareAndGet(node, prefix + "escape_speed", config.escape_speed);
+  declareAndGet(node, prefix + "escape_turn_rate", config.escape_turn_rate);
+  declareAndGet(node, prefix + "escape_time", config.escape_time);
+  declareAndGet(node, prefix + "escape_after_s", escape_after_s_);
+  declareAndGet(node, prefix + "escape_clear_margin", escape_clear_margin_);
+  declareAndGet(node, prefix + "escape_max_s", escape_max_s_);
   AvoidModeParams avoid;
   avoid.enabled = config.avoid_mode_enabled;
   declareAndGet(node, prefix + "avoid_ttc_enter_s", avoid.enter_ttc_s);
@@ -388,6 +394,10 @@ geometry_msgs::msg::TwistStamped DwaController::computeVelocityCommands(
       planner_->avoidFallbackCount());
   }
 
+  if (escapeCommand(state, grid, velocity, command.status, command.v, command.w, cmd_vel)) {
+    return cmd_vel;
+  }
+
   if (command.status == amr_planning_core::DwaStatus::kNoValidTrajectory) {
     RCLCPP_WARN_THROTTLE(
       logger_, *node_.lock()->get_clock(), 1000, "DWA: 유효한 궤적을 못 찾아 정지한다");
@@ -408,6 +418,72 @@ geometry_msgs::msg::TwistStamped DwaController::computeVelocityCommands(
   cmd_vel.twist.angular.z = (command.status == amr_planning_core::DwaStatus::kGoalReached) ?
     0.0 : command.w;
   return cmd_vel;
+}
+
+bool DwaController::escapeCommand(
+  const amr_planning_core::RobotState & state, const amr_planning_core::Grid & grid,
+  const geometry_msgs::msg::Twist & velocity, amr_planning_core::DwaStatus status, double v,
+  double w, geometry_msgs::msg::TwistStamped & cmd_vel)
+{
+  // 풋프린트가 이미 장애물 칸에 닿아 있으면 DWA는 멀어지는 궤적도 첫 점부터 충돌로 버리고(kNoValidTrajectory),
+  // 닿지 않고 몇 cm 앞이면 제자리 회전을 고르지만 안전 노드가 그 회전을 막는다. Nav2 후진·회전 복구도 "Collision
+  // Ahead"로 시작하지 않는다. 둘 다 "움직이려는데 서 있다"로 보인다. 속도 제한(speed_limit)은 걸지 않는다 - 탈출
+  // 속도가 그보다 느리다. 사람은 뒤의 안전 노드가 그대로 막는다
+  const rclcpp::Time none(0, 0, RCL_ROS_TIME);
+  if (escape_after_s_ <= 0.0) {
+    return false;
+  }
+  const rclcpp::Time now = node_.lock()->now();
+  const bool near = planner_->footprintNearObstacle(
+    grid, state.x, state.y, state.yaw, escape_clear_margin_);
+
+  if (escape_started_ != none) {
+    const double elapsed = (now - escape_started_).seconds();
+    const amr_planning_core::DwaCommand escape = near && elapsed <= escape_max_s_ ?
+      planner_->computeEscapeCommand(state, grid) : amr_planning_core::DwaCommand();
+    if (escape.status == amr_planning_core::DwaStatus::kOk) {
+      cmd_vel.twist.linear.x = escape.v;
+      cmd_vel.twist.angular.z = escape.w;
+      return true;
+    }
+    RCLCPP_INFO(
+      logger_, "DWA 탈출 끝 (%.1f s): %s", elapsed,
+      !near ? "장애물에서 떨어졌다" : (elapsed > escape_max_s_ ? "시간이 다 됐다" : "더 멀어질 길이 없다"));
+    escape_started_ = none;
+    stalled_since_ = none;
+    return false;
+  }
+
+  // 지역 지점에 닿은 것(kGoalReached)만 아니면 가려는 중이다. 명령이 0인 kOk도 넣는다: 장애물 몇 cm 앞에서는 전진·회전
+  // 후보가 다 걸러지고 "서 있기"만 유효 궤적으로 남아 DWA가 0을 낸다 (12/2 restaurant_escape: 테이블 7 cm 앞, 4분 내내
+  // 0 명령, "유효한 궤적을 못 찾아" 로그는 한 번도 없었다)
+  const bool trying = status != amr_planning_core::DwaStatus::kGoalReached;
+  (void)v;
+  (void)w;
+  const bool moving = std::abs(velocity.linear.x) > 0.01 || std::abs(velocity.angular.z) > 0.03;
+  if (!trying || moving) {
+    stalled_since_ = none;
+    return false;
+  }
+  if (stalled_since_ == none) {
+    stalled_since_ = now;
+  }
+  if (!near || (now - stalled_since_).seconds() < escape_after_s_) {
+    return false;
+  }
+  const amr_planning_core::DwaCommand escape = planner_->computeEscapeCommand(state, grid);
+  if (escape.status != amr_planning_core::DwaStatus::kOk) {
+    return false;
+  }
+  RCLCPP_WARN(
+    logger_, "DWA 탈출 시작: 장애물 %.2f m 안에서 %.1f s 못 움직였다 (%s, v %.2f m/s, w %.2f rad/s)",
+    escape_clear_margin_, (now - stalled_since_).seconds(),
+    status == amr_planning_core::DwaStatus::kNoValidTrajectory ? "유효 궤적 없음" : "서 있기만 유효하거나 명령이 막힘",
+    escape.v, escape.w);
+  escape_started_ = now;
+  cmd_vel.twist.linear.x = escape.v;
+  cmd_vel.twist.angular.z = escape.w;
+  return true;
 }
 
 }  // namespace amr_nav2_plugins

@@ -362,6 +362,19 @@ controller_server:
       avoid_margin_add: 0.4
       avoid_weight_scale: 2.0
       avoid_rollout_time: 3.0
+      # 탈출 (DwaPlanner::computeEscapeCommand): 움직이려는데(명령이 0이 아니거나 유효 궤적이 없음) 서 있는 상태가
+      # escape_after_s 넘게 이어지고 풋프린트 escape_clear_margin 안에 장애물이 있으면, 풋프린트가 덮는 셀 비용 합이
+      # 줄어드는(= 장애물에서 멀어지는) 느린 명령을 낸다. 그 여유 안에 장애물이 없어지거나 escape_max_s가 지나면 끝낸다.
+      # 풋프린트가 이미 장애물 셀에 닿아 있으면 DWA는 멀어지는 궤적도 첫 점부터 충돌로 버리고, 몇 cm 앞이면 제자리 회전을
+      # 고르지만 안전 노드가 막는다. Nav2 후진·회전 복구도 "Collision Ahead"로 시작하지 않는다
+      # (11/30 식당 4시간 운용: 후진 복구 3,416번 거부·78번 성공, 의자·테이블에 2~8 cm 붙은 로봇이 몇 시간 섰다).
+      # 후보는 선속도 ±escape_speed, 각속도 0·±escape_turn_rate, escape_time 동안. escape_after_s 0이면 끈다
+      escape_after_s: 3.0
+      escape_clear_margin: 0.20
+      escape_max_s: 10.0
+      escape_speed: 0.05
+      escape_turn_rate: 0.3
+      escape_time: 2.0
       # 정면 비켜 지나가기 (amr_planning_core/passing.hpp, 원 명세 7장 "1.0 m/s 장애물 재계획 회피"·"복귀 5초"):
       # 마주 오는(진행 방향과 135° 넘게 반대) 동적 장애물이 경로를 막으면, 전역 경로는 그대로 두고 경로 좌표에서
       # 옆 이탈을 나가기 S자(passing_ramp_out m) → 유지 → 들어오기 S자(passing_ramp_in m)로 옮긴 경로를 따라간다.
