@@ -135,3 +135,27 @@ def test_wait_added_only_when_robot_ends_below_low():
     feasible = make_energy_feasible(CHARGERS, model, queue, 30.0)
     assert feasible(robot('amr_01', 15.0), short) is False      # 대기 없이는 되지만(11 %) 기다리면 모자란다
     assert make_energy_feasible(CHARGERS, model)(robot('amr_01', 15.0), short) is True
+
+
+# ---- 수시 충전 순이득 (opportunity_gain) ----
+
+from amr_fleet_core.energy import arrival_percent, opportunity_gain, path_m  # noqa: E402
+
+
+def test_path_and_arrival():
+    model = EnergyModel(move_per_m=0.1, idle_per_s=0.0, speed_mps=1.0, path_factor=1.5)
+    assert path_m((0.0, 0.0), (4.0, 0.0), model) == pytest.approx(6.0)
+    assert arrival_percent(50.0, 6.0, model) == pytest.approx(49.4)
+
+
+def test_opportunity_gain_cases():
+    model = EnergyModel(move_per_m=0.1, idle_per_s=0.01, speed_mps=1.0, path_factor=1.0, charge_per_s=0.5)
+    # 충전기 위(이동 0), 300 s 쉼: 쓸 수 있는 시간 290 s × 0.5 = 145 → 목표까지 50 %p로 묶임.
+    # 오버헤드 = 출차 5 m × (0.1 + 0.01) + 도킹 5 s × 0.01 = 0.6
+    assert opportunity_gain(50.0, 0.0, 300.0, 5.0, 5.0, model) == pytest.approx(50.0 - 0.6)
+    # 10 m 떨어짐, 20 s만 쉼: 쓸 수 있는 시간 0 → 이득 없음, 오버헤드만 (10 + 5) × 0.11 + 0.05 = 1.7
+    assert opportunity_gain(50.0, 10.0, 20.0, 5.0, 5.0, model) == pytest.approx(-1.7)
+    # 이미 100 %면 채울 것이 없다
+    assert opportunity_gain(100.0, 0.0, 300.0, 5.0, 5.0, model) < 0.0
+    # 목표를 따로 주면 그 값까지
+    assert opportunity_gain(50.0, 0.0, 300.0, 0.0, 0.0, model, target_percent=60.0) == pytest.approx(10.0)

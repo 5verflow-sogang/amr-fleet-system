@@ -4,15 +4,19 @@
 구역 밖 대치(traffic.standoff): 작업 중인 로봇들이 서로 막고 멈춰 서면 한 대에게 비키라고 한다(ZoneGrant zone_id standoff:*).
 흐름은 architecture.md 5-1절.
 자동 충전(charging.enabled): 배터리 낮은 로봇에게 충전 작업을 직접 내고, 최소 운영 대수를 지키며 동시 충전을 묶는다.
+charging.policy=opportunity(수시 충전, 푸드코트 프로필)면 일반 업무를 먼저 맡기고 남는 유휴 로봇을 충전하며, 수요가 늘면
+기회 충전을 취소해 업무로 돌린다 (amr_fleet_core charging, dispatcher.plan_opportunity).
 """
 
 from __future__ import annotations
 
 import fnmatch
 import math
+import os
 import uuid
 
 import rclpy
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, has_pickup
 from amr_fleet_core.charging import ChargeConfig, Station
@@ -27,7 +31,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 
-from .dispatcher import TYPE_CHARGE, ChargeTask, Dispatcher, DispatcherConfig, Outgoing
+from .dispatcher import TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing
 from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
 
@@ -74,6 +78,36 @@ def pick_stations(stations: dict[str, Pose2D], pattern: str) -> dict[str, Pose2D
     return {name: pose for name, pose in sorted(stations.items()) if pattern and fnmatch.fnmatchcase(name, pattern)}
 
 
+def resolve_config_path(path: str, config_dir: str) -> str:
+    """상대 이름(예: stations_restaurant.yaml)이면 패키지 config/ 아래 파일. 절대 경로·빈 값은 그대로.
+
+    설정 파일(yaml)에서 패키지 설치 경로를 몰라도 스테이션 파일을 고를 수 있게 한다.
+    """
+    if not path or os.path.isabs(path) or not config_dir:
+        return path
+    return os.path.join(config_dir, path)
+
+
+def format_charge_event(e: ChargeEvent) -> str:
+    """수시 충전 결정 1건의 로그 문장 (명세 D.4: 로봇, 이유, 배터리, 충전기, 예약·해제, 취소 이유)."""
+    who = f'{e.robot_id} ({e.battery:.1f} %)' if e.robot_id else ''
+    reason = {'required': '필수', 'opportunity': '기회'}.get(e.reason, e.reason)
+    text = {
+        'reserve': f'충전 예약 [{reason}]: {who} → {e.station} ({e.task_id})',
+        'cancel': f'충전 취소 [{reason}, {e.detail}]: {who} {e.station} ({e.task_id}) - 최종 보고까지 같은 번호로 재전송',
+        'cancel_unsent': f'보내기 전 충전 예약 지움 [{reason}, {e.detail}]: {who} {e.station}',
+        'cancel_timeout': f'충전 취소 확인 없음 → 격리(업무 안 줌), 충전기 {e.station} 유지: {who} - {e.detail}',
+        'cancel_inferred': f'충전 취소 최종 보고 없이 정리: {who} ({e.task_id}) - {e.detail}',
+        'closed': f'충전 끝 [{reason}, {e.detail}]: {who} {e.station} - 충전기 반경을 벗어날 때까지 잡아 둔다',
+        'exited': f'출차 확인: {who}가 {e.station} 반경을 벗어남 → 충전기 놓음',
+        'unreachable': f'필수 충전 보류: {who} → {e.station} - {e.detail}',
+        'reclassified': f'기회 → 필수 충전으로 바꿈 (배터리 기준 밑): {who} {e.station}',
+        'shortage': f'운영 부족: {who + " - " if who else ""}{e.detail}',
+        'clamp': f'최소 운영 대수 조정: {e.detail}',
+    }
+    return text.get(e.kind, f'{e.kind}: {who} {e.station} {e.detail}')
+
+
 class FleetManager(Node):
 
     def __init__(self):
@@ -82,7 +116,12 @@ class FleetManager(Node):
         # 자동 충전: 충전기·대기 위치는 작업 생성기와 같은 스테이션 파일(world 좌표)에서 이름으로 고른다
         charging = self.declare_parameter('charging.enabled', False).value
         stations = {}
-        stations_file = self.declare_parameter('charging.stations_file', '').value
+        # 상대 이름이면 이 패키지 config/ 아래 (설정 파일에서 stations_restaurant.yaml처럼 이름만 적을 수 있게)
+        try:
+            config_dir = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+        except PackageNotFoundError:
+            config_dir = ''
+        stations_file = resolve_config_path(self.declare_parameter('charging.stations_file', '').value, config_dir)
         origin = list(self.declare_parameter('charging.map_origin_in_world', [-0.0439, 1.4712, -0.00088]).value)
         if stations_file:
             stations = {name: world_to_map(pose, origin) for name, pose in load_stations(stations_file).items()}
@@ -101,6 +140,12 @@ class FleetManager(Node):
         if len(flat) % 2:
             raise ValueError(f'charging.peaks는 [시작, 끝, ...] 짝수 개: {flat}')
         peaks = tuple(zip(flat[0::2], flat[1::2]))
+        # 충전 정책: legacy(기본, 위 규칙) / opportunity(수시 충전). opportunity에서는 고정 피크를 쓰지 않는다
+        policy = self.declare_parameter('charging.policy', 'legacy').value
+        if policy == 'opportunity' and peaks:
+            self.get_logger().warn(f'charging.policy=opportunity라 charging.peaks {list(peaks)}를 쓰지 않는다 '
+                                   '(수요 기반 충전 대수와 고정 피크 상한이 겹치지 않게)')
+            peaks = ()
         self._t0 = self._now_sec()
         self._dispatcher = Dispatcher(DispatcherConfig(
             algorithm=self.declare_parameter('assignment.algorithm', 'nearest').value,
@@ -112,6 +157,8 @@ class FleetManager(Node):
             reclaim_timeout_s=self.declare_parameter('assignment.reclaim_timeout_s', 5.0).value,
             station_clearance_m=self.declare_parameter('assignment.station_clearance_m', 1.0).value,
             retry_loaded_on_same_robot=self.declare_parameter('assignment.retry_loaded_on_same_robot', True).value,
+            standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
+            idle_return_s=self.declare_parameter('assignment.idle_return_s', 10.0).value,
             cost_fn=self.declare_parameter('assignment.cost_fn', 'euclidean').value,
             congestion_weight=self.declare_parameter('assignment.congestion_weight', 3.0).value,
             congestion_timeout_s=self.declare_parameter('assignment.congestion_timeout_s', 3.0).value,
@@ -124,6 +171,22 @@ class FleetManager(Node):
                 pre_peak_percent=self.declare_parameter('charging.pre_peak_percent', 80.0).value,
                 peak_max_charging=self.declare_parameter('charging.peak_max_charging', 0).value,
                 peak_target_percent=self.declare_parameter('charging.peak_target_percent', 100.0).value,
+                policy=policy,
+                opportunity_start_percent=self.declare_parameter('charging.opportunity_start_percent', 85.0).value,
+                reserve_robots=self.declare_parameter('charging.reserve_robots', 1).value,
+                demand_window_s=self.declare_parameter('charging.demand_window_s', 120.0).value,
+                service_time_default_s=self.declare_parameter('charging.service_time_default_s', 60.0).value,
+                target_utilization=self.declare_parameter('charging.target_utilization', 0.8).value,
+                min_idle_s=self.declare_parameter('charging.min_idle_s', 5.0).value,
+                min_charge_s=self.declare_parameter('charging.min_charge_s', 10.0).value,
+                cooldown_s=self.declare_parameter('charging.cooldown_s', 15.0).value,
+                min_net_gain_percent=self.declare_parameter('charging.min_net_gain_percent', 2.0).value,
+                plan_period_s=self.declare_parameter('charging.plan_period_s', 1.0).value,
+                dock_s=self.declare_parameter('charging.dock_s', 5.0).value,
+                exit_s=self.declare_parameter('charging.exit_s', 5.0).value,
+                idle_horizon_s=self.declare_parameter('charging.idle_horizon_s', 300.0).value,
+                recall_min_percent=self.declare_parameter('charging.recall_min_percent', 35.0).value,
+                busy_target_percent=self.declare_parameter('charging.busy_target_percent', 0.0).value,
             ),
             chargers=tuple(Station(name, pose[:2]) for name, pose in chargers.items()),
             wait_stations=tuple(Station(name, pose[:2]) for name, pose in waits.items()),
@@ -143,6 +206,10 @@ class FleetManager(Node):
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
         ))
         self._charge_waiting: list[str] = []
+        self._stuck: set[str] = set()
+        # 수시 충전 로그: 같은 경고(unreachable·shortage)는 로봇마다 30 s에 한 번, 수요 요약은 바뀔 때만
+        self._event_logged: dict[tuple[str, str], float] = {}
+        self._demand_logged = None
         # 로봇별 마지막 TaskStatus.phase (대치 판정: 도킹·적재 중인 로봇은 멈춰 있는 게 정상이라 뺀다)
         self._phase: dict[str, str] = {}
         heartbeat_period_s = self.declare_parameter('heartbeat_period_s', 0.2).value
@@ -196,15 +263,32 @@ class FleetManager(Node):
         if self._standoff is not None:
             # still_s(20 s)를 노드 시계로 재므로 타이머도 노드 시계 (use_sim_time이면 시뮬레이션 시간)
             self.create_timer(1.0, self._check_standoffs)
+        if self._dispatcher.opportunity:
+            # 수시 충전: 이벤트(작업·상태)가 없어도 min_idle_s·cooldown이 지나면 다시 본다 (노드 시계)
+            self.create_timer(self._dispatcher.config.charge.plan_period_s, self._assign)
         self.get_logger().info(
             f'Fleet 서버 시작: epoch={self._epoch}, algorithm={self._dispatcher.config.algorithm}, '
             f'resend={self._dispatcher.config.resend_interval_s}s x {self._dispatcher.config.max_resends}, '
             f'aging_rate={self._dispatcher.config.aging_rate}/s, zones={self._zones.zone_ids}')
+        if charging or energy_check:
+            # 창고 스테이션·원점이 식당에 잘못 들어가지 않았는지 시작 로그로 확인한다 (명세 D.3)
+            self.get_logger().info(
+                f'스테이션 파일 {stations_file or "(없음)"}, map 원점(world 기준) {origin}, '
+                f'충전기 {[(n, round(p[0], 2), round(p[1], 2)) for n, p in chargers.items()]}')
         if charging:
             c = self._dispatcher.config.charge
             self.get_logger().info(
-                f'자동 충전: {c.low_percent:g} % 밑이면 충전, 최소 운영 {c.min_in_service}대, '
+                f'자동 충전 [{c.policy}]: {c.low_percent:g} % 밑이면 충전, 최소 운영 {c.min_in_service}대, '
                 f'충전기 {list(chargers)}, 충전 뒤 대기 위치 {list(waits)}')
+            if c.policy == 'opportunity':
+                self.get_logger().info(
+                    f'수시 충전: 유휴 {c.min_idle_s:g} s 뒤 {c.opportunity_start_percent:g} % 밑이면 '
+                    f'{self._dispatcher.config.energy.charge_target_percent:g} %까지, 필요 대수 = max(최소 '
+                    f'{c.min_in_service}, 진행+대기, ceil(λ·T̄/{c.target_utilization:g}) + 예비 {c.reserve_robots}) '
+                    f'(λ 창 {c.demand_window_s:g} s, T̄ 기본 {c.service_time_default_s:g} s), 순이득 ≥ '
+                    f'{c.min_net_gain_percent:g} %p, 최소 충전 {c.min_charge_s:g} s, cooldown {c.cooldown_s:g} s'
+                    + (f', 바쁠 때 필수 충전은 {c.busy_target_percent:g} %에서 업무로' if c.busy_target_percent else '')
+                    + ('' if energy_check else ' [경고: energy.enabled=false - 회수·순이득 판단이 보수적이지 않다]'))
             if c.peaks:
                 self.get_logger().info(
                     f'피크 대비: 피크 {list(c.peaks)} s, {c.pre_peak_s:g} s 전부터 {c.pre_peak_percent:g} % 밑 미리 충전, '
@@ -374,9 +458,7 @@ class FleetManager(Node):
     def _plan_charging(self):
         now = self._now_sec()
         for order in self._dispatcher.plan_charging(now, now - self._t0):
-            self._dispatcher.tasks[order.task_id].payload = self._charge_task(order)
-            kind = '충전' if order.task_type == TYPE_CHARGE else '충전 뒤 복귀'
-            self.get_logger().info(f'{kind}: {order.robot_id} → {order.station} ({order.task_id})')
+            self._attach(order)
         waiting = self._dispatcher.charge_waiting
         if waiting != self._charge_waiting:
             self._charge_waiting = waiting
@@ -388,10 +470,18 @@ class FleetManager(Node):
         for command in self._dispatcher.interrupt_low_battery(now):
             self._send_cancel(command, interrupt=True)
 
-    def _send_cancel(self, command: Outgoing, interrupt: bool = False):
+    def _attach(self, order: ChargeTask):
+        """서버가 만든 충전·복귀 작업에 Task 메시지를 붙인다. 수시 충전의 충전 예약은 ChargeEvent로 따로 남긴다."""
+        self._dispatcher.tasks[order.task_id].payload = self._charge_task(order)
+        if order.task_type != TYPE_CHARGE or not self._dispatcher.opportunity:
+            kind = '충전' if order.task_type == TYPE_CHARGE else '대기 위치 복귀'
+            self.get_logger().info(f'{kind}: {order.robot_id} → {order.station} ({order.task_id})')
+
+    def _send_cancel(self, command: Outgoing, interrupt: bool = False, recall: bool = False):
         """작업 취소 (TaskAssignment ACTION_CANCEL, 재전송은 같은 번호).
 
-        피크 중 충전 목표에 닿은 충전 작업, 또는 배터리 부족 인터럽트(3단계)로 놓게 할 픽업 전 배송 작업.
+        피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 배터리 부족 인터럽트(3단계)로 놓게 할
+        픽업 전 배송 작업, 또는 큐의 작업을 맡기려고 끊는 대기 위치 복귀(recall). 로봇은 FAILED + ASSIGN_CANCELED를 보고한다.
         """
         msg = TaskAssignment()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -405,9 +495,38 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'배터리 부족 인터럽트: {command.robot_id} {robot.info.battery_percent:.1f} % < 필요 '
                 f'{need:.1f} %, 픽업 전 {command.task_id} 취소')
-        elif command.first:
+        elif command.first and recall:
+            self.get_logger().info(f'복귀 중 호출: {command.robot_id} 복귀 취소 ({command.task_id}), 큐의 작업을 맡긴다')
+        elif command.first and not self._dispatcher.opportunity:
             self.get_logger().info(f'피크 중 짧은 충전: {command.robot_id} 충전 끝냄 ({command.task_id})')
         self._assignment_pub.publish(msg)
+
+    def _log_charge_events(self):
+        """수시 충전 결정 로그 (명세 D.4). 같은 경고는 로봇마다 30 s에 한 번, 수요 요약은 바뀔 때만."""
+        now = self._now_sec()
+        events, self._dispatcher.charge_events = self._dispatcher.charge_events, []
+        for e in events:
+            if e.kind in ('unreachable', 'shortage'):
+                key = (e.kind, e.robot_id)
+                if now - self._event_logged.get(key, -math.inf) < 30.0:
+                    continue
+                self._event_logged[key] = now
+            line = format_charge_event(e)
+            if e.kind in ('cancel_timeout', 'unreachable', 'shortage', 'cancel_inferred'):
+                self.get_logger().warn(line)
+            else:
+                self.get_logger().info(line)
+        d = self._dispatcher.last_demand
+        if d is None:
+            return
+        key = (d.operable, d.busy, d.queued, d.servable, d.required, d.opportunity, d.required_charging, d.recalling)
+        if key != self._demand_logged:
+            self._demand_logged = key
+            self.get_logger().info(
+                f'수요: 운영 가능 {d.operable}대 (일하는 중 {d.busy}, 대기 작업 {d.queued} 중 맡을 수 있는 {d.servable}), '
+                f'λ {d.rate * 60:.2f}건/분, '
+                f'T̄ {d.mean_service_s:.0f} s → 필요 {d.required}대 / 충전 중 기회 {d.opportunity}·필수 '
+                f'{d.required_charging}, 회수 중 {d.recalling}, 출차 중 {sorted(self._dispatcher.exiting)}')
 
     def _charge_task(self, order: ChargeTask) -> Task:
         x, y, yaw = self._station_poses[order.station]
@@ -429,7 +548,26 @@ class FleetManager(Node):
         commands, rows = self._dispatcher.assign(now, aging_now=now)
         if rows and self._log is not None:
             self._log.write(stamp_to_sec(self.get_clock().now().to_msg()), rows)
+        if self._dispatcher.opportunity:
+            # 수시 충전: 일반 업무를 맡긴 뒤 수요를 보고 회수·기회 충전을 정한다 (dispatcher 순서 주석)
+            for order in self._dispatcher.plan_opportunity(now):
+                self._attach(order)
+            commands += self._dispatcher.dispatch_directed(now)
         self._send(commands)
+        if self._dispatcher.opportunity:
+            for command in self._dispatcher.charge_cancels(now):
+                self._send_cancel(command)
+            self._log_charge_events()
+        for command in self._dispatcher.recall_returns(now):
+            self._send_cancel(command, recall=True)
+        stuck = self._dispatcher.stuck_robots()
+        for robot_id in sorted(set(stuck) - self._stuck):
+            x, y = stuck[robot_id]
+            self.get_logger().error(
+                f'{robot_id}: 대기 위치 복귀가 실패했다 ({x:.2f}, {y:.2f}). 갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
+        for robot_id in sorted(self._stuck - set(stuck)):
+            self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
+        self._stuck = set(stuck)
 
     def _resend(self):
         now = self._now_sec()

@@ -151,3 +151,29 @@ def make_battery_cost(base: CostFn, chargers: Sequence[Station], model: EnergyMo
         return base(robot, task) + weight * need / max(robot.battery_percent, 1e-6)
 
     return cost
+
+
+def path_m(a: Point, b: Point, model: EnergyModel) -> float:
+    """직선 거리 × path_factor [m] (지도 경로가 없어 추정치다. reserve_percent로 여유를 둔다)."""
+    return math.dist(a, b) * model.path_factor
+
+
+def arrival_percent(battery_percent: float, travel_m: float, model: EnergyModel) -> float:
+    """travel_m [m]를 간 뒤 남을 배터리 (%)."""
+    return battery_percent - travel_m * model.per_m
+
+
+def opportunity_gain(battery_percent: float, travel_m: float, idle_s: float, dock_s: float, exit_s: float,
+                     model: EnergyModel, target_percent: Optional[float] = None) -> float:
+    """기회 충전의 예상 순충전 이득 [%p] (수시 충전, 명세 A.6).
+
+        쓸 수 있는 유휴 = max(0, idle_s − 이동 시간 − dock_s − exit_s)
+        순이득 = min(쓸 수 있는 유휴 × charge_per_s, 목표 − 도착 배터리) − (이동 + 출차 소모 + 도킹 동안 정지 소모)
+
+    travel_m은 충전기까지 경로 길이 [m] (이미 충전기 위면 0). 출차 거리는 exit_s × speed_mps로 본다.
+    """
+    target = model.charge_target_percent if target_percent is None else target_percent
+    usable_s = max(0.0, idle_s - travel_m / model.speed_mps - dock_s - exit_s)
+    charged = min(usable_s * model.charge_per_s, max(0.0, target - arrival_percent(battery_percent, travel_m, model)))
+    overhead = (travel_m + exit_s * model.speed_mps) * model.per_m + dock_s * model.idle_per_s
+    return charged - overhead

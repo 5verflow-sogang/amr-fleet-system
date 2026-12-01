@@ -110,10 +110,14 @@ def _put_dist(out: dict, prefix: str, values: list[float], *stats: str) -> None:
 
 # 서버가 직접 만든 충전·복귀 작업 ID 앞부분 (amr_fleet_manager 자동 충전). 배송 지표에서 빼고 fleet.charges로 따로 센다
 SERVER_TASK_PREFIXES = ('charge_', 'return_')
+# 수시 충전의 기회 충전 작업 ID 앞부분 (필수 충전은 legacy와 같은 charge_<로봇>_*)
+OPPORTUNITY_CHARGE_PREFIX = 'charge_opp_'
 # 서빙 가능: 충전(하러 가는 중 포함)·복귀가 아니고 배터리가 이 이상인 로봇 (%). 서버 할당 하한(min_battery_percent)과 같다.
 # 10 %(로봇 거부 기준)로 두면 B0(충전 안 함)에서 할당받지 못하고 서 있는 로봇도 서빙 가능으로 셌다
 SERVICEABLE_MIN_PERCENT = 20.0
 MODE_CHARGING = '2'
+# 충전기 간격(식당·물류센터 1.5 m 이상)보다 작고 위치 오차보다 큰 거리 [m]
+CHARGER_OVERLAP_M = 0.5
 
 
 def battery_metrics(run_dir: Path) -> dict[str, float]:
@@ -132,18 +136,25 @@ def battery_metrics(run_dir: Path) -> dict[str, float]:
     out['fleet.battery_depleted'] = len({r['robot'] for r in rows if float(r['battery']) <= 0.0})
     robots = {r['robot'] for r in rows}
     latest: dict[str, dict] = {}
-    charging_max, serviceable_min = 0, math.inf
+    charging_max, serviceable_min, overlap = 0, math.inf, 0
     for r in sorted(rows, key=lambda r: float(r['time'])):
         latest[r['robot']] = r
         charging = {rid for rid, s in latest.items()
                     if s['mode'] == MODE_CHARGING or s['task_id'].startswith(SERVER_TASK_PREFIXES[0])}
         charging_max = max(charging_max, len(charging))
+        # 충전소 중복 점유: 충전 중(MODE_CHARGING)인 두 로봇이 같은 충전기(서로 CHARGER_OVERLAP_M 안)에 있는 상태 보고 수
+        if r['mode'] == MODE_CHARGING and r.get('x') not in (None, ''):
+            xy = (float(r['x']), float(r['y']))
+            overlap += any(rid != r['robot'] and s['mode'] == MODE_CHARGING and s.get('x') not in (None, '')
+                           and math.dist(xy, (float(s['x']), float(s['y']))) < CHARGER_OVERLAP_M
+                           for rid, s in latest.items())
         if len(latest) == len(robots):
             serviceable = sum(1 for rid, s in latest.items() if rid not in charging
                               and not s['task_id'].startswith(SERVER_TASK_PREFIXES)
                               and float(s['battery']) >= SERVICEABLE_MIN_PERCENT)
             serviceable_min = min(serviceable_min, serviceable)
     out['fleet.charging_max'] = charging_max
+    out['fleet.charger_overlap'] = overlap
     if serviceable_min != math.inf:
         out['fleet.serviceable_min'] = serviceable_min
     return out
@@ -189,6 +200,11 @@ def fleet_metrics(run_dir: Path) -> dict[str, float]:
     charges = [r for r in tasks if r['task_id'].startswith(SERVER_TASK_PREFIXES[0])]
     if charges:
         out['fleet.charges'] = len(charges)
+        # 수시 충전 (charging.policy=opportunity): 기회 충전(charge_opp_*) 수와, 서버가 업무 복귀·자리 비키기로
+        # 중단한 충전(FAILED + ASSIGN_CANCELED 103) 수. 의도한 중단이라 배송 실패(tasks_failed_*)에는 들어가지 않는다
+        out['fleet.charges_opportunity'] = sum(r['task_id'].startswith(OPPORTUNITY_CHARGE_PREFIX) for r in charges)
+        out['fleet.charge_cancels'] = sum(r['final_state'] == 'FAILED' and r.get('error_code') == '103'
+                                          for r in charges)
     tasks = [r for r in tasks if not r['task_id'].startswith(SERVER_TASK_PREFIXES)]
     if tasks:
         done = sum(r['final_state'] == 'COMPLETED' for r in tasks)
