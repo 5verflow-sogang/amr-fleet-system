@@ -159,6 +159,7 @@ def _system(context):
             congestion_weight=arg('congestion_weight'), extra_params_file=fleet_params, use_sim_time='true',
             # 배터리 인지 운영 (1·2·3단계). 충전기·대기 위치는 stations_file, 좌표는 이 launch의 지도 원점
             charging=arg('charging'), charge_low_percent=arg('charge_low_percent'),
+            standing_radius_m=arg('standing_radius_m'), idle_return_s=arg('idle_return_s'),
             min_in_service=arg('min_in_service'), energy_check=arg('energy_check'),
             energy_move_per_m=arg('energy_move_per_m'), energy_idle_per_s=arg('energy_idle_per_s'),
             energy_speed_mps=arg('energy_speed_mps'), interrupt=arg('interrupt'),
@@ -253,6 +254,8 @@ def generate_launch_description():
         # 배터리 인지 운영 (1단계 자동 충전, 2단계 에너지 예측 배정, 3단계 작업 중 인터럽트). 기본은 모두 꺼짐
         ('charging', 'false', '자동 충전 배정 (낮은 로봇을 빈 충전기로, 최소 운영 대수 유지)'),
         ('charge_low_percent', '30.0', '놀고 있는 로봇이 이보다 낮으면 충전하러 보낸다 (%)'),
+        ('standing_radius_m', '0.5', '작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리(m) 안이면 그 작업은 그 로봇만 맡는다 (0이면 끔)'),
+        ('idle_return_s', '10.0', '배송·회수를 끝내고 이 시간(s) 새 작업이 없으면 빈 대기 위치로 보낸다 (0이면 끔)'),
         ('min_in_service', '0', '운영 중 로봇 최소 대수 N (0이면 충전기 수로만 묶는다)'),
         ('energy_check', 'false', '에너지 예측 배정 (작업 + 충전기까지 갈 배터리가 없으면 그 작업에서 뺀다)'),
         ('energy_move_per_m', '0.05', '서버 배터리 모델: 이동 1 m당 소모 (%, 로봇 amr_bt battery.move_per_m과 같게)'),

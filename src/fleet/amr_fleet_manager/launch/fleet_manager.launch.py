@@ -70,6 +70,9 @@ def _server(context):
                 'assignment.reclaim_timeout_s': float(arg('reclaim_timeout_s')),
                 # 스테이션 예약 거리 (연구 1 가짜 로봇 실험은 지난 조건대로 0으로 끈다)
                 'assignment.station_clearance_m': float(arg('station_clearance_m')),
+                # 서 있는 로봇의 정차 자리로 다른 로봇을 보내지 않기, 배달 뒤 대기 위치 복귀 (둘 다 0이면 끔)
+                'assignment.standing_radius_m': float(arg('standing_radius_m')),
+                'assignment.idle_return_s': float(arg('idle_return_s')),
                 # 혼잡도 가중치 (식당 시연 1-1). cost_fn:=congestion일 때만 쓴다
                 'assignment.congestion_weight': float(arg('congestion_weight')),
                 # 자동 충전 (배터리 인지 운영). 충전기·대기 위치는 stations_file에서 이름으로 고른다
@@ -207,6 +210,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'station_clearance_m', default_value='1.0',
             description='스테이션 예약 거리 (m). 맡겨진 작업의 스테이션 근처를 쓰는 작업은 끝날 때까지 미룬다. 0이면 끔 (config 기본 1.0)'),
+        DeclareLaunchArgument(
+            'standing_radius_m', default_value='0.5',
+            description='작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리(m) 안이면 그 작업은 그 로봇만 맡는다. 0이면 끔 (config 기본 0.5)'),
+        DeclareLaunchArgument(
+            'idle_return_s', default_value='10.0',
+            description='배송·회수를 끝내고 이 시간(s) 새 작업이 없으면 빈 대기 위치로 보낸다 (stations_file의 wait_*). 0이면 끔 (config 기본 10)'),
         DeclareLaunchArgument(
             'standoff', default_value='',
             description='구역 밖 대치 양보 켬/끔 (true/false). 비우면 설정 파일 값 (fleet_manager.yaml 켬, 식당 끔). 가짜 로봇 실험은 false'),
