@@ -578,6 +578,22 @@ def test_fleet_battery_metrics_and_server_tasks(tmp_path):
     assert 'fleet.battery_min' not in fleet_metrics(run)
 
 
+def test_opportunity_charges_and_cancels_are_not_task_failures(tmp_path):
+    # 수시 충전: 기회 충전(charge_opp_*) 수와 서버가 중단한 충전(FAILED + 103) 수를 따로 세고, 배송 실패에는 넣지 않는다
+    run = tmp_path / 'r'
+    run.mkdir()
+    (run / 'task_outcomes.csv').write_text(
+        'task_id,request_time,first_assign_time,robots,final_state,end_time,task_time_s,distance_m,error_code\n'
+        't1,0,1,amr_01,COMPLETED,8,8,3,0\n'
+        'charge_opp_amr_02_0001,,2,amr_02,FAILED,30,,4,103\n'
+        'charge_opp_amr_03_0002,,2,amr_03,COMPLETED,90,,4,0\n'
+        'charge_amr_04_0003,,5,amr_04,COMPLETED,99,,4,0\n')
+    m = fleet_metrics(run)
+    assert (m['fleet.charges'], m['fleet.charges_opportunity'], m['fleet.charge_cancels']) == (3, 2, 1)
+    assert m['fleet.tasks_requested'] == 1 and m['fleet.tasks_completed'] == 1
+    assert not any(k.startswith('fleet.tasks_failed_') and v for k, v in m.items())
+
+
 def test_response_skips_commands_at_first_goal(tmp_path):
     # 명령 순간 첫 목표(픽업)에 서 있던 로봇은 싣기 대기 뒤에 움직여 7 s로 잡힌다 (11/2 station_resv). KPI에서 빼고 센다
     run = tmp_path / 'r'

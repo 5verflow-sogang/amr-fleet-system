@@ -235,3 +235,20 @@ def test_nav2_launch_description_builds():
     names = {a.name for a in module.generate_launch_description().get_launch_arguments()}
     assert {'namespace', 'use_sim_time', 'params_file', 'odom_topic', 'cmd_vel_topic',
             'nav2_profile', 'congestion_filter', 'use_composition'} <= names
+
+
+def test_foodcourt_fleet_profiles_and_stations_reach_fleet_manager():
+    # 푸드코트 수시 충전: 쉼표로 둔 프로필 둘이 차례로, 스테이션·원점도 Fleet 서버 launch에 닿는다
+    module = load_module()
+    context = context_with_defaults(module, num_robots=1, map_origin_in_world='[0.0, 0.0, 0.0]',
+                                    fleet_params_file='fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml')
+    actions = module._system(context)
+    fleet = include_args(context, actions, 'cost_fn')
+    config = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+    assert fleet['extra_params_file'] == ','.join(os.path.join(config, f) for f in (
+        'fleet_manager_restaurant.yaml', 'fleet_manager_foodcourt.yaml'))
+    assert fleet['map_origin_in_world'] == '[0.0, 0.0, 0.0]' and fleet['stations_file'] == ''
+    # 배터리 인자는 비운 채로 넘겨 프로필 값을 쓴다 (#336 기본값 false가 수시 충전을 덮어 끄던 것)
+    assert all(fleet[name] == '' for name in ('charging', 'charge_low_percent', 'min_in_service', 'energy_check',
+                                              'energy_move_per_m', 'energy_idle_per_s', 'energy_speed_mps',
+                                              'interrupt'))

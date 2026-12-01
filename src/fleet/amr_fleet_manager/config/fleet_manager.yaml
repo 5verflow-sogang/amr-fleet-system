@@ -23,8 +23,9 @@ fleet_manager:
       # 자리를 비운다. 0이면 끈다 (가짜 로봇 실험: 서로 막히지 않고 지난 조건과 맞춘다, launch 인자 standing_radius_m)
       standing_radius_m: 0.5
       # 배달 뒤 복귀 (노드 시계 s): 배송·회수를 끝낸 로봇이 이 시간 동안 새 작업을 못 받으면 빈 대기 위치(charging.wait_pattern)로
-      # 보낸다. 돌아가는 중에 큐의 작업이 놀고 있는 로봇보다 많으면 복귀를 취소하고 그 작업을 맡긴다 (충전하러 가는 로봇은
-      # 끊지 않는다). 복귀가 재시도까지 실패한 로봇은 갇힌 것으로 보고 0.5 m 넘게 움직일 때까지 작업을 주지 않는다.
+      # 보낸다. 돌아가는 중에 큐의 작업이 놀고 있는 로봇보다 많으면 복귀를 취소하고 그 작업을 맡긴다 (충전 중인 로봇을
+      # 부르는 것은 수시 충전 policy opportunity가 맡는다). 복귀가 재시도까지 실패한 로봇은 갇힌 것으로 보고 격리해 0.5 m 넘게
+      # 움직일 때까지 작업을 주지 않는다. 수시 충전이 켜져 있으면 충전 대상인 로봇은 충전기로 먼저 간다 (min_idle_s 5 s).
       # 한 번도 일하지 않은 로봇은 보내지 않는다 (시연 1-1·1-2의 입구 옆·매장 앞 로봇은 그대로 기다린다).
       # 0이면 끈다 (충전 뒤에만 돌아간다, launch 인자 idle_return_s). 대기 위치가 없으면(stations_file 없음) 쓰지 않는다
       idle_return_s: 10.0
@@ -45,9 +46,15 @@ fleet_manager:
       # 0이면 끈다 (기본, 지금 동작과 같음). 식당 시연 값은 fleet_manager_restaurant.yaml (amr_fleet_core README '우선순위 aging')
       aging_rate: 0.0
     # 자동 충전 배정 (배터리 인지 운영 1단계). 끄면 지금처럼 min_battery_percent 밑 로봇을 빼기만 한다 (B0).
-    # 충전기·대기 위치 파일(charging.stations_file)과 지도 원점은 launch 인자로 받는다 (작업 생성기와 같은 파일)
+    # 충전기·대기 위치 파일과 지도 원점은 launch 인자(stations_file·map_origin_in_world)로 바꿀 수 있다 (작업 생성기와
+    # 같은 파일). launch 인자를 비우면 이 파일 → extra_params_file 값을 쓴다
     charging:
       enabled: false
+      # legacy: 아래 규칙 (low_percent 밑만 충전, 최소 운영 대수, 피크 대비) / opportunity: 수시 충전
+      # (업무 먼저, 남는 유휴 로봇 충전, 수요가 늘면 기회 충전 취소). opportunity 값은 fleet_manager_foodcourt.yaml
+      policy: legacy
+      # 상대 이름이면 이 패키지 config/ 아래 (물류센터). 식당은 stations_restaurant.yaml
+      stations_file: stations.yaml
       # 놀고 있는 로봇이 이보다 낮으면 빈 충전기 중 가장 가까운 곳으로 보낸다 (%). min_battery_percent보다 높게
       low_percent: 30.0
       # 운영 중(충전하러 가거나 충전 중이 아닌) 로봇을 최소 이만큼 남긴다 (N). 동시 충전 ≤ 살아 있는 로봇 − N.
