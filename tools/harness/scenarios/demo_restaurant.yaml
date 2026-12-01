@@ -4,6 +4,8 @@
 #   video/<카메라>.mp4 + video.json  카메라마다 영상(시뮬레이션 시각 15 fps)과 첫 프레임 시각. /demo/t0에 맞춰 자른다
 #   rosbag/                          측정 토픽(task_status·robot_states·task_table·congestion·/demo/t0), 로봇별 Nav2 계획 경로
 #                                    (/amr_NN/plan, 편집 영상의 관제 경로 표시), 로봇 시점 인식 결과(perception/objects)만
+#   gt_poses.jsonl                   손님·로봇 실제 위치(Gazebo GT) 10 Hz. 영상 편집 키트가 녹화를 Gazebo에 다시 놓을 때 쓴다
+#                                    (tools/harness/record_gt_poses.py)
 #   assignments.csv, bag_info.txt, 요약의 run.real_time_factor
 # 카메라 원본(camera_bag/)은 mp4로 바꾼 뒤 지워 버킷에 올리지 않는다 (카메라 3대 60 s 약 8 GB → mp4 수십 MB).
 # 바꾸기에 실패하면 원본이 남아 그대로 올라간다.
@@ -69,6 +71,10 @@ params:
   # 좁은 통로 구역 허가: 지도에서 찾은 구역(amr_fleet_manager config/zones_restaurant.yaml)에 한 대씩 들어간다.
   # 기본 끔 - 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 (포스터 수치는 끔으로 쟀다)
   permit_zones: "false"
+  # 영상 편집 키트용 (meta.json params로 남는다. 비워 두면 키트가 순간 목록에서 고른다)
+  video_hero: ""                                 # 주인공 로봇 (amr_01)
+  video_task: ""                                 # 핵심 작업 id (장면 스크립트 없는 실험은 이 작업이 생긴 시각을 0초로 쓴다)
+  video_metric: ""                               # 비교 지표 이름 (experiments/restaurant_demo/analyze.py)
 processes:
   - name: stack
     cmd: >-
@@ -109,6 +115,11 @@ processes:
   - name: rosbag
     cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/perception/objects'
     settle_s: 3
+  # 손님·로봇 실제 위치 (영상 재생용, rosbag에는 손님 위치가 없다). 장면 0초 전부터 남기려고 scene보다 앞에 둔다
+  - name: gt_poses
+    cmd: python3 /repo/tools/harness/record_gt_poses.py --out {run_dir}/gt_poses.jsonl --rate 10
+    stop_first: true
+    settle_s: 1
   # 지도 원점은 실수로 준다 ('[0, 0, 0]'이면 작업 생성기가 시작하자마자 죽는다, 11/6 스모크)
   - name: task_generator
     enabled: "{task_generator}"
