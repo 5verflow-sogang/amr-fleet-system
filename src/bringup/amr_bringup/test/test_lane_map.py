@@ -58,11 +58,12 @@ def _room(size_m=6.0, res=0.05):
     return blocked
 
 
-def _inputs(tmp_path, blocked, lanes, stations, off_lane_cost=40, ramp=0.3):
+def _inputs(tmp_path, blocked, lanes, stations, off_lane_cost=40, ramp=0.3, tube=10.0):
     folder = str(tmp_path)
     _write_map(folder, 'room', blocked)
     with open(os.path.join(folder, 'lanes.yaml'), 'w') as f:
-        yaml.safe_dump({'mask': {'grid_map': 'room', 'ramp': ramp, 'off_lane_cost': off_lane_cost, 'narrow_cost': 252},
+        yaml.safe_dump({'mask': {'grid_map': 'room', 'ramp': ramp, 'off_lane_cost': off_lane_cost, 'narrow_cost': 252,
+                                 'tube_half_width': tube},
                         'default_width': 0.3, 'lanes': lanes}, f)
     with open(os.path.join(folder, 'stations.yaml'), 'w') as f:
         yaml.safe_dump({'stations': {k: [v[0], v[1], 0.0] for k, v in stations.items()}}, f)
@@ -90,6 +91,22 @@ def test_mask_values_lane_zero_ramp_off_lane_and_narrow(tmp_path):
     assert _cost_at(inp, mask, 3.0, 0.4) == 252
     assert _cost_at(inp, mask, 3.0, 0.65) == 40
     assert mask.max() <= lm.INSCRIBED - 1                  # lethal·내접은 쓰지 않는다
+
+
+def test_mask_narrow_outside_tube(tmp_path):
+    """12/3 행동 1: 가운데 선에서 tube_half_width(0.8) 밖 바닥은 narrow(252, NavFn이 피한다), 안은 길 밖 비용."""
+    lanes = [{'name': 'mid', 'points': [[1.0, 3.0], [5.0, 3.0]]}]
+    inp = _inputs(tmp_path, _room(), lanes, {'a': (1.0, 3.0)}, tube=0.8)
+    mask = lm.build_mask(inp['lane_cfg'], inp['stations'], inp['grid'], inp['width_maps'])
+    assert _cost_at(inp, mask, 3.0, 3.75) == 40
+    assert _cost_at(inp, mask, 3.0, 3.9) == 252 and _cost_at(inp, mask, 3.0, 2.1) == 252
+
+
+def test_tube_must_fit_rotating_body(tmp_path):
+    inp = _inputs(tmp_path, _room(), [{'name': 'mid', 'points': [[1.0, 3.0], [5.0, 3.0]]}], {'a': (1.0, 3.0)})
+    inp['lane_cfg']['mask']['tube_half_width'] = 0.4
+    with pytest.raises(ValueError):
+        lm.tube_half_width(inp['lane_cfg'])
 
 
 def test_mask_rejects_lethal_values(tmp_path):

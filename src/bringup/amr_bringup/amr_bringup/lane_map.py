@@ -33,7 +33,8 @@ import numpy as np
 import yaml
 
 from amr_bringup.nav2_profile import (
-    RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_WIDTH, RESTAURANT_SINGLE_LANE_WIDTH, RESTAURANT_TWO_LANE_WIDTH)
+    RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_WIDTH,
+    RESTAURANT_SINGLE_LANE_WIDTH, RESTAURANT_TWO_LANE_WIDTH)
 
 # Nav2 costmap 값 (nav2_costmap_2d cost_values.hpp)
 LETHAL = 254
@@ -297,11 +298,26 @@ def build_mask(lane_cfg: dict, stations: dict, grid: GridMap, width_maps: list, 
     if not 0 <= off <= INSCRIBED - 1 or not 0 <= narrow <= INSCRIBED - 1:
         raise ValueError(f'마스크 값은 0~{INSCRIBED - 1} (lethal·내접은 쓰지 않는다)')
     lines = lane_cfg['lanes'] + connectors(stations, lane_cfg['lanes'], lane_cfg['default_width'])
-    edge, _ = distance_to_lines(grid, lines)
+    edge, center = distance_to_lines(grid, lines)
     frac = np.clip(edge / ramp, 0.0, 1.0) if ramp > 0 else (edge > 0).astype(float)
     lane_cost = np.rint(frac * off)
     narrow_cells = clearance(grid, width_maps) < RESTAURANT_SINGLE_LANE_WIDTH / 2
-    return np.maximum(lane_cost, np.where(narrow_cells, narrow, 0)).astype(np.uint8)
+    # 길 관 밖(가운데 선에서 tube_half_width 넘게)은 narrow_cost: NavFn이 길에서 멀리 떨어진 빈 바닥으로 경로를 내지 않게
+    # (12/3 운용 개념 행동 1 "정해진 길만"). lethal이 아니라 관 밖에서 출발해도(위치 튐) 경로는 나온다.
+    # 로컬 costmap에는 벽을 두지 않는다 (12/3 검토: 로컬은 odom 프레임이라 지도 마스크를 그대로 못 얹고, MPPI 몸 검사가
+    # 테두리만 봐 몸이 한 번 걸치면 모든 궤적이 충돌로 얼어붙는다. guest1 비집기는 관 안(0.5 m)이라 벽으로 막지도 못했다)
+    outside = center > tube_half_width(lane_cfg)
+    return np.maximum(lane_cost, np.where(narrow_cells | outside, narrow, 0)).astype(np.uint8)
+
+
+def tube_half_width(lane_cfg: dict) -> float:
+    """길 관 반폭 [m]: 전역 경로(로봇 중심)가 낼 수 있는 띠는 가운데 선 ± 이 값 (운용 개념 12/3 행동 1 "정해진 길만")."""
+    value = float(lane_cfg['mask']['tube_half_width'])
+    # 아래 한계: 키운 몸 외접. 이보다 좁으면 길 꺾는 곳에서 NavFn이 몸이 도는 자리조차 관 밖(252)으로 본다
+    need = RESTAURANT_CIRCUMSCRIBED_RADIUS + RESTAURANT_BODY_CLEARANCE
+    if value < need:
+        raise ValueError(f'tube_half_width {value} < 키운 몸 외접 {need:.3f} (관 안에서 못 돈다)')
+    return value
 
 
 def _sha256(path: str) -> str:
@@ -321,7 +337,8 @@ def write_mask(mask: np.ndarray, grid: GridMap, out_yaml: str, inputs: dict, lan
     lines = [
         f'# {note}',
         '# 식당 전역 costmap 길 비용 마스크 (amr_nav2_plugins LaneCostLayer가 읽어 전역 costmap과 max로 합친다).',
-        '# 픽셀 값 = Nav2 costmap 값 그대로 (mode raw): 길 위 0, 길 밖 off_lane_cost, 한 대 폭 미만 narrow_cost. lethal 없음',
+        '# 픽셀 값 = Nav2 costmap 값 그대로 (mode raw): 길 위 0, 길 밖 off_lane_cost, 한 대 폭 미만·길 관 밖 narrow_cost. '
+        'lethal 없음',
         f'image: {os.path.basename(pgm)}',
         'mode: raw',
         f'resolution: {grid.resolution}',
@@ -336,6 +353,7 @@ def write_mask(mask: np.ndarray, grid: GridMap, out_yaml: str, inputs: dict, lan
         f'  off_lane_cost: {m["off_lane_cost"]}',
         f'  ramp: {m["ramp"]}',
         f'  narrow_cost: {m["narrow_cost"]}',
+        f'  tube_half_width: {m["tube_half_width"]}',
         '  inputs_sha256:',
     ]
     for key in sorted(inputs['files']):

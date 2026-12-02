@@ -143,10 +143,13 @@ TEST(LaneMaskTest, RestaurantMaskHasNoLethalAndLaneIsFree)
   // 1·2열 사이 세로 통로 가운데 (길 col_12)
   ASSERT_TRUE(mask.costAt(-7.275, -1.0, c));
   EXPECT_EQ(c, 0);
-  // 남서쪽 빈 바닥 (길에서 1.2 m, 장애물과 0.6 m): 길 밖 비용
-  ASSERT_TRUE(mask.costAt(-9.5, -6.8, c));
+  // 남쪽 통로 길에서 0.5 m (관 안): 길 밖 비용
+  ASSERT_TRUE(mask.costAt(-9.5, -6.1, c));
   EXPECT_GT(c, 0);
   EXPECT_LT(c, 100);
+  // 남서쪽 빈 바닥 (길에서 1.2 m, 관 반폭 0.8 밖): narrow 252 - NavFn이 관 밖으로 경로를 내지 않는다
+  ASSERT_TRUE(mask.costAt(-9.5, -6.8, c));
+  EXPECT_EQ(c, nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE - 1);
 }
 
 TEST(LaneCostLayerTest, ResolvesPackagePaths)
