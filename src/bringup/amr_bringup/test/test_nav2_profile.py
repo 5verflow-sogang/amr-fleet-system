@@ -2,14 +2,18 @@
 
 import ast
 import copy
+import math
 import os
 
 import pytest
 import yaml
 
+from amr_bringup import nav2_profile
 from amr_bringup.nav2_profile import (
-    RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_MAX_V, build_overrides, congestion_filter_overrides, mppi_horizon,
-    profile_overrides, restaurant_mppi_window, uses_velocity_smoother)
+    RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS,
+    RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
+    RESTAURANT_MAX_V, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides,
+    goal_rotation_speed, grown_footprint, mppi_horizon, profile_overrides, restaurant_mppi_window, uses_velocity_smoother)
 
 PARAMS = os.path.join(os.path.dirname(__file__), '..', 'config', 'nav2_params.yaml')
 
@@ -31,10 +35,11 @@ def test_warehouse_profile_adds_nothing(nav2_params):
 
 def test_restaurant_profile_matches_serving_robot_footprint(nav2_params):
     overrides = profile_overrides(nav2_params, 'restaurant')
-    assert overrides['global_costmap']['footprint'] == overrides['local_costmap']['footprint']
+    # 전역은 몸 사각형 그대로 (padding도 yaml 0.01 그대로), 로컬은 몸 ⊕ (e + s) - 아래 키운 모양 테스트
     xs, ys = _footprint_half_extents(overrides['global_costmap']['footprint'])
     assert sorted(xs) == pytest.approx([0.565 / 2])
     assert sorted(ys) == pytest.approx([0.537 / 2])
+    assert 'footprint_padding' not in overrides['global_costmap']
     # 몸 외접 반지름 약 0.39 m (driving-budget.md 4절)
     assert RESTAURANT_CIRCUMSCRIBED_RADIUS == pytest.approx(0.39, abs=0.005)
     # 순항 속도는 식당만 0.8 (물류센터 DWA 0.5는 Nav KPI 기준이라 그대로)
@@ -52,7 +57,9 @@ def test_dwa_escape_stays_off_by_default_and_restaurant_has_no_dwa_overrides(nav
 def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
-    assert follow['plugin'] == 'nav2_mppi_controller::MPPIController'
+    # FollowPath = 회전 shim, 길 따라가기는 그 안의 MPPI (MPPI 파라미터는 같은 FollowPath.* 아래)
+    assert follow['plugin'] == 'nav2_rotation_shim_controller::RotationShimController'
+    assert follow['primary_controller'] == 'nav2_mppi_controller::MPPIController'
     # Nav2 기본 critic 구성 + 식당 값
     assert follow['critics'] == [
         'ConstraintCritic', 'ObstaclesCritic', 'GoalCritic', 'GoalAngleCritic', 'PathAlignCritic',
@@ -69,25 +76,23 @@ def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
 
 
 def test_restaurant_obstacles_critic_inflation_matches_local_costmap(nav2_params):
-    follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
-        'ros__parameters']['FollowPath']
-    inflation = nav2_params['local_costmap']['local_costmap']['ros__parameters']['inflation_layer']
-    assert follow['ObstaclesCritic']['inflation_radius'] == inflation['inflation_radius']
-    assert follow['ObstaclesCritic']['cost_scaling_factor'] == inflation['cost_scaling_factor']
+    overrides = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
+    follow = overrides['controller_server']['ros__parameters']['FollowPath']
+    base = nav2_params['local_costmap']['local_costmap']['ros__parameters']['inflation_layer']
+    local = _deep_merge(base, overrides['local_costmap']['local_costmap']['ros__parameters']['inflation_layer'])
+    assert follow['ObstaclesCritic']['inflation_radius'] == local['inflation_radius']
+    assert follow['ObstaclesCritic']['cost_scaling_factor'] == local['cost_scaling_factor']
+
+
+def _deep_merge(base, over):
+    merged = dict(base)
+    merged.update(over)
+    return merged
 
 
 def test_obstacles_critic_follows_profile_local_inflation(nav2_params, monkeypatch):
     # 프로필이 로컬 팽창을 바꾸면 critic도 합쳐진 local_costmap 값을 따라간다 (원본 yaml 값에 머물면 안 된다)
-    import amr_bringup.nav2_profile as nav2_profile
-    original = nav2_profile._restaurant_costmap
-
-    def with_local_inflation(obstacle_scan):
-        costmap = original(obstacle_scan)
-        if obstacle_scan:  # 로컬 쪽만 (전역은 빈 dict로 부른다)
-            costmap['inflation_layer'] = {'inflation_radius': 0.77}
-        return costmap
-
-    monkeypatch.setattr(nav2_profile, '_restaurant_costmap', with_local_inflation)
+    monkeypatch.setattr(nav2_profile, 'restaurant_local_inflation_radius', lambda resolution: 0.77)
     overrides = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
     local = overrides['local_costmap']['local_costmap']['ros__parameters']
     critic = overrides['controller_server']['ros__parameters']['FollowPath']['ObstaclesCritic']
@@ -117,7 +122,8 @@ def test_local_window_half_width_covers_horizon_body_and_one_update(nav2_params)
     local = _restaurant_local(nav2_params)
     update = RESTAURANT_MAX_V / nav2_params['local_costmap']['local_costmap']['ros__parameters']['update_frequency']
     assert update == pytest.approx(0.16)
-    required = window['horizon'] + RESTAURANT_CIRCUMSCRIBED_RADIUS + update
+    # 내다본 끝 자세의 키운 몸(로컬 footprint) 전체가 창 안
+    required = window['horizon'] + RESTAURANT_CIRCUMSCRIBED_RADIUS + RESTAURANT_BODY_CLEARANCE + update
     for key in ('width', 'height'):
         # local_costmap width·height는 정수 [m] 파라미터다 (실수면 타입 오류로 안 뜬다)
         assert isinstance(local[key], int) and not isinstance(local[key], bool)
@@ -148,7 +154,7 @@ def test_window_follows_speed_and_time_steps(nav2_params):
     longer['controller_server']['ros__parameters']['MPPI']['time_steps'] = 80  # H = 3.2 m
     window = restaurant_mppi_window(longer)
     assert window['horizon'] == pytest.approx(3.2)
-    assert window['width'] / 2 >= 3.2 + RESTAURANT_CIRCUMSCRIBED_RADIUS + 0.16
+    assert window['width'] / 2 >= 3.2 + RESTAURANT_CIRCUMSCRIBED_RADIUS + RESTAURANT_BODY_CLEARANCE + 0.16
     assert window['prune_distance'] >= 3.2
     assert window['obstacle_max_range'] >= window['width'] / 2
 
@@ -170,6 +176,9 @@ def test_velocity_smoother_only_in_restaurant_with_mppi_limits(nav2_params):
     assert smoother['max_velocity'] == pytest.approx([0.8, 0.0, 1.5])
     assert smoother['min_velocity'] == pytest.approx([0.0, 0.0, -1.5])
     assert smoother['odom_topic'] == 'odometry/local'
+    # 가속 한계는 식당 기준 원본 a·회전 가속에서
+    assert smoother['max_accel'] == pytest.approx([RESTAURANT_ACCEL, 0.0, RESTAURANT_ANGULAR_ACCEL])
+    assert smoother['max_decel'] == pytest.approx([-RESTAURANT_ACCEL, 0.0, -RESTAURANT_ANGULAR_ACCEL])
     base = nav2_params['velocity_smoother']['ros__parameters']
     # 가속 한계 1.0 m/s^2 이하 (로봇 스펙), 실제 속도 기준(안전 노드가 세웠다 풀어도 0에서 다시 가속)
     assert 0 < base['max_accel'][0] <= 1.0 and -1.0 <= base['max_decel'][0] < 0
@@ -244,7 +253,7 @@ def test_build_overrides_restaurant_keepout_combines_footprint_and_filter(nav2_p
     lc = overrides['local_costmap']['local_costmap']['ros__parameters']
     follow = overrides['controller_server']['ros__parameters']['FollowPath']
     assert gc['plugins'][-1] == 'keepout_filter'
-    assert 'footprint' in gc and gc['footprint'] == lc['footprint']
+    assert 'footprint' in gc and 'footprint' in lc
     assert 'plugins' not in lc  # 필터는 전역 costmap에만 붙는다
     assert follow['vx_max'] == pytest.approx(0.8)
     # MPPI 블록의 다른 값(vx_max·prune_distance 말고)은 기존 nav2_params.yaml 그대로다
@@ -313,3 +322,145 @@ def test_warehouse_profile_unchanged(nav2_params):
     assert (local['obstacle_layer']['scan']['obstacle_max_range'],
             local['obstacle_layer']['scan']['raytrace_max_range']) == pytest.approx((2.5, 3.0))
     assert 'MPPI' not in params['controller_plugins']
+
+
+# --- 식당 기준 원본 한 곳에서 계산 (driving-budget.md 4-1절) ---
+
+def test_restaurant_source_constants_are_the_shared_promise():
+    # 모든 병렬 작업(안전 노드 앞 띠, 목표 자리 검사)이 같은 값을 쓴다
+    assert (RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH) == pytest.approx((0.2825, 0.2685))
+    assert RESTAURANT_CIRCUMSCRIBED_RADIUS == pytest.approx(0.390, abs=1e-3)
+    assert (RESTAURANT_LOCALIZATION_ERROR, RESTAURANT_SAFETY_MARGIN) == pytest.approx((0.05, 0.05))
+    assert RESTAURANT_BODY_CLEARANCE == pytest.approx(RESTAURANT_LOCALIZATION_ERROR + RESTAURANT_SAFETY_MARGIN)
+    assert (RESTAURANT_REACTION_TIME, RESTAURANT_ACCEL, RESTAURANT_MAX_V) == pytest.approx((0.3, 1.0, 0.8))
+
+
+def test_layer_order_global_inflation_over_mppi_clearance_over_safety_line():
+    # 설계 원칙: 전역 팽창 0.85 > MPPI 몸 모양 여유 e+s 0.10 > 안전선 0.05
+    assert RESTAURANT_GLOBAL_INFLATION_RADIUS == pytest.approx(0.85)
+    assert RESTAURANT_GLOBAL_INFLATION_RADIUS > RESTAURANT_BODY_CLEARANCE > RESTAURANT_SAFETY_MARGIN
+
+
+def _signed_area(points):
+    return 0.5 * sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))
+
+
+def _rect_distance(x, y, hl, hw):
+    dx, dy = max(abs(x) - hl, 0.0), max(abs(y) - hw, 0.0)
+    return math.hypot(dx, dy)
+
+
+def test_grown_footprint_is_body_plus_clearance_everywhere():
+    points = grown_footprint(RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_BODY_CLEARANCE)
+    assert len(points) == 12
+    # 꼭짓점이 모두 몸 사각형에서 정확히 e + s 밖 (원호 위)
+    for x, y in points:
+        assert _rect_distance(x, y, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH) == pytest.approx(
+            RESTAURANT_BODY_CLEARANCE, abs=1e-4)
+    # 외접 = 몸 외접 + e + s = 목표 자리 회전 반경 0.49 (padding처럼 모서리가 대각선으로 0.53까지 나가지 않는다)
+    assert max(math.hypot(x, y) for x, y in points) == pytest.approx(
+        RESTAURANT_CIRCUMSCRIBED_RADIUS + RESTAURANT_BODY_CLEARANCE, abs=1e-3)
+    assert max(math.hypot(x, y) for x, y in points) == pytest.approx(0.49, abs=0.005)
+    # 옆·앞 폭 = 반폭·반길이 + e + s
+    assert max(abs(y) for _, y in points) == pytest.approx(RESTAURANT_HALF_WIDTH + RESTAURANT_BODY_CLEARANCE)
+    assert max(abs(x) for x, _ in points) == pytest.approx(RESTAURANT_HALF_LENGTH + RESTAURANT_BODY_CLEARANCE)
+    # 한 방향(시계)으로 도는 단순 다각형 - 넓이가 사각형 ⊕ 원(호를 현으로 깎은 만큼 조금 작다)과 같다
+    expected = (4 * RESTAURANT_HALF_LENGTH * RESTAURANT_HALF_WIDTH
+                + 2 * RESTAURANT_BODY_CLEARANCE * 2 * (RESTAURANT_HALF_LENGTH + RESTAURANT_HALF_WIDTH)
+                + math.pi * RESTAURANT_BODY_CLEARANCE ** 2)
+    area = _signed_area([tuple(p) for p in points])
+    assert area < 0
+    assert -area == pytest.approx(expected, rel=0.01)
+
+
+def test_restaurant_local_footprint_is_grown_body_without_padding(nav2_params):
+    local = _restaurant_local(nav2_params)
+    points = ast.literal_eval(local['footprint'])
+    assert points == grown_footprint(RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_BODY_CLEARANCE)
+    # 여유는 모양에 들어 있다 - padding을 더하면 두 번 센다
+    assert local['footprint_padding'] == 0.0
+
+
+def test_local_inflation_covers_grown_body_circumscribed_plus_one_cell(nav2_params):
+    # ObstaclesCritic은 중심 칸 비용이 "키운 몸 외접 거리의 팽창 비용" 이상일 때만 몸 모양을 검사한다 -
+    # 팽창이 외접보다 짧으면 그 사이 칸이 0이라 모서리 검사를 건너뛴다
+    local = _restaurant_local(nav2_params)
+    base = nav2_params['local_costmap']['local_costmap']['ros__parameters']
+    grown_circumscribed = RESTAURANT_CIRCUMSCRIBED_RADIUS + RESTAURANT_BODY_CLEARANCE
+    radius = local['inflation_layer']['inflation_radius']
+    assert radius >= grown_circumscribed + base['resolution']
+    assert radius == pytest.approx(0.55)
+    # 물류센터 기본 yaml 값은 그대로
+    assert base['inflation_layer']['inflation_radius'] == pytest.approx(0.5)
+
+
+def test_restaurant_global_inflation_is_085_and_warehouse_keeps_055(nav2_params):
+    restaurant = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
+    gc = restaurant['global_costmap']['global_costmap']['ros__parameters']
+    assert gc['inflation_layer'] == {'inflation_radius': pytest.approx(0.85)}
+    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')
+    assert 'inflation_layer' not in warehouse['global_costmap']['global_costmap']['ros__parameters']
+    assert nav2_params['global_costmap']['global_costmap']['ros__parameters']['inflation_layer'][
+        'inflation_radius'] == pytest.approx(0.55)
+
+
+def test_obstacles_critic_checks_footprint_with_body_clearance_margin(nav2_params):
+    follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    critic = follow['ObstaclesCritic']
+    assert critic['consider_footprint'] is True
+    assert critic['collision_margin_distance'] == pytest.approx(RESTAURANT_BODY_CLEARANCE)
+    # 원본은 nav2_profile 한 곳: yaml MPPI 블록에는 이 둘을 적지 않는다
+    base = nav2_params['controller_server']['ros__parameters']['MPPI']['ObstaclesCritic']
+    assert 'consider_footprint' not in base and 'collision_margin_distance' not in base
+
+
+def test_mppi_sampling_stays_nav2_default(nav2_params):
+    # Humble 1.1.20 MPPI에는 가속 제한이 없고, 12/2 측정에서 평활기 잘림의 98 % 이상이 MPPI 샘플 분산이 아닌
+    # 정지·뒤 단계 속도 제한·가속 따라잡기라 분산은 Nav2 기본 그대로 둔다 (driving-budget.md 4-1절)
+    mppi = nav2_params['controller_server']['ros__parameters']['MPPI']
+    assert (mppi['vx_std'], mppi['wz_std'], mppi['temperature'], mppi['gamma']) == pytest.approx((0.2, 0.4, 0.3, 0.015))
+
+
+# --- 목표 방향 제자리 회전 (rotation shim) ---
+
+def _restaurant_follow(nav2_params):
+    return build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+
+
+def test_shim_rotates_in_place_to_goal_heading_inside_goal_tolerance(nav2_params):
+    follow = _restaurant_follow(nav2_params)
+    assert follow['rotate_to_goal_heading'] is True
+    assert follow['closed_loop'] is True
+    # 회전 가속 = 평활기 회전 가속 (shim이 평활기보다 빠르게 올리면 평활기가 자른다)
+    smoother = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['velocity_smoother'][
+        'ros__parameters']
+    assert follow['max_angular_accel'] == pytest.approx(smoother['max_accel'][2])
+
+
+def test_goal_rotation_speed_stops_inside_yaw_tolerance(nav2_params):
+    follow = _restaurant_follow(nav2_params)
+    tol = nav2_params['controller_server']['ros__parameters']['general_goal_checker']['yaw_goal_tolerance']
+    w = follow['rotate_to_heading_angular_vel']
+    assert w == pytest.approx(goal_rotation_speed(tol))
+    # 판정 뒤 더 도는 각 = 반응 t 동안 + 회전 가속으로 세우는 동안 ≤ 2·tol (허용 한쪽 끝에서 판정돼도 반대쪽 끝 안)
+    overshoot = w * RESTAURANT_REACTION_TIME + w ** 2 / (2 * RESTAURANT_ANGULAR_ACCEL)
+    assert overshoot == pytest.approx(2 * tol, abs=2e-3)
+    assert w == pytest.approx(1.07, abs=0.005)
+    # 회전 속도 한계(MPPI wz_max = 평활기 max_velocity) 안
+    assert w <= follow['wz_max']
+
+
+def test_shim_start_rotation_only_when_path_is_behind(nav2_params):
+    follow = _restaurant_follow(nav2_params)
+    # 경로 0.5 m 앞이 옆보다 뒤(> 90°)일 때만 서서 돈다: MPPI는 뒤로 못 가 크게 돈다. 90° 이하는 MPPI 곡선 (모퉁이마다 서지 않게)
+    assert follow['angular_dist_threshold'] == pytest.approx(math.pi / 2)
+    assert follow['vx_min'] == 0.0
+    assert 0 < follow['angular_disengage_threshold'] < follow['angular_dist_threshold']
+
+
+def test_warehouse_follow_path_has_no_shim(nav2_params):
+    follow = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    assert 'primary_controller' not in follow and 'rotate_to_goal_heading' not in follow
