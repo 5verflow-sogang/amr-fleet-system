@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import yaml
 
-from amr_safety.progress_ladder import ACT_CANCEL, ACT_UNLOCK, LadderInput, LadderParams, ProgressLadder
+from amr_safety.progress_ladder import ACT_BLOCK, ACT_CANCEL, ACT_UNLOCK, LadderInput, LadderParams, ProgressLadder
 from amr_safety.stop_reason import (
     BLOCKED,
     CHARGING,
@@ -219,7 +219,7 @@ def ladder_wait(stop_in):
     return None if v is None or v.reason not in LADDER_HOLD_REASONS else v.reason
 
 
-def test_standing_guest_on_path_freezes_ladder_up_to_wait_cap():
+def test_standing_guest_on_path_freezes_ladder_until_handoff():
     # 12/3 이전 사다리는 서 있는 손님(안전 노드가 정적 점을 골라 트랙 없음)을 대기로 안 봐 3 s에 풀었다
     ladder = ProgressLadder()
     standing = GuestTrack(42, 0.9, 0.2, 0.25, 'unknown')
@@ -227,9 +227,12 @@ def test_standing_guest_on_path_freezes_ladder_up_to_wait_cap():
     def obs(t):
         hit = guest_on_path(STRAIGHT, [standing], P, (0.0, 0.0))
         return LadderInput('g', 5.0, (0.0, 0.0), 0.0, ladder_wait(StopInput(STATIC_STOP, has_goal=True, guest=hit)))
-    log = run(ladder, 36.0, obs)
-    assert first(log, ACT_UNLOCK) == pytest.approx(33.0, abs=0.11)            # 대기 30 s + 3 s
-    assert all(stage is None for t, _, stage, _ in log if t < 30.0)
+    log = run(ladder, 62.0, obs)
+    # 12/3 운용 개념 행동 2·7: 손님 앞에서는 풀기 움직임 없이 기다리고 20 s 표시, 60 s 관제로 넘긴다 (30 s 대기 상한 없음)
+    assert first(log, ACT_UNLOCK) is None
+    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
+    assert log[-1][3] is True
+    assert all(stage is None for t, _, stage, _ in log if t < 20.0)
 
 
 def test_ladder_stage_and_handoff_become_recovering_then_blocked():

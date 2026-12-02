@@ -43,7 +43,12 @@
       progress_turn: 0.3        # rad
       route_jump: 0.5           # m. 경로가 이만큼 길어지면 새 길 기준
       wait_hold_s: 1.0
-      wait_cap_s: 30.0
+      wait_cap_s: 30.0          # 손님 아닌 대기만 (손님 대기는 아래 guest_*)
+      # 손님 대기 (12/3 운용 개념 행동 2·7·8): 비집거나 밀지 않고 기다림 → 20 s 막힌 자리 표시로 다른 길 → 60 s 관제로 넘김
+      guest_reroute_s: 20.0
+      guest_handoff_s: 60.0
+      guest_no_unlock_s: 10.0   # 손님 대기 뒤 풀기 금지 = min(이 값, 대기 길이)
+      guest_gap_s: 3.0          # 손님 대기가 이만큼 끊겨야 끝 (트랙 깜빡임에 시계를 다시 세지 않게)
       settle_s: 2.0             # 풀기 뒤 MPPI에 돌려주는 시간
       max_unlocks: 3
       block_ahead: 0.6

@@ -231,6 +231,10 @@ def route_crosses(path_xy, barrier_xy, radius: float = 0.10) -> bool:
 
 
 # ---------------------------------------------------------------------- 사다리
+# 사다리 입력 wait 문자열이 이것으로 시작하면 손님 대기 (escape_node가 정지 이유 이름을 앞에 붙인다)
+GUEST_WAIT_PREFIX = 'WAIT_GUEST'
+
+
 @dataclass(frozen=True)
 class LadderParams:
     unlock_s: float = 3.0             # 진행 없음 → 풀기 움직임 [s]
@@ -243,7 +247,17 @@ class LadderParams:
     max_turn_credit: float = 2 * math.pi   # 거리 진행 없이 회전으로 칠 수 있는 합 [rad]
     route_jump: float = 0.5           # 경로가 이만큼 길어지면 새 길로 보고 기준을 다시 잡는다 [m]
     wait_hold_s: float = 1.0          # 대기 신호가 끊긴 뒤에도 이만큼 대기로 [s] (안전 상태 경계 깜빡임)
-    wait_cap_s: float = 30.0          # 대기가 이보다 길면 다시 센다 [s]
+    wait_cap_s: float = 30.0          # 대기가 이보다 길면 다시 센다 [s] (손님 대기는 아래 guest_* 규칙)
+    # 손님 대기 (운용 개념 12/3 행동 2·7·8): 서 있는 손님 앞에서는 비집거나 미는 움직임 없이 기다리고, guest_reroute_s 뒤
+    # 막힌 자리 표시로 정해진 다른 길을 찾고, 다른 길이 없으면 계속 기다리다 guest_handoff_s에 관제로 넘긴다
+    guest_reroute_s: float = 20.0     # 손님 대기 → 막힌 자리 표시·다른 길 [s]
+    guest_handoff_s: float = 60.0     # 손님 대기 → 관제에 넘기기 [s]
+    # 손님 대기가 끝난 뒤 min(이 값, 그 손님 대기 길이) 안에는 풀기 움직임을 내지 않는다 [s] (손님 쪽으로 밀지 않게).
+    # 대기 길이로 줄이는 이유: 1 s 지나간 행인 때문에 풀기가 10 s 늦어지지 않게 (오래 막은 손님만 10 s)
+    guest_no_unlock_s: float = 10.0
+    # 손님 대기가 이만큼 끊겨야 끝난 것으로 본다 [s]. wait_hold_s(1 s)보다 길게: 서 있는 손님 트랙이 잠깐 끊겨도(가구 대조·
+    # 가려짐) 20 s·60 s 시계를 처음부터 다시 세지 않게 (12/3 검토 5). 몸이 진행하면 이 값과 상관없이 처음부터
+    guest_gap_s: float = 3.0
     settle_s: float = 2.0             # 풀기 뒤 MPPI에 돌려주는 시간 [s]
     max_unlocks: int = 3              # 한 번 서 있는 동안 풀기 횟수
     block_ahead: float = 0.6          # [m] (barrier_points)
@@ -275,12 +289,14 @@ class LadderParams:
         if not all(math.isfinite(v) and v > 0.0 for v in steps) or list(steps) != sorted(steps):
             raise ValueError(f'단계 시간은 양수이고 차례대로 커야 한다: {steps}')
         for name in ('progress_distance', 'progress_move', 'progress_turn', 'max_turn_credit', 'route_jump',
-                     'wait_cap_s', 'block_release_move', 'block_hold_s', 'handoff_retry_s', 'max_dt',
+                     'wait_cap_s', 'guest_reroute_s', 'guest_handoff_s', 'block_release_move', 'block_hold_s', 'handoff_retry_s', 'max_dt',
                      'rate_window_s', 'rate_distance', 'spot_radius', 'detour_cross_radius', 'detour_no_plan_s'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f'{name}는 양수여야 한다: {value}')
-        for name in ('wait_hold_s', 'settle_s', 'block_ahead', 'block_half_width', 'progress_hold_s',
+        if self.guest_reroute_s >= self.guest_handoff_s:
+            raise ValueError(f'guest_reroute_s < guest_handoff_s: {self.guest_reroute_s}, {self.guest_handoff_s}')
+        for name in ('wait_hold_s', 'settle_s', 'guest_no_unlock_s', 'guest_gap_s', 'block_ahead', 'block_half_width', 'progress_hold_s',
                      'detour_settle_s', 'unlock_clearance_floor', 'unlock_min_gain', 'unlock_lookahead', 'near_goal',
                      'unlock_yaw_ok', 'unlock_xy_ok'):
             value = getattr(self, name)
@@ -344,6 +360,12 @@ class _Episode:
     detour_seen_t: float = -math.inf  # 표시 뒤 마지막으로 본 경로의 받은 시각
     detour_cross: int = 0             # 잇달아 표시 선을 지난 경로 수
     detour_ok: bool = False           # 표시를 피한 경로를 한 번 봤다
+    guest_since: Optional[float] = None   # 손님 대기 시작 (끊기면 None)
+    last_guest_t: float = -math.inf   # 마지막 손님 대기 시각
+    guest_len: float = 0.0            # 가장 최근 손님 대기 길이 [s]
+    guest_seen_since: Optional[float] = None  # 손님이 처음 보인 때 (진행으로 다시 세지 않음; 풀기 막기 길이용)
+    guest_blocked: bool = False       # 이 손님 대기에서 표시를 냈다
+    guest_no_detour: bool = False     # 손님 대기 표시 뒤 다른 길이 없었다 (계속 기다린다)
 
 
 class ProgressLadder:
@@ -356,6 +378,7 @@ class ProgressLadder:
         self._wait_until = -math.inf
         # 막힌 자리 표시 (목표가 바뀌어도 거둘 때까지 남는다)
         self.block_t: Optional[float] = None
+        self.block_guest = False          # 지금 표시가 손님 때문에 낸 것 (1 m 진행으로 거두지 않는다)
         self.block_at: Optional[Tuple[float, float]] = None
         self.block_points: Optional[np.ndarray] = None   # 표시 선 (map). 표시할 때 신선한 경로가 없으면 None
         # 넘기기 (목표 id가 바뀌어도 이어진다: amr_bt 재시도는 새 id로 온다)
@@ -430,6 +453,37 @@ class ProgressLadder:
         if obs.wait is not None:
             self._wait_until = now + p.wait_hold_s
         waiting = now < self._wait_until
+        guest = obs.wait is not None and obs.wait.startswith(GUEST_WAIT_PREFIX)
+        if guest:
+            e.last_guest_t = now
+            if e.guest_since is None:
+                e.guest_since = now
+            if e.guest_seen_since is None:
+                e.guest_seen_since = now
+            e.guest_len = now - e.guest_seen_since
+        elif e.guest_since is not None and now - e.last_guest_t > p.guest_gap_s:
+            # 손님이 비켰다. 손님 때문에 낸 표시는 아직 돌아가는 길을 받지 않았으면 거둔다 (비킨 손님 대신 돌아가지 않게).
+            # 돌아가기를 시작했으면 그대로 둔다: 몸을 돌리면 손님이 시야에서 빠져 '비킴'과 구별이 안 된다 (12/3 guest1)
+            if e.guest_blocked and self.blocking and not e.detour_ok:
+                e.blocked = False
+                self._unblock(actions, events, '손님이 비킴')
+            e.guest_since, e.guest_seen_since, e.guest_blocked, e.guest_no_detour = None, None, False, False
+        if e.guest_since is not None and waiting:
+            # 손님 대기: 단계 시계를 멈춘 채 손님 규칙만 (풀기·지우기 없음)
+            held = now - e.guest_since
+            if held >= p.guest_handoff_s:
+                self._handoff(now, e, actions, events, f'손님 대기 {held:.0f} s')
+                return LadderStep(tuple(actions), tuple(events), e.stalled, True)
+            if (held >= p.guest_reroute_s and not e.guest_blocked and not e.guest_no_detour
+                    and not self.blocking):
+                e.guest_blocked = e.blocked = True
+                e.detour_seen_t, e.detour_cross, e.detour_ok = now, 0, False
+                self.block_t, self.block_at, self.block_guest = now, obs.position, True
+                self.block_points = (barrier_points(obs.plan_xy, p.block_ahead, p.block_half_width)
+                                     if obs.plan_xy is not None and len(obs.plan_xy) else None)
+                actions.append(ACT_BLOCK)
+                events.append((ACT_BLOCK, f'손님 대기 {held:.0f} s → 경로 앞 막힌 자리 표시, 정해진 다른 길로'))
+            return LadderStep(tuple(actions), tuple(events), e.stalled, True)
         if waiting:
             if e.wait_since is None:
                 e.wait_since = now
@@ -470,7 +524,8 @@ class ProgressLadder:
             e.cleared = True
             actions.append(ACT_CLEAR)
             events.append((ACT_CLEAR, f'제대로 된 진행 없음 {t:.0f} s → costmap 지우고 재계획'))
-        if (e.idle >= p.unlock_s and e.unlocks < p.max_unlocks and now - e.last_unlock_end >= p.settle_s):
+        if (e.idle >= p.unlock_s and e.unlocks < p.max_unlocks and now - e.last_unlock_end >= p.settle_s
+                and now - e.last_guest_t >= min(p.guest_no_unlock_s, e.guest_len)):
             e.unlocks += 1
             e.last_unlock_end = now           # 끝나면 unlock_finished가 끝 시각으로 다시 적는다
             actions.append(ACT_UNLOCK)
@@ -494,6 +549,7 @@ class ProgressLadder:
         if obs.yaw is not None and (e.anchor_yaw is None or obs.acting):
             e.anchor_yaw = obs.yaw
         progressed = None
+        advanced = False
         if obs.remaining is not None:
             if e.best is None:
                 e.best = obs.remaining
@@ -507,6 +563,7 @@ class ProgressLadder:
                 progressed = f'남은 거리 {e.best:.2f} → {obs.remaining:.2f} m, {moved:.2f} m 움직임'
                 e.turn_credit = 0.0
                 e.best = obs.remaining
+                advanced = True
         if progressed is None and obs.yaw is not None and e.anchor_yaw is not None and not obs.acting:
             turned = abs(wrap(obs.yaw - e.anchor_yaw))
             if turned >= p.progress_turn - 1e-9 and e.turn_credit + turned <= p.max_turn_credit + 1e-9:
@@ -517,6 +574,10 @@ class ProgressLadder:
             e.anchor, e.anchor_yaw = obs.position, obs.yaw
             e.last_small, e.idle, e.unlocks, e.stall_reported = now, 0.0, 0, False
             e.last_unlock_end = -math.inf
+            # 손님 뒤를 따라 실제로 앞으로 가는 중이면 손님 대기 시계(20 s 표시·60 s 넘기기)를 처음부터 (12/3 검토 4).
+            # 제자리 회전은 다시 세지 않는다: MPPI가 0.3 rad씩 흔들면 시계가 계속 밀려 몇 분 넘기지 못한다 (12/3 새 눈 검토 2-1)
+            if advanced and e.guest_since is not None:
+                e.guest_since = now
         self._check_rate(now, obs, e, events)
 
     def _check_rate(self, now, obs: LadderInput, e: _Episode, events):
@@ -546,11 +607,16 @@ class ProgressLadder:
         if not self.blocking:
             return
         p = self.params
-        if now - self.block_t >= p.block_hold_s:
+        # 손님 표시는 시간으로 거두지 않는다: 긴 돌아가기 도중 거두면 NavFn이 손님이 서 있는 원래 길로 되돌아가 표시→대기를
+        # 끝없이 되풀이한다 (12/3 새 눈 검토 2-2). 손님이 비키거나 목표가 끝날 때 거둔다
+        if now - self.block_t >= p.block_hold_s and not self.block_guest:
             self._unblock(actions, events, f'{p.block_hold_s:.0f} s 지남')
             return
         e = self.episode
-        if (e is not None and not e.blocked and obs.position is not None and self.block_at is not None
+        # 손님 때문에 낸 표시는 돌아가는 길 1 m 들어섰다고 거두지 않는다: 거두면 NavFn이 아직 서 있는 손님 쪽 원래 길로 되돌려
+        # 돌아가기가 끝나지 않는다 (12/3 guest1 두 판). 손님이 비키면(그 자리 앞) 또는 block_hold_s에 거둔다
+        if (e is not None and not e.blocked and not self.block_guest and obs.position is not None
+                and self.block_at is not None
                 and math.hypot(obs.position[0] - self.block_at[0],
                                obs.position[1] - self.block_at[1]) >= p.block_release_move):
             self._unblock(actions, events, f'진행해 표시 자리에서 {p.block_release_move:.1f} m 벗어남')
@@ -579,6 +645,12 @@ class ProgressLadder:
             why = f'표시 뒤 {now - max(obs.plan_t, self.block_t):.1f} s 동안 경로 없음 (재계획 실패)'
         if why is None:
             return False
+        if e.guest_blocked:
+            # 손님 때문에 낸 표시: 다른 길이 없으면 표시만 거두고 손님이 비키길 계속 기다린다 (넘기기는 guest_handoff_s)
+            events.append((EV_DETOUR_NONE, f'다른 길 없음: {why} → 표시 거두고 손님 대기 계속'))
+            e.guest_no_detour, e.blocked = True, False
+            self._unblock(actions, events, '손님 대기 다른 길 없음')
+            return False
         events.append((EV_DETOUR_NONE, f'다른 길 없음: {why} → 표시 거두고 바로 넘긴다'))
         self._unblock(actions, events, '다른 길 없음')
         self._handoff(now, e, actions, events, f'표시 뒤 다른 길 없음 (단계 시계 {e.stalled:.0f} s)')
@@ -595,6 +667,7 @@ class ProgressLadder:
 
     def _unblock(self, actions, events, why: str):
         self.block_t = self.block_at = self.block_points = None
+        self.block_guest = False
         actions.append(ACT_UNBLOCK)
         events.append((ACT_UNBLOCK, f'막힌 자리 표시 거둠 ({why})'))
 

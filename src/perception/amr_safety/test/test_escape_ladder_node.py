@@ -102,7 +102,8 @@ def test_ladder_wiring_from_goal_status_to_cancel(node):
 
 def test_ladder_freezes_during_guest_ttc(node):
     node.on_goal_status(_status(2))
-    reports, cancels, blocks, _ = _drive(node, 25.0, safety_reason=SafetyStatus.REASON_COLLISION_RISK,
+    # 20 s까지는 사다리가 아무것도 안 한다 (12/3 운용 개념 행동 2: 손님 앞에서는 기다린다)
+    reports, cancels, blocks, _ = _drive(node, 19.0, safety_reason=SafetyStatus.REASON_COLLISION_RISK,
                                          track=521)
     assert not [e for _, e, _ in reports if e.startswith('ladder')]
     assert not cancels and not blocks
@@ -179,16 +180,38 @@ def _standing_guest(node, x=0.9, y=0.2, track_id=42):
     node.on_obstacles(msg)
 
 
+def test_obstacles_in_odom_frame_are_moved_to_map(node):
+    # 12/3 guest1: 추적 노드는 odom 좌표로 낸다. map이 아니라고 버리면 서 있는 손님을 못 알아본다 → TF로 옮겨 쓴다
+    from geometry_msgs.msg import TransformStamped
+    tf = TransformStamped()
+    tf.header.frame_id, tf.child_frame_id = 'map', 'amr_01/odom'
+    tf.transform.translation.x, tf.transform.translation.y = -8.0, 0.2
+    tf.transform.rotation.z, tf.transform.rotation.w = math.sin(math.pi / 4), math.cos(math.pi / 4)   # 90°
+    node.tf_buffer.set_transform_static(tf, 'test')
+    msg = TrackedObstacleArray()
+    msg.header.frame_id = 'amr_01/odom'
+    o = TrackedObstacle(track_id=7, class_name='unknown', is_dynamic=False, radius=0.2)
+    o.pose.pose.position.x, o.pose.pose.position.y = 1.0, 0.0
+    msg.obstacles.append(o)
+    node.on_obstacles(msg)
+    _, tracks = node.tracks
+    assert tracks[0].x == pytest.approx(-8.0, abs=1e-6) and tracks[0].y == pytest.approx(1.2, abs=1e-6)
+
+
 def test_stop_reason_standing_guest_freezes_ladder(node):
     # 안전 노드는 트랙 없이(정적 점) 세웠지만 경로 앞 0.9 m에 서 있는 손님 트랙 → WAIT_GUEST, 사다리는 30 s까지 멈춤
     node.on_goal_status(_status(9))
     reasons = []
-    reports, cancels, blocks, _ = _drive(node, 25.0, each=lambda t: _standing_guest(node), reasons=reasons)
-    assert not [e for _, e, _ in reports if e.startswith('ladder')]
-    assert not cancels and not blocks
+    reports, cancels, blocks, _ = _drive(node, 30.0, each=lambda t: _standing_guest(node), reasons=reasons)
+    # 20 s: 막힌 자리 표시로 다른 길 찾기. 시험 경로는 그대로 오므로 다른 길 없음 → 표시를 거두고 계속 기다린다.
+    # 넘기기(취소)는 60 s, 풀기 움직임은 없다 (행동 2·7)
+    events = [e for _, e, _ in reports if e.startswith('ladder')]
+    assert events == ['ladder block', 'ladder detour_none', 'ladder unblock']
+    assert blocks and blocks[0][0] == pytest.approx(20.0, abs=0.11)
+    assert not cancels
     assert reasons[0][1:3] == ('WAIT_GUEST', 42)
     assert {r[1] for r in reasons} == {'WAIT_GUEST'}
-    assert 20 <= len(reasons) <= 30                     # 바뀌지 않으면 1 Hz
+    assert 25 <= len(reasons) <= 35                     # 바뀌지 않으면 1 Hz (30 s)
 
 
 def test_stop_reason_follows_ladder_to_blocked(node):

@@ -295,15 +295,29 @@ class EscapeNode(Node):
             self.own_mode = (self.now(), msg.mode)
 
     def on_obstacles(self, msg: TrackedObstacleArray):
+        # 추적 노드는 로봇 odom 좌표로 낸다 (amr_01/odom). 경로(map)와 맞추려면 map 좌표로 옮긴다. 12/3 전에는 map이 아니면
+        # 통째로 버려 amcl에서 서 있는 손님을 경로 앞 손님(WAIT_GUEST)으로 못 알아봤다 → 사다리가 손님 앞에서 풀기로 밀었다
+        # (guest1: 트랙 256이 40 s 내내 있었는데 '복구 중'). 가장 최근 TF를 쓴다 (손님 판정은 0.7 m 띠라 짧은 시차는 괜찮다)
         frame = msg.header.frame_id or self.map_frame
+        cos_t, sin_t, tx, ty = 1.0, 0.0, 0.0, 0.0
         if frame != self.map_frame:
-            if not self._warned_frame:
-                self._warned_frame = True
-                self.get_logger().warn(f'perception/obstacles 좌표 {frame} ≠ {self.map_frame} - 손님 판정에 안 씀')
-            return
-        self.tracks = (self.now(), [
-            GuestTrack(o.track_id, o.pose.pose.position.x, o.pose.pose.position.y, o.radius, o.class_name)
-            for o in msg.obstacles])
+            try:
+                tf = self.tf_buffer.lookup_transform(self.map_frame, frame, Time())
+            except TransformException as e:
+                if not self._warned_frame:
+                    self._warned_frame = True
+                    self.get_logger().warn(f'perception/obstacles {frame} → {self.map_frame} TF 없음 - 이번 트랙 안 씀: {e}')
+                return
+            q = tf.transform.rotation
+            yaw = yaw_from_quaternion(q.x, q.y, q.z, q.w)
+            cos_t, sin_t = math.cos(yaw), math.sin(yaw)
+            tx, ty = tf.transform.translation.x, tf.transform.translation.y
+        tracks = []
+        for o in msg.obstacles:
+            x, y = o.pose.pose.position.x, o.pose.pose.position.y
+            tracks.append(GuestTrack(o.track_id, tx + cos_t * x - sin_t * y, ty + sin_t * x + cos_t * y, o.radius,
+                                     o.class_name))
+        self.tracks = (self.now(), tracks)
 
     def on_localization(self, msg: String):
         self.loc_state = (self.now(), msg.data)
