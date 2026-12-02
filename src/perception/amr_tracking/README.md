@@ -46,7 +46,7 @@
 ## 파라미터
 
 `config/` 의 YAML로 관리한다. 파라미터 변경에 재빌드가 필요 없어야 한다.
-값과 근거는 [config/tracking.yaml](config/tracking.yaml)에 있다. KF·트래커 알고리즘은 [amr_perception_core](../amr_perception_core/README.md)의 `kalman`, `tracker`다.
+값과 근거는 [config/tracking.yaml](config/tracking.yaml)에 있다. 식당(서빙 로봇)은 `tracking.launch.py profile:=restaurant`가 [config/tracking_restaurant.yaml](config/tracking_restaurant.yaml)을 얹어 TTC에 쓰는 몸을 0.565 × 0.537 m로 바꾼다(기본 `warehouse`는 0.6 × 0.4 m). KF·트래커 알고리즘은 [amr_perception_core](../amr_perception_core/README.md)의 `kalman`, `tracker`다.
 
 ## 실행
 

@@ -41,7 +41,7 @@ processes:
   - name: rosbag
     cmd: >-
       exec ros2 bag record -o {run_dir}/rosbag
-      -e '^/(tf|tf_static|amr_01/(scan|ground_truth/odom|plan|cmd_vel|cmd_vel_nav|cmd_vel_controller|dwa/(avoid_mode|passing|local_plan)|safety/status|perception/(obstacles|collision_risks)|local_costmap/costmap|global_costmap/costmap))$'
+      -e '^/(tf|tf_static|amr_01/(scan|ground_truth/odom|plan|cmd_vel|cmd_vel_nav|cmd_vel_controller|dwa/(avoid_mode|passing|local_plan)|safety/status|stop_reason|perception/(obstacles|collision_risks)|local_costmap/costmap|global_costmap/costmap))$'
     stop_first: true
 driver:
   mode: command

@@ -14,6 +14,7 @@ from typing import List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
+from amr_perception_core.body import PERSON_TRACK_MAX_RADIUS
 from amr_perception_core.kalman import ConstantVelocityKF, KalmanConfig
 
 
@@ -56,7 +57,7 @@ class TrackerConfig:
     maneuver_max_speed: float = 0.0
     maneuver_margin: float = 0.15
     maneuver_max_age: float = 0.5
-    maneuver_max_radius: float = 0.4
+    maneuver_max_radius: float = PERSON_TRACK_MAX_RADIUS
     # maneuver_defer_age [s]: 이보다 오래 측정을 못 받은(예측만 하는) 확정 트랙은 보조 연관 뒤에 짝짓는다 (0이면 끔: 확정
     # 트랙 모두 보조 연관 앞). 오래 예측만 한 트랙은 공분산이 커져 게이트가 넓다. 돌아선 사람의 측정을 근처에서 예측만 하던
     # 정적 트랙이 먼저 가져가면, 그 트랙은 빈 공간 증거가 없어(사람이 3 s 안에 지나간 칸을 되밟는다) 0.8~1.5 s 동안 동적이

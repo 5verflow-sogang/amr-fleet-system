@@ -386,8 +386,9 @@ private:
   std::optional<std::pair<uint16_t, std::string>> unable_reason() const
   {
     if (ctx_->zone_state == "failed") {
-      // zone_client가 후진 안전 한도로 멈춰 선 상태(#137): 사람이 확인하기 전엔 움직일 수 없다
-      return std::make_pair(ErrorInfo::TRAFFIC_BACKING_FAILED, std::string("zone_client failed, manual check needed"));
+      // zone_client가 후진 안전 한도로 멈춰 선 상태(#137). zone_client가 failed_release_s(60 s) 뒤 스스로 풀어
+      // 상태가 failed에서 벗어나면 다시 받는다 (12/3 최종설계 U12, 전에는 사람이 확인할 때까지 무기한)
+      return std::make_pair(ErrorInfo::TRAFFIC_BACKING_FAILED, std::string("zone_client failed, auto release pending"));
     }
     if (ctx_->kidnap_state == "failed") {
       // 위치 복구가 실패한 상태(#79). 복구 노드가 failed에서도 수렴하면 tracking으로 돌아오고 그때 다시 받는다.

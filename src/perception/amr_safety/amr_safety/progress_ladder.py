@@ -23,8 +23,9 @@ integ3peak 5호 (bag으로 확인, 시뮬 시각): 시뮬 111 s 출발, 북쪽 �
 - 더 긴 경로로 바뀌면(route_jump 0.5 m 넘게 늘면) 그 길이를 새 기준으로 잡는다 (돌아가는 길을 달리면 다시 줄어든다). 시계는 그대로
 - 제자리 회전은 Nav2가 낸 것만 progress_turn(0.3 rad)마다 진행으로 친다 (출발 회전 180°는 약 3.3 s라 3 s 단계에 걸린다).
   목표 하나에 거리 진행 없이 2π까지만 (빙빙 도는 것은 진행이 아니다). 사다리·탈출이 낸 회전은 세지 않는다
-- 정상 대기는 시계를 멈춘다 (wait): 안전 노드 TTC·움직이는 물체(손님), 구역 클라이언트 허가 대기·대치 양보, 경로 앞 다른 로봇
-  (관제 대치 판정 몫). 손님이 오래 서 있으면 다른 길이 필요하므로 대기가 wait_cap_s(30 s) 넘게 이어지면 다시 센다
+- 정상 대기는 시계를 멈춘다 (wait): 정지 이유 판정(amr_safety.stop_reason.wait_reason)이 WAIT_ZONE·WAIT_ROBOT·WAIT_GUEST
+  (서 있는 손님 포함)이거나 사다리 몫이 아닌 정지(ESTOP·SENSOR·LOCALIZATION)일 때. 대기 판정은 그 한 곳에만 있다.
+  손님이 오래 서 있으면 다른 길이 필요하므로 대기가 wait_cap_s(30 s) 넘게 이어지면 다시 센다
 
 시계 둘 (12/3 장면 stall1_bench_gap_stuck, 75ec422: 처음엔 "작은 진행 한 번이면 처음으로"였다. 1.0 m 통로에서 MPPI가 0.2~0.6 m
 가다 서기를 되풀이하자 그때마다 1단계로 돌아가 90 s에 1.5 m, 지우기·표시·넘기기까지 한 번도 못 갔다):
@@ -229,30 +230,6 @@ def route_crosses(path_xy, barrier_xy, radius: float = 0.10) -> bool:
     return bool(np.min(np.hypot(gap[:, :, 0], gap[:, :, 1])) <= radius + 1e-9)
 
 
-# ---------------------------------------------------------------------- 정상 대기
-def peer_on_path(path_xy, peers_xy, ahead: float = 2.0, radius: float = 0.7) -> Optional[int]:
-    """경로 앞 ahead [m] 안 구간에서 radius [m] 안에 있는 다른 로봇의 번호 (peers_xy 순서), 없으면 None.
-
-    radius 0.7 = 몸 반폭 0.27 × 2(두 로봇) + 여유: 상대 몸이 내 경로 띠에 걸친다. 그런 로봇과 마주 선 것은 관제 대치 양보(standoff)
-    몫이라 사다리가 끼어들지 않는다 (양보 한 바퀴 약 42 s, fleet_manager_restaurant_traffic.yaml)."""
-    p = np.asarray(path_xy, dtype=float).reshape(-1, 2)
-    if p.shape[0] == 0:
-        return None
-    seg_len = np.hypot(*np.diff(p, axis=0).T) if p.shape[0] > 1 else np.zeros(0)
-    cum = np.concatenate(([0.0], np.cumsum(seg_len)))
-    front = p[cum <= ahead + 1e-9]
-    for k, (px, py) in enumerate(peers_xy):
-        if not (math.isfinite(px) and math.isfinite(py)):
-            continue
-        if front.shape[0] and float(np.min(np.hypot(front[:, 0] - px, front[:, 1] - py))) <= radius:
-            return k
-    return None
-
-
-# 구역 클라이언트 상태 중 관제가 세워 둔 것 (amr_zone_client core._STATE_PRIORITY): 허가 대기·후진·대치 양보(backing)·막힘·실패
-ZONE_WAIT_STATES = ('waiting', 'backing', 'blocked', 'failed')
-
-
 # ---------------------------------------------------------------------- 사다리
 @dataclass(frozen=True)
 class LadderParams:
@@ -285,6 +262,13 @@ class LadderParams:
     detour_cross_plans: int = 2       # 이만큼 잇달아 표시 선을 지나면 다른 길 없음 (전역 지우기 직후 한 번은 표시 없이 계획될 수 있다)
     detour_cross_radius: float = 0.10  # [m] (route_crosses)
     detour_no_plan_s: float = 4.0     # 표시 뒤 경로가 이만큼 안 오면 다른 길 없음 [s] (식당 BT 복구 중 재계획 틈 약 2.5 s + 여유)
+    # 풀기 움직임 (Unlocker·unlock_target·unlock_done 값, escape.yaml ladder.*)
+    unlock_clearance_floor: float = 0.10   # 몸 여유를 이 아래로 줄이는 후보는 안 고른다 [m] (e + s)
+    unlock_min_gain: float = 0.02     # 자세 오차가 이만큼은 줄어야 고른다 [m]
+    unlock_lookahead: float = 0.3     # 경로 이만큼 앞 자세로 [m]
+    near_goal: float = NEAR_GOAL      # 남은 경로가 이 안이면 목표 자세로 [m] (MPPI near_goal_distance)
+    unlock_yaw_ok: float = 0.26       # 경로 방향 이 안이면 풀기 끝 [rad] (15°)
+    unlock_xy_ok: float = 0.20        # 목표 자세면 위치도 이 안 [m]
 
     def __post_init__(self):
         steps = (self.unlock_s, self.clear_s, self.detour_s, self.handoff_s)
@@ -297,7 +281,8 @@ class LadderParams:
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f'{name}는 양수여야 한다: {value}')
         for name in ('wait_hold_s', 'settle_s', 'block_ahead', 'block_half_width', 'progress_hold_s',
-                     'detour_settle_s'):
+                     'detour_settle_s', 'unlock_clearance_floor', 'unlock_min_gain', 'unlock_lookahead', 'near_goal',
+                     'unlock_yaw_ok', 'unlock_xy_ok'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f'{name}는 0 이상이어야 한다: {value}')
@@ -376,10 +361,27 @@ class ProgressLadder:
         # 넘기기 (목표 id가 바뀌어도 이어진다: amr_bt 재시도는 새 id로 온다)
         self.cancels = 0
         self.last_cancel_t = -math.inf
+        # 넘긴 뒤 (정지 이유 BLOCKED): 넘기기부터 재시도 취소가 아닌 새 목표가 올 때까지
+        self.handed_off = False
 
     @property
     def blocking(self) -> bool:
         return self.block_t is not None
+
+    def recovery_stage(self) -> Optional[str]:
+        """정지 이유 RECOVERING의 단계: 'block'(표시)·'clear'(지우기)·'unlock'(풀기)·'stall'(멈춤 unlock_s 넘음) 또는 None."""
+        e = self.episode
+        if e is None or e.handed_off:
+            return None
+        if e.blocked:
+            return 'block'
+        if e.cleared:
+            return 'clear'
+        if e.unlocks > 0:
+            return 'unlock'
+        if e.stall_reported or e.stalled >= self.params.unlock_s:
+            return 'stall'
+        return None
 
     def unlock_finished(self, now: float):
         """escape_node: 풀기 움직임이 끝났다 (성공·실패 상관없이). settle_s 동안 MPPI에 돌려준다."""
@@ -414,6 +416,7 @@ class ProgressLadder:
                 return LadderStep(tuple(actions), tuple(events))
             if now - self.last_cancel_t > p.handoff_retry_s:
                 self.cancels = 0
+            self.handed_off = False           # 재시도가 아닌 새 목표: 넘긴 일은 관제가 다시 맡겼다
 
         if e.handed_off:
             return LadderStep(tuple(actions), tuple(events), e.stalled)
@@ -583,6 +586,7 @@ class ProgressLadder:
 
     def _handoff(self, now, e: _Episode, actions, events, why: str):
         e.handed_off = True
+        self.handed_off = True
         self.cancels, self.last_cancel_t = 1, now
         actions.append(ACT_CANCEL)
         events.append((ACT_CANCEL, f'{why} → Nav2 목표 취소, 관제에 넘긴다 (1/{self.params.handoff_cancels})'))
@@ -618,6 +622,8 @@ class Unlocker:
     clearance_floor: float = 0.10
     min_gain: float = 0.02
     reverse_penalty: float = 0.01
+    yaw_ok: float = 0.26
+    xy_ok: float = 0.20
     start_t: Optional[float] = None
     choice: Optional[Candidate] = None
     step_t: float = 0.0
@@ -642,7 +648,7 @@ class Unlocker:
         path_mode = self.mode == MODE_PATH
         if points is None or (path_mode and target_body is None):
             return self._finish('스캔·경로·자세 없음')
-        if path_mode and unlock_done(target_body, near_goal_target):
+        if path_mode and unlock_done(target_body, near_goal_target, self.yaw_ok, self.xy_ok):
             return self._finish(f'경로 방향 맞춤 ({"·".join(self.moves) or "움직임 없음"})')
         if now - self.start_t >= self.attempt_s - 1e-9:
             return self._finish(f'{self.attempt_s:.1f} s 상한 ({"·".join(self.moves) or "움직임 없음"})')
@@ -673,34 +679,3 @@ class Unlocker:
     def _finish(self, why: str):
         self.start_t, self.choice = None, None
         return (0.0, 0.0), why
-
-
-# ---------------------------------------------------------------------- 정상 대기 이유
-# amr_msgs/SafetyStatus 값 (ROS 없이 쓰려고 숫자로, test_progress_ladder가 메시지 정의와 같은지 본다)
-SAFETY_LEVEL_WARNING, SAFETY_LEVEL_ESTOP = 1, 3
-SAFETY_REASON_COLLISION_RISK, SAFETY_REASON_ESTOP_REQUEST, SAFETY_REASON_SENSOR_FAULT = 2, 3, 4
-
-
-def classify_wait(safety: Optional[Tuple[int, int, int]], zone_state: Optional[str],
-                  peer: Optional[str]) -> Optional[str]:
-    """정상 대기 이유 (없으면 None). safety = (level, reason, related_track_id) 또는 None(끊김).
-
-    - 안전 노드 E-Stop·센서 고장: 사다리 몫이 아님
-    - TTC 정지·움직이는 물체(추적 트랙) 때문의 감속·정지: 손님 앞 대기 (손님이 지나가면 풀린다)
-      정적 근접(트랙 없음)은 대기가 아니다 - 5호가 그 경고("근접 0.19 m 진행 경로 밖") 속에서 섰다
-    - 구역 클라이언트 허가 대기·후진·대치 양보·막힘·실패: 관제가 세운 것
-    - 경로 앞 다른 로봇: 관제 대치 양보 몫
-    """
-    if safety is not None:
-        level, reason, track = safety
-        if level >= SAFETY_LEVEL_ESTOP or reason in (SAFETY_REASON_ESTOP_REQUEST, SAFETY_REASON_SENSOR_FAULT):
-            return 'safety:estop'
-        if reason == SAFETY_REASON_COLLISION_RISK:
-            return f'safety:ttc (track {track})'
-        if level >= SAFETY_LEVEL_WARNING and track >= 0:
-            return f'safety:moving (track {track})'
-    if zone_state in ZONE_WAIT_STATES:
-        return f'zone:{zone_state}'
-    if peer is not None:
-        return f'robot:{peer}'
-    return None

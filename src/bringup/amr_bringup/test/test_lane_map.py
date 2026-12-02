@@ -253,7 +253,7 @@ def test_lane_layer_only_on_restaurant_global_costmap(nav2_params):
         assert layer['mask_yaml'] == RESTAURANT_LANE_MASK
         lc = build_overrides(nav2_params, 'restaurant', choice, 'odometry/local')['local_costmap']['local_costmap'][
             'ros__parameters']
-        assert RESTAURANT_LANE_LAYER not in lc and 'plugins' not in lc
+        assert RESTAURANT_LANE_LAYER not in lc and RESTAURANT_LANE_LAYER not in lc.get('plugins', [])
         wh = build_overrides(nav2_params, 'warehouse', choice, 'odometry/local')['global_costmap']['global_costmap'][
             'ros__parameters']
         assert RESTAURANT_LANE_LAYER not in wh.get('plugins', []) and RESTAURANT_LANE_LAYER not in wh

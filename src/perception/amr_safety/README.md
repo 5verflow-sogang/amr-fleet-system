@@ -118,8 +118,8 @@ ros2 topic echo /amr_01/escape/status
 `/fleet/robot_states`.
 
 - 진행 = 남은 경로가 0.10 m 줄고 몸도 0.10 m 움직임, 또는 Nav2가 낸 제자리 회전 0.3 rad(목표당 2π까지)
-- 정상 대기는 시계를 멈춘다 (30 s까지): 안전 노드 TTC·움직이는 물체(트랙), 구역 클라이언트 `waiting`·`backing`·`blocked`·`failed`,
-  경로 앞 2 m 안 다른 로봇(관제 대치 양보 몫). 정적 근접 경고는 대기가 아니다
+- 정상 대기는 시계를 멈춘다 (30 s까지): 아래 정지 이유가 `WAIT_ZONE`·`WAIT_ROBOT`·`WAIT_GUEST`(서 있는 손님 포함)이거나
+  `ESTOP`·`SENSOR`·`LOCALIZATION`일 때. 정적 근접 경고는 대기가 아니다
 
 | 진행 없음 | 하는 일 |
 | --- | --- |
@@ -134,6 +134,29 @@ ros2 topic echo /amr_01/escape/status
 복구가 사다리 풀기와 같은 시각에 끼어들지 않는다. `escape/status`에 `ladder stall`·`ladder unlock`·`ladder unlock_end`·
 `ladder clear_costmaps`·`ladder block`·`ladder detour_ok`·`ladder detour_none`·`ladder unblock`·`ladder cancel_goal`·`ladder progress`·
 `ladder wait_cap`·`ladder handoff_done`이 나온다. 끄려면 `ladder.enabled:=false`.
+
+### 정지 이유 (탈출 노드 안, 식당)
+
+로봇마다 "지금 왜 서 있나"를 한 곳에서만 정해 `stop_reason`(`amr_msgs/msg/StopReason`, 바뀌면 바로 + 1 Hz, reliable·transient_local
+깊이 1)으로 낸다. 사다리(대기면 시계 멈춤)·장면 판정과 측정 요약의 갇힘 K1(`tools/harness/stop_reasons.py`)이 이 값을 쓴다.
+규칙·근거는 [`amr_safety/stop_reason.py`](amr_safety/stop_reason.py) 머리말, 값은 `config/escape.yaml`의 `stop_reason`.
+구독만 더한다 (새 프로세스·참가자 없음): `perception/obstacles`, `kidnap_recovery/state`, `docking/dock/_action/status`, `/map`.
+
+| 순서 | 이유 | 언제 |
+| --- | --- | --- |
+| 1 | `ESTOP`·`SENSOR` | 안전 노드 E-Stop·E-Stop 요청·관제 E-Stop 모드 / 센서 고장·안전 상태 끊김 |
+| 2 | `LOCALIZATION` | `kidnap_recovery/state`가 `tracking`이 아님 |
+| 3 | `WAIT_ZONE` | 구역 클라이언트 `waiting`·`backing`·`blocked`·`failed` (움직여도) |
+| 4 | `WAIT_ROBOT` | 경로 앞 2 m 안 구간에서 중심 0.7 m 안 다른 로봇 (`peer_id`) |
+| 5 | `WAIT_GUEST` | 경로 앞 2 m, 경로에서 몸 반폭 + 0.35 안 사람 트랙(서 있든 움직이든, `track_id`), 또는 안전 노드가 트랙 때문에 감속·정지 |
+| 6 | `SAFETY_STOP` | 사람·로봇 없이 안전 노드가 세움 (정적: 바깥 층 버그 신호) |
+| 7 | `RECOVERING` | 사다리 멈춤(3 s)·풀기·지우기·표시, 탈출 |
+| 8 | `BLOCKED` | 사다리가 목표를 취소함 (새 목표 또는 15 s까지) |
+| 9 | `DOCKING`·`MOVING`·`CHARGING`·`IDLE` | |
+
+4~6은 목표·도킹 중일 때만, 몸이 움직이면(0.05 m/s 또는 0.15 rad/s, 사다리·탈출 움직임은 빼고) 4~8 대신 `MOVING`.
+사람 트랙은 사람 층과 같게 고른다: 클래스 빈칸·`unknown`·`person`, 반경 0.45 m 이하, 다른 로봇 중심 0.4 m 밖, `person`이 아니면
+정적 지도 점유 칸 0.15 m 밖. 끄려면 `stop_reason.enabled:=false`.
 
 ## E-Stop 버튼 (RViz2)
 

@@ -14,3 +14,11 @@
     </description>
   </class>
 </library>
+<library path="people_layer">
+  <class type="amr_nav2_plugins::PeopleLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      perception/obstacles 트랙 중 사람을 몸 + 개인 공간(LETHAL)과 바깥 비용 경사로 그리는 costmap 레이어.
+      움직이는 사람은 속도 방향으로 앞까지 늘리고, 다른 로봇 자리·정적 지도 위·유령·오래된 트랙은 뺀다 (식당).
+    </description>
+  </class>
+</library>

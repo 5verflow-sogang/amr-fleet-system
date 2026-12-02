@@ -125,6 +125,7 @@ seed로 묶이지 않는 무작위성도 있다. 같은 seed로 다시 돌려도
 - (b) 단계별 속도: `ground_truth/odom` 속력의 최고·p95·움직일 때 평균, 명령 단계별(평활 전·후·최종) 최고 선속도. 느린 원인이 MPPI 요청인지, 평활기인지, 안전 노드(`cmd_vel`)인지 가른다
 - (c) 다른 로봇 상자 어긋남: `fleet_peer_layer`와 같은 방식(`/fleet/robot_states` 2 Hz를 마지막 두 상태 속도로 최대 1 s 외삽)으로 그린 상자 중심이 실제 위치(`ground_truth/odom`)에서 얼마나 떨어졌나(p50·p95·최대). 상태 자체의 위치 오차(= 위치추정 오차)도 따로 낸다
 - (d) 최소 간격·제어 주기 놓침: 로봇끼리(몸 사각형 사이, 정답 위치)·정적 장애물(정답 지도 점유 칸과 몸 사각형 사이)의 최소 간격, `stack.log`의 `Control loop missed its desired rate` 경고 횟수(로봇별)
+- (f) 갇힘 K1: 로봇마다 `stop_reason`(amr_safety 탈출 노드의 정지 이유)이 갇힘 단계(`RECOVERING`·`BLOCKED`)에 있던 시간 합·최장·넘기기 횟수. 손님·구역·로봇 대기(`WAIT_*`)는 갇힘이 아니라 따로 적는다 (`stop_reasons.py`, 장면 판정과 같은 함수). `stop_reason`이 없는 옛 bag이면 이 절이 빠진다
 
 ```bash
 tools/harness/docker_run.sh restaurant_soak_mppi -n 1 --label mppi
@@ -150,7 +151,7 @@ tools/harness/scenes.py --skip-build stall4_pickup_align   # 코드를 안 바�
 python3 tools/harness/scene_draft.py <run_dir> --robot amr_05 --t 133 --lead 14 --name <이름> --out tools/harness/scenes/<이름>.yaml
 ```
 
-- 장면 파일 형식은 `scene.py` 머리말: 로봇 시작 자세·목표(Nav2 `NavigateToPose` 또는 관제 작업 하나), 손님(fixed·stand·path), 시간 상한, 판정(`judge`: 도착 시간, 못 움직인 최장 구간 = 갇힘, 정적·손님·로봇 최소 간격, 정적 안전 정지 시간, 진행 실패 수). `expect: fail`은 아직 못 고친 재현 장면이다 — 고쳐서 통과하면 `pass`로 바꾼다. 표의 `(!)`는 기대와 다른 장면이다.
+- 장면 파일 형식은 `scene.py` 머리말: 로봇 시작 자세·목표(Nav2 `NavigateToPose` 또는 관제 작업 하나), 손님(fixed·stand·path), 시간 상한, 판정(`judge`: 도착 시간, 갇힘 = 정지 이유 `RECOVERING`·`BLOCKED` 시간 합 `max_blocked_s`·넘기기 `max_handoffs` — 대기는 빼고 따로 적는다, 정지 이유 기록이 없는 옛 실행만 못 움직인 최장 구간 `max_stuck_s`, 정적·손님·로봇 최소 간격, 정적 안전 정지 시간, 진행 실패 수). `expect: fail`은 아직 못 고친 재현 장면이다 — 고쳐서 통과하면 `pass`로 바꾼다. 표의 `(!)`는 기대와 다른 장면이다.
 - 관제 작업이 없는 장면은 관제·BT를 띄우지 않는다(`fleet:=false bt:=false`). 작업이 없어도 `fleet: true`면 관제·BT를 띄운다(전체 측정처럼 `fleet_peer_layer`·대치 해소, 구역 허가 없음 `zones_none`), `zones: zones_restaurant.yaml`이면 그 구역 허가로 띄우고 로봇마다 구역 허가를 기다린 시간(`zone_client/state` waiting·blocked 합)을 판정에 남긴다(`judge.max_zone_wait_s`로 상한). 스폰 간격 3 s. 판정의 안전 정지 원인·간격은 `mppi_metrics.py`를 그대로 쓴다.
 - 손님을 오래 세웠다 비키게 하려면 고정 손님에 `leave: {after_s, to, speed, trigger_within_m}`: 로봇이 손님 `trigger_within_m` 안에 처음 온 뒤 `after_s`가 지나면 장면 드라이버가 Gazebo `set_pose`로 `to`(점 하나 또는 꺾은선)를 따라 옮긴다(이동 노드는 그대로 고정). 결과 `scene_result.md`에 손님 움직임 시각이 남는다.
 - 눈으로 보기: `python3 tools/harness/scene_clip.py <run_dir> [--speed 4]` → 위에서 본 짧은 영상 `scene_clip.mp4`(ffmpeg 없으면 `.gif`)와 마지막 장면 `scene_clip.png`. 지도 + 로봇 몸(정답 위치)·자국 + 손님. `scene_drive.json`만 읽어 ROS가 필요 없다 (맥: `uv run --with numpy --with matplotlib --with pyyaml python …`).

@@ -43,7 +43,7 @@ processes:
   - name: rosbag
     cmd: >-
       exec ros2 bag record -o {run_dir}/rosbag
-      -e '^/(tf|tf_static|amr_01/(scan|ground_truth/odom|plan|cmd_vel|cmd_vel_nav|safety/status|local_costmap/costmap))$'
+      -e '^/(tf|tf_static|amr_01/(scan|ground_truth/odom|plan|cmd_vel|cmd_vel_nav|safety/status|stop_reason|local_costmap/costmap))$'
     stop_first: true
 config_patch:
   amr_bringup/config/nav2_params.yaml:

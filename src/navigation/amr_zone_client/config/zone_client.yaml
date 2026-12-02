@@ -73,10 +73,23 @@
     # 중에도 resend_period_s마다 ACCESS를 보내 서버 last_seen을 갱신하므로, 더는 서버
     # release_timeout_s(amr_fleet_manager.yaml 기본 30 s)보다 작아야 할 필요가 없다
     backing_timeout_s: 45.0
+    # 후진 안전 한도로 FAILED가 되면 이 시간(s) 뒤 스스로 반납하고 IDLE로 (12/3 최종설계 U12). 0이면 안 푼다(옛 동작:
+    # 사람이 확인할 때까지 BT가 MODE_ERROR로 할당에서 빠짐). 실패 보고는 BT의 작업 실패 TRAFFIC_BACKING_FAILED
+    failed_release_s: 60.0
     # 대치 양보 (서버 traffic.standoff, ZoneGrant zone_id standoff:back|forward): 그 방향으로 yield_distance_m 움직이고
     # yield_hold_s 서 있다가 끝낸다. 속도는 backing_speed_mps. yield_timeout_s 안에 다 못 가면 그 자리에서 서 있기로 넘어간다
     yield_distance_m: 0.6
     yield_hold_s: 8.0
     yield_timeout_s: 10.0
-    # 비킬 쪽 확인용 LiDAR (상대 토픽). 차체 끝에서 yield_distance_m + 0.1 m 안에 점이 있으면 움직이지 않고 서 있기만 한다
+    # 양보 지시를 받을 때 구역(한 대 폭 통로) 안이면 yield_distance_m 대신 그 구역을 빠져나가 backing_margin_m 더 간 곳까지
+    # 물러난다 (12/3 최종설계 U12). 한도는 backing_max_distance_m·backing_timeout_s. false면 어디서나 yield_distance_m
+    yield_exit_zone: true
+    # 비킬 쪽 확인용 LiDAR (상대 토픽). 차체 끝에서 yield_distance_m + yield_check_margin_m 안, 옆으로 반폭 + 같은 여유 안에
+    # 점이 있으면 움직이지 않고 서 있기만 한다
     scan_topic: scan
+    # 위 확인에 쓰는 차체 (물류 로봇 0.6 x 0.4 m). 식당 서빙 로봇은 zone_client_restaurant.yaml (launch profile:=restaurant)
+    body_half_length_m: 0.3
+    body_half_width_m: 0.2
+    # LiDAR가 차체 중심 앞 이만큼 (amr_description extrinsics.yaml lidar xyz[0], 두 몸 같음)
+    lidar_x_m: 0.15
+    yield_check_margin_m: 0.1

@@ -40,26 +40,33 @@ from amr_safety.progress_ladder import (
     EV_WAIT_CAP,
     MODE_CLEARANCE,
     MODE_PATH,
-    SAFETY_LEVEL_ESTOP,
-    SAFETY_LEVEL_WARNING,
-    SAFETY_REASON_COLLISION_RISK,
-    SAFETY_REASON_ESTOP_REQUEST,
-    SAFETY_REASON_SENSOR_FAULT,
     LadderInput,
     LadderParams,
     ProgressLadder,
     Unlocker,
     barrier_points,
     choose_unlock,
-    classify_wait,
     path_length,
-    peer_on_path,
     point_along,
     route_crosses,
     to_body,
     unlock_target,
     wrap,
 )
+from amr_safety.stop_reason import (
+    LADDER_HOLD_REASONS,
+    SAFETY_LEVEL_WARNING,
+    SAFETY_REASON_COLLISION_RISK,
+    StopInput,
+    peer_on_path,
+    wait_reason,
+)
+
+
+def classify_wait(safety, zone, peer):
+    """사다리 대기 입력 = 정지 이유 판정의 대기 (escape_node와 같은 규칙, 목표 수행 중)."""
+    v = wait_reason(StopInput(safety=safety, zone=zone, has_goal=True, peer=None if peer is None else (peer, 1.0)))
+    return None if v is None or v.reason not in LADDER_HOLD_REASONS else f'{v.reason} {v.detail}'
 
 L, W = 0.565, 0.537
 HX, HY = L / 2, W / 2
@@ -283,25 +290,6 @@ def test_guest_standing_over_wait_cap_counts_again():
     assert first(log, ACT_UNLOCK) == pytest.approx(33.0, abs=0.11)
 
 
-def test_classify_wait():
-    assert classify_wait((2, SAFETY_REASON_COLLISION_RISK, 5), None, None).startswith('safety:ttc')
-    assert classify_wait((SAFETY_LEVEL_WARNING, 1, 5), None, None).startswith('safety:moving')
-    assert classify_wait((2, 1, -1), None, None) is None                    # 정적 근접 정지는 대기 아님
-    assert classify_wait((SAFETY_LEVEL_ESTOP, 0, -1), None, None) == 'safety:estop'
-    assert classify_wait((2, SAFETY_REASON_SENSOR_FAULT, -1), None, None) == 'safety:estop'
-    assert classify_wait((0, 0, -1), 'backing', None) == 'zone:backing'
-    assert classify_wait((0, 0, -1), 'approaching', None) is None
-    assert classify_wait(None, 'idle', 'amr_02') == 'robot:amr_02'
-
-
-def test_safety_constants_match_message():
-    msg = pytest.importorskip('amr_msgs.msg')
-    s = msg.SafetyStatus
-    assert (SAFETY_LEVEL_WARNING, SAFETY_LEVEL_ESTOP) == (s.LEVEL_WARNING, s.LEVEL_ESTOP)
-    assert (SAFETY_REASON_COLLISION_RISK, SAFETY_REASON_ESTOP_REQUEST, SAFETY_REASON_SENSOR_FAULT) == (
-        s.REASON_COLLISION_RISK, s.REASON_ESTOP_REQUEST, s.REASON_SENSOR_FAULT)
-
-
 # ---------------------------------------------------------------------- 4. 관제 대치 양보 대기
 def test_standoff_yield_backing_is_not_a_stall():
     # 관제 standoff: 0.6 m 비키고(남은 거리 +0.6 = 새 길 기준) 8 s 서 있기 (zone_client/state backing) → 다시 진행
@@ -320,14 +308,14 @@ def test_standoff_yield_backing_is_not_a_stall():
 
 def test_peer_robot_ahead_waits_for_fleet_standoff():
     path = np.column_stack((np.linspace(0, 5, 51), np.zeros(51)))
-    assert peer_on_path(path, [(1.2, 0.3)]) == 0
-    assert peer_on_path(path, [(1.2, 1.2), (3.5, 0.0)]) is None              # 옆 통로, 2 m보다 멀리
+    assert peer_on_path(path, [('amr_02', 1.2, 0.3)])[0] == 'amr_02'
+    assert peer_on_path(path, [('a', 1.2, 1.2), ('b', 3.5, 0.0)]) is None    # 옆 통로, 2 m보다 멀리
     ladder = ProgressLadder()
 
     def obs(t):
         peer = 'amr_02' if t < 40.0 else None                            # 관제 양보 두 바퀴 약 42 s 안쪽
         if t < 40.0:
-            return LadderInput('g', 5.0, (0.0, 0.0), 0.0, classify_wait(None, 'idle', peer))
+            return LadderInput('g', 5.0, (0.0, 0.0), 0.0, classify_wait((0, 0, -1), 'idle', peer))
         return LadderInput('g', 5.0 - 0.3 * (t - 40.0), (0.3 * (t - 40.0), 0.0), 0.0)
     log = run(ladder, 50.0, obs)
     # 30 s까지는 대기로 빼고, 그 뒤 3 s에 풀기 (로봇이 아직 앞에 있으면 안전 규칙이 다가가는 후보를 거른다), 8 s에 지우기.

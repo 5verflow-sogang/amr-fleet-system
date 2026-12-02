@@ -261,6 +261,65 @@ def safety_band_critic(model_dt: float) -> dict:
     }
 
 
+# --- 사람 층 (amr_nav2_plugins PeopleLayer, 식당 로컬 costmap만) ---
+# 손님은 LiDAR(0.38 m)에 다리 몇 점으로만 보여 MPPI가 손님 옆 0.65 m 틈으로 비집고 들어가 끼었다(12/3 guest1_block40,
+# 손님 간격 0.086 m). 추적 노드 perception/obstacles를 몸 + 개인 공간으로 칠해 그 틈을 닫는다 (주행설계 종합해법 3절).
+# 사람 몸 반경 [m] = 추적 노드 사람 최소 반경(amr_tracking tracking.yaml min_radius_values·dynamic_min_radius 0.25)
+RESTAURANT_PERSON_RADIUS = 0.25
+# 몸 밖 LETHAL 폭 [m] = 추적 위치 오차 몫 0.10 (12/3 개정: 벽은 이것까지, 개인 공간은 아래 경사 비용).
+# 손님 실제 간격 = 이 값 + MPPI 키운 몸 여유(e + s 0.10) - 위치 오차 e 0.05 ≥ 0.15 m → K3(≥ 0.10)을 벽만으로 지킨다.
+# 0.35(개인 공간까지 벽)였을 때: 앉은 손님 자리 11곳 중 9곳이 1.15 m 통로 옆이라 1.15 - 0.6 = 0.55 m < 키운 몸 폭 0.737 m,
+# 손님이 앉아 있는 40~120 s 동안 통로가 닫혔다(정답 지도 계산). 0.10이면 0.80 - 0.737 = 0.06 m 남는다(좁음 - 측정에서 확인).
+# 안전 노드 정지 띠보다 바깥이다: 0.3 m/s 띠 0.185 m < 벽 0.10 + 키운 몸 0.10 (다리 점은 몸 표면보다 약 0.1 m 안쪽)
+RESTAURANT_PERSONAL_SPACE = 0.10
+# 그 바깥 비용 경사 폭 [m] (252 → 1 선형) = 개인 공간. 넓으면 MPPI가 멀리 비키고 좁으면 천천히 붙어 지나간다.
+# 몸 표면에서 0.6 m까지 = 안전 노드 경고 원(움직이는 트랙 1.0 m, 0.6 m/s 상한) 안쪽
+RESTAURANT_PERSON_RAMP = 0.5
+# 움직이는 사람을 속도 방향으로 늘려 그릴 시간 [s] = 안전 노드 TTC 정지(ttc_critical 1.0 s). 늘릴 최소 속력 = 안전 노드
+# moving_min_speed 0.15 m/s (멈춘 사람의 속도 잡음으로 늘리지 않게)
+RESTAURANT_PERSON_PREDICT_TIME = 1.0
+RESTAURANT_PERSON_MOVING_MIN_SPEED = 0.15
+# 다른 로봇 자리(/fleet/robot_states, FleetPeerLayer와 같은 외삽)에서 이 거리 안 트랙은 로봇 (서빙 로봇은 LiDAR에 가운데 봉 하나)
+RESTAURANT_PERSON_PEER_EXCLUSION = 0.4
+# 이보다 큰 트랙은 사람이 아니다 (테이블·벽 덩어리) [m] = amr_perception_core body.PERSON_TRACK_MAX_RADIUS.
+# 식당 녹화 17회 손님 트랙 반경 최대 0.302, 0.40~0.45 사이 0.03 % (12/3 인지 상수 정리)
+RESTAURANT_PERSON_MAX_RADIUS = 0.40
+# 유령·오래된 트랙: 처음 보인 뒤 0.5 s(추적 10 Hz 5번, 확정 3번 뒤) 지나야 그리고, 추적이 1.0 s(안전 노드 tracks_timeout) 끊기면 지운다
+RESTAURANT_PERSON_MIN_AGE = 0.5
+RESTAURANT_PERSON_TRACK_TIMEOUT = 1.0
+# 한 번 그린 사람은 가구 대조(0.15 m)·반경 거르기에 걸려도 1.5 s 더 그린다 - 앉은 손님 중심이 가구에서 0.20~0.25 m라
+# 다리 점이 흔들리면 사람↔가구가 바뀌어 MPPI 길이 흔들린다 (12/3 설계 U4)
+RESTAURANT_PERSON_HOLD_TIME = 1.5
+RESTAURANT_PEOPLE_LAYER = 'people_layer'
+
+
+def restaurant_people_layer(base_plugins: list) -> dict:
+    """costmap 하나에 덮어쓸 plugins(팽창 층 바로 앞에 사람 층) + people_layer 블록.
+
+    팽창 층 앞: 팽창 층이 core 둘레 비용을 다른 장애물과 같은 규칙으로 얹는다.
+    """
+    plugins = [p for p in base_plugins if p != RESTAURANT_PEOPLE_LAYER]
+    at = plugins.index('inflation_layer') if 'inflation_layer' in plugins else len(plugins)
+    plugins.insert(at, RESTAURANT_PEOPLE_LAYER)
+    return {
+        'plugins': plugins,
+        RESTAURANT_PEOPLE_LAYER: {
+            'plugin': 'amr_nav2_plugins::PeopleLayer',
+            'enabled': True,
+            'body_radius': RESTAURANT_PERSON_RADIUS,
+            'personal_space': RESTAURANT_PERSONAL_SPACE,
+            'ramp_width': RESTAURANT_PERSON_RAMP,
+            'predict_time': RESTAURANT_PERSON_PREDICT_TIME,
+            'moving_min_speed': RESTAURANT_PERSON_MOVING_MIN_SPEED,
+            'peer_exclusion': RESTAURANT_PERSON_PEER_EXCLUSION,
+            'max_radius': RESTAURANT_PERSON_MAX_RADIUS,
+            'min_age': RESTAURANT_PERSON_MIN_AGE,
+            'track_timeout': RESTAURANT_PERSON_TRACK_TIMEOUT,
+            'hold_time': RESTAURANT_PERSON_HOLD_TIME,
+        },
+    }
+
+
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
     """{'global_costmap', 'local_costmap', 'MPPI', 'progress_checker', 'velocity_smoother'}에 덮어쓸 키만.
 
@@ -297,6 +356,9 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
         nav2_params['global_costmap']['global_costmap']['ros__parameters']['plugins'])
     global_costmap[RESTAURANT_LANE_LAYER] = {
         'plugin': 'amr_nav2_plugins::LaneCostLayer', 'enabled': True, 'mask_yaml': RESTAURANT_LANE_MASK}
+    # 사람 층 (식당 사람 층 블록): 로컬만, 팽창 층 바로 앞. 전역에는 그리지 않는다 (12/3 설계 U5: 잠깐 선 손님에도 멀리 돌고
+    # 1 Hz 재계획마다 길이 흔들리며 가짜 사람이 전역 경로까지 흔든다. 서서 막은 손님은 로컬이 막고, 오래면 사다리 표시가 돌린다)
+    local.update(restaurant_people_layer(base_local['plugins']))
     # critic 팽창 값은 실제로 뜨는 local_costmap 값(원본 yaml + 이 프로필 오버레이를 합친 것)에서 읽는다.
     # 원본만 읽으면 프로필이 inflation_layer를 바꿀 때 critic이 옛 값으로 비용을 거리로 되돌린다
     local_inflation = _deep_update(base_local['inflation_layer'], local.get('inflation_layer', {}))
@@ -324,7 +386,9 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'vx_max': RESTAURANT_MAX_V,
             'prune_distance': window['prune_distance'],
             # Nav2 기본 critic 구성 + 안전 노드 규칙(ObstaclesCritic 바로 뒤). 물류센터(DWA)는 그대로
-            'critics': _with_safety_band(_with_footprint_obstacles(mppi['critics'])),
+            # PreferForward는 뺀다: vx_min 0이라 뒤로 가는 궤적이 없어 비용이 늘 0인데 2000 궤적마다 계산만 쓴다 (설계 U6)
+            'critics': _with_safety_band(_with_footprint_obstacles(
+                [c for c in mppi['critics'] if c != 'PreferForwardCritic'])),
             'SafetyBandCritic': safety_band_critic(mppi['model_dt']),
             # yaml ObstaclesCritic 블록(Nav2 기본 가중치) + 식당 값을 같은 파라미터 이름 그대로 새 critic 이름 아래로
             RESTAURANT_OBSTACLES_CRITIC: _deep_update(mppi['ObstaclesCritic'], {
@@ -459,9 +523,27 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '',
     return {'plugins': base + ['speed_filter'], 'speed_filter': speed_filter}
 
 
+def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'navfn') -> dict:
+    """planner_server에 덮어쓸 키 (GridBased 블록). warehouse면 빈 dict.
+
+    식당은 nav2_params.yaml planner_server.EscapePlanner 블록(출발 탈출, navigation.md 3-8)을 GridBased 자리에 얹는다.
+    11/30 4시간 운용에서 추정 위치가 테이블·벤치 팽창 안에 들어간 로봇이 NavFn 경로를 끝까지 못 받았다(13,657번).
+    planner:=astar면 우리 A*(AStar 블록의 plugin)를 inner로 감싼다 - nav2.launch.py가 AStar 블록을 GridBased.*로 이미 얹는다.
+    """
+    if profile not in PROFILES:
+        raise ValueError(f'nav2_profile은 {", ".join(PROFILES)} 중 하나: {profile!r}')
+    if profile == 'warehouse':
+        return {}
+    blocks = nav2_params['planner_server']['ros__parameters']
+    escape = dict(blocks['EscapePlanner'])
+    if planner == 'astar':
+        escape['inner_plugin'] = blocks['AStar']['plugin']
+    return {'GridBased': escape}
+
+
 def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
-    ladder_block_topic: str = '',
+    ladder_block_topic: str = '', planner: str = 'navfn',
 ) -> dict:
     """로봇 하나의 controller_server(FollowPath)·global_costmap·local_costmap(·velocity_smoother)에 덧붙일 오버레이 전체.
 
@@ -469,6 +551,7 @@ def build_overrides(
     parameters 소스로 얹는다. FollowPath에는 프로필의 컨트롤러 블록(CONTROLLER_BLOCK: 물류센터 DWA, 식당 MPPI)을
     등록한다. 기본(warehouse, none)은 지금 controller_server override와 똑같고 global_costmap·local_costmap 쪽은
     빈 dict(변경 없음), velocity_smoother 키는 없다.
+    식당은 planner_server(출발 탈출 EscapePlanner, PR #402)도 덮어쓴다. planner: 그 안쪽 플래너(navfn/astar).
     ladder_block_topic: 진행 감시 사다리 표시를 받을 절대 토픽 (식당 전역 costmap 관측원이 있을 때만 쓴다)
     """
     params = nav2_params['controller_server']['ros__parameters']
@@ -493,6 +576,7 @@ def build_overrides(
         controller_over['progress_checker'] = profile_over['progress_checker']
     overrides = {
         'controller_server': {'ros__parameters': controller_over},
+        'planner_server': {'ros__parameters': planner_profile_overrides(nav2_params, profile, planner)},
         'global_costmap': {'global_costmap': {'ros__parameters': global_over}},
         'local_costmap': {'local_costmap': {'ros__parameters': local_over}},
     }

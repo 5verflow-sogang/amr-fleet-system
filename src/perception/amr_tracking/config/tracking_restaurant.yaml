@@ -1,0 +1,15 @@
+# 식당(서빙 로봇, amr_bringup body:=serving) 덮어쓰기. tracking.launch.py profile:=restaurant가 tracking.yaml 뒤에 얹어
+# 여기 적은 키만 바뀐다. 물류센터 값(tracking.yaml)은 그대로다.
+/**/tracking:
+  ros__parameters:
+    # 서빙 로봇 몸체. 원본 amr_bringup nav2_profile.py 식당 블록 (amr_perception_core body.py, 테스트가 같은지 본다).
+    # 물류 0.6 × 0.4 m 그대로면 옆으로 6.9 cm 좁게 봐 TTC가 안전 노드(safety_restaurant.yaml)·MPPI와 어긋난다
+    robot_length: 0.565
+    robot_width: 0.537
+
+# 평가 노드(tracking_eval)를 식당에서 돌릴 때: TTC 몸을 추적 노드와 같게
+/**/tracking_eval:
+  ros__parameters:
+    robot_length: 0.565
+    robot_width: 0.537
+    ttc_offset: 0.5325        # m. 차체 반길이 0.2825 + 작업자 반경 0.25 (perception.md 1-7 D1과 같은 식)

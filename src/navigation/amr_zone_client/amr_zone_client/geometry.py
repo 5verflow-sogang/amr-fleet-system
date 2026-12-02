@@ -5,6 +5,7 @@ Rect는 (x_min, x_max, y_min, y_max) (zones.yaml의 area_world 순서, m).
 
 from __future__ import annotations
 
+import math
 from typing import Optional, Sequence, Tuple
 
 Point = Tuple[float, float]
@@ -178,3 +179,26 @@ def ramp_cap_down(
     else:
         result = max(target_v, prev_v - decel * dt)
     return None if result >= no_limit_value else result
+
+
+def scan_blocks_direction(
+    ranges: Sequence[float], angle_min: float, angle_increment: float, range_min: float, range_max: float,
+    direction: float, half_length: float, half_width: float, lidar_x: float, reach_beyond_body: float,
+    side_margin: float,
+) -> bool:
+    """대치 양보로 움직일 방향(+1 앞, -1 뒤)에 스캔 점이 있나.
+
+    차체 끝(half_length)에서 reach_beyond_body까지, 옆으로 half_width + side_margin 안. 스캔은 LiDAR 좌표(앞 x),
+    LiDAR는 차체 중심 앞 lidar_x에 있다. 차체 크기는 로봇마다 다르다(물류 0.6 x 0.4, 식당 0.565 x 0.537):
+    좁게 잡으면 긴 후진(구역 입구까지) 중 옆 뒤 모서리가 의자·손님 다리를 못 본다.
+    """
+    angle = angle_min
+    for r in ranges:
+        if range_min <= r <= range_max:
+            x = r * math.cos(angle) + lidar_x
+            y = r * math.sin(angle)
+            along = direction * x
+            if half_length < along <= half_length + reach_beyond_body and abs(y) <= half_width + side_margin:
+                return True
+        angle += angle_increment
+    return False

@@ -13,7 +13,7 @@ from amr_bringup.nav2_profile import (
     RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BAND_HYSTERESIS, RESTAURANT_BAND_MINIMUM,
     RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_PATH_HORIZON_MIN,
     RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
-    RESTAURANT_MAX_V, RESTAURANT_OBSTACLES_CRITIC, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides,
+    RESTAURANT_MAX_V, RESTAURANT_OBSTACLES_CRITIC, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides, planner_profile_overrides,
     goal_rotation_speed, grown_footprint, mppi_horizon, profile_overrides, restaurant_mppi_window, safety_band_critic,
     uses_velocity_smoother)
 
@@ -67,7 +67,7 @@ def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     # Nav2 기본 critic 구성(ObstaclesCritic → 같은 비용의 FootprintObstaclesCritic) + 안전 노드 규칙(그 바로 뒤) + 식당 값
     assert follow['critics'] == [
         'ConstraintCritic', 'FootprintObstaclesCritic', 'SafetyBandCritic', 'GoalCritic', 'GoalAngleCritic',
-        'PathAlignCritic', 'PathFollowCritic', 'PathAngleCritic', 'PreferForwardCritic']
+        'PathAlignCritic', 'PathFollowCritic', 'PathAngleCritic']
     assert follow['motion_model'] == 'DiffDrive'
     assert (follow['vx_max'], follow['vx_min'], follow['wz_max']) == pytest.approx((0.8, 0.0, 1.5))
     assert (follow['time_steps'], follow['model_dt']) == (56, pytest.approx(0.05))
@@ -197,6 +197,26 @@ def test_velocity_smoother_survives_yaml_round_trip(nav2_params):
     assert restored['controller_server']['ros__parameters']['FollowPath'][RESTAURANT_OBSTACLES_CRITIC]['enabled'] is True
 
 
+def test_restaurant_wraps_the_chosen_planner_with_escape_warehouse_keeps_it(nav2_params):
+    # 식당만 GridBased 자리에 출발 탈출 planner를 얹고 원래 planner를 inner로 감싼다 (navigation.md 3-8). 물류센터는 그대로
+    blocks = nav2_params['planner_server']['ros__parameters']
+    assert blocks['planner_plugins'] == ['GridBased']
+    assert blocks['GridBased']['plugin'] == 'nav2_navfn_planner/NavfnPlanner'
+    navfn = planner_profile_overrides(nav2_params, 'restaurant', 'navfn')['GridBased']
+    assert navfn['plugin'] == 'amr_nav2_plugins::EscapeGlobalPlanner'
+    assert navfn['inner_plugin'] == blocks['GridBased']['plugin']
+    assert navfn['escape_max_distance'] == pytest.approx(0.5)
+    astar = planner_profile_overrides(nav2_params, 'restaurant', 'astar')['GridBased']
+    assert astar['inner_plugin'] == blocks['AStar']['plugin']
+    assert blocks['EscapePlanner']['inner_plugin'] == blocks['GridBased']['plugin']  # astar가 yaml 블록을 바꾸지 않는다
+    assert planner_profile_overrides(nav2_params, 'warehouse', 'navfn') == {}
+    restaurant = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
+    assert restaurant['planner_server']['ros__parameters']['GridBased']['plugin'] == navfn['plugin']
+    for planner in ('navfn', 'astar'):
+        warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local', planner=planner)
+        assert warehouse['planner_server']['ros__parameters'] == {}
+
+
 def test_unknown_profile_is_rejected(nav2_params):
     with pytest.raises(ValueError):
         profile_overrides(nav2_params, 'cafeteria')
@@ -258,7 +278,8 @@ def test_build_overrides_restaurant_keepout_combines_footprint_and_filter(nav2_p
     follow = overrides['controller_server']['ros__parameters']['FollowPath']
     assert gc['plugins'][-1] == 'keepout_filter'
     assert 'footprint' in gc and 'footprint' in lc
-    assert 'plugins' not in lc  # 필터는 전역 costmap에만 붙는다
+    assert 'keepout_filter' not in lc['plugins']  # 필터는 전역 costmap에만 붙는다
+    assert 'people_layer' in lc['plugins'] and 'people_layer' not in gc['plugins']  # 사람 층은 로컬만
     assert follow['vx_max'] == pytest.approx(0.8)
     # MPPI 블록의 다른 값(vx_max·prune_distance 말고)은 기존 nav2_params.yaml 그대로다
     base_mppi = nav2_params['controller_server']['ros__parameters']['MPPI']
@@ -319,7 +340,9 @@ def test_warehouse_profile_unchanged(nav2_params):
     follow = overrides['controller_server']['ros__parameters']['FollowPath']
     assert follow == params['DWA']
     assert follow['plugin'] == 'amr_nav2_plugins::DwaController'
-    assert set(overrides) == {'controller_server', 'global_costmap', 'local_costmap'}
+    # planner_server는 키만 있고 빈 덮어쓰기 (출발 탈출 EscapePlanner는 식당만, PR #402)
+    assert set(overrides) == {'controller_server', 'planner_server', 'global_costmap', 'local_costmap'}
+    assert overrides['planner_server']['ros__parameters'] == {}
     # 기본 yaml의 물류센터 값(로컬 창 3 x 3 m, 장애물 거리 2.5 / 3.0 m)도 그대로다
     local = nav2_params['local_costmap']['local_costmap']['ros__parameters']
     assert (local['width'], local['height']) == (3, 3)
@@ -623,3 +646,68 @@ def test_restaurant_global_costmap_takes_ladder_block_marks(nav2_params):
     # 로컬 costmap은 그대로 (MPPI는 새 경로를 따른다)
     local = profile_overrides(nav2_params, 'restaurant')['local_costmap']['obstacle_layer']
     assert 'observation_sources' not in local
+
+
+def _yaml(path):
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
+@pytest.mark.parametrize('filter_choice', ['none', 'keepout', 'speed'])
+def test_people_layer_only_in_restaurant_local_before_inflation(nav2_params, filter_choice):
+    restaurant = build_overrides(nav2_params, 'restaurant', filter_choice, 'odometry/local')
+    warehouse = build_overrides(nav2_params, 'warehouse', filter_choice, 'odometry/local')
+    gc = restaurant['global_costmap']['global_costmap']['ros__parameters']
+    assert 'people_layer' not in gc and 'people_layer' not in gc['plugins']  # 전역에는 그리지 않는다 (설계 U5)
+    for costmap in ('global_costmap', 'local_costmap'):
+        wh = warehouse[costmap][costmap]['ros__parameters']
+        assert 'people_layer' not in wh
+        assert 'people_layer' not in wh.get('plugins', [])
+    for costmap in ('local_costmap',):
+        base = nav2_params[costmap][costmap]['ros__parameters']['plugins']
+        params = restaurant[costmap][costmap]['ros__parameters']
+        plugins = params['plugins']
+        # 기본 층은 그대로 다 있고, 사람 층은 팽창 층 바로 앞 (LETHAL core를 팽창 층이 로봇 크기만큼 키운다)
+        assert [p for p in plugins if p in base] == base
+        assert plugins.index('people_layer') == plugins.index('inflation_layer') - 1
+        assert params['people_layer']['plugin'] == 'amr_nav2_plugins::PeopleLayer'
+        assert params['people_layer']['enabled'] is True
+
+
+def test_people_layer_numbers_match_tracking_and_safety(nav2_params):
+    layer = profile_overrides(nav2_params, 'restaurant')['local_costmap']['people_layer']
+    tracking = _yaml(os.path.join(SAFETY_CONFIG, '..', '..', 'amr_tracking', 'config', 'tracking.yaml'))
+    tracking = tracking['/**/tracking']['ros__parameters']
+    safety = _yaml(os.path.join(SAFETY_CONFIG, 'safety.yaml'))['/**/safety']['ros__parameters']
+    restaurant = _yaml(os.path.join(SAFETY_CONFIG, 'safety_restaurant.yaml'))['/**/safety']['ros__parameters']
+    safety = {**safety, **restaurant}
+    # 사람 몸 = 추적 노드가 사람에게 주는 최소 반경
+    person = tracking['min_radius_values'][tracking['min_radius_classes'].index('person')]
+    assert layer['body_radius'] == pytest.approx(person)
+    assert layer['body_radius'] == pytest.approx(tracking['dynamic_min_radius'])
+    # 1 s 앞까지 = 안전 노드 TTC 정지, 늘리는 최소 속력 = 안전 노드 움직임 기준, 오래된 트랙 = 안전 노드 추적 끊김
+    assert layer['predict_time'] == pytest.approx(safety['ttc_critical'])
+    assert layer['moving_min_speed'] == pytest.approx(safety['moving_min_speed'])
+    assert layer['track_timeout'] == pytest.approx(safety['tracks_timeout'])
+    # 층이 바깥부터 포개진다: 경사 끝(몸 표면에서) < 안전 경고 원, 벽 + 키운 몸 여유 > 0.3 m/s 정지 띠
+    assert layer['personal_space'] + layer['ramp_width'] < safety['dynamic_warning_distance']
+    v = safety['dynamic_slow_speed_limit']
+    band = v * safety['front_band_reaction_time'] + v * v / (2 * safety['front_band_decel']) + safety['front_band_stop_margin']
+    assert layer['personal_space'] + RESTAURANT_BODY_CLEARANCE > band
+    # 손님 실제 간격(벽 + 키운 몸 여유 - 위치 오차) ≥ K3 0.10 m
+    assert layer['personal_space'] + RESTAURANT_BODY_CLEARANCE - RESTAURANT_LOCALIZATION_ERROR >= 0.10 - 1e-9
+    # 앉은 손님 옆 1.15 m 통로(정답 지도, 11곳 중 9곳)에 키운 몸 폭이 들어간다
+    grown_width = 2 * (RESTAURANT_HALF_WIDTH + RESTAURANT_BODY_CLEARANCE)
+    assert 1.15 - (layer['body_radius'] + layer['personal_space']) > grown_width
+    assert layer['hold_time'] == pytest.approx(1.5)
+    # 사람 반경 상한 = 추적·안전·정지 이유와 같은 0.40 (amr_perception_core body.PERSON_TRACK_MAX_RADIUS)
+    assert layer['max_radius'] == pytest.approx(0.40)
+
+
+def test_restaurant_mppi_drops_prefer_forward_because_no_reverse(nav2_params):
+    # vx_min 0이면 뒤로 가는 궤적이 없어 PreferForward 비용이 늘 0 - 계산만 쓴다 (설계 U6)
+    follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    assert nav2_params['controller_server']['ros__parameters']['MPPI']['vx_min'] == 0.0
+    assert 'PreferForwardCritic' not in follow['critics']
+    assert 'SafetyBandCritic' in follow['critics']

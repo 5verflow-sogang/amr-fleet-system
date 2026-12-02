@@ -3,6 +3,8 @@
     ros2 launch amr_zone_client zone_client.launch.py namespace:=amr_01 robot_id:=amr_01
     # amr_bringup(시뮬레이션): 시계는 시뮬레이션 시간
     ros2 launch amr_zone_client zone_client.launch.py namespace:=amr_02 robot_id:=amr_02 use_sim_time:=true
+    # 식당 서빙 로봇: zone_client.yaml 뒤에 zone_client_restaurant.yaml(차체 0.565 x 0.537 m)을 얹는다
+    ros2 launch amr_zone_client zone_client.launch.py profile:=restaurant
 """
 
 import os
@@ -10,13 +12,19 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
+PROFILES = ('warehouse', 'restaurant')
+
+
 def generate_launch_description():
-    config = os.path.join(get_package_share_directory('amr_zone_client'), 'config', 'zone_client.yaml')
+    config_dir = os.path.join(get_package_share_directory('amr_zone_client'), 'config')
+    config = os.path.join(config_dir, 'zone_client.yaml')
+    # profile마다 얹는 파일 (warehouse는 zone_client.yaml 값 그대로라 내용 없는 덮개)
+    profile_config = PathJoinSubstitution([config_dir, ['zone_client_', LaunchConfiguration('profile'), '.yaml']])
     return LaunchDescription([
         DeclareLaunchArgument('namespace', default_value='amr_01', description='로봇 네임스페이스'),
         DeclareLaunchArgument('robot_id', default_value='amr_01', description='ZoneRequest.robot_id'),
@@ -35,12 +43,16 @@ def generate_launch_description():
             'stop_margin_m', default_value='0.5',
             description='허가 없이 서는 자리: 구역 경계 이만큼 앞 [m] (config stop_margin_m을 덮어쓴다, 기본값은 같다). '
                         '식당은 1.0 - 0.5면 기다리는 로봇이 통로 출구 길목에 서서 안의 로봇이 못 나온다 (11/28 headon_auto)'),
+        DeclareLaunchArgument(
+            'profile', default_value='warehouse', choices=list(PROFILES),
+            description='restaurant면 zone_client_restaurant.yaml(서빙 로봇 차체, 대치 양보 뒤 확인)을 얹는다. '
+                        'amr_bringup body:=serving이 넘긴다'),
         Node(
             package='amr_zone_client',
             executable='zone_client_node',
             name='zone_client',
             namespace=LaunchConfiguration('namespace'),
-            parameters=[config, {
+            parameters=[config, profile_config, {
                 'robot_id': LaunchConfiguration('robot_id'),
                 'zones_file': LaunchConfiguration('zones_file'),
                 'cmd_vel_out_topic': LaunchConfiguration('cmd_vel_out_topic'),

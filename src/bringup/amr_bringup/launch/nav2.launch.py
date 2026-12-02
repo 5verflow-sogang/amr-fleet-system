@@ -79,7 +79,8 @@ def _nav2(context):
     # 사다리 막힌 자리 표시도 같은 까닭으로 절대 이름 (탈출 노드는 <ns>/progress_ladder/blocked에 낸다)
     overrides = {ns: build_overrides(
         nav2_params, arg('nav2_profile'), arg('congestion_filter'), odom_topic,
-        speed_limit_topic=f'/{ns}/speed_limit', ladder_block_topic=f'/{ns}/progress_ladder/blocked')}
+        speed_limit_topic=f'/{ns}/speed_limit', ladder_block_topic=f'/{ns}/progress_ladder/blocked',
+        planner=arg('planner'))}
     # local_costmap 기준 프레임. 따로 뜰 때는 controller_params 재작성과 같은 값이고, 컴포지션(한 프로세스에 지도 기준
     # 파일 하나)일 때는 이것만 local_costmap을 <ns>/odom으로 맞춘다
     overrides[ns]['local_costmap']['local_costmap']['ros__parameters']['global_frame'] = odom_frame

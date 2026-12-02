@@ -10,9 +10,14 @@
   후보는 안전 노드와 같은 규칙으로 미리 걸러서 안전 노드가 막지 않는 것만 고른다 (amr_safety.escape)
 - 탈출 노드가 죽으면 안전 노드 입력이 끊겨 cmd_timeout 뒤 정지 명령 → 로봇이 선다 (안전 쪽으로 실패)
 
+같은 노드가 정지 이유 판정(amr_safety.stop_reason)의 유일한 작성자다: "지금 왜 서 있나"를 한 번만 정해 stop_reason으로 내고,
+사다리는 그 대기 판정(WAIT_*·ESTOP·SENSOR·LOCALIZATION)으로 시계를 멈춘다.
+
 구독: <cmd_vel_in_topic>, scan, safety/status, odom
-     사다리: navigate_to_pose/_action/status, plan, zone_client/state, /fleet/robot_states (새 프로세스·참가자 없음)
+     사다리·정지 이유: navigate_to_pose/_action/status, plan, zone_client/state, /fleet/robot_states
+     정지 이유: perception/obstacles, kidnap_recovery/state, docking/dock/_action/status, /map (새 프로세스·참가자 없음)
 발행: <cmd_vel_out_topic>, escape/status (std_msgs/String: "이벤트: 설명", 로그·rosbag 확인용; 사다리는 "ladder " 앞붙임)
+     stop_reason (amr_msgs/StopReason: 바뀌면 바로 + 1 Hz, reliable·transient_local 깊이 1)
      progress_ladder/blocked (sensor_msgs/PointCloud2, map: 막힌 자리 표시, 전역 costmap 장애물 층 관측원 progress_ladder)
 서비스 호출(올려 보내기): local_costmap/clear_entirely_local_costmap, global_costmap/clear_entirely_global_costmap,
      navigate_to_pose/_action/cancel_goal (사다리 넘기기)
@@ -20,14 +25,16 @@
 판정·선택은 amr_safety.escape (ROS 비의존, 단위 테스트). 이 파일은 입출력만 한다.
 """
 
+import dataclasses
 import math
 import signal
 from typing import Optional
 
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from action_msgs.srv import CancelGoal
+from builtin_interfaces.msg import Time as TimeMsg
 from geometry_msgs.msg import Twist
-from nav_msgs.msg import Odometry, Path
+from nav_msgs.msg import OccupancyGrid, Odometry, Path
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -39,7 +46,7 @@ from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Header, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from amr_msgs.msg import RobotState, SafetyStatus
+from amr_msgs.msg import RobotState, SafetyStatus, StopReason, TrackedObstacleArray
 from amr_perception_core.safety import SafetyConfig
 
 from .escape import (
@@ -62,17 +69,26 @@ from .progress_ladder import (
     EV_DETOUR_NONE,
     MODE_CLEARANCE,
     MODE_PATH,
-    NEAR_GOAL,
     LadderInput,
     LadderParams,
     ProgressLadder,
     Unlocker,
-    classify_wait,
     path_length,
-    peer_on_path,
     unlock_target,
 )
 from .safety_node import yaw_from_quaternion
+from .stop_reason import (
+    LADDER_HOLD_REASONS,
+    GuestTrack,
+    StaticMap,
+    StopInput,
+    StopReasonParams,
+    StopReasonTracker,
+    decide,
+    guest_on_path,
+    peer_on_path,
+    wait_reason,
+)
 
 try:   # costmap 지우기는 Nav2가 있을 때만 (단위 테스트·Nav2 없는 실행에서는 건너뛴다)
     from nav2_msgs.srv import ClearEntireCostmap
@@ -116,6 +132,7 @@ class EscapeNode(Node):
         self.measure_points: Optional[np.ndarray] = None   # 이웃 빔 평균 (여유 재기)
         self.scan_tf = None
         self.position = None
+        self.velocity = (0.0, 0.0)       # odom 몸 선속도·각속도 (정지 이유: 움직이는 중인가)
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -131,6 +148,7 @@ class EscapeNode(Node):
                 self.create_client(ClearEntireCostmap, 'local_costmap/clear_entirely_local_costmap'),
                 self.create_client(ClearEntireCostmap, 'global_costmap/clear_entirely_global_costmap')]
         self._init_ladder()
+        self._init_stop_reason()
         self.create_timer(1.0 / rate, self.tick)
         e = self.params
         self.get_logger().info(
@@ -145,8 +163,11 @@ class EscapeNode(Node):
             name: type(getattr(d, name))(p(f'ladder.{name}', getattr(d, name)).value)
             for name in LadderParams.__dataclass_fields__})
         self.ladder = ProgressLadder(self.ladder_params)
+        lp = self.ladder_params
         self.unlocker = Unlocker(self.rule, self.params.candidates(), attempt_s=self.params.attempt_s,
-                                 reverse_penalty=self.params.reverse_penalty)
+                                 clearance_floor=lp.unlock_clearance_floor, min_gain=lp.unlock_min_gain,
+                                 reverse_penalty=self.params.reverse_penalty, yaw_ok=lp.unlock_yaw_ok,
+                                 xy_ok=lp.unlock_xy_ok)
         self.map_frame = p('ladder.map_frame', 'map').value
         self.plan_timeout = p('ladder.plan_timeout', 3.0).value         # s. 1 Hz 재계획 BT 세 번
         # 풀기 움직임이 따를 경로는 더 오래 쓴다: Nav2가 복구(회전·5 s 대기·후진) 중이면 재계획이 멈춰 3 s 지난 경로뿐이고,
@@ -166,25 +187,62 @@ class EscapeNode(Node):
         self.t_unblock_clear = None
         # 거둔 뒤 전역 costmap 지우기까지 [s] = 전역 관측 유지(1.0 s, nav2_profile progress_ladder 관측원) + 여유
         self.unblock_clear_delay = p('ladder.unblock_clear_delay', 1.5).value
+        self.stop_reason_enabled = p('stop_reason.enabled', True).value
+        # 목표·경로·구역·다른 로봇은 사다리와 정지 이유가 함께 쓴다 (둘 중 하나만 켜도 구독)
+        nav = p('ladder.nav_action', 'navigate_to_pose').value
+        if self.ladder_enabled or self.stop_reason_enabled:
+            self.create_subscription(GoalStatusArray, f'{nav}/_action/status', self.on_goal_status, _latched_qos())
+            self.create_subscription(Path, p('ladder.plan_topic', 'plan').value, self.on_plan, 10)
+            self.create_subscription(String, p('ladder.zone_state_topic', 'zone_client/state').value,
+                                     self.on_zone_state, 10)
+            self.create_subscription(RobotState, p('ladder.robot_states_topic', '/fleet/robot_states').value,
+                                     self.on_robot_state, 10)
         if not self.ladder_enabled:
             return
-        nav = p('ladder.nav_action', 'navigate_to_pose').value
-        # rclcpp_action 상태 토픽 QoS (reliable·transient_local·깊이 1): 늦게 붙어도 마지막 상태를 받는다
-        status_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
-                                durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.create_subscription(GoalStatusArray, f'{nav}/_action/status', self.on_goal_status, status_qos)
-        self.create_subscription(Path, p('ladder.plan_topic', 'plan').value, self.on_plan, 10)
-        self.create_subscription(String, p('ladder.zone_state_topic', 'zone_client/state').value,
-                                 self.on_zone_state, 10)
-        self.create_subscription(RobotState, p('ladder.robot_states_topic', '/fleet/robot_states').value,
-                                 self.on_robot_state, 10)
         self.cancel_client = self.create_client(CancelGoal, f'{nav}/_action/cancel_goal')
         self.block_pub = self.create_publisher(
             PointCloud2, p('ladder.blocked_topic', 'progress_ladder/blocked').value, 10)
-        lp = self.ladder_params
         self.get_logger().info(
             f'진행 감시 사다리: {nav} 목표 중 진행 없음 {lp.unlock_s:.0f} s 풀기 → {lp.clear_s:.0f} s costmap 지우기 → '
             f'{lp.detour_s:.0f} s 막힌 자리 표시 → {lp.handoff_s:.0f} s 목표 취소 (정상 대기 {lp.wait_cap_s:.0f} s까지 뺌)')
+
+    def _init_stop_reason(self):
+        p = self.declare_parameter
+        d = StopReasonParams()
+        values = {name: float(p(f'stop_reason.{name}', getattr(d, name)).value)
+                  for name in StopReasonParams.__dataclass_fields__
+                  if name not in ('body_half_length', 'body_half_width')}
+        # 몸은 안전 노드와 같은 값 (safety.launch.py가 safety.yaml + safety_restaurant.yaml에서 넘긴다)
+        self.stop_params = StopReasonParams(body_half_length=self.rule.length / 2.0,
+                                            body_half_width=self.rule.width / 2.0, **values)
+        self.stop_tracker = StopReasonTracker(period=p('stop_reason.publish_period', 1.0).value)
+        self.tracks_timeout = p('stop_reason.tracks_timeout', 1.0).value          # s. 추적 10 Hz
+        self.loc_timeout = p('stop_reason.localization_timeout', 5.0).value       # s. amr_bt kidnap_state_stale_s
+        self.own_state_timeout = p('stop_reason.robot_state_timeout', 3.0).value  # s. robot_states 1~5 Hz
+        self.tracks = None               # (t, [GuestTrack]) map
+        self.loc_state = None            # (t, kidnap_recovery/state)
+        self.own_mode = None             # (t, 내 RobotState.mode)
+        self.docking = False
+        self.static_map = None
+        self._warned_frame = False
+        if not self.stop_reason_enabled:
+            return
+        self.stop_pub = self.create_publisher(StopReason, p('stop_reason.topic', 'stop_reason').value,
+                                              _latched_qos())
+        self.create_subscription(TrackedObstacleArray, p('stop_reason.obstacles_topic', 'perception/obstacles').value,
+                                 self.on_obstacles, 10)
+        self.create_subscription(String, p('stop_reason.localization_topic', 'kidnap_recovery/state').value,
+                                 self.on_localization, 10)
+        dock = p('stop_reason.dock_action', 'docking/dock').value
+        if dock:
+            self.create_subscription(GoalStatusArray, f'{dock}/_action/status', self.on_dock_status, _latched_qos())
+        map_topic = p('stop_reason.map_topic', '/map').value
+        if map_topic:     # 사람 층과 같은 가구 거르기 (person이 아닌 트랙이 정적 지도 점유 칸 0.15 m 안이면 사람 아님)
+            self.create_subscription(OccupancyGrid, map_topic, self.on_map, _latched_qos())
+        sp = self.stop_params
+        self.get_logger().info(
+            f'정지 이유: 경로 앞 {sp.peer_ahead:.1f} m 로봇 {sp.peer_radius:.2f} m, 손님 {sp.guest_ahead:.1f} m·띠 '
+            f'{sp.guest_band:.3f} m (몸 반폭 + {sp.guest_margin:.2f}), 지도 {map_topic or "없음"}')
 
     def now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
@@ -202,6 +260,8 @@ class EscapeNode(Node):
     def on_odom(self, msg: Odometry):
         p = msg.pose.pose.position
         self.position = (p.x, p.y)
+        v = msg.twist.twist
+        self.velocity = (math.hypot(v.linear.x, v.linear.y), v.angular.z)
         q = msg.pose.pose.orientation
         self.yaw = yaw_from_quaternion(q.x, q.y, q.z, q.w)
 
@@ -231,6 +291,34 @@ class EscapeNode(Node):
     def on_robot_state(self, msg: RobotState):
         if msg.robot_id and msg.robot_id != self.robot_id:
             self.peers[msg.robot_id] = (self.now(), msg.pose.position.x, msg.pose.position.y)
+        elif msg.robot_id == self.robot_id:
+            self.own_mode = (self.now(), msg.mode)
+
+    def on_obstacles(self, msg: TrackedObstacleArray):
+        frame = msg.header.frame_id or self.map_frame
+        if frame != self.map_frame:
+            if not self._warned_frame:
+                self._warned_frame = True
+                self.get_logger().warn(f'perception/obstacles 좌표 {frame} ≠ {self.map_frame} - 손님 판정에 안 씀')
+            return
+        self.tracks = (self.now(), [
+            GuestTrack(o.track_id, o.pose.pose.position.x, o.pose.pose.position.y, o.radius, o.class_name)
+            for o in msg.obstacles])
+
+    def on_localization(self, msg: String):
+        self.loc_state = (self.now(), msg.data)
+
+    def on_dock_status(self, msg: GoalStatusArray):
+        self.docking = any(s.status in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING)
+                           for s in msg.status_list)
+
+    def on_map(self, msg: OccupancyGrid):
+        info = msg.info
+        try:
+            self.static_map = StaticMap(msg.data, info.width, info.height, info.resolution,
+                                        (info.origin.position.x, info.origin.position.y))
+        except ValueError as e:
+            self.get_logger().warn(f'지도 무시: {e}')
 
     def on_scan(self, scan: LaserScan):
         # safety_node.on_scan과 같은 변환 (스캔 프레임 → base_footprint, 고정이라 한 번 구한다)
@@ -270,8 +358,14 @@ class EscapeNode(Node):
         fresh = self._fresh(self.t_scan, self.scan_timeout, now)
         points = self.scan_points if fresh else None
         measure = self.measure_points if fresh else None
+        stop_in = self._stop_input(now, status) if (self.ladder_enabled or self.stop_reason_enabled) else None
         if self.ladder_enabled:
-            self._ladder_tick(now, status, path_stopped, blocked, points, measure)
+            hold = wait_reason(stop_in, self.stop_params)
+            wait = None if hold is None or hold.reason not in LADDER_HOLD_REASONS else (
+                f'{hold.reason} {hold.detail}'.strip() + (f' (track {hold.track_id})' if hold.track_id >= 0 else '')
+                + (f' ({hold.peer_id})' if hold.peer_id else ''))
+            self._ladder_tick(now, path_stopped, blocked, points, measure, wait)
+        self._publish_stop_reason(now, stop_in)
         if self.unlocker.active:
             return                            # 풀기 움직임이 명령을 낸다 (_ladder_tick)
         decision = self.supervisor.update(now, moving, path_stopped, blocked, points, self.position,
@@ -299,20 +393,64 @@ class EscapeNode(Node):
             return None
         return self.plan
 
-    def _ladder_tick(self, now, status, path_stopped, blocked, points, measure):
+    # ------------------------------------------------------------------ 정지 이유
+    def _stop_input(self, now, status) -> StopInput:
+        """정지 이유 판정 입력 (사다리 단계는 _publish_stop_reason이 붙인다). 사다리 대기 판정도 이것으로 한다."""
         plan = self._fresh_plan(now)
-        safety = None if status is None else (status.level, status.reason, status.related_track_id)
+        sp = self.stop_params
         zone = self.zone_state[1] if (self.zone_state is not None
                                       and now - self.zone_state[0] <= self.zone_timeout) else None
-        peer = None
+        loc = self.loc_state[1] if (self.loc_state is not None
+                                    and now - self.loc_state[0] <= self.loc_timeout) else None
+        mode = self.own_mode[1] if (self.own_mode is not None
+                                    and now - self.own_mode[0] <= self.own_state_timeout) else None
+        peer = guest = None
         if plan is not None:
             fresh = [(rid, x, y) for rid, (t, x, y) in self.peers.items() if now - t <= self.peer_timeout]
-            k = peer_on_path(plan[1], [(x, y) for _, x, y in fresh])
-            peer = None if k is None else fresh[k][0]
+            pose = self._map_pose()
+            robot_xy = None if pose is None else pose[:2]
+            peer = peer_on_path(plan[1], fresh, robot_xy, sp.peer_ahead, sp.peer_radius)
+            if self.tracks is not None and now - self.tracks[0] <= self.tracks_timeout:
+                guest = guest_on_path(plan[1], self.tracks[1], sp, robot_xy, [(x, y) for _, x, y in fresh],
+                                      self.static_map)
+        return StopInput(
+            safety=None if status is None else (status.level, status.reason, status.related_track_id),
+            robot_mode=mode, localization=loc, zone=zone, has_goal=self.goal_info is not None,
+            docking=self.docking, speed=self.velocity[0], turn=self.velocity[1], peer=peer, guest=guest)
+
+    def _publish_stop_reason(self, now, stop_in: StopInput):
+        if not self.stop_reason_enabled:
+            return
+        if self.supervisor.escaping:
+            stage = 'escape'
+        elif self.unlocker.active:
+            stage = 'unlock'
+        else:
+            stage = self.ladder.recovery_stage() if self.ladder_enabled else None
+        handed_off = (self.ladder_enabled and self.ladder.handed_off
+                      and now - self.ladder.last_cancel_t <= self.stop_params.blocked_hold_s)
+        verdict = decide(dataclasses.replace(
+            stop_in, stage=stage, acting=self.unlocker.active or self.supervisor.escaping, handed_off=handed_off),
+            self.stop_params)
+        if not self.stop_tracker.update(now, verdict):
+            return
+        msg = StopReason()
+        msg.robot_id = self.robot_id
+        msg.reason = verdict.reason
+        since = self.stop_tracker.since
+        msg.since = TimeMsg(sec=int(math.floor(since)), nanosec=int((since - math.floor(since)) * 1e9) % 1000000000)
+        msg.track_id = int(verdict.track_id)
+        msg.peer_id = verdict.peer_id
+        msg.detail = verdict.detail
+        self.stop_pub.publish(msg)
+
+    # ------------------------------------------------------------------ 진행 감시 사다리 (계속)
+    def _ladder_tick(self, now, path_stopped, blocked, points, measure, wait):
+        plan = self._fresh_plan(now)
         goal_id = None if self.goal_info is None else bytes(self.goal_info.goal_id.uuid).hex()
         step = self.ladder.update(now, LadderInput(
             goal_id=goal_id, remaining=None if plan is None else path_length(plan[1]),
-            position=self.position, yaw=self.yaw, wait=classify_wait(safety, zone, peer),
+            position=self.position, yaw=self.yaw, wait=wait,
             acting=self.unlocker.active or self.supervisor.escaping,
             # 표시 선·표시 뒤 다른 길 확인용: 가장 최근 경로와 받은 시각 (이 목표에서 아직 없으면 -inf = "경로 못 받음")
             plan_xy=None if self.plan is None else self.plan[1],
@@ -346,8 +484,9 @@ class EscapeNode(Node):
                                   and now - self.plan[0] <= self.unlock_plan_timeout) else None
             pose = self._map_pose() if route is not None else None
             if pose is not None:
-                near = path_length(route[1]) <= NEAR_GOAL and route[2] is not None
-                target = unlock_target(route[1], pose, route[2])
+                lp = self.ladder_params
+                near = path_length(route[1]) <= lp.near_goal and route[2] is not None
+                target = unlock_target(route[1], pose, route[2], lp.unlock_lookahead, lp.near_goal)
             if blocked or self.goal_info is None:
                 command, finished = self.unlocker.stop('E-Stop·센서 고장' if blocked else '목표 끝남')
             else:
@@ -392,6 +531,11 @@ class EscapeNode(Node):
                 client.call_async(ClearEntireCostmap.Request())
             else:
                 self.get_logger().warn(f'{client.srv_name} 없음 - costmap 지우기 건너뜀')
+
+
+def _latched_qos() -> QoSProfile:
+    """reliable·transient_local·깊이 1: 늦게 붙어도 마지막 값을 받는다 (rclcpp_action 상태, /map, stop_reason)."""
+    return QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
 def main(args=None):

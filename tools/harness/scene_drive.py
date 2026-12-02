@@ -4,6 +4,7 @@
 Nav2가 목표를 포기(ABORTED)하면 retry_on_abort면 1 s 뒤 같은 목표를 다시 보낸다 (BT가 작업을 이어가는 것과 비슷하게,
 전체 측정에서 갇힌 로봇은 같은 자리로 계속 다시 갔다). 판정은 scene.py judge가 이 기록으로 한다.
 관제를 켠 장면은 로봇마다 구역 클라이언트 상태(zone_client/state)도 기록한다 (구역 허가를 기다린 시간).
+모든 장면에서 로봇마다 정지 이유(stop_reason: since·이유·트랙·로봇·설명)를 바뀔 때만 기록한다 (갇힘 판정 K1).
 leave가 있는 고정 손님은 정한 때가 되면 Gazebo set_pose로 조금씩 옮겨 걸어 비키게 한다 (이동 노드는 그 손님에 (0, 0)만 낸다).
 """
 
@@ -21,7 +22,7 @@ from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
 from scene import along
 
@@ -51,6 +52,7 @@ class SceneDriver(Node):
         self.safety = {r['name']: [] for r in scene['robots']}
         self.goals = {}
         self.zone = {}
+        self.stop_reason = {r['name']: [] for r in scene['robots']}
         self.guest_events = []
         self._leave = {g['id']: {'spec': g['leave'], 'hold_t': None, 'start_t': None, 'done': False,
                                  'last_wall': 0.0, 'proc': None}
@@ -67,6 +69,17 @@ class SceneDriver(Node):
             for r in scene['robots']:
                 self.create_subscription(SafetyStatus, f"/{r['name']}/safety/status",
                                          lambda m, n=r['name']: self._on_safety(n, m), 20)
+        # 정지 이유 (amr_safety escape 노드, 바뀌면 바로 + 1 Hz, transient_local): 갇힘 판정 K1
+        try:
+            from amr_msgs.msg import StopReason
+        except ImportError:   # 정지 이유가 없는 옛 amr_msgs: 예전 판정(못 움직인 최장)으로
+            StopReason = None
+        if StopReason is not None:
+            latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                                 durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            for r in scene['robots']:
+                self.create_subscription(StopReason, f"/{r['name']}/stop_reason",
+                                         lambda m, n=r['name']: self._on_stop_reason(n, m), latched)
         if scene.get('fleet'):
             from std_msgs.msg import String
             for r in scene['robots']:
@@ -101,6 +114,13 @@ class SceneDriver(Node):
         if ev and ev[-1][1] == m.level and ev[-1][2] == m.detail:
             return
         ev.append((round(self.now(), 2), int(m.level), m.detail))
+
+    def _on_stop_reason(self, name, m):
+        ev = self.stop_reason[name]
+        if ev and ev[-1][1:4] == [m.reason, m.track_id, m.peer_id]:
+            return
+        since = m.since.sec + m.since.nanosec * 1e-9
+        ev.append([round(since, 2), m.reason, m.track_id, m.peer_id, m.detail])
 
     def _on_zone(self, name, m):
         ev = self.zone[name]
@@ -274,7 +294,7 @@ def drive(scene: dict) -> dict:
     rec = {'start_t': round(t0, 2), 'end_t': round(node.now(), 2), 'sim_s': node.now() - t0,
            'wall_s': round(time.monotonic() - wall0, 1), 'ended_by': ended_by,
            'gt': node.gt, 'guests': node.guests, 'safety': node.safety, 'goals': node.goals,
-           'zone': node.zone, 'guest_events': node.guest_events}
+           'zone': node.zone, 'stop_reason': node.stop_reason, 'guest_events': node.guest_events}
     rec['rtf'] = round(rec['sim_s'] / rec['wall_s'], 3) if rec['wall_s'] > 0 else None
     node.destroy_node()
     rclpy.try_shutdown()

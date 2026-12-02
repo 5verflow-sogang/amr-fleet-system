@@ -33,6 +33,7 @@ from tf2_ros.buffer import Buffer
 from tf2_ros.transform_listener import TransformListener
 
 from .core import TYPE_RELEASE, ZoneClientConfig, ZoneClientCore
+from .geometry import scan_blocks_direction
 from .zones_config import load_zone_configs, transform_zones
 
 _STATE_TOPIC = 'zone_client/state'
@@ -89,9 +90,19 @@ class ZoneClientNode(Node):
             backing_margin_m=p('backing_margin_m', 0.3).value,
             backing_max_distance_m=p('backing_max_distance_m', 6.0).value,
             backing_timeout_s=p('backing_timeout_s', 45.0).value,
+            failed_release_s=p('failed_release_s', 60.0).value,
             yield_distance_m=p('yield_distance_m', 0.6).value,
             yield_hold_s=p('yield_hold_s', 8.0).value,
             yield_timeout_s=p('yield_timeout_s', 10.0).value,
+            yield_exit_zone=p('yield_exit_zone', True).value,
+        )
+        # 대치 양보 중 비킬 쪽 확인용 차체 (기본 물류 0.6 x 0.4 m, 식당은 profile:=restaurant이 zone_client_restaurant.yaml을 얹는다).
+        # 구역 입구까지 긴 후진(최대 backing_max_distance_m)이라 몸 폭이 실제보다 좁으면 옆 뒤 모서리가 못 본다
+        self._yield_body = dict(
+            half_length=p('body_half_length_m', 0.3).value,
+            half_width=p('body_half_width_m', 0.2).value,
+            lidar_x=p('lidar_x_m', 0.15).value,       # 차체 중심 앞 LiDAR 위치 (amr_description extrinsics.yaml)
+            margin=p('yield_check_margin_m', 0.1).value,
         )
         # 대치 양보 중 비킬 쪽 확인용
         self._scan: Optional[LaserScan] = None
@@ -144,22 +155,15 @@ class ZoneClientNode(Node):
 
     def _yield_blocked(self, direction: float) -> bool:
         """비키는 방향(+1 앞, -1 뒤) 차체 끝에서 yield_distance_m + 여유, 옆으로 반폭 + 여유 안에 스캔 점이 있나.
-        차체 0.6 x 0.4 m, LiDAR는 중심 앞 0.15 m. 스캔이 없으면 막힌 것으로 본다."""
+        차체·LiDAR 위치는 파라미터 (식당 몸은 zone_client_restaurant.yaml). 스캔이 없으면 막힌 것으로 본다."""
         scan = self._scan
         if scan is None:
             return True
-        half_length, half_width, lidar_x, margin = 0.3, 0.2, 0.15, 0.1
-        reach = half_length + self._core_params['yield_distance_m'] + margin
-        angle = scan.angle_min
-        for r in scan.ranges:
-            if scan.range_min <= r <= scan.range_max:
-                x = r * math.cos(angle) + lidar_x
-                y = r * math.sin(angle)
-                along = direction * x
-                if half_length < along <= reach and abs(y) <= half_width + margin:
-                    return True
-            angle += scan.angle_increment
-        return False
+        b = self._yield_body
+        return scan_blocks_direction(
+            scan.ranges, scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, direction,
+            b['half_length'], b['half_width'], b['lidar_x'], self._core_params['yield_distance_m'] + b['margin'],
+            b['margin'])
 
     def _on_path(self, msg: Path):
         if self._shutting_down:

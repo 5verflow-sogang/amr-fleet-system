@@ -44,7 +44,7 @@ def test_scenes_and_expectations():
     expect = {p.stem: yaml.safe_load(p.read_text(encoding='utf-8'))['expect'] for p in SCENE_FILES}
     assert set(expect) == {'wait1_goal_angle', 'stall4_pickup_align', 'stall1_bench_gap_stuck',
                            'aisle1_headon', 'aisle2_zone_queue', 'guest1_block40'}
-    assert expect['wait1_goal_angle'] == 'pass' and expect['stall1_bench_gap_stuck'] == 'fail'
+    assert expect['wait1_goal_angle'] == 'pass' and expect['stall1_bench_gap_stuck'] == 'pass'
 
 
 def test_design_scenes_use_fleet_zones_and_leaving_guest():

@@ -2141,6 +2141,18 @@ def test_robot_waiting_for_a_zone_permit_is_not_stalled_and_the_rule_is_off_by_d
         make(stall_s=-1.0)
 
 
+def test_robot_whose_stop_reason_is_waiting_is_not_stalled():
+    # 12/3 층 대조: 사다리는 손님·구역·로봇 대기 동안 시계를 멈춰(최대 30 s) 넘기기가 75 s까지 늦어진다. 서버가 그 대기를
+    # 세면 stall_s 60 s에 사다리보다 먼저 작업을 뺏는다 → 정지 이유가 대기인 동안은 세지 않는다 (구역 대기와 같은 규칙)
+    d = _on(stall_s=60.0)
+    _carrying(d, 'move_to_pickup')
+    d.stop_waiting.add('amr_01')                                        # 손님 앞 대기
+    assert _stand(d, (-1.5, 2.0), 1.0, 200.0, step=5.0) == []
+    d.stop_waiting.clear()                                              # 대기가 끝나면 그때부터 다시 잰다
+    assert _stand(d, (-1.5, 2.0), 201.0, 260.0, step=5.0) == []
+    assert [c.first for c in _stand(d, (-1.5, 2.0), 261.0, 261.0)] == [True]   # 201 s부터 60 s
+
+
 def _quarantined_by_failures(d):
     """amr_01이 (8.5, -4.2)에서 배송을 세 번 연달아 실패해 격리됐다 (마지막 실패 11 s)."""
     for i in range(6):

@@ -32,14 +32,19 @@ void LaneCostLayer::onInitialize()
   }
   declareParameter("enabled", rclcpp::ParameterValue(true));
   declareParameter("mask_yaml", rclcpp::ParameterValue(std::string("")));
+  // true(기본)면 마스크를 못 읽을 때 costmap 설정을 실패시킨다. 12/3까지는 ERROR 로그만 남기고 길 비용 없이 돌아
+  // 측정·시연이 길 지도 없는 주행을 모르고 쟀다 (설계 허점 2). false면 옛 동작(층만 끔)
+  declareParameter("required", rclcpp::ParameterValue(true));
   node->get_parameter(getFullName("enabled"), enabled_);
+  bool required = true;
+  node->get_parameter(getFullName("required"), required);
   node->get_parameter(getFullName("mask_yaml"), mask_path_);
   current_ = true;
   if (!enabled_) {
     RCLCPP_INFO(node->get_logger(), "LaneCostLayer %s: 꺼짐", name_.c_str());
     return;
   }
-  // 마스크가 없거나 틀리면 층만 끈다 - 길 비용 없이도 planner는 돈다 (길 지도는 선호일 뿐 안전 장치가 아니다)
+  // 마스크가 없거나 틀리면: required면 설정 실패(조용히 길 없이 돌지 않게), 아니면 층만 끈다
   std::string error;
   std::string resolved;
   try {
@@ -48,6 +53,11 @@ void LaneCostLayer::onInitialize()
     error = e.what();
   }
   if (resolved.empty() || !mask_.load(resolved, error)) {
+    if (required) {
+      throw std::runtime_error(
+        "LaneCostLayer " + name_ + ": 마스크를 못 읽었다 (" + mask_path_ + "): " + error +
+        " - 길 지도 없이 돌지 않는다 (required:=false면 층만 끈다)");
+    }
     RCLCPP_ERROR(
       node->get_logger(), "LaneCostLayer %s: 마스크를 못 읽어 길 비용 없이 돈다 (%s): %s", name_.c_str(),
       mask_path_.c_str(), error.c_str());

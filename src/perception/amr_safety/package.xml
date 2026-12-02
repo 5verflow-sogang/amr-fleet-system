@@ -16,6 +16,7 @@
   <!-- 탈출 노드 올려 보내기: costmap 지우기 서비스 (없으면 건너뛴다) -->
   <exec_depend>nav2_msgs</exec_depend>
   <exec_depend>action_msgs</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
   <exec_depend>sensor_msgs_py</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>interactive_markers</exec_depend>

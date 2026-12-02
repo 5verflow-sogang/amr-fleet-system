@@ -184,10 +184,23 @@ TEST(LaneCostLayerTest, AddsMaskToLayeredCostmapWithMax)
   }
 }
 
-TEST(LaneCostLayerTest, MissingMaskDisablesLayerWithoutThrowing)
+TEST(LaneCostLayerTest, MissingMaskFailsConfigureByDefault)
+{
+  // 조용히 길 지도 없이 돌지 않는다 (설계 허점 2)
+  auto node = std::make_shared<nav2_util::LifecycleNode>("lane_cost_layer_required");
+  node->declare_parameter("lane.mask_yaml", rclcpp::ParameterValue(std::string("/nonexistent/m.yaml")));
+  nav2_costmap_2d::LayeredCostmap layers("map", false, false);
+  layers.resizeMap(10, 10, 0.05, 0.0, 0.0);
+  tf2_ros::Buffer tf(node->get_clock());
+  auto layer = std::make_shared<LaneCostLayer>();
+  EXPECT_THROW(layer->initialize(&layers, "lane", &tf, node, nullptr), std::runtime_error);
+}
+
+TEST(LaneCostLayerTest, MissingMaskDisablesLayerWhenNotRequired)
 {
   auto node = std::make_shared<nav2_util::LifecycleNode>("lane_cost_layer_missing");
   node->declare_parameter("lane.mask_yaml", rclcpp::ParameterValue(std::string("/nonexistent/m.yaml")));
+  node->declare_parameter("lane.required", rclcpp::ParameterValue(false));
   nav2_costmap_2d::LayeredCostmap layers("map", false, false);
   layers.resizeMap(10, 10, 0.05, 0.0, 0.0);
   tf2_ros::Buffer tf(node->get_clock());

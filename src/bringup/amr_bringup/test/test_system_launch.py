@@ -287,3 +287,41 @@ def test_cctv_congestion_starts_camera_and_perception_only_when_asked():
     assert include_args(context, actions, 'site')['source'] == 'ground_truth'
     with pytest.raises(Exception):
         include_args(context, actions, 'camera_ids')
+
+
+def test_zone_stop_margin_and_estop_reach_robot_stack(monkeypatch):
+    # 12/3까지 system.launch가 zone_stop_margin_m을 선언·전달하지 않아 하네스가 1.0을 넘겨도 0.5로 돌았다 (설계 M).
+    # 로봇 스택 내용은 test_stack.py가 보므로 여기서는 system.launch가 Options에 넘기는 값만 본다
+    module = load_module()
+    seen = []
+    real = module.robot_stack
+
+    def capture(opt, *rest):
+        seen.append(opt)
+        return real(opt, *rest)
+
+    monkeypatch.setattr(module, 'robot_stack', capture)
+    module._system(context_with_defaults(module, num_robots=1, nav2=True, zone_client=True, safety=True,
+                                         zone_stop_margin_m=1.0))
+    assert seen[-1].zone_stop_margin_m == '1.0'
+    assert seen[-1].estop_button is False   # 화면 없는 실행(gui 기본 false)은 E-Stop 버튼을 끈다
+    module._system(context_with_defaults(module, num_robots=1, nav2=True, safety=True, estop_button='true'))
+    assert seen[-1].estop_button is True
+    module._system(context_with_defaults(module, num_robots=1, nav2=True, safety=True, gui='true'))
+    assert seen[-1].estop_button is True    # auto: 화면이 있으면 켠다
+
+
+def test_every_stack_option_is_a_launch_argument():
+    # Options(로봇 스택 인자) 필드마다 launch 인자가 선언되고 _system이 넘긴다. 병합에서 한 줄이 빠지면 기본값으로
+    # 조용히 돌기 때문에(zone_stop_margin_m, 12/2 병합 cd45905에서 빠짐) 이름으로 묶어 둔다
+    import dataclasses
+    import inspect
+
+    from amr_bringup.stack import Options
+
+    module = load_module()
+    declared = {a.name for a in module.generate_launch_description().get_launch_arguments()}
+    source = inspect.getsource(module._system)
+    for field in dataclasses.fields(Options):
+        assert field.name in declared, f'{field.name} launch 인자 선언 없음'
+        assert f'{field.name}=' in source, f'{field.name}을 Options에 넘기지 않음'

@@ -135,6 +135,10 @@ class TrackingEvalNode(Node):
             max_gt_gap=p('max_gt_gap', 0.2).value,
             heading_min_speed=p('heading_min_speed', 0.2).value,
             episode_merge_gap=p('episode_merge_gap', 1.0).value,
+            # TTC에 쓰는 몸. 기본 물류센터, 식당은 tracking_restaurant.yaml (추적 노드 TTC와 같은 몸)
+            ttc_offset=p('ttc_offset', EvalConfig.ttc_offset).value,
+            robot_length=p('robot_length', EvalConfig.robot_length).value,
+            robot_width=p('robot_width', EvalConfig.robot_width).value,
         )
         self.evaluator = TrackingEvaluator(self.config, self.obstacle_ids)
         self.robot_gt = TimeSeries(angle_columns=(2,))

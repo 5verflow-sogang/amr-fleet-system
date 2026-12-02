@@ -33,8 +33,14 @@ restaurant_scene.yaml이 아래 세 단계를 부른다 (실행은 scenes.py, RE
                                 # to(점 하나 또는 꺾은선)를 따라 걸어 비킨다. 이동 노드는 손대지 않고 장면 드라이버가 Gazebo set_pose로 옮긴다
     judge:                      # 빠진 키는 DEFAULT_JUDGE
       arrive_s: 45              # 목표를 보낸 뒤 이 안에 도착
-      max_stuck_s: 15           # stuck_move_m만큼도 못 움직인 가장 긴 구간 (제자리 회전도 못 움직인 것)
+      max_stuck_s: 15           # stuck_move_m만큼도 못 움직인 가장 긴 구간 (제자리 회전도 못 움직인 것). 정지 이유 기록이 없을 때만
+      max_blocked_s: 15         # 정지 이유가 갇힘(RECOVERING·BLOCKED)에 있던 시간 합 (K1). 대기(WAIT_*)는 빼고 따로 적는다
+      max_handoffs: 0           # 사다리 넘기기(BLOCKED로 들어감) 횟수
       max_zone_wait_s: 30       # 구역 허가를 기다린 시간 상한 (zone_client/state waiting·blocked 합). 없으면 기록만
+
+갇힘 판정 (K1, 최종설계_로직_1203 U8·U17): 로봇마다 /<로봇>/stop_reason(amr_safety escape 노드의 정지 이유)을 기록해 갇힘 단계
+(RECOVERING·BLOCKED) 시간 합과 넘기기 횟수로 본다. 손님·구역·로봇 대기는 갇힘이 아니라 따로 센다 (stop_reasons.py).
+정지 이유 기록이 없는 옛 실행만 예전 "못 움직인 최장"(max_stuck_s)으로 판정한다 (값은 둘 다 기록).
 
 판정 계산(ROS 없음)은 tests/test_scene.py가 본다. drive만 rclpy가 필요하다.
 """
@@ -54,6 +60,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from mppi_metrics import point_body_gap  # noqa: E402
+import stop_reasons  # noqa: E402
 
 SCENES_DIR = HERE / 'scenes'
 # 손님 몸 반지름 [m] (amr_gazebo obstacle_motion.BODY_RADIUS['customer'])
@@ -61,7 +68,9 @@ GUEST_RADIUS = 0.25
 # 장면에서 뜻이 정해진 판정 기본값. 장면 파일 judge:가 덮어쓴다
 DEFAULT_JUDGE = {
     'arrive_s': 60.0,           # 목표를 보낸 뒤 도착까지 [시뮬 s]
-    'max_stuck_s': 15.0,        # 못 움직인 가장 긴 구간 [시뮬 s] (Nav2 진행 감시 10 s보다 조금 길게)
+    'max_stuck_s': 15.0,        # 못 움직인 가장 긴 구간 [시뮬 s] (정지 이유 기록이 없는 옛 실행만 판정)
+    'max_blocked_s': 15.0,      # 정지 이유 갇힘(RECOVERING·BLOCKED) 시간 합 [시뮬 s] (K1, 대기는 뺀다)
+    'max_handoffs': 0,          # 사다리 넘기기 횟수 (정지 이유 BLOCKED로 들어간 수)
     'stuck_move_m': 0.25,       # 이만큼 움직여야 진행으로 본다 [m]
     'min_static_gap_m': 0.03,   # 정적 장애물과 몸 사이 최소 [m] (mppi_metrics static_gap, 정답 지도)
     'min_person_gap_m': 0.10,   # 손님 몸과 로봇 몸 사이 최소 [m]
@@ -353,8 +362,15 @@ def judge(scene: dict, drive: dict, metrics: dict | None, escapes=None) -> dict:
                 info['stuck_from_t'] = round(longest[0], 1)
             check(f'{rid} 도착', info['arrive_s'], j['arrive_s'],
                   info['arrive_s'] is not None and info['arrive_s'] <= j['arrive_s'])
-            check(f'{rid} 갇힘(못 움직인 최장)', info['stuck_s'], j['max_stuck_s'],
-                  info['stuck_s'] is not None and info['stuck_s'] < j['max_stuck_s'])
+            k = stop_reasons.k1(drive.get('stop_reason', {}).get(rid), end, sent)
+            info['k1'] = k
+            if k is not None:
+                check(f'{rid} 갇힘(정지 이유 복구·넘김 합)', k['stuck_s'], j['max_blocked_s'],
+                      k['stuck_s'] <= j['max_blocked_s'])
+                check(f'{rid} 넘기기', k['handoffs'], j['max_handoffs'], k['handoffs'] <= j['max_handoffs'])
+            else:     # 정지 이유 기록이 없는 옛 실행
+                check(f'{rid} 갇힘(못 움직인 최장)', info['stuck_s'], j['max_stuck_s'],
+                      info['stuck_s'] is not None and info['stuck_s'] < j['max_stuck_s'])
         pg = person_gap(gt, guests) if guests else None
         info['person_gap'] = pg
         if pg is not None:
@@ -406,12 +422,22 @@ def result_md(res: dict) -> str:
              f"시뮬 {f(res.get('sim_s'))} s, 끝난 까닭: {res.get('ended_by')}", '', '검사 | 값 | 기준 | 결과', '--|--|--|--']
     for c in res['checks']:
         lines.append(f"{c['name']} | {f(c['value'])} | {f(c['limit'])} | {'O' if c['ok'] else 'X'}")
-    lines += ['', '로봇 | 도착 s | 못 움직인 최장 s (자리) | 안전 정지 s (원인) | 진행 실패 | 복구 | 손님 간격 | 구역 기다림 s']
+    lines += ['', '로봇 | 도착 s | 갇힘 s (복구·넘김 합, 최장) | 대기 s (이유별) | 넘기기 | 못 움직인 최장 s (자리) | '
+              '안전 정지 s (원인) | 진행 실패 | 복구 | 손님 간격 | 구역 기다림 s']
     for rid, r in res['robots'].items():
         cause = ', '.join(f'{k} {v:g}' for k, v in r['critical_by_cause'].items()) or '-'
         rec = ', '.join(f'{k} {v}' for k, v in r['recovery'].items()) or '-'
         pg = r['person_gap']
-        lines.append(f"{rid} | {f(r.get('arrive_s'))} | {f(r.get('stuck_s'))} ({f(r.get('stuck_at'))}) | "
+        k = r.get('k1')
+        if k is None:
+            stuck, wait, handoffs = '-', '-', '-'
+        else:
+            stuck = f"{f(k['stuck_s'])} ({f(k['stuck_longest_s'])})"
+            by = ', '.join(f'{n[5:].lower()} {v:g}' for n, v in k['wait_by_reason'].items())
+            wait = f"{f(k['wait_s'])}" + (f' ({by})' if by else '')
+            handoffs = k['handoffs']
+        lines.append(f"{rid} | {f(r.get('arrive_s'))} | {stuck} | {wait} | {handoffs} | "
+                     f"{f(r.get('stuck_s'))} ({f(r.get('stuck_at'))}) | "
                      f"{f(r['critical_s'])} ({cause}) | {r['progress_fail']} | {rec} | "
                      f"{'-' if pg is None else round(pg['min'], 2)} | {f(r.get('zone_wait_s'))}")
     if res.get('robot_gap'):

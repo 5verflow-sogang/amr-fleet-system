@@ -115,7 +115,8 @@ PauseReason pause_reason(const TaskContext & ctx)
 {
   PauseReason r;
   // zone_client/state (#137): waiting(허가 대기)·blocked(거부)·backing(회수돼 후진 중)이면 멈춘다.
-  // failed는 후진 안전 한도를 넘어 그 자리에 선 상태라 기다려도 안 풀린다
+  // failed는 후진 안전 한도를 넘어 그 자리에 선 상태라 바로 실패(TRAFFIC_BACKING_FAILED)로 관제에 보고한다.
+  // zone_client가 60 s 뒤 스스로 풀지만 그동안 작업을 쥐고 있지 않게 기다리지 않는다
   const auto & zone = ctx.zone_state;
   if (zone == "failed") {
     r.pause = r.abort = true;

@@ -102,6 +102,16 @@ target_link_libraries(astar_planner
 )
 ament_target_dependencies(astar_planner ${dependencies})
 
+add_library(escape_planner SHARED
+  src/escape_planner.cpp
+)
+target_include_directories(escape_planner PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(escape_planner amr_planning_core::amr_planning_core)
+ament_target_dependencies(escape_planner ${dependencies})
+
 add_library(fleet_peer_layer SHARED
   src/fleet_peer_layer.cpp
 )
@@ -131,6 +141,16 @@ target_include_directories(lane_cost_layer PUBLIC
 )
 target_link_libraries(lane_cost_layer lane_mask)
 ament_target_dependencies(lane_cost_layer ${dependencies} ament_index_cpp)
+
+# 손님 = 사람 + 개인 공간 (식당 로컬·전역 costmap, amr_bringup nav2_profile.py). 계산은 people.hpp
+add_library(people_layer SHARED
+  src/people_layer.cpp
+)
+target_include_directories(people_layer PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+ament_target_dependencies(people_layer ${dependencies})
 
 # 안전 노드 진행 경로 판정(collision.path_hazard stopping_band)의 C++ 판 - ROS 비의존, critic과 gtest가 같이 쓴다
 add_library(safety_band SHARED
@@ -189,7 +209,7 @@ install(
 )
 
 install(
-  TARGETS waypoint dwa_controller plan_path astar_planner fleet_peer_layer safety_band safety_band_critic
+  TARGETS waypoint dwa_controller plan_path astar_planner escape_planner fleet_peer_layer people_layer safety_band safety_band_critic
     footprint_obstacles_critic lane_mask lane_cost_layer
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
@@ -198,7 +218,7 @@ install(
 )
 
 ament_export_include_directories(include)
-ament_export_libraries(waypoint dwa_controller plan_path astar_planner fleet_peer_layer safety_band safety_band_critic
+ament_export_libraries(waypoint dwa_controller plan_path astar_planner escape_planner fleet_peer_layer people_layer safety_band safety_band_critic
   footprint_obstacles_critic lane_mask lane_cost_layer)
 ament_export_targets(export_${PROJECT_NAME})
 ament_export_dependencies(${dependencies} amr_planning_core)
@@ -227,6 +247,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_fleet_peers test/test_fleet_peers.cpp)
   target_include_directories(test_fleet_peers PRIVATE include)
 
+  # 사람 층: 고르기(로봇 자리·유령·오래된 트랙·가구)와 칠하기(정지·움직임·손님 옆 0.65 m 틈)를 실제 Costmap2D에
+  ament_add_gtest(test_people_layer test/test_people_layer.cpp)
+  target_include_directories(test_people_layer PRIVATE include)
+  ament_target_dependencies(test_people_layer nav2_costmap_2d geometry_msgs)
+
   # Python 판정(amr_perception_core collision.path_hazard)과 같은 결과인지: 그쪽이 만든 시험 벡터를 그대로 읽는다
   find_package(nlohmann_json REQUIRED)
   ament_add_gtest(test_safety_band test/test_safety_band.cpp)
@@ -235,7 +260,7 @@ if(BUILD_TESTING)
     SAFETY_BAND_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../perception/amr_perception_core/test/data/path_hazard_band_vectors.json")
 
   ament_add_gtest(test_plugin_loadable test/test_plugin_loadable.cpp)
-  target_link_libraries(test_plugin_loadable dwa_controller astar_planner fleet_peer_layer safety_band_critic
+  target_link_libraries(test_plugin_loadable dwa_controller astar_planner escape_planner fleet_peer_layer people_layer safety_band_critic
     lane_cost_layer xtensor xtensor::use_xsimd)
   ament_target_dependencies(test_plugin_loadable pluginlib nav2_core nav2_costmap_2d nav2_mppi_controller)
 

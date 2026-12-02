@@ -15,6 +15,8 @@
   (e) 안전 정지: stack.log 안전 노드 단계 로그로 CRITICAL 시간을 원인별(정적 장애물·로봇끼리·그 밖)로 나누고, 진행 실패
       ("Failed to make progress")·복구 행동(behavior_server "Running …") 횟수, 정지가 몰린 자리를 낸다.
       정적 장애물 때문의 정지는 0이어야 한다 (바깥 층이 먼저 비켜야 함, 12/2: 정지 90 %가 매장 픽업 자리)
+  (f) 갇힘 K1: stop_reason(amr_safety escape 노드의 정지 이유)이 갇힘 단계(RECOVERING·BLOCKED)에 있던 시간 합·최장, 넘기기 횟수,
+      대기(WAIT_ZONE·WAIT_ROBOT·WAIT_GUEST) 시간은 따로 (stop_reasons.py). stop_reason이 없는 옛 bag이면 빈칸
 그리고 stack.log의 "Control loop missed its desired rate" 경고 횟수(로봇별)를 센다.
 
 시각: 명령(Twist)은 header가 없어 bag 수신 시각을 bag 안 /clock으로 시뮬레이션 시각에 맞춘다. 정답 위치·상태는 header.stamp.
@@ -29,6 +31,9 @@ import math
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stop_reasons  # noqa: E402
 
 # 서빙 로봇 몸 반길이·반폭 [m] (amr_bringup nav2_profile.py _RESTAURANT_HALF_LENGTH/WIDTH와 같다)
 HALF_LENGTH = 0.565 / 2
@@ -53,7 +58,7 @@ PEER_MAX_VEL_DT = 2.0
 # 상자 어긋남·간격을 볼 주기 [s] (local costmap 갱신 5 Hz)
 SAMPLE_DT = 0.2
 
-ROBOT_TOPIC = re.compile(r'^/(amr_\d\d)/(cmd_vel_controller|cmd_vel_nav|cmd_vel|ground_truth/odom)$')
+ROBOT_TOPIC = re.compile(r'^/(amr_\d\d)/(cmd_vel_controller|cmd_vel_nav|cmd_vel|ground_truth/odom|stop_reason)$')
 MISSED_RATE = 'Control loop missed its desired rate'
 # (e) 정지 원인: 안전 노드 단계 로그·진행 실패·복구 행동 (stack.log, 벽시계 시각)
 SAFETY_LOG = re.compile(r'\[(\d+\.\d+)\] \[(amr_\d\d)\.safety\]: (NORMAL|WARNING|CRITICAL|ESTOP)\b(.*)')
@@ -552,6 +557,13 @@ def summarize(data, occupied=None):
             'peer_box_error': stats(peer.get(rid, {}).get('box_error', [])),
             'static_gap': static_gap(thin(gt, SAMPLE_DT), occupied) if occupied else None,
         }
+    reasons = data.get('stop_reason') or {}
+    if reasons:
+        end_t = max((s[-1][0] for s in data['gt'].values() if s), default=None)
+        if end_t is None and data.get('clock'):
+            end_t = data['clock'][-1][1]
+        for rid in robots:
+            per_robot[rid]['k1'] = stop_reasons.k1(reasons.get(rid, []), end_t)
     all_box = [e for r in peer.values() for e in r['box_error']]
     all_state = [e for r in peer.values() for e in r['state_error']]
     gaps = robot_gaps(data['gt'])
@@ -582,7 +594,7 @@ def read_bag(bag_dir):
     reader.set_filter(rosbag2_py.StorageFilter(topics=wanted))
     cls = {n: get_message(types[n]) for n in wanted}
     clock, raw_cmd, raw_states = [], [], []
-    data = {'cmd': {}, 'gt': {}, 'gt_speed': {}, 'states': []}
+    data = {'cmd': {}, 'gt': {}, 'gt_speed': {}, 'states': [], 'stop_reason': {}}
     stage = {'cmd_vel_controller': 'controller', 'cmd_vel_nav': 'nav', 'cmd_vel': 'cmd_vel'}
     last_clock = None
     while reader.has_next():
@@ -600,6 +612,10 @@ def read_bag(bag_dir):
             raw_states.append((wall, stamp, msg.robot_id, msg.pose.position.x, msg.pose.position.y))
             continue
         rid, kind = ROBOT_TOPIC.match(topic).groups()
+        if kind == 'stop_reason':        # since = 그 이유가 시작된 시뮬 시각 (1 Hz 되풀이는 stop_reasons가 접는다)
+            data['stop_reason'].setdefault(rid, []).append(
+                (msg.since.sec + msg.since.nanosec * 1e-9, msg.reason))
+            continue
         if kind == 'ground_truth/odom':
             stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
             p, q, v = msg.pose.pose.position, msg.pose.pose.orientation, msg.twist.twist.linear
@@ -673,6 +689,19 @@ def to_text(summary, missed):
             for sp in st['top_spots']:
                 lines.append(f"  ({_f(sp['x'], 1)}, {_f(sp['y'], 1)}) {names.get(sp['cause'], sp['cause'])} "
                              f"{_f(sp['time'], 1)} s {sp['count']}번 {','.join(sp['robots'])}")
+    k1_rows = [(rid, r['k1']) for rid, r in summary['robots'].items() if r.get('k1')]
+    if k1_rows:
+        lines += ['', '## (f) 갇힘 K1 [시뮬 s] (정지 이유 RECOVERING·BLOCKED 합, 대기는 따로. 넘기기는 0이어야 한다)',
+                  '로봇 | 갇힘 합 | 갇힘 최장 (시작) | 넘기기 | 대기 합 | 구역 | 로봇 | 손님 | 안전 정지 | 그 밖']
+        for rid, k in k1_rows:
+            w = k['wait_by_reason']
+            other = {n: v for n, v in k['by_reason'].items() if n not in stop_reasons.STUCK_REASONS
+                     and n not in stop_reasons.WAIT_REASONS and n not in ('MOVING', 'SAFETY_STOP')}
+            lines.append(f"{rid} | {_f(k['stuck_s'], 1)} | {_f(k['stuck_longest_s'], 1)} ({_f(k['stuck_from_t'], 1)}) | "
+                         f"{k['handoffs']} | {_f(k['wait_s'], 1)} | {_f(w.get('WAIT_ZONE'), 1)} | "
+                         f"{_f(w.get('WAIT_ROBOT'), 1)} | {_f(w.get('WAIT_GUEST'), 1)} | "
+                         f"{_f(k['by_reason'].get('SAFETY_STOP'), 1)} | "
+                         f"{', '.join(f'{n} {v:g}' for n, v in other.items()) or '-'}")
     lines += ['', '## 제어 주기 놓침 ("Control loop missed its desired rate")',
               f"전체 {missed['total']}번: " + ', '.join(f'{k} {v}' for k, v in missed['by_robot'].items())]
     return '\n'.join(lines)

@@ -254,3 +254,28 @@ def test_congestion_filter_reaches_nav2():
 def test_nav2_composition_reaches_nav2():
     assert args(stack(nav2=True), 'nav2.launch.py')['use_composition'] == 'false'
     assert args(stack(nav2=True, nav2_composition=True), 'nav2.launch.py')['use_composition'] == 'true'
+
+
+def test_estop_button_reaches_safety_launch():
+    on = args(stack(nav2=True, safety=True), 'safety.launch.py')
+    off = args(stack(nav2=True, safety=True, estop_button=False), 'safety.launch.py')
+    assert on['estop_button'] == 'true' and off['estop_button'] == 'false'
+
+
+def test_restaurant_four_robots_need_composition():
+    names = [f'amr_0{i}' for i in range(1, 6)]
+    with pytest.raises(RuntimeError, match='nav2_composition'):
+        Options(nav2=True, body='serving').validate(names)
+    Options(nav2=True, body='serving', nav2_composition=True).validate(names)
+    Options(nav2=True, body='serving').validate(names[:3])   # 3대까지는 디버그로 띄울 수 있다
+    Options(nav2=True, body='amr').validate(names)           # 물류센터는 그대로
+
+
+def test_restaurant_body_reaches_zone_client_and_tracking():
+    # 양보 후진 뒤 확인 몸·추적 TTC 몸이 식당 몸을 쓴다 (전에는 둘 다 물류 0.6 x 0.4)
+    items = stack(nav2=True, zone_client=True, tracking=True, safety=True, body='serving')
+    assert args(items, 'zone_client.launch.py')['profile'] == 'restaurant'
+    assert args(items, 'tracking.launch.py')['profile'] == 'restaurant'
+    items = stack(nav2=True, zone_client=True, tracking=True)
+    assert args(items, 'zone_client.launch.py')['profile'] == 'warehouse'
+    assert args(items, 'tracking.launch.py')['profile'] == 'warehouse'

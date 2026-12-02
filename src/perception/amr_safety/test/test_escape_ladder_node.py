@@ -2,7 +2,7 @@
 
 메시지는 콜백을 직접 불러 넣고, 시계는 바꿔 끼워 0.1 s씩 tick한다. 판정 자체는 test_progress_ladder가 보고,
 여기서는 Nav2 상태·경로·안전 상태가 사다리 입력으로 들어가 동작(풀기 명령, costmap 지우기, 막힌 자리 PointCloud2, 목표 취소)이
-나가는지만 본다.
+나가는지, 같은 노드가 정지 이유(stop_reason)를 내고 사다리가 그 대기 판정을 쓰는지만 본다 (규칙은 test_stop_reason).
 """
 
 import math
@@ -12,7 +12,7 @@ import pytest
 
 rclpy = pytest.importorskip('rclpy')
 from action_msgs.msg import GoalInfo, GoalStatus, GoalStatusArray  # noqa: E402
-from amr_msgs.msg import SafetyStatus  # noqa: E402
+from amr_msgs.msg import SafetyStatus, TrackedObstacle, TrackedObstacleArray  # noqa: E402
 from geometry_msgs.msg import PoseStamped, Twist  # noqa: E402
 from nav_msgs.msg import Odometry, Path  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
@@ -46,10 +46,15 @@ def _plan(length=6.0):
     return msg
 
 
-def _drive(node, seconds, t0=0.0, safety_reason=SafetyStatus.REASON_NONE, track=-1, plan=lambda t: _plan()):
-    """plan(t) → 그 시각에 받는 경로 (None이면 안 받음 = NavFn 실패)."""
+def _drive(node, seconds, t0=0.0, safety_reason=SafetyStatus.REASON_NONE, track=-1, plan=lambda t: _plan(),
+           each=None, reasons=None):
+    """plan(t) → 그 시각에 받는 경로 (None이면 안 받음 = NavFn 실패). each(t): 주기마다 더 넣을 입력.
+    reasons: 낸 정지 이유를 (시각, 이유, 트랙, since)로 모을 목록."""
     clock = {'t': t0}
     node.now = lambda: clock['t']
+    if reasons is not None:
+        node.stop_pub.publish = lambda m: reasons.append(
+            (round(clock['t'], 1), m.reason, m.track_id, round(m.since.sec + m.since.nanosec * 1e-9, 1)))
     reports, cancels, blocks, cmds = [], [], [], []
     node._report = lambda e, d: reports.append((round(clock['t'], 1), e, d))
     node._cancel_goal = lambda: cancels.append(round(clock['t'], 1))
@@ -72,6 +77,8 @@ def _drive(node, seconds, t0=0.0, safety_reason=SafetyStatus.REASON_NONE, track=
         node.on_zone_state(String(data='idle'))
         node.scan_points = node.measure_points = wall
         node.t_scan = clock['t']
+        if each is not None:
+            each(clock['t'])
         node.tick()
     return reports, cancels, blocks, cmds
 
@@ -161,3 +168,40 @@ def test_ladder_hands_off_when_planner_stops_after_mark(node):
     reports, cancels, _, _ = _drive(node, 30.0, plan=lambda t: _plan() if t < 20.0 else None)
     assert cancels == [pytest.approx(24.0, abs=0.11)]               # 표시 뒤 4 s 경로 없음
     assert any(e == 'ladder detour_none' and '경로 없음' in d for _, e, d in reports)
+
+
+def _standing_guest(node, x=0.9, y=0.2, track_id=42):
+    msg = TrackedObstacleArray()
+    msg.header.frame_id = 'map'
+    o = TrackedObstacle(track_id=track_id, class_name='unknown', is_dynamic=False, radius=0.25)
+    o.pose.pose.position.x, o.pose.pose.position.y = x, y
+    msg.obstacles.append(o)
+    node.on_obstacles(msg)
+
+
+def test_stop_reason_standing_guest_freezes_ladder(node):
+    # 안전 노드는 트랙 없이(정적 점) 세웠지만 경로 앞 0.9 m에 서 있는 손님 트랙 → WAIT_GUEST, 사다리는 30 s까지 멈춤
+    node.on_goal_status(_status(9))
+    reasons = []
+    reports, cancels, blocks, _ = _drive(node, 25.0, each=lambda t: _standing_guest(node), reasons=reasons)
+    assert not [e for _, e, _ in reports if e.startswith('ladder')]
+    assert not cancels and not blocks
+    assert reasons[0][1:3] == ('WAIT_GUEST', 42)
+    assert {r[1] for r in reasons} == {'WAIT_GUEST'}
+    assert 20 <= len(reasons) <= 30                     # 바뀌지 않으면 1 Hz
+
+
+def test_stop_reason_follows_ladder_to_blocked(node):
+    node.on_goal_status(_status(10))
+    reasons = []
+    _, cancels, _, _ = _drive(node, 30.0, reasons=reasons)
+    changes = [(t, r) for t, r, _, _ in reasons]
+    order = []
+    for _, r in changes:
+        if not order or order[-1] != r:
+            order.append(r)
+    assert order == ['MOVING', 'RECOVERING', 'BLOCKED']
+    t_blocked = next(t for t, r in changes if r == 'BLOCKED')
+    assert t_blocked == pytest.approx(cancels[0], abs=0.11)
+    t_recovering = next(t for t, r in changes if r == 'RECOVERING')
+    assert t_recovering == pytest.approx(3.0, abs=0.11)

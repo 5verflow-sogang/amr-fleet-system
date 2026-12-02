@@ -23,13 +23,13 @@ from amr_fleet_core.charging import ChargeConfig, Station
 from amr_fleet_core.energy import EnergyModel
 from amr_fleet_core.deadlock import BACK, StandoffConfig, StandoffDetector
 from amr_fleet_core.traffic import Decision, ZoneManager
-from amr_msgs.msg import (ErrorInfo, FleetHeartbeat, FleetTaskTable, RobotFleetMode, RobotState, Task,
+from amr_msgs.msg import (ErrorInfo, FleetHeartbeat, FleetTaskTable, RobotFleetMode, RobotState, StopReason, Task,
                           TaskAssignment, TaskAssignmentAck, TaskRecord, TaskStatus, ZoneCongestionArray, ZoneGrant,
                           ZoneRequest)
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
 from .dispatcher import TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing
 from .records import AssignmentLog, load_zones, next_epoch
@@ -108,6 +108,19 @@ def format_charge_event(e: ChargeEvent) -> str:
     }
     return text.get(e.kind, f'{e.kind}: {who} {e.station} {e.detail}')
 
+
+
+# 정지 이유 중 "기다림" (손님·다른 로봇·구역 허가·양보 후진). 막힘·복구(RECOVERING·BLOCKED)·안전 정지는 아니다
+WAIT_REASONS = (StopReason.WAIT_GUEST, StopReason.WAIT_ROBOT, StopReason.WAIT_ZONE)
+
+
+def is_wait_reason(reason: str) -> bool:
+    return reason in WAIT_REASONS
+
+
+def stop_wait_counts(reason: str, age_s: float, waited_s: float, stale_s: float, wait_cap_s: float) -> bool:
+    """안 움직이는 로봇 판정에서 뺄 대기인가: 대기 이유이고, 값이 새롭고(age < stale), 대기가 아직 상한 안."""
+    return is_wait_reason(reason) and age_s <= stale_s and (wait_cap_s <= 0 or waited_s < wait_cap_s)
 
 class FleetManager(Node):
 
@@ -220,6 +233,13 @@ class FleetManager(Node):
         self._demand_logged = None
         # 로봇별 마지막 TaskStatus.phase (대치 판정: 도킹·적재 중인 로봇은 멈춰 있는 게 정상이라 뺀다)
         self._phase: dict[str, str] = {}
+        # 로봇 정지 이유 (/<로봇>/stop_reason, 탈출 노드가 바뀌면 + 1 Hz, transient_local). 로봇 → (이유, 받은 시각, 그 대기 시작)
+        # 대기(WAIT_*)인 동안은 안 움직이는 로봇 판정(stall_s)에서 뺀다. 오래된 값(stale_s)·너무 긴 대기(wait_cap_s)는 안 뺀다:
+        # 비키지 않는 손님 앞에서 끝없이 기다리는 로봇은 결국 서버가 넘긴다 (설계 U13 '같은 이유 120 s')
+        self._stop_reason_stale_s = self.declare_parameter('stop_reason.stale_s', 3.0).value
+        self._stop_reason_wait_cap_s = self.declare_parameter('stop_reason.wait_cap_s', 120.0).value
+        self._stop_reasons: dict[str, tuple[str, float, float]] = {}
+        self._stop_reason_subs: dict[str, object] = {}
         heartbeat_period_s = self.declare_parameter('heartbeat_period_s', 0.2).value
         task_table_period_s = self.declare_parameter('task_table_period_s', 1.0).value
         tick_s = self.declare_parameter('tick_s', 0.05).value
@@ -326,6 +346,27 @@ class FleetManager(Node):
             return
         self._assign()
 
+    def _watch_stop_reason(self, robot_id: str) -> None:
+        """처음 보는 로봇이면 그 로봇의 정지 이유를 구독한다 (구독은 DDS 참가자를 늘리지 않는다)."""
+        if not robot_id or robot_id in self._stop_reason_subs:
+            return
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._stop_reason_subs[robot_id] = self.create_subscription(
+            StopReason, f'/{robot_id}/stop_reason', lambda m, rid=robot_id: self._on_stop_reason(rid, m), qos)
+
+    def _on_stop_reason(self, robot_id: str, msg: StopReason) -> None:
+        now = self._now_sec()
+        old = self._stop_reasons.get(robot_id)
+        # 같은 대기가 이어지면 시작 시각을 그대로 둔다 (WAIT_GUEST → WAIT_ZONE처럼 바뀌어도 대기는 이어진 것으로 본다)
+        waiting = is_wait_reason(msg.reason)
+        since = old[2] if old is not None and waiting and is_wait_reason(old[0]) else now
+        self._stop_reasons[robot_id] = (msg.reason, now, since)
+
+    def _stop_waiting(self, robot_id: str, now: float) -> bool:
+        entry = self._stop_reasons.get(robot_id)
+        return entry is not None and stop_wait_counts(
+            entry[0], now - entry[1], now - entry[2], self._stop_reason_stale_s, self._stop_reason_wait_cap_s)
+
     def _on_robot_state(self, msg: RobotState):
         info = RobotInfo(
             robot_id=msg.robot_id,
@@ -333,6 +374,11 @@ class FleetManager(Node):
             battery_percent=msg.battery_percent,
             mode=msg.mode,
         )
+        self._watch_stop_reason(msg.robot_id)
+        if self._stop_waiting(msg.robot_id, self._now_sec()):
+            self._dispatcher.stop_waiting.add(msg.robot_id)
+        else:
+            self._dispatcher.stop_waiting.discard(msg.robot_id)
         # 구역 허가 대기열에 선 로봇은 멈춰 있는 게 정상이다 (안 움직이는 로봇 판정 stall_s에서 뺀다)
         if any(msg.robot_id in self._zones.queue(z) for z in self._zones.zone_ids):
             self._dispatcher.zone_waiting.add(msg.robot_id)

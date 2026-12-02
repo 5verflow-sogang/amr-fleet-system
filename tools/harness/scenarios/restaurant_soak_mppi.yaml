@@ -72,7 +72,7 @@ processes:
     # Fleet 토픽(/fleet/robot_states 포함) + 로봇마다 평활 전·후·최종 명령, 정답 위치, scan·local costmap·전역 경로·안전 상태
     cmd: >-
       ros2 bag record -o {run_dir}/rosbag
-      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|cmd_vel_controller|cmd_vel_nav|ground_truth/odom|safety/status))$'
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|cmd_vel_controller|cmd_vel_nav|ground_truth/odom|safety/status|stop_reason))$'
     settle_s: 3
   - name: task_generator
     cmd: >-

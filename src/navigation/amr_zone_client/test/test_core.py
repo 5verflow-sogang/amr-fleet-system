@@ -990,3 +990,35 @@ def test_enter_timeout_zero_keeps_waiting_with_the_grant():
         core.update(float(t), straight_path(4.4, 10.0), (4.4, 0.0))
         core.on_grant(float(t), 'amr_01', 'z1', 1, GRANT_GRANTED, t + 5.0, 0, 'amr_01')
     assert core.phase('z1') is Phase.APPROACHING
+
+
+def test_failed_releases_itself_after_failed_release_s():
+    # 12/3 최종설계 U12: FAILED가 무기한이면 BT가 MODE_ERROR로 할당에서 영영 빠진다. failed_release_s 뒤 반납하고 IDLE
+    core = make_core(backing_timeout_s=10.0, backing_max_distance_m=100.0, failed_release_s=60.0)
+    path = straight_path(2.0, 10.0)
+    rid = _enter_zone_and_revoke(core)
+    core.update(7.0, path, (5.0, 0.0))
+    _, _, _, errors = core.update(17.1, path, (4.9, 0.0))
+    assert core.phase('z1') is Phase.FAILED and '60 s 뒤 자동 해제' in errors[0]
+    _, _, backing, _ = core.update(77.0, path, (4.9, 0.0))
+    assert core.phase('z1') is Phase.FAILED and backing == pytest.approx(0.0)   # 아직 59.9 s
+    outgoing, cap, backing, errors = core.update(77.2, path, (4.9, 0.0))
+    assert [(o.zone_id, o.request_id, o.type) for o in outgoing] == [('z1', rid, TYPE_RELEASE)]
+    assert backing is None and len(errors) == 1 and '자동 해제' in errors[0]
+    assert core.phase('z1') is Phase.IDLE and core.state_label(77.2) == 'idle'
+    # 다음 틱: 경계 바로 앞(0.1 m)이라 보통 규칙대로 새 id로 다시 요청하고, 허가 전엔 상한 0 (허가 없이 못 들어간다)
+    outgoing, cap, backing, _ = core.update(77.3, path, (4.9, 0.0))
+    assert [(o.zone_id, o.type) for o in outgoing] == [('z1', TYPE_ACCESS)] and outgoing[0].request_id != rid
+    assert cap == 0.0 and backing is None
+    assert core.state_label(77.3) != 'failed'
+
+
+def test_failed_release_zero_keeps_old_manual_behavior():
+    core = make_core(backing_timeout_s=10.0, backing_max_distance_m=100.0, failed_release_s=0.0)
+    path = straight_path(2.0, 10.0)
+    _enter_zone_and_revoke(core)
+    core.update(7.0, path, (5.0, 0.0))
+    _, _, _, errors = core.update(17.1, path, (4.9, 0.0))
+    assert '수동 확인' in errors[0]
+    core.update(1000.0, path, (4.9, 0.0))
+    assert core.phase('z1') is Phase.FAILED

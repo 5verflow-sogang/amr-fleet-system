@@ -13,6 +13,8 @@ from amr_bringup.robots import cmd_vel_chain, encoder_seed
 # 몸체(spawn_robot body) → Nav2 프로필(nav2.launch.py nav2_profile)·안전·인식 프로필(safety·detection.launch.py profile).
 # serving이면 footprint가 서빙 로봇 크기, 순항 속도·안전 노드 근접 저속이 식당 값, 인식 모델이 COCO 원본(사람만)이 된다
 NAV2_PROFILE = {'amr': 'warehouse', 'serving': 'restaurant'}
+# 이 대수부터 식당 Nav2는 컴포지션이 필수 (Options.validate)
+RESTAURANT_COMPOSITION_MIN_ROBOTS = 4
 
 # off: DiffDrive odom TF를 그대로 씀 (지도 매핑 등 위치추정 자체가 필요 없을 때)
 # amcl: AMCL + EKF 두 개 (기본, 물류센터 KPI에 쓰는 것)
@@ -82,8 +84,11 @@ class Options:
     map_origin_in_world: str = '[0, 0, 0]'
     use_imu: str = 'true'
     zones_file: str = ''
-    # 허가 없이 서는 자리 (구역 경계 앞 m). 식당은 1.0: 0.5면 기다리는 로봇이 출구 길목을 막는다 (zone_client.launch.py)
+    # 허가 없이 서는 자리 (구역 경계 앞 m). 식당은 1.0: 0.5면 기다리는 로봇이 출구 길목을 막는다 (zone_client.launch.py).
+    # 12/3까지 system.launch가 이 인자를 선언·전달하지 않아 하네스가 1.0을 넘겨도 늘 0.5로 돌았다 (설계 M)
     zone_stop_margin_m: str = '0.5'
+    # RViz E-Stop 버튼 노드 (로봇마다 프로세스 하나 = DDS 참가자 하나). 화면 없는 실행에서는 끈다 (설계 L, 5대 참가자 약 111/112)
+    estop_button: bool = True
     body: str = 'amr'
     # amr_bt.yaml 위에 얹을 파일 (배터리 실험). 비우면 없음
     bt_params_file: str = ''
@@ -117,6 +122,11 @@ class Options:
         all_cameras = str(self.enable_camera).strip().lower() == 'true'
         if self.detection and not (all_cameras or self.camera_names()):
             raise RuntimeError('detection:=true는 카메라가 필요하다 (enable_camera:=true 또는 로봇 이름)')
+        if (robot_names is not None and len(robot_names) >= RESTAURANT_COMPOSITION_MIN_ROBOTS and self.nav2
+                and NAV2_PROFILE.get(self.body) == 'restaurant' and not self.nav2_composition):
+            # 식당 4대 이상 + Nav2를 서버마다 프로세스로 띄우면 DDS 참가자 한도(약 111/112)를 넘어 탐색이 깨진다 (12/3 실측)
+            raise RuntimeError(
+                f'식당 로봇 {len(robot_names)}대 Nav2는 nav2_composition:=true가 필요하다 (DDS 참가자 한도, 설계 U15)')
         if self.docking and not all_cameras:
             # BT가 모든 로봇에서 도킹 서버를 부르므로 일부만 켜면 카메라 없는 로봇의 작업이 실패한다
             raise RuntimeError('docking:=true는 모든 로봇에 카메라가 필요하다 (enable_camera:=true)')
@@ -173,18 +183,20 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
         # (robot_pose_topic 기본값)이라 접두어를 따로 넘길 게 없다 (perf/zone-client-pose-topic)
         stack.append(Include('amr_zone_client', 'zone_client.launch.py', dict(
             namespace=name, robot_id=name, zones_file=opt.zones_file, zones_frame='world',
-            stop_margin_m=opt.zone_stop_margin_m, cmd_vel_out_topic=chain['zone_out'], use_sim_time='true')))
+            stop_margin_m=opt.zone_stop_margin_m, cmd_vel_out_topic=chain['zone_out'],
+            profile=NAV2_PROFILE[opt.body], use_sim_time='true')))
     if opt.docking:
         # 도킹 서버는 Nav2 컨트롤러 자리로 속도를 낸다 (같은 cmd_vel 체인)
         stack.append(Include('amr_docking', 'docking.launch.py', dict(
             namespace=name, cmd_vel_topic=chain['nav_out'], use_sim_time='true')))
     if opt.tracking:
-        stack.append(Include('amr_tracking', 'tracking.launch.py', dict(namespace=name, use_sim_time='true')))
+        stack.append(Include('amr_tracking', 'tracking.launch.py', dict(
+            namespace=name, profile=NAV2_PROFILE[opt.body], use_sim_time='true')))
     if opt.detection and opt.has_camera(name):
         stack.append(Include('amr_detection', 'detection.launch.py', dict(
             namespace=name, profile=NAV2_PROFILE[opt.body], use_sim_time='true')))
     if opt.safety:
         stack.append(Include('amr_safety', 'safety.launch.py', dict(
             namespace=name, cmd_vel_in_topic=chain['safety_in'], profile=NAV2_PROFILE[opt.body],
-            use_sim_time='true')))
+            estop_button=str(opt.estop_button).lower(), use_sim_time='true')))
     return stack

@@ -116,7 +116,8 @@ class DispatcherConfig:
     # 움직이면 다시 후보이고, 복귀가 끝내 실패하면 격리한다 (위 복귀 실패 판정). 그동안은 일반 작업을 주지 않고 복귀를
     # 끊지도 않는다 (proving_robots). 대기 위치가 없으면(wait_stations 빔) 바로 격리한다.
     # 짐을 실은 뒤면 취소하지 않는다 (실은 로봇은 취소를 거절하고, 짐은 그 로봇이 끝낸다): stalled_loaded()로 알리기만 한다.
-    # 구역 허가를 기다리는 로봇(zone_waiting), 도킹·싣기·내리기 단계, 서버가 낸 충전·복귀는 세지 않는다. 0이면 끈다 (기본)
+    # 구역 허가를 기다리는 로봇(zone_waiting), 정지 이유가 대기인 로봇(stop_waiting), 도킹·싣기·내리기 단계, 서버가 낸
+    # 충전·복귀는 세지 않는다 (세던 시계는 처음부터 다시). 0이면 끈다 (기본)
     stall_s: float = 0.0
     # 갇힌 것으로 격리한 로봇을 이 시간 [s] 뒤에 대기 위치 복귀로 다시 시험한다 (그 뒤로도 이 간격마다). 격리된 로봇은
     # 작업을 안 받아 스스로 움직이지 않으므로, 잠깐 막혔던 로봇도 풀릴 길이 없었다 (#394 리뷰: 11/30 restaurant_soak
@@ -431,6 +432,10 @@ class Dispatcher:
         self._stalled_loaded: dict[str, tuple[float, float]] = {}
         # 구역 허가 대기열에 선 로봇 (노드가 넣는다). 멈춰 있는 게 정상이라 세지 않는다
         self.zone_waiting: set[str] = set()
+        # 로봇 정지 이유가 대기(WAIT_GUEST·WAIT_ROBOT·WAIT_ZONE: 손님·다른 로봇·구역 허가·양보 후진)인 로봇 (노드가 넣는다).
+        # 같은 이유로 세지 않는다 - 사다리가 대기 동안 시계를 멈춰(최대 30 s) 넘기기가 75 s까지 늦어질 수 있어, 서버가
+        # 사다리보다 먼저 작업을 뺏지 않게 (12/3 층 대조). 대기가 너무 길면 노드가 이 묶음에서 뺀다 (stop_reason.wait_cap_s)
+        self.stop_waiting: set[str] = set()
         # 안 움직여서 취소해 되돌린 작업 수
         self.stall_count = 0
 
@@ -917,7 +922,7 @@ class Dispatcher:
         task = self.tasks.get(robot.task_id) if robot.task_id else None
         counting = (self.config.stall_s > 0 and task is not None and not task.for_robot
                     and task.state == STATE_IN_PROGRESS and task.phase in STALL_PHASES
-                    and rid not in self.zone_waiting)
+                    and rid not in self.zone_waiting and rid not in self.stop_waiting)
         at = self._still.get(rid)
         if not counting:
             self._still.pop(rid, None)
