@@ -43,7 +43,7 @@ processes:
     # 에너지 모델은 가짜 로봇 fake_robots_battery.yaml과 같은 값 (이동 0.1 %/m, 정지 0.01 %/s, 1 m/s, 직선)
     cmd: >-
       ros2 launch amr_fleet_manager fleet_manager.launch.py algorithm:={algorithm}
-      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0 stall_s:=0.0
       charging:={charging} charge_low_percent:={charge_low} min_in_service:={policy_n}
       energy_check:={energy} energy_move_per_m:=0.1 energy_idle_per_s:=0.01 energy_speed_mps:=1.0
       energy_path_factor:=1.0 peaks:='{peaks}' pre_peak_s:={pre_peak_s} peak_max_charging:={peak_max}

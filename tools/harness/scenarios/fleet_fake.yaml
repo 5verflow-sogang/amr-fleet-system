@@ -74,7 +74,7 @@ processes:
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch
       kill_at_s:={kill_at_s} restart_after_s:={restart_after_s} fault_events_file:={run_dir}/fault_events.csv
       max_resends:={max_resends} resend_interval_s:={resend_interval_s} reclaim_timeout_s:={reclaim_timeout_s}
-      station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0 standoff:=false
+      station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0 stall_s:=0.0 standoff:=false
     # standing_radius_m·idle_return_s 0.0: 서 있는 로봇의 정차 자리·배달 뒤 복귀(12/2)도 끈다 (같은 까닭)
     # station_clearance_m:=0.0: 스테이션 예약(11/2)을 끈다. 가짜 로봇은 서로 막히지 않고, 연구 1 결과와 조건을 맞춘다
     # standoff:=false: 대치 양보(11/14)도 끈다. 가짜 로봇은 구역 클라이언트가 없어 지시를 못 따르고, 같은 스테이션에 서

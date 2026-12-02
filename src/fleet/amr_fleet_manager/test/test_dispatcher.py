@@ -1932,6 +1932,90 @@ def test_failure_streak_is_off_by_default():
         make(stuck_after_failures=-1)
 
 
+# ---- 안 움직이는 로봇 (stall_s) ----
+
+def _carrying(d, phase, xy=(-1.5, 2.0), at=0.0):
+    """amr_01이 t1을 맡아 xy에서 phase 단계다. 큐에 t2가 남아 있다."""
+    d.update_robot(robot('amr_01', xy), '', at)
+    d.add_task(replace(task('t1', (10.0, 0.0)), dropoff_xy=(30.0, 0.0)))
+    d.add_task(replace(task('t2', (12.0, 0.0), created=1.0), dropoff_xy=(34.0, 0.0)))
+    d.assign(at)
+    assert d.tasks['t1'].assignee == 'amr_01'
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=at, phase=phase)
+    d.update_robot(robot('amr_01', xy, mode=BUSY), 't1', at)
+
+
+def _stand(d, xy, start, stop, step=1.0):
+    """amr_01이 xy에서 start ~ stop 동안 서 있다고 보고한다. 그동안 나온 취소 명령."""
+    out, now = [], start
+    while now <= stop:
+        d.update_robot(robot('amr_01', xy, mode=BUSY), 't1', now)
+        out += d.stalled_cancels(now)
+        now += step
+    return out
+
+
+def test_robot_holding_a_task_before_pickup_without_moving_loses_it_and_is_quarantined():
+    # 12/2 스모크 2호: 막힌 로봇은 주행을 다시 시도하며 "진행 중"만 보고한다. 실패가 0번이라 실패 횟수 판정에 안 걸린다
+    d = _on(stall_s=120.0)
+    _carrying(d, 'move_to_pickup')
+    assert _stand(d, (-1.5, 2.0), 1.0, 60.0) == []
+    assert _stand(d, (-1.3, 2.1), 61.0, 119.0) == []                    # 0.5 m 안에서 꿈틀대는 것은 같은 자리
+    cancels = _stand(d, (-1.5, 2.0), 120.0, 120.4, step=0.2)
+    assert [(c.robot_id, c.task_id, c.first) for c in cancels] == [('amr_01', 't1', True)]
+    assert [(c.assignment_id, c.first) for c in _stand(d, (-1.5, 2.0), 121.0, 121.0)] \
+        == [(cancels[0].assignment_id, False)]                          # 취소 완료 전에는 같은 번호로 다시
+    assert d.on_status('t1', 'amr_01', STATE_FAILED, ERROR_CANCELED, now=121.5)
+    t1 = d.tasks['t1']
+    assert (t1.state, t1.assignee, t1.failures) == (STATE_PENDING, '', 0)      # 재시도로 세지 않는다
+    assert d.stuck_robots() == {'amr_01': (-1.5, 2.0)} and d.stall_count == 1
+    # 그 로봇에게는 아무것도 주지 않고, 다른 로봇이 t1을 픽업부터 받는다
+    d.update_robot(robot('amr_01', (-1.5, 2.0)), '', 122.0)
+    d.update_robot(robot('amr_02', (0.0, 0.0)), '', 122.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(122.0)[0]] == [('amr_02', 't1')]
+    assert d.stalled_cancels(123.0) == []
+
+
+def test_robot_that_keeps_moving_or_stands_while_loading_is_not_stalled():
+    d = _on(stall_s=120.0)
+    _carrying(d, 'move_to_pickup')
+    out = []
+    for i in range(1, 300):                                             # 5 s마다 0.6 m씩 간다
+        d.update_robot(robot('amr_01', (-1.5 + 0.6 * (i // 5), 2.0), mode=BUSY), 't1', float(i))
+        out += d.stalled_cancels(float(i))
+    assert out == []
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=300.0, phase='loading')
+    assert _stand(d, (34.0, 2.0), 300.0, 600.0, step=5.0) == []         # 싣는 동안 서 있는 것은 정상
+    assert d.stalled_loaded() == {} and d.stuck_robots() == {}
+
+
+def test_loaded_robot_that_stops_moving_is_reported_but_keeps_its_task():
+    # 짐을 실은 로봇은 취소를 거절하고, 짐은 그 로봇이 끝낸다 (#336): 알리기만 한다
+    d = _on(stall_s=120.0)
+    _carrying(d, 'move_to_dropoff')
+    assert _stand(d, (-1.5, 2.0), 1.0, 119.0) == [] and d.stalled_loaded() == {}
+    assert _stand(d, (-1.5, 2.0), 120.0, 200.0, step=5.0) == []
+    assert d.stalled_loaded() == {'amr_01': (-1.5, 2.0)}
+    assert d.tasks['t1'].assignee == 'amr_01' and d.stuck_robots() == {}
+    d.update_robot(robot('amr_01', (0.0, 2.0), mode=BUSY), 't1', 201.0)        # 다시 움직이면 빠진다
+    assert d.stalled_loaded() == {}
+
+
+def test_robot_waiting_for_a_zone_permit_is_not_stalled_and_the_rule_is_off_by_default():
+    d = _on(stall_s=120.0)
+    _carrying(d, 'move_to_pickup')
+    d.zone_waiting.add('amr_01')
+    assert _stand(d, (-1.5, 2.0), 1.0, 300.0, step=5.0) == []
+    d.zone_waiting.clear()                                              # 허가를 받은 뒤부터 다시 잰다
+    assert _stand(d, (-1.5, 2.0), 301.0, 420.0, step=5.0) == []
+    assert [c.first for c in _stand(d, (-1.5, 2.0), 421.0, 421.0)] == [True]   # 301 s부터 120 s
+    off = _on()
+    _carrying(off, 'move_to_pickup')
+    assert _stand(off, (-1.5, 2.0), 1.0, 600.0, step=5.0) == []
+    with pytest.raises(ValueError):
+        make(stall_s=-1.0)
+
+
 # ---- 수시 충전(#377)과 같이 ----
 
 def test_idle_return_works_under_opportunity_policy_for_robots_not_sent_to_charge():

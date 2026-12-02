@@ -41,7 +41,7 @@ OPTIONAL_NAMES = ['charging', 'charging_policy', 'charge_low_percent', 'min_in_s
                   'map_origin_in_world', 'peaks', 'pre_peak_s', 'peak_max_charging', 'peak_target_percent',
                   'energy_check', 'energy_move_per_m', 'energy_idle_per_s', 'energy_speed_mps', 'energy_path_factor',
                   'battery_weight', 'interrupt', 'interrupt_reserve_percent', 'standing_radius_m', 'idle_return_s',
-                  'stuck_after_failures']
+                  'stuck_after_failures', 'stall_s']
 
 
 def _record(context, path, event):
@@ -219,6 +219,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'stuck_after_failures', default_value='',
             description='같은 자리에서 작업이 이 횟수만큼 연달아 실패하면 그 로봇을 격리한다. 0이면 끔. 비우면 설정 파일 값 (3)'),
+        DeclareLaunchArgument(
+            'stall_s', default_value='',
+            description='작업을 든 로봇이 이동 단계에서 이 시간(s) 넘게 안 움직이면 갇힌 것으로 본다. 0이면 끔. 비우면 설정 파일 값 (120)'),
         DeclareLaunchArgument(
             'standoff', default_value='',
             description='구역 밖 대치 양보 켬/끔 (true/false). 비우면 설정 파일 값 (fleet_manager.yaml 켬, 식당 끔). 가짜 로봇 실험은 false'),

@@ -87,6 +87,13 @@ class DispatcherConfig:
     # 보는 판정으로는 못 잡는다 (11/30 restaurant_soak 4호: 76건을 받아 모두 실패). 그 사이 완료가 하나라도 있으면 다시 센다.
     # 0이면 끈다 (기본. 노드 설정은 3)
     stuck_after_failures: int = 0
+    # 안 움직이는 로봇: 배송·회수를 맡아 이동 단계(STALL_PHASES)인 로봇이 stuck_release_m 안에 이 시간 [s] 넘게 머물면 갇힌
+    # 것으로 본다. 로봇은 막혀도 주행을 다시 시도하며 "진행 중"만 보고해서, 실패를 세는 위 판정에 안 걸린다 (12/2
+    # restaurant_soak 스모크: 2호가 배송 하나를 든 채 1,127 s 섰고 실패 보고는 0번).
+    # 픽업 전(interruptible_phases)이면 그 작업을 취소해 큐로 되돌리고(재시도로 세지 않음) 로봇을 격리한다. 짐을 실은
+    # 뒤면 취소하지 않는다 (실은 로봇은 취소를 거절하고, 짐은 그 로봇이 끝낸다): stalled_loaded()로 알리기만 한다.
+    # 구역 허가를 기다리는 로봇(zone_waiting), 도킹·싣기·내리기 단계, 서버가 낸 충전·복귀는 세지 않는다. 0이면 끈다 (기본)
+    stall_s: float = 0.0
     # 비용 함수 (COST_FNS). congestion: 직선 거리 + congestion_weight × Σ(혼잡도 × 혼잡 구역 통과 길이).
     # 혼잡도는 set_congestion으로 넣는다(노드가 /fleet/congestion을 구독). 식당 시연 1-1 켬/끔 비교
     cost_fn: str = 'euclidean'
@@ -140,6 +147,8 @@ class DispatcherConfig:
             raise ValueError(f'max_resends는 0 이상이어야 한다: {self.max_resends}')
         if self.failed_retries < 0:
             raise ValueError(f'failed_retries는 0 이상이어야 한다: {self.failed_retries}')
+        if not self.stall_s >= 0:
+            raise ValueError(f'stall_s는 0 이상이어야 한다: {self.stall_s}')
         if self.stuck_after_failures < 0:
             raise ValueError(f'stuck_after_failures는 0 이상이어야 한다: {self.stuck_after_failures}')
         if not self.station_clearance_m >= 0:
@@ -363,6 +372,16 @@ class Dispatcher:
         self._stuck_at: dict[str, tuple[float, float]] = {}
         # 로봇 → (연달아 실패하기 시작한 위치, 그 자리에서 연달아 실패한 횟수). stuck_after_failures에 쓴다
         self._fail_streak: dict[str, tuple[tuple[float, float], int]] = {}
+        # 안 움직이는 로봇 (stall_s). 로봇 → (머물기 시작한 위치, 시각): 이동 단계의 일반 작업을 든 동안만 있다
+        self._still: dict[str, tuple[tuple[float, float], float]] = {}
+        # 안 움직여서 취소를 보낸 픽업 전 작업 → (명령 번호, 마지막 발송 시각). 끝 보고까지 남긴다 (_interrupting과 같다)
+        self._stalling: dict[str, tuple[int, float]] = {}
+        # 짐을 실은 채 안 움직이는 로봇 → 위치 (알리기만 한다)
+        self._stalled_loaded: dict[str, tuple[float, float]] = {}
+        # 구역 허가 대기열에 선 로봇 (노드가 넣는다). 멈춰 있는 게 정상이라 세지 않는다
+        self.zone_waiting: set[str] = set()
+        # 안 움직여서 취소해 되돌린 작업 수
+        self.stall_count = 0
 
     # ---- 입력 ----
 
@@ -411,6 +430,7 @@ class Dispatcher:
             del self._stuck_at[info.robot_id]
             self._fail_streak.pop(info.robot_id, None)
             self.quarantine.discard(info.robot_id)
+        self._track_still(entry, now)
         # Ack가 유실돼도 로봇이 그 작업을 하고 있으면 받은 것이다 (TaskAssignmentAck 주석).
         # last_assignment_id 대신 작업 ID로 본다: 서버가 재시작하면 번호가 1부터 다시 시작해
         # 로봇이 epoch를 바꾸기 전에 보낸 큰 번호를 확인으로 잘못 볼 수 있다
@@ -482,6 +502,19 @@ class Dispatcher:
                 self._release(task_id, robot_id)
                 task.phase = ''
                 self._charge_now.add(robot_id)
+                return True
+        if task_id in self._stalling and state in FINISHED:
+            del self._stalling[task_id]
+            if state == STATE_FAILED and error_code == ERROR_CANCELED:
+                # 안 움직여서 취소한 픽업 전 작업: 재시도로 세지 않고 큐로, 로봇은 움직일 때까지 격리
+                self._release(task_id, robot_id)
+                task.phase = ''
+                self.stall_count += 1
+                robot = self.robots.get(robot_id)
+                if robot is not None:
+                    self._stuck_at[robot_id] = robot.info.xy
+                    self.quarantine.add(robot_id)
+                    self._still.pop(robot_id, None)
                 return True
         if state == STATE_FAILED and error_code == ERROR_TASK_TAKEN:
             owner = self.claims.owner(task_id, now)
@@ -771,6 +804,61 @@ class Dispatcher:
             self._interrupting[task_id] = (assignment_id, now)
             out.append(Outgoing(assignment_id, entry.assignee, task_id, first=True))
         return out
+
+    def _track_still(self, robot: RobotEntry, now: float) -> None:
+        """이동 단계의 일반 작업을 든 로봇이 stuck_release_m 안에 머문 시작 시각을 잰다 (stalled_cancels가 본다)."""
+        rid = robot.info.robot_id
+        task = self.tasks.get(robot.task_id) if robot.task_id else None
+        counting = (self.config.stall_s > 0 and task is not None and not task.for_robot
+                    and task.state == STATE_IN_PROGRESS and task.phase in STALL_PHASES
+                    and rid not in self.zone_waiting)
+        at = self._still.get(rid)
+        if not counting:
+            self._still.pop(rid, None)
+            self._stalled_loaded.pop(rid, None)
+        elif at is None or math.dist(robot.info.xy, at[0]) > self.config.stuck_release_m:
+            self._still[rid] = (robot.info.xy, now)
+            self._stalled_loaded.pop(rid, None)
+
+    def stalled_cancels(self, now: float) -> list[Outgoing]:
+        """안 움직이는 로봇 (stall_s): 픽업 전 작업의 취소 명령. 짐을 실은 로봇은 stalled_loaded()에 넣기만 한다.
+
+        취소는 배터리 부족 인터럽트와 같은 길을 탄다: 같은 작업에는 같은 번호로 resend_interval_s마다 다시 보내고,
+        로봇이 취소 완료(FAILED + ASSIGN_CANCELED)를 보고하면 on_status가 작업을 큐로 되돌리고 로봇을 격리한다.
+        그 전에 로봇이 싣기로 넘어가면 재전송만 멈춘다.
+        """
+        if self.config.stall_s <= 0:
+            return []
+        out = []
+        for task_id, sent in list(self._stalling.items()):
+            entry = self.tasks.get(task_id)
+            if entry is None or entry.state in FINISHED or not entry.assignee:
+                del self._stalling[task_id]
+            elif (entry.phase in self.config.interruptible_phases
+                  and now - sent[1] >= self.config.resend_interval_s):
+                self._stalling[task_id] = (sent[0], now)
+                out.append(Outgoing(sent[0], entry.assignee, task_id, first=False))
+        for rid, (xy, since) in self._still.items():
+            robot = self.robots.get(rid)
+            if (robot is None or now - since < self.config.stall_s
+                    or now - robot.last_seen > self.config.robot_timeout_s):
+                continue
+            task_id = robot.task_id
+            entry = self.tasks.get(task_id)
+            if entry is None or entry.assignee != rid or task_id in self._stalling or task_id in self._interrupting:
+                continue
+            if entry.phase not in self.config.interruptible_phases:
+                self._stalled_loaded[rid] = xy
+                continue
+            assignment_id = self._next_assignment_id
+            self._next_assignment_id += 1
+            self._stalling[task_id] = (assignment_id, now)
+            out.append(Outgoing(assignment_id, rid, task_id, first=True))
+        return out
+
+    def stalled_loaded(self) -> dict[str, tuple[float, float]]:
+        """짐을 실은 채 stall_s 넘게 안 움직이는 로봇 → 머문 위치. 취소하지 않는다 (움직이거나 단계가 바뀌면 빠진다)."""
+        return dict(self._stalled_loaded)
 
     def interrupting(self) -> set[str]:
         """인터럽트 취소를 보내고 끝 보고(취소 완료·완료·실패)를 기다리는 작업."""
@@ -1562,6 +1650,7 @@ class Dispatcher:
         로봇에게는 옛 명령 번호로 가서(로봇은 지난 번호로 보고 무시) 그 작업에서 새 인터럽트가 나가지 않는다.
         """
         self._interrupting.pop(task_id, None)
+        self._stalling.pop(task_id, None)
         task = self.tasks.get(task_id)
         if task is not None and task.assignee == robot_id and task.state not in FINISHED:
             task.state = STATE_PENDING
@@ -1573,6 +1662,11 @@ class Dispatcher:
             # 서버가 낸 충전·복귀는 load에 넣지 않았다
             if task is None or not task.for_robot:
                 robot.load = max(0, robot.load - 1)
+
+
+# 로봇이 움직이고 있어야 하는 작업 단계 (amr_bt task_cycle.xml). 빈 문자열은 수락 직후 단계 보고 전.
+# 도킹·싣기·내리기·충전은 서 있는 게 정상이라 뺀다 (stall_s)
+STALL_PHASES = ('', 'move_to_pickup', 'move_to_dropoff')
 
 
 def _stations(info: TaskInfo) -> list:

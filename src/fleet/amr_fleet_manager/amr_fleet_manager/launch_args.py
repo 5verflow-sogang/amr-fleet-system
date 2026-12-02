@@ -49,6 +49,7 @@ OPTIONAL_ARGS: list[tuple[str, str, Callable[[str], object]]] = [
     ('assignment.standing_radius_m', 'standing_radius_m', float),
     ('assignment.idle_return_s', 'idle_return_s', float),
     ('assignment.stuck_after_failures', 'stuck_after_failures', int),
+    ('assignment.stall_s', 'stall_s', float),
 ]
 
 
