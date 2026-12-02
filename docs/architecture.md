@@ -62,6 +62,7 @@ amr-fleet-system/
 | perception    | `amr_detection`           | python         | 연우             | YOLOv8 인식, RViz2 마커                                    |
 | perception    | `amr_perception_core`     | python         | 연우             | Pinhole 3D, KF, TTC, ORCA (ROS 비의존)                     |
 | perception    | `amr_tracking`            | python         | 연우             | 동적 장애물 분류·추적, 카메라 연관, 충돌 예측              |
+| perception    | `amr_cctv_perception`     | python         | 연우             | 고정 카메라(CCTV) 사람 인식 → map 좌표 (식당 혼잡도 입력)  |
 | perception    | `amr_safety`              | python         | 연우             | 긴급정지, Safety Zone, E-Stop, 센서 고장 감지              |
 | task          | `amr_bt`                  | cmake          | 지수             | BehaviorTree.CPP 작업 수행, 작업 관리                      |
 | task          | `amr_docking`             | python         | 지수             | ArUco 정밀 도킹                                            |

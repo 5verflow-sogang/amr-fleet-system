@@ -12,6 +12,13 @@
   구역 안이어도 같다. 그 로봇에게만 풀고 다른 로봇에게는 그대로 금지다.
 
 좌표는 모두 map 기준 m다.
+
+관측 불가 구역 (CCTV 입력, CongestionTracker.update의 observed): 카메라가 끊기거나 시야가 그 구역을 충분히 덮지 못하면
+그 구역은 unknown이다. 0명으로 세지 않고 max(마지막 정상 값, unknown_value)를 평활 없이 바로 쓴다 (보수적 감속·비용).
+사람 수(people_count)도 그 값에 맞춘 추정 인원 round(value × capacity)로 낸다 (실제로 본 사람이 더 많으면 그 수).
+본 사람 수(대개 0)를 그대로 내면 대시보드가 혼잡도 0.7인 구역에 "혼잡 0명"을 띄웠다 (#378 리뷰). 실제로 본 수는 seen_count.
+다시 보이면 첫 새 값(raw)으로 다시 시작한다 - 장애 전 값과 섞으면 지금 혼잡을 늦게 따라간다 (첫 갱신 규칙과 같다).
+observed를 주지 않으면 지금과 똑같다 (정답 위치 입력, 모든 구역 관측).
 """
 
 from __future__ import annotations
@@ -43,13 +50,21 @@ class CongestionZone:
         return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
 
 
+ZONE_VALID = 'valid'
+ZONE_UNKNOWN = 'unknown'
+
+
 @dataclass(frozen=True)
 class ZoneValue:
-    """ZoneCongestion 1건."""
+    """ZoneCongestion 1건. health·seen_count는 ZoneCongestion에 없어 따로 알린다 (혼잡도 노드 /fleet/congestion_health)."""
 
     zone_id: str
+    # unknown 구역은 value에 맞춘 추정 인원 (CongestionTracker.update)
     people_count: int
     value: float
+    health: str = ZONE_VALID
+    # 구역 안에서 실제로 센 사람 수 (observed를 줄 때만. unknown 구역은 시야 안 일부만 센 수라 people_count와 다를 수 있다)
+    seen_count: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -95,16 +110,44 @@ class CongestionTracker:
         self.zones = list(zones)
         self.alpha = alpha
         self._values: Optional[list[float]] = None
+        # 구역별 마지막 정상(관측된) 평활 값. 아직 관측한 적 없으면 None (observed를 줄 때만 쓴다)
+        self._valid: list[Optional[float]] = [None] * len(self.zones)
+        # 구역별 마지막 갱신이 unknown이었는지 (다시 보이면 raw로 다시 시작)
+        self._unknown: list[bool] = [False] * len(self.zones)
 
-    def update(self, people: Iterable[Point]) -> list[ZoneValue]:
+    def update(self, people: Iterable[Point], observed: Optional[Sequence[bool]] = None,
+               unknown_value: float = 0.7) -> list[ZoneValue]:
+        """사람 위치로 구역별 혼잡도를 갱신한다. observed(구역별 관측 여부)를 주면 관측 못 한 구역은 unknown."""
         counts = count_people(self.zones, people)
         raw = [min(1.0, n / z.capacity) for n, z in zip(counts, self.zones)]
-        if self._values is None:
-            self._values = raw
-        else:
-            a = self.alpha
-            self._values = [a * r + (1.0 - a) * v for r, v in zip(raw, self._values)]
-        return [ZoneValue(z.zone_id, n, v) for z, n, v in zip(self.zones, counts, self._values)]
+        if observed is None:
+            if self._values is None:
+                self._values = raw
+            else:
+                a = self.alpha
+                self._values = [a * r + (1.0 - a) * v for r, v in zip(raw, self._values)]
+            return [ZoneValue(z.zone_id, n, v) for z, n, v in zip(self.zones, counts, self._values)]
+        if len(observed) != len(self.zones):
+            raise ValueError(f'observed는 구역 수({len(self.zones)})만큼: {len(observed)}')
+        if not 0.0 <= unknown_value <= 1.0:
+            raise ValueError(f'unknown_value는 0~1: {unknown_value}')
+        out = []
+        values = []
+        for i, (z, n, r, seen) in enumerate(zip(self.zones, counts, raw, observed)):
+            if seen:
+                prev = self._valid[i]
+                # 처음이거나 unknown에서 돌아오면 raw로 다시 시작 (그동안의 값과 섞지 않는다)
+                v = r if prev is None or self._unknown[i] else self.alpha * r + (1.0 - self.alpha) * prev
+                self._valid[i] = v
+                out.append(ZoneValue(z.zone_id, n, v, ZONE_VALID, n))
+            else:
+                v = max(self._valid[i] or 0.0, unknown_value)
+                # 사람 수도 보수 값에 맞춘다 (반올림, 0.7 × 정원 4 = 2.8 → 3명). 본 사람이 더 많으면 그 수
+                out.append(ZoneValue(z.zone_id, max(n, math.floor(v * z.capacity + 0.5)), v, ZONE_UNKNOWN, n))
+            values.append(v)
+            self._unknown[i] = not seen
+        self._values = values
+        return out
 
 
 def make_mask(zones: Sequence[CongestionZone], values: Sequence[float], resolution: float = 0.1,

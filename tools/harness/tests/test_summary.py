@@ -2,6 +2,7 @@
 
 import csv
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -10,8 +11,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from harness.runner import fault_meta, render  # noqa: E402
-from harness.summary import (avoidance_metrics, fleet_metrics, kidnap_metrics, kpi_verdict,  # noqa: E402
-                             nav_kpi_metrics, nav_metrics, summarize, to_markdown, tracking_metrics)
+from harness.summary import (avoidance_metrics, detection_metrics, fleet_metrics, kidnap_metrics,  # noqa: E402
+                             kpi_verdict, nav_kpi_metrics, nav_metrics, summarize, to_markdown, tracking_metrics)
 
 
 def make_run(root: Path, name: str, scenario='loc_basic', label='', outcome='completed', rmse=0.02):
@@ -578,6 +579,22 @@ def test_fleet_battery_metrics_and_server_tasks(tmp_path):
     assert 'fleet.battery_min' not in fleet_metrics(run)
 
 
+def test_opportunity_charges_and_cancels_are_not_task_failures(tmp_path):
+    # 수시 충전: 기회 충전(charge_opp_*) 수와 서버가 중단한 충전(FAILED + 103) 수를 따로 세고, 배송 실패에는 넣지 않는다
+    run = tmp_path / 'r'
+    run.mkdir()
+    (run / 'task_outcomes.csv').write_text(
+        'task_id,request_time,first_assign_time,robots,final_state,end_time,task_time_s,distance_m,error_code\n'
+        't1,0,1,amr_01,COMPLETED,8,8,3,0\n'
+        'charge_opp_amr_02_0001,,2,amr_02,FAILED,30,,4,103\n'
+        'charge_opp_amr_03_0002,,2,amr_03,COMPLETED,90,,4,0\n'
+        'charge_amr_04_0003,,5,amr_04,COMPLETED,99,,4,0\n')
+    m = fleet_metrics(run)
+    assert (m['fleet.charges'], m['fleet.charges_opportunity'], m['fleet.charge_cancels']) == (3, 2, 1)
+    assert m['fleet.tasks_requested'] == 1 and m['fleet.tasks_completed'] == 1
+    assert not any(k.startswith('fleet.tasks_failed_') and v for k, v in m.items())
+
+
 def test_response_skips_commands_at_first_goal(tmp_path):
     # 명령 순간 첫 목표(픽업)에 서 있던 로봇은 싣기 대기 뒤에 움직여 7 s로 잡힌다 (11/2 station_resv). KPI에서 빼고 센다
     run = tmp_path / 'r'
@@ -590,3 +607,52 @@ def test_response_skips_commands_at_first_goal(tmp_path):
     m = fleet_metrics(run)
     assert m['fleet.response_ms.mean'] == pytest.approx(400.0) and m['fleet.response_sim_ms.mean'] == pytest.approx(200.0)
     assert m['fleet.response_at_goal'] == 1 and m['fleet.commands'] == 2
+
+
+def test_detection_fps_metrics_and_verdict(tmp_path):
+    def run(name, infer_fps_min, fps_mean=12.0, outcome='completed'):
+        d = tmp_path / name / 'detection'
+        d.mkdir(parents=True)
+        (tmp_path / name / 'meta.json').write_text(json.dumps({'scenario': 'yolo_fps', 'label': 'smoke',
+                                                               'outcome': outcome}))
+        (d / 'fps.json').write_text(json.dumps({
+            'windows': 23, 'frames': 1400, 'duration_s': 116.0, 'infer_fps_min': infer_fps_min, 'infer_fps_mean': 16.3,
+            'empty_windows': 0, 'fps_mean': fps_mean, 'fps_min': fps_mean - 1.5, 'fps_max': fps_mean + 1.0,
+            'infer_ms_mean': 61.2, 'latency_ms_mean': 98.4, 'objects_per_frame': 1.8, 'no_depth': 40, 'tf_fail': 0,
+            'deferred': 120, 'tf_drop': 1, 'robots': ['amr_01']}))
+        (tmp_path / name / 'cpu.csv').write_text('time,cores,allowed_cores,cpu_pct\n0,7.5,8,93.8\n1,7.5,8,93.8\n')
+        return tmp_path / name
+
+    m = detection_metrics(run('one', 11.2, 12.1))
+    assert m['detect.infer_fps.min'] == 11.2 and m['detect.infer_fps.mean'] == 16.3
+    assert m['detect.fps.mean'] == 12.1 and m['detect.fps.min'] == pytest.approx(10.6)
+    assert m['detect.infer_ms.mean'] == 61.2 and m['detect.frames'] == 1400.0 and m['detect.tf_fail'] == 0.0
+    assert (m['detect.empty_windows'], m['detect.deferred'], m['detect.tf_drop']) == (0.0, 120.0, 1.0)
+    # 측정 구간이 없던 실행(값 None)은 추론 속도·FPS를 내지 않는다
+    (tmp_path / 'one' / 'detection' / 'fps.json').write_text(json.dumps({'windows': 0, 'infer_fps_min': None,
+                                                                         'fps_mean': None}))
+    assert detection_metrics(tmp_path / 'one') == {'detect.windows': 0.0}
+    assert detection_metrics(tmp_path / 'none') == {}
+    # 처리 FPS는 참고 지표다 (#357 첫 측정의 판정 지표였다). 평균·CI 판정을 하지 않는다
+    assert kpi_verdict('detect.fps.mean', 8.0, 9.0, 7.0) is None
+    assert kpi_verdict('detect.infer_fps.min', 8.0, 9.0, 7.0) is None     # 최악값 판정만 한다 (아래)
+    # yolo_fps는 CPU 80 % KPI를 판정하지 않는다 (다른 시나리오는 그대로)
+    assert kpi_verdict('sys.cpu_pct.mean', 93.8, 93.8, 93.8, 'yolo_fps') is None
+    assert kpi_verdict('sys.cpu_pct.mean', 93.8, 93.8, 93.8, 'task_cycle') == 'FAIL'
+
+    def verdict(*values, failed=0):
+        for path in tmp_path.iterdir():
+            shutil.rmtree(path)
+        runs = [run(f'r{i}', v) for i, v in enumerate(values)]
+        runs += [run(f'f{i}', 15.0, outcome='timeout') for i in range(failed)]
+        g = summarize(runs)['yolo_fps/smoke']['metrics']
+        assert 'kpi' not in g['detect.fps.mean'] and 'kpi' not in g['sys.cpu_pct.mean']
+        return g['detect.infer_fps.min'].get('kpi') or g['detect.infer_fps.min'].get('kpi_note')
+
+    # "추론 속도 10 FPS 이상 유지": 3회 모두 가장 느린 구간이 10 이상이어야 PASS (10.0은 통과)
+    assert verdict(12.0, 10.0, 11.5) == 'PASS'
+    # 평균이 10을 넘어도 한 실행의 한 구간이라도 10 밑이면 FAIL (CI 하한 판정이었다면 MARGINAL)
+    assert verdict(14.0, 13.0, 9.9) == 'FAIL'
+    # 실행이 모자라거나 하네스 실패가 있으면 보류
+    assert verdict(12.0, 11.0) == '보류 (n=2<3)'
+    assert verdict(12.0, 11.0, 11.5, failed=1) == '보류 (하네스 실패 1회)'

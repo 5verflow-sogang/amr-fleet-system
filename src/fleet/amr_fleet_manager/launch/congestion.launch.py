@@ -1,8 +1,12 @@
-"""혼잡도 노드. 손님 정답 위치로 구역별 혼잡도(/fleet/congestion)와 costmap 마스크를 발행한다 (api.md 4-5절).
+"""혼잡도 노드. 사람 위치로 구역별 혼잡도(/fleet/congestion)와 costmap 마스크를 발행한다 (api.md 4-5절).
 
     ros2 launch amr_fleet_manager congestion.launch.py                                  # 물류센터 가짜 구역
     ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant guests:=peak    # 식당, 몰림 손님까지 20명
     ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacles_file:=<손님> map_origin_in_world:='[x, y, yaw]'
+    ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant source:=cctv    # 식당, 고정 카메라 인식 입력
+
+source: ground_truth(기본, 손님 정답 위치) / cctv(/fleet/cctv_people, amr_cctv_perception). cctv면 손님 파일이 필요 없고
+카메라 시야 파일(coverage_file, 식당 기본 cctv_coverage_restaurant.yaml)을 쓴다. 두 입력을 같이 쓰지 않는다.
 
 site가 구역 파일·손님 파일·map 원점의 기본값을 한 번에 고른다. 셋 중 직접 준 것은 그 값을 쓴다.
 식당은 map = world([0, 0, 0])라, 물류센터 원점이 그대로 들어가면 손님이 1.47 m 밀려 다른 구역에 세어진다.
@@ -15,6 +19,11 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+
+# site → CCTV 카메라 시야 파일·노드 값 (source:=cctv). 시야 파일이 없으면 coverage_file을 직접 준다
+COVERAGE = {'restaurant': 'cctv_coverage_restaurant.yaml'}
+CCTV_PARAMS = {'restaurant': 'congestion_cctv_restaurant.yaml'}
+SOURCES = ('ground_truth', 'cctv')
 
 # site → (구역 파일, 손님 파일 {guests: 파일}, map_origin_in_world)
 # 손님 파일은 amr_gazebo config 아래. 식당 손님 파일에는 손님만 있다 (직원은 _staff.yaml).
@@ -39,9 +48,21 @@ def _node(context):
     if guests not in guest_files:
         raise ValueError(f'{site}에 없는 guests: {guests} (가능: {sorted(guest_files)})')
 
-    zones = arg('zones_file') or os.path.join(get_package_share_directory('amr_fleet_manager'), 'config', zones_name)
+    source = arg('source')
+    if source not in SOURCES:
+        raise ValueError(f'알 수 없는 source: {source} (가능: {list(SOURCES)})')
+    config_dir = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+    zones = arg('zones_file') or os.path.join(config_dir, zones_name)
     obstacles = arg('obstacles_file')
-    if not obstacles:
+    coverage = arg('coverage_file')
+    if source == 'cctv':
+        # 정답 위치를 구독하지 않으므로 손님 파일이 필요 없다
+        obstacles = ''
+        if not coverage:
+            if site not in COVERAGE:
+                raise ValueError(f'{site}에 기본 카메라 시야 파일이 없다: coverage_file을 준다')
+            coverage = os.path.join(config_dir, COVERAGE[site])
+    elif not obstacles:
         # Fleet 컨테이너처럼 amr_gazebo가 없으면 obstacles_file을 직접 준다
         try:
             obstacles = os.path.join(get_package_share_directory('amr_gazebo'), 'config', guest_files[guests])
@@ -50,17 +71,24 @@ def _node(context):
     origin_arg = arg('map_origin_in_world')
     if origin_arg:
         origin = [float(v) for v in origin_arg.strip('[] ').split(',')]
+    params = {
+        'zones_file': zones,
+        'obstacles_file': obstacles,
+        'map_origin_in_world': origin,
+        'use_sim_time': arg('use_sim_time').lower() == 'true',
+        'source': source,
+        # 빈 목록은 ROS 파라미터 타입을 못 정하므로 비면 ['']를 준다 (노드가 빈 이름을 뺀다)
+        'robots': [r.strip() for r in arg('robots').split(',') if r.strip()] or [''],
+    }
+    if source == 'cctv':
+        params['cctv.coverage_file'] = coverage
+        if arg('unknown_congestion'):
+            params['cctv.unknown_congestion'] = float(arg('unknown_congestion'))
+    files = [os.path.join(config_dir, CCTV_PARAMS[site])] if source == 'cctv' and site in CCTV_PARAMS else []
     return [Node(
         package='amr_fleet_manager',
         executable='congestion',
-        parameters=[{
-            'zones_file': zones,
-            'obstacles_file': obstacles,
-            'map_origin_in_world': origin,
-            # 빈 목록은 ROS 파라미터 타입을 못 정하므로 비면 ['']를 준다 (노드가 빈 이름을 뺀다)
-            'robots': [r.strip() for r in arg('robots').split(',') if r.strip()] or [''],
-            'use_sim_time': arg('use_sim_time').lower() == 'true',
-        }],
+        parameters=[*files, params],
         output='screen',
     )]
 
@@ -83,5 +111,14 @@ def generate_launch_description():
             description='로봇별 keepout 마스크를 낼 로봇 (쉼표, 예: amr_01,amr_02). 그 로봇이 있는 구역·목적지 구역은 '
                         '그 로봇에게만 푼다. nav2.launch.py keepout_info_topic을 /<로봇>/congestion_keepout_info로 맞춘다'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument(
+            'source', default_value='ground_truth',
+            description='사람 위치 입력: ground_truth(손님 정답 위치) / cctv(/fleet/cctv_people 고정 카메라 인식)'),
+        DeclareLaunchArgument(
+            'coverage_file', default_value='',
+            description='source:=cctv 카메라 시야 다각형 yaml. 비우면 site 기본 (식당 cctv_coverage_restaurant.yaml)'),
+        DeclareLaunchArgument(
+            'unknown_congestion', default_value='',
+            description='source:=cctv 관측 불가 구역 혼잡도 (0~1). 비우면 노드 기본 0.7'),
         OpaqueFunction(function=_node),
     ])

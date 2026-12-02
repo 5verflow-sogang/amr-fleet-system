@@ -133,3 +133,74 @@ def test_peak_limits_concurrent_charging_further():
     assert max_charging(5, PEAK, 400.0) == 1 and max_charging(5, PEAK, 100.0) == 2
     plan = plan_charging(robots, ids(robots), {}, CHARGERS, PEAK, t=400.0)
     assert [o.robot_id for o in plan.orders] == ['amr_01']
+
+
+# ---- 수시 충전 (policy='opportunity') ----
+
+from amr_fleet_core.charging import (PHASE_CHARGING, PHASE_DOCKING, PHASE_GO_CHARGE, PHASE_RESERVED,  # noqa: E402
+                                     DemandEstimator, predicted_idle_s, recall_key, required_robots)
+
+OPP = ChargeConfig(policy='opportunity', low_percent=30.0, min_in_service=2)
+
+
+def test_unknown_policy_rejected():
+    with pytest.raises(ValueError):
+        ChargeConfig(policy='greedy')
+
+
+def test_opportunity_config_validation():
+    bad = ({'opportunity_start_percent': 30.0},          # low_percent보다 커야 한다
+           {'opportunity_start_percent': 100.5},
+           {'target_utilization': 0.0}, {'target_utilization': 1.2},
+           {'reserve_robots': -1}, {'demand_window_s': 0.0}, {'cooldown_s': -1.0},
+           {'recall_min_percent': 20.0},                 # low_percent 밑
+           {'peaks': ((10.0, 20.0),)})                   # 고정 피크와 같이 쓰지 않는다
+    for kwargs in bad:
+        with pytest.raises(ValueError):
+            ChargeConfig(policy='opportunity', low_percent=30.0, **kwargs)
+    # legacy는 지금 검사만 받는다 (수시 충전 값이 이상해도 쓰지 않으니 거절하지 않는다)
+    ChargeConfig(low_percent=90.0, opportunity_start_percent=50.0, target_utilization=0.0)
+
+
+def test_demand_estimator_rate_window_and_service_default():
+    d = DemandEstimator(window_s=120.0, default_service_s=60.0)
+    assert d.rate(0.0) == 0.0 and d.mean_service_s() == 60.0
+    for t in (0.0, 10.0, 20.0, 130.0):
+        d.arrival(t)
+    assert d.rate(130.0) == pytest.approx(3 / 120.0)      # t=0은 창(10~130 s) 밖
+    d.completed(40.0)
+    d.completed(80.0)
+    d.completed(0.0)                                      # 0 이하는 표본이 아니다
+    assert d.mean_service_s() == pytest.approx(60.0)
+    # 시각이 거꾸로 가면(시뮬레이션 리셋) 지난 도착을 버린다
+    assert d.rate(5.0) == 0.0
+
+
+def test_required_robots_formula():
+    # AT01: 수요 없음 → max(최소 운영 2, 0, 0 + 예비 1) = 2 → 5대 중 3대를 충전에 쓸 수 있다
+    assert required_robots(5, 0, 0, 0.0, 60.0, OPP) == 2
+    # 진행 중 2 + 대기 3
+    assert required_robots(5, 2, 3, 0.0, 60.0, OPP) == 5
+    # 예측: ceil(0.05 × 60 / 0.8) + 1 = ceil(3.75) + 1 = 5, 운영 가능 4대로 묶인다
+    assert required_robots(4, 0, 0, 0.05, 60.0, OPP) == 4
+    # ceil이 부동소수 오차로 하나 더 올리지 않는다: 0.04 × 60 / 0.8 = 3.0
+    assert required_robots(9, 0, 0, 0.04, 60.0, OPP) == 4
+    # 최소 운영 대수가 로봇 수보다 크면 운영 가능 대수로 묶는다
+    assert required_robots(1, 0, 0, 0.0, 60.0, ChargeConfig(policy='opportunity', min_in_service=3)) == 1
+    assert required_robots(0, 0, 0, 0.0, 60.0, OPP) == 0
+
+
+def test_predicted_idle_is_bounded():
+    assert predicted_idle_s(0.0, 3, OPP) == OPP.idle_horizon_s          # λ = 0이어도 무한이 아니다
+    assert predicted_idle_s(0.1, 2, OPP) == pytest.approx(30.0)         # (2 + 1) / 0.1
+    assert predicted_idle_s(0.001, 2, OPP) == OPP.idle_horizon_s        # 상한
+    assert predicted_idle_s(0.1, -1, OPP) == pytest.approx(10.0)        # spare는 0으로 본다
+
+
+def test_recall_key_order():
+    rows = [('amr_05', 90.0, PHASE_CHARGING, True), ('amr_01', 70.0, PHASE_GO_CHARGE, True),
+            ('amr_02', 95.0, PHASE_CHARGING, False), ('amr_03', 80.0, PHASE_CHARGING, True),
+            ('amr_04', 60.0, PHASE_RESERVED, True), ('amr_06', 99.0, PHASE_DOCKING, True)]
+    order = [r[0] for r in sorted(rows, key=lambda r: recall_key(*r))]
+    # 업무 가능 먼저 → 단계(예약 < 이동 < 도킹 < 충전) → 배터리 높은 순 → 대기 작업을 못 맡는 로봇은 맨 뒤
+    assert order == ['amr_04', 'amr_01', 'amr_06', 'amr_05', 'amr_03', 'amr_02']
