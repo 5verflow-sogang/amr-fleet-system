@@ -7,6 +7,7 @@
 4. 관제 대치 양보 대기 (구역 클라이언트 backing, 경로 앞 다른 로봇): 사다리가 움직이지 않는다
 5. 좁은 통로: 느려도 진행하면 조용하고, 옆 벽이 몸 5 cm 안이라 아무 움직임도 못 하면 단계대로 넘긴다
 6. 가다 서기 (Gazebo 장면 stall1, test/data/stall1_scene_75ec422.json): 작은 진행이 있어도 제대로 된 진행이 없으면 단계가 오른다
+7. 표시 뒤 다른 길 없음 (stall1·integ3peak 5호): 새 경로가 잇달아 표시를 지나거나 경로가 안 오면 바로 거두고 넘긴다
 닫힌 고리 시험은 장애물 점을 map에 고정하고, 풀기 명령을 0.1 s씩 적분해 몸 좌표 점을 다시 만든다. 매 주기 그 명령이 안전 노드
 규칙(path_hazard, 안전 노드 내다보는 시간)에 걸리지 않는지 본다.
 """
@@ -54,6 +55,7 @@ from amr_safety.progress_ladder import (
     path_length,
     peer_on_path,
     point_along,
+    route_crosses,
     to_body,
     unlock_target,
     wrap,
@@ -561,3 +563,135 @@ def test_handoff_cancels_match_amr_bt_retries():
     with open(path) as f:
         retries = yaml.safe_load(f)['/**']['ros__parameters']['nav_retries']
     assert LadderParams().handoff_cancels == retries + 1
+
+
+# ---------------------------------------------------------------------- 7. 표시 뒤 다른 길 없음 → 바로 넘기기 (12/3 stall1 교훈)
+# stall1 사다리 실행(progress-ladder 작업 폴더 결과 _20261203-024050, rosbag /amr_01/plan): 20 s 표시 뒤 30 s 동안 경로 62개가
+# 모두 같은 길 - 0.6 m 앞 (7.92, 1.04), 1.5 m 앞 (7.94, 1.94), 3 m 앞 (7.74, 3.31). 표시 자리를 그대로 지나는 경로뿐이라
+# 로봇은 45 s 넘기기까지 서 있었다 (표시 토픽이 전역 costmap에 닿지 않은 것도 원인, amr_bringup nav2_profile 고침)
+STALL1_ROUTE_TAIL = [(7.94, 1.94), (7.74, 3.31), (7.30, 3.60), (-4.5, 4.0)]
+
+
+def stall1_route(x, y):
+    """그 실행의 경로 모양: 로봇에서 x 7.92 통로로 북쪽, 매장 앞 통로(y 3.6)로 서쪽."""
+    north = [(7.92, yy) for yy in np.arange(y + 0.05, 1.94, 0.05)]
+    return np.array([(x, y)] + north + STALL1_ROUTE_TAIL)
+
+
+def stall1_detour(x, y):
+    """표시를 피한 경로 (남쪽 통로로 돌아감, 표시 선에서 멀다)."""
+    return np.array([(x, y), (x, y - 0.5), (7.9, -2.0), (2.0, -2.0), (-4.5, 4.0)])
+
+
+def replay_with_plans(rows, ladder, route_after_block, plan_period=1.15):
+    """stall1 기록 + 경로를 plan_period마다 받은 것으로. 표시 뒤 경로 모양은 route_after_block(x, y).
+    [(t, 동작들, 이벤트들)]"""
+    out, plan_t, plan = [], -math.inf, None
+    for t, x, y, yaw, remaining in rows:
+        if t - plan_t >= plan_period - 1e-9:
+            plan_t = t
+            # 표시 다음 경로부터 표시 뒤 모양 (표시 순간에 받은 경로는 표시 앞 모양)
+            plan = route_after_block(x, y) if ladder.blocking else stall1_route(x, y)
+        step = ladder.update(t, LadderInput('g', remaining, (x, y), yaw, plan_xy=plan, plan_t=plan_t))
+        if ACT_UNLOCK in step.actions:
+            ladder.unlock_finished(t)
+        if step.actions or step.events:
+            out.append((t, step.actions, step.events))
+    return out
+
+
+def test_stall1_block_on_the_only_route_hands_off_right_away():
+    rows = load_stall1_scene()
+    ladder = ProgressLadder()
+    log = replay_with_plans(rows, ladder, stall1_route)
+    t_block = first(log, ACT_BLOCK)
+    # 기록에서 표시 순간엔 3 s 안 경로가 없었다(Nav2 5 s 대기 복구) - 표시 선은 가장 최근 경로로 만든다
+    assert next(r[4] for r in rows if r[0] >= t_block) is None
+    assert t_block == pytest.approx(36.6, abs=0.5)               # 표시 시각은 그대로 (test_stall1_stop_and_go…)
+    t_cancel = first(log, ACT_CANCEL)
+    # 표시 뒤 2.5 s부터 받은 경로 두 개(1.15 s 간격)가 표시 선을 지남 → 45 s 단계(기록에서 약 61 s)를 기다리지 않는다
+    assert t_block + 2.5 < t_cancel <= t_block + 2.5 + 2 * 1.15 + 0.11
+    step = next(acts for t, acts, _ in log if t == t_cancel)
+    assert step[:2] == (ACT_UNBLOCK, ACT_CANCEL)                  # 표시를 먼저 거두고 넘긴다
+    assert not ladder.blocking
+    events = [e for _, _, evs in log for e, _ in evs]
+    assert 'detour_none' in events and 'detour_ok' not in events
+
+
+def test_stall1_block_with_a_detour_keeps_the_mark():
+    rows = load_stall1_scene()
+    ladder = ProgressLadder()
+    log = replay_with_plans(rows, ladder, stall1_detour)
+    t_block = first(log, ACT_BLOCK)
+    events = [(t, e) for t, _, evs in log for e, _ in evs]
+    assert any(e == 'detour_ok' and t_block + 2.5 <= t <= t_block + 4.0 for t, e in events)
+    assert not any(e == 'detour_none' for _, e in events)
+    cancel = first(log, ACT_CANCEL)
+    assert cancel is None or cancel >= t_block + 20.0             # 기록은 서 있으니 45 s 단계는 그대로
+
+
+def integ3peak_ladder(plan_at, seconds=50.0):
+    """integ3peak 5호 자리(실측 경로 앞부분)에 서 있다. plan_at(t) → (경로, 받은 시각)."""
+    _, _, pose, path, _ = load_integ3peak()
+    ladder = ProgressLadder()
+
+    def obs(t):
+        plan, plan_t = plan_at(t, path, pose)
+        return LadderInput('g5', 14.82, pose[:2], pose[2], plan_xy=plan, plan_t=plan_t)
+    return ladder, run(ladder, seconds, obs, on_unlock=lambda t: ladder.unlock_finished(t)), path, pose
+
+
+def test_integ3peak_barrier_crosses_the_measured_route():
+    _, _, pose, path, _ = load_integ3peak()
+    barrier = barrier_points(path)
+    assert route_crosses(path, barrier)
+    north = np.array([pose[:2], (7.95, 0.6), (7.95, 3.6), (-4.5, 4.0)])    # 들어온 북쪽 통로로 되돌아가는 길
+    assert not route_crosses(north, barrier)
+
+
+def test_integ3peak_no_plan_after_block_hands_off_four_seconds_later():
+    # 표시가 유일한 길을 닫아 NavFn이 실패: 경로가 더 안 온다 (마지막은 표시 전 19 s)
+    def plan_at(t, path, pose):
+        return path, math.floor(min(t, 19.0))
+    ladder, log, _, _ = integ3peak_ladder(plan_at)
+    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
+    assert first(log, ACT_CANCEL) == pytest.approx(24.0, abs=0.11)
+    assert first(log, ACT_UNBLOCK) == pytest.approx(24.0, abs=0.11)
+    assert len(actions(log)) == len(set(actions(log)))              # 같은 시각 같은 동작 두 번 없음
+
+
+def test_integ3peak_plans_through_the_mark_hand_off_after_two():
+    def plan_at(t, path, pose):                                     # 1 Hz로 같은 길
+        return path, math.floor(t)
+    ladder, log, _, _ = integ3peak_ladder(plan_at)
+    # 표시 20 s, 볼 수 있는 경로 22.5 s 뒤 → 23 s·24 s 경로 두 개가 표시를 지남
+    assert first(log, ACT_CANCEL) == pytest.approx(24.0, abs=0.11)
+
+
+def test_integ3peak_one_plan_through_the_mark_is_not_enough():
+    # 전역 costmap 지우기 직후 한 번은 표시 없이 계획될 수 있다: 23 s만 같은 길, 그 뒤 북쪽으로 돌아가는 길
+    def plan_at(t, path, pose):
+        k = math.floor(t)
+        if k <= 20 or k == 23:                                      # 표시 순간(20 s)까지는 원래 길
+            return path, k
+        return np.array([pose[:2], (7.95, 0.6), (7.95, 3.6), (-4.5, 4.0)]), k
+    ladder, log, _, _ = integ3peak_ladder(plan_at)
+    events = [(t, e) for t, _, evs in log for e, _ in evs]
+    assert not any(e == 'detour_none' for _, e in events)
+    assert any(e == 'detour_ok' for _, e in events)
+    assert first(log, ACT_CANCEL) == pytest.approx(45.0, abs=0.11)   # 서 있으니 45 s 넘기기는 그대로
+
+
+def test_detour_check_is_skipped_without_plan_info():
+    # 경로 정보를 안 주면(plan_t None) 예전과 같다: 20 s 표시, 45 s 넘기기
+    ladder = ProgressLadder()
+    log = run(ladder, 46.0, lambda t: LadderInput('g', 6.0, (0.0, 0.0), 0.0))
+    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
+    assert first(log, ACT_CANCEL) == pytest.approx(45.0, abs=0.11)
+
+
+def test_route_crosses_uses_segments_not_only_vertices():
+    barrier = np.array([[0.0, y] for y in np.linspace(-0.8, 0.8, 33)])
+    assert route_crosses(np.array([[-1.0, 0.0], [1.0, 0.0]]), barrier)          # 꼭짓점은 멀어도 선분이 지남
+    assert not route_crosses(np.array([[-1.0, 1.2], [1.0, 1.2]]), barrier)      # 끝 0.4 m 밖
+    assert not route_crosses(np.zeros((0, 2)), barrier)

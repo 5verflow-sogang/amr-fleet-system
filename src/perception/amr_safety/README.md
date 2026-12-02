@@ -125,12 +125,15 @@ ros2 topic echo /amr_01/escape/status
 | --- | --- |
 | 3 s | 풀기 움직임: 탈출 후보·안전 규칙 그대로, 경로 0.3 m 앞 자세(목표 0.5 m 안이면 목표 자세)에 가까워지는 것. 안전 노드가 진행 경로를 막고 있으면 탈출과 같은 여유 기준. 4 s 상한, 2 s 쉬고 최대 3번 |
 | 8 s | 로컬·전역 costmap 지우기 → 1 s 재계획 |
-| 20 s | 경로 0.6 m 앞에 직각 가상 점(±0.8 m)을 `progress_ladder/blocked`(PointCloud2, map)로 → 전역 costmap 관측원 `progress_ladder` → 돌아가는 길. 1 m 벗어나거나 목표가 바뀌거나 60 s면 거둠(빈 점 + 전역 costmap 지우기) |
+| 20 s | 경로 0.6 m 앞에 직각 가상 점(±0.8 m)을 `progress_ladder/blocked`(PointCloud2, map)로 → 전역 costmap 관측원 `progress_ladder`(nav2.launch.py가 절대 이름 `/<ns>/progress_ladder/blocked`로 준다) → 돌아가는 길. 1 m 벗어나거나 목표가 바뀌거나 60 s면 거둠(빈 점 + 전역 costmap 지우기) |
+| 20 s + 2.5~6 s | 다른 길 확인: 표시 뒤 2.5 s부터 받은 경로가 2번 잇달아 표시 자리(0.10 m 안)를 지나거나, 표시 뒤 4 s 동안 경로가 없으면(NavFn 실패) 다른 길 없음 → 표시를 거두고 바로 45 s 단계(넘기기)로. 표시를 피한 경로가 오면 `ladder detour_ok` |
 | 45 s | Nav2 목표 취소, amr_bt 재시도(3 s 안에 다시 온 목표)도 취소해 모두 3번 → amr_bt FAILED → 관제가 다시 맡김 |
 
-식당 Nav2 progress checker는 55 s(amr_bringup `nav2_profile.RESTAURANT_PROGRESS_TIME_ALLOWANCE`)라 그 사이 Nav2 회전·후진 복구가
-끼어들지 않는다. `escape/status`에 `ladder stall`·`ladder unlock`·`ladder unlock_end`·`ladder clear_costmaps`·`ladder block`·
-`ladder unblock`·`ladder cancel_goal`·`ladder progress`·`ladder wait_cap`·`ladder handoff_done`이 나온다. 끄려면 `ladder.enabled:=false`.
+식당 Nav2 progress checker는 55 s(amr_bringup `nav2_profile.RESTAURANT_PROGRESS_TIME_ALLOWANCE`)이고, 식당 BT
+(amr_bringup `behavior_trees/restaurant_navigate_to_pose.xml`)의 바깥 복구는 지역 costmap 지우기 + 1 s 대기뿐이라 Nav2 회전·후진
+복구가 사다리 풀기와 같은 시각에 끼어들지 않는다. `escape/status`에 `ladder stall`·`ladder unlock`·`ladder unlock_end`·
+`ladder clear_costmaps`·`ladder block`·`ladder detour_ok`·`ladder detour_none`·`ladder unblock`·`ladder cancel_goal`·`ladder progress`·
+`ladder wait_cap`·`ladder handoff_done`이 나온다. 끄려면 `ladder.enabled:=false`.
 
 ## E-Stop 버튼 (RViz2)
 

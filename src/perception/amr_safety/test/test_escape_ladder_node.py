@@ -46,7 +46,8 @@ def _plan(length=6.0):
     return msg
 
 
-def _drive(node, seconds, t0=0.0, safety_reason=SafetyStatus.REASON_NONE, track=-1):
+def _drive(node, seconds, t0=0.0, safety_reason=SafetyStatus.REASON_NONE, track=-1, plan=lambda t: _plan()):
+    """plan(t) → 그 시각에 받는 경로 (None이면 안 받음 = NavFn 실패)."""
     clock = {'t': t0}
     node.now = lambda: clock['t']
     reports, cancels, blocks, cmds = [], [], [], []
@@ -62,7 +63,9 @@ def _drive(node, seconds, t0=0.0, safety_reason=SafetyStatus.REASON_NONE, track=
     wall = np.array([[x, s * (hy + 0.04)] for x in np.linspace(-1, 1, 81) for s in (-1, 1)])
     for k in range(int(round(seconds / 0.1)) + 1):
         clock['t'] = t0 + k * 0.1
-        node.on_plan(_plan())
+        msg = plan(clock['t'])
+        if msg is not None:
+            node.on_plan(msg)
         node.on_odom(odom)
         node.on_status(SafetyStatus(level=SafetyStatus.LEVEL_WARNING, reason=safety_reason,
                                     related_track_id=track, min_obstacle_distance=0.04, speed_limit=0.3))
@@ -81,7 +84,11 @@ def test_ladder_wiring_from_goal_status_to_cancel(node):
     assert 'ladder unlock' in events and 'ladder unlock_end' in events
     assert 'ladder clear_costmaps' in events
     assert blocks and blocks[0][0] == pytest.approx(20.0, abs=0.11) and blocks[0][1] == 33
-    assert cancels == [pytest.approx(45.0, abs=0.11)]
+    # 표시 뒤에도 같은 경로(표시 선을 지남)가 계속 온다 = 다른 길 없음 → 45 s를 기다리지 않고 거두고 넘긴다
+    # (표시 20 s + 확인 2.5 s, 그 뒤 경로 두 개 0.1 s 간격)
+    assert 'ladder detour_none' in events
+    assert cancels == [pytest.approx(22.6, abs=0.11)]
+    assert blocks[-1] == (pytest.approx(22.6, abs=0.11), 0)          # 빈 점으로 거둠
     # 풀기 동안 Nav2 명령을 넘기지 않는다 / 막힌 벽에서는 0만 낸다
     assert all(v == 0.0 and w == 0.0 for _, v, w in cmds)
 
@@ -126,3 +133,31 @@ def test_unblock_clears_global_costmap_after_observation_expires(node):
     assert node.block_points is None
     later = [(t, local) for t, local in cleared if t > 20.0]
     assert later == [(pytest.approx(21.6, abs=0.11), False)]   # 거둔 뒤 1.5 s, 전역만
+
+
+def _detour_plan(t):
+    """표시(경로 0.6 m 앞 x 축 직각 ±0.8 m) 뒤 옆으로 돌아가는 길 (표시 선에서 1 m 넘게 떨어짐)."""
+    if t < 20.05:                       # 표시 순간(20 s)까지는 원래 길, 그 다음 경로부터 돌아간다
+        return _plan()
+    msg = Path()
+    for x, y in [(0.0, 0.0), (0.0, -1.2), (3.0, -1.2), (6.0, 0.0)]:
+        p = PoseStamped()
+        p.pose.position.x, p.pose.position.y = float(x), float(y)
+        p.pose.orientation.w = 1.0
+        msg.poses.append(p)
+    return msg
+
+
+def test_ladder_keeps_mark_when_detour_exists(node):
+    node.on_goal_status(_status(7))
+    reports, cancels, blocks, _ = _drive(node, 46.0, plan=_detour_plan)
+    events = [e for _, e, _ in reports]
+    assert 'ladder detour_ok' in events and 'ladder detour_none' not in events
+    assert cancels == [pytest.approx(45.0, abs=0.11)]               # 서 있으니 넘기기는 45 s 그대로
+
+
+def test_ladder_hands_off_when_planner_stops_after_mark(node):
+    node.on_goal_status(_status(8))
+    reports, cancels, _, _ = _drive(node, 30.0, plan=lambda t: _plan() if t < 20.0 else None)
+    assert cancels == [pytest.approx(24.0, abs=0.11)]               # 표시 뒤 4 s 경로 없음
+    assert any(e == 'ladder detour_none' and '경로 없음' in d for _, e, d in reports)

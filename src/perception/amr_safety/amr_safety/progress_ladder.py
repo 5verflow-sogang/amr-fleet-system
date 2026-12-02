@@ -46,11 +46,16 @@ integ3peak 5호 (bag으로 확인, 시뮬 시각): 시뮬 111 s 출발, 북쪽 �
        장애물 층(관측원 progress_ladder)에 낸다 → NavFn이 다른 길로. 풀기 세 번·지우기 뒤에도 같은 자리면 그 길은 이 로봇에게
        못 지나가는 곳으로 본다. 표시는 진행이 이어져 표시 자리에서 1 m 멀어지거나, 목표가 바뀌거나, block_hold_s(60 s)면 거둔다
        (빈 점 + 전역 costmap 지우기: 장애물 층 칸은 스캔이 그 자리를 다시 볼 때까지 남는다)
+       표시 뒤 다른 길이 없으면 바로 거두고 넘긴다 (_check_detour, 12/3 stall1 교훈: 표시가 유일한 길을 닫자 로봇이 45 s
+       넘기기까지 서 있었다). 다른 길 없음 = 표시가 전역 costmap에 들어간 뒤(detour_settle_s 2.5 s = 전역 갱신 1 Hz +
+       재계획 1 Hz 한 번씩) 받은 경로가 detour_cross_plans(2)번 잇달아 표시 선을 지남, 또는 표시 뒤 detour_no_plan_s(4 s)
+       동안 경로가 하나도 안 옴(NavFn 실패. 식당 BT 복구는 지역 지우기 + 1 s 대기라 재계획 틈이 약 2.5 s다)
   45 s 넘기기: Nav2 목표 취소. amr_bt는 취소를 실패로 보고 nav_retries(2)번 다시 보내므로 같은 사다리에서 handoff_retry_s(3 s) 안에
        다시 온 목표도 취소한다 (모두 handoff_cancels 3번) → amr_bt FAILED(NAV_NO_PATH) → 관제가 다른 로봇(짐을 실었으면 같은
        로봇 새로)에 맡긴다. 관제 갇힘 stall_s 60 s보다 먼저(45 + 재시도 약 1 s), 돌아가기에 25 s
-Nav2 기본 복구와 싸우지 않게: 식당은 progress checker를 이 사다리 뒤(50 s, amr_bringup nav2_profile)로 미룬다. 사다리가 서 있는
-로봇에 Nav2 회전·후진 복구가 같은 시각에 끼어들지 않는다 (복구 명령도 탈출 노드를 지나 덮인다).
+Nav2 기본 복구와 싸우지 않게: 식당은 progress checker를 이 사다리 뒤(55 s, amr_bringup nav2_profile)로 미루고, 식당 BT
+(amr_bringup behavior_trees/restaurant_navigate_to_pose.xml)는 회전·후진·5 s 대기 복구를 빼고 지역 costmap 지우기 + 1 s
+대기만 한다. 서 있는 로봇에 Nav2가 움직임을 내는 곳은 MPPI 하나, 풀기는 사다리 하나다.
 """
 
 from dataclasses import dataclass, field
@@ -205,6 +210,25 @@ def barrier_points(path_xy, ahead: float = 0.6, half_width: float = 0.8,
     return np.column_stack((x + offsets * nx, y + offsets * ny))
 
 
+def route_crosses(path_xy, barrier_xy, radius: float = 0.10) -> bool:
+    """경로(선분 사슬)가 표시 점 중 하나에 radius [m] 안으로 지나가는가.
+
+    표시가 전역 costmap에 들어갔으면 NavFn 경로는 그 칸에서 몸 내접 반지름(0.27 m) 넘게 떨어진다. 그 안(0.10 m = 칸 두 개)을
+    지나면 경로가 표시를 모르고 같은 자리로 가는 것이다 (12/3 stall1: 표시 뒤 30 s 동안 경로 0.6 m 앞 점이 (7.92, 1.04) 그대로)."""
+    p = np.asarray(path_xy, dtype=float).reshape(-1, 2)
+    b = np.asarray(barrier_xy, dtype=float).reshape(-1, 2)
+    if p.shape[0] == 0 or b.shape[0] == 0:
+        return False
+    if p.shape[0] == 1:
+        return bool(np.min(np.hypot(b[:, 0] - p[0, 0], b[:, 1] - p[0, 1])) <= radius + 1e-9)
+    a, d = p[:-1], np.diff(p, axis=0)                                 # 선분 시작·방향 (S, 2)
+    dd = np.maximum(np.sum(d * d, axis=1), 1e-12)
+    rel = b[:, None, :] - a[None, :, :]                               # (M, S, 2)
+    u = np.clip(np.sum(rel * d[None, :, :], axis=2) / dd[None, :], 0.0, 1.0)
+    gap = rel - u[:, :, None] * d[None, :, :]
+    return bool(np.min(np.hypot(gap[:, :, 0], gap[:, :, 1])) <= radius + 1e-9)
+
+
 # ---------------------------------------------------------------------- 정상 대기
 def peer_on_path(path_xy, peers_xy, ahead: float = 2.0, radius: float = 0.7) -> Optional[int]:
     """경로 앞 ahead [m] 안 구간에서 radius [m] 안에 있는 다른 로봇의 번호 (peers_xy 순서), 없으면 None.
@@ -256,6 +280,11 @@ class LadderParams:
     rate_window_s: float = 10.0       # 진행 속도를 보는 창 [s]
     rate_distance: float = 0.5        # 창 안에 남은 거리가 이만큼 줄어야 제대로 된 진행 [m]
     spot_radius: float = 1.0          # 그리고 시계를 처음 잡은 자리에서 몸이 이만큼 벗어나야 [m] (같은 자리 맴돌기는 진행 아님)
+    # 표시 뒤 다른 길 확인 (_check_detour)
+    detour_settle_s: float = 2.5      # 표시 뒤 이만큼 지나 받은 경로부터 본다 [s] (전역 갱신 1 Hz + 재계획 1 Hz ≈ 2.2 s)
+    detour_cross_plans: int = 2       # 이만큼 잇달아 표시 선을 지나면 다른 길 없음 (전역 지우기 직후 한 번은 표시 없이 계획될 수 있다)
+    detour_cross_radius: float = 0.10  # [m] (route_crosses)
+    detour_no_plan_s: float = 4.0     # 표시 뒤 경로가 이만큼 안 오면 다른 길 없음 [s] (식당 BT 복구 중 재계획 틈 약 2.5 s + 여유)
 
     def __post_init__(self):
         steps = (self.unlock_s, self.clear_s, self.detour_s, self.handoff_s)
@@ -263,16 +292,18 @@ class LadderParams:
             raise ValueError(f'단계 시간은 양수이고 차례대로 커야 한다: {steps}')
         for name in ('progress_distance', 'progress_move', 'progress_turn', 'max_turn_credit', 'route_jump',
                      'wait_cap_s', 'block_release_move', 'block_hold_s', 'handoff_retry_s', 'max_dt',
-                     'rate_window_s', 'rate_distance', 'spot_radius'):
+                     'rate_window_s', 'rate_distance', 'spot_radius', 'detour_cross_radius', 'detour_no_plan_s'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f'{name}는 양수여야 한다: {value}')
-        for name in ('wait_hold_s', 'settle_s', 'block_ahead', 'block_half_width', 'progress_hold_s'):
+        for name in ('wait_hold_s', 'settle_s', 'block_ahead', 'block_half_width', 'progress_hold_s',
+                     'detour_settle_s'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f'{name}는 0 이상이어야 한다: {value}')
-        if self.max_unlocks < 0 or self.handoff_cancels < 1:
-            raise ValueError(f'max_unlocks ≥ 0, handoff_cancels ≥ 1: {self.max_unlocks}, {self.handoff_cancels}')
+        if self.max_unlocks < 0 or self.handoff_cancels < 1 or self.detour_cross_plans < 1:
+            raise ValueError(f'max_unlocks ≥ 0, handoff_cancels ≥ 1, detour_cross_plans ≥ 1: {self.max_unlocks}, '
+                             f'{self.handoff_cancels}, {self.detour_cross_plans}')
 
 
 @dataclass(frozen=True)
@@ -283,12 +314,17 @@ class LadderInput:
     yaw: Optional[float] = None                   # 같은 좌표 방향 [rad]
     wait: Optional[str] = None                    # 정상 대기 이유 (없으면 None)
     acting: bool = False                          # 사다리 풀기·탈출이 명령을 내는 중
+    # 가장 최근 받은 경로 (map, 나이 상관없이)와 받은 시각. 막힌 자리 표시 선을 만들고, 표시 뒤 다른 길이 있는지 본다.
+    # plan_t None = 경로 정보를 주지 않음(확인 건너뜀), -inf = 이 목표에서 아직 경로를 못 받음
+    plan_xy: Optional[np.ndarray] = None
+    plan_t: Optional[float] = None
 
 
 # 동작 (escape_node가 한다)
 ACT_UNLOCK, ACT_CLEAR, ACT_BLOCK, ACT_UNBLOCK, ACT_CANCEL = 'unlock', 'clear_costmaps', 'block', 'unblock', 'cancel_goal'
 # 이벤트만 (escape/status 로그)
 EV_STALL, EV_PROGRESS, EV_WAIT_CAP, EV_HANDOFF_DONE = 'stall', 'progress', 'wait_cap', 'handoff_done'
+EV_DETOUR_OK, EV_DETOUR_NONE = 'detour_ok', 'detour_none'
 
 
 @dataclass(frozen=True)
@@ -320,6 +356,9 @@ class _Episode:
     stall_reported: bool = False
     wait_since: Optional[float] = None
     wait_capped: bool = False
+    detour_seen_t: float = -math.inf  # 표시 뒤 마지막으로 본 경로의 받은 시각
+    detour_cross: int = 0             # 잇달아 표시 선을 지난 경로 수
+    detour_ok: bool = False           # 표시를 피한 경로를 한 번 봤다
 
 
 class ProgressLadder:
@@ -333,6 +372,7 @@ class ProgressLadder:
         # 막힌 자리 표시 (목표가 바뀌어도 거둘 때까지 남는다)
         self.block_t: Optional[float] = None
         self.block_at: Optional[Tuple[float, float]] = None
+        self.block_points: Optional[np.ndarray] = None   # 표시 선 (map). 표시할 때 신선한 경로가 없으면 None
         # 넘기기 (목표 id가 바뀌어도 이어진다: amr_bt 재시도는 새 id로 온다)
         self.cancels = 0
         self.last_cancel_t = -math.inf
@@ -380,6 +420,8 @@ class ProgressLadder:
 
         self._check_progress(now, obs, e, actions, events)
         self._check_block_release(now, obs, actions, events)
+        if self._check_detour(now, obs, e, actions, events):
+            return LadderStep(tuple(actions), tuple(events), e.stalled)
 
         # 정상 대기: 시계를 멈춘다 (대기가 wait_cap_s 넘게 이어지면 다시 센다)
         if obs.wait is not None:
@@ -409,16 +451,16 @@ class ProgressLadder:
             events.append((EV_STALL, f'진행 없음 {e.idle:.1f} s, 단계 시계 {t:.1f} s (남은 거리 '
                                      f'{self._fmt(obs.remaining)}, 기준 {self._fmt(e.best)})'))
         if t >= p.handoff_s:
-            e.handed_off = True
-            self.cancels, self.last_cancel_t = 1, now
-            actions.append(ACT_CANCEL)
-            events.append((ACT_CANCEL, f'제대로 된 진행 없음 {t:.0f} s → Nav2 목표 취소, 관제에 넘긴다 (1/{p.handoff_cancels})'))
-            if self.blocking:
-                self._unblock(actions, events, '넘기기')
+            self._handoff(now, e, actions, events, f'제대로 된 진행 없음 {t:.0f} s')
             return LadderStep(tuple(actions), tuple(events), t)
         if t >= p.detour_s and not e.blocked and not self.blocking:
             e.blocked = True
+            e.detour_seen_t, e.detour_cross, e.detour_ok = now, 0, False
             self.block_t, self.block_at = now, obs.position
+            # 표시 선은 이 목표의 가장 최근 경로 앞 (나이 상관없이: 서 있는 동안 경로 모양은 그대로다. 12/3 stall1은 표시 순간
+            # Nav2 5 s 대기 복구 중이라 3 s 안 경로가 없었다). 경로를 한 번도 못 받았으면 선 없이 "경로 없음" 확인만 한다
+            self.block_points = (barrier_points(obs.plan_xy, p.block_ahead, p.block_half_width)
+                                 if obs.plan_xy is not None and len(obs.plan_xy) else None)
             actions.append(ACT_BLOCK)
             events.append((ACT_BLOCK, f'제대로 된 진행 없음 {t:.0f} s → 경로 앞 막힌 자리 표시, 돌아가는 길로'))
         if t >= p.clear_s and not e.cleared:
@@ -510,8 +552,45 @@ class ProgressLadder:
                                obs.position[1] - self.block_at[1]) >= p.block_release_move):
             self._unblock(actions, events, f'진행해 표시 자리에서 {p.block_release_move:.1f} m 벗어남')
 
+    def _check_detour(self, now, obs: LadderInput, e: _Episode, actions, events) -> bool:
+        """표시 뒤 다른 길이 있는가. 없으면 표시를 거두고 바로 넘긴다 (True). 경로 정보가 없으면(plan_t None) 안 본다."""
+        p = self.params
+        if not (e.blocked and self.blocking) or e.handed_off or obs.plan_t is None:
+            return False
+        ready = self.block_t + p.detour_settle_s
+        why = None
+        if (obs.plan_t > e.detour_seen_t and obs.plan_t >= ready - 1e-9 and obs.plan_xy is not None
+                and self.block_points is not None):     # 선이 없으면 경로를 판정하지 않는다 (경로 없음 확인만)
+            e.detour_seen_t = obs.plan_t
+            length = path_length(obs.plan_xy)
+            if route_crosses(obs.plan_xy, self.block_points, p.detour_cross_radius):
+                e.detour_cross += 1
+                if e.detour_cross >= p.detour_cross_plans:
+                    why = f'표시 뒤 새 경로 {e.detour_cross}개가 잇달아 표시 자리를 지남 ({length:.2f} m)'
+            else:
+                e.detour_cross = 0
+                if not e.detour_ok:
+                    e.detour_ok = True
+                    events.append((EV_DETOUR_OK, f'표시를 피한 경로 {length:.2f} m - 돌아간다'))
+        if why is None and now - max(obs.plan_t, self.block_t) >= p.detour_no_plan_s - 1e-9:
+            why = f'표시 뒤 {now - max(obs.plan_t, self.block_t):.1f} s 동안 경로 없음 (재계획 실패)'
+        if why is None:
+            return False
+        events.append((EV_DETOUR_NONE, f'다른 길 없음: {why} → 표시 거두고 바로 넘긴다'))
+        self._unblock(actions, events, '다른 길 없음')
+        self._handoff(now, e, actions, events, f'표시 뒤 다른 길 없음 (단계 시계 {e.stalled:.0f} s)')
+        return True
+
+    def _handoff(self, now, e: _Episode, actions, events, why: str):
+        e.handed_off = True
+        self.cancels, self.last_cancel_t = 1, now
+        actions.append(ACT_CANCEL)
+        events.append((ACT_CANCEL, f'{why} → Nav2 목표 취소, 관제에 넘긴다 (1/{self.params.handoff_cancels})'))
+        if self.blocking:
+            self._unblock(actions, events, '넘기기')
+
     def _unblock(self, actions, events, why: str):
-        self.block_t = self.block_at = None
+        self.block_t = self.block_at = self.block_points = None
         actions.append(ACT_UNBLOCK)
         events.append((ACT_UNBLOCK, f'막힌 자리 표시 거둠 ({why})'))
 

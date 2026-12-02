@@ -1,6 +1,7 @@
 """탈출 노드: 안전 노드 바로 앞에서 속도 명령을 넘기다가, 진행 경로 정지가 2 s 이어지면 멀어지는 짧은 움직임을 낸다.
 같은 노드가 진행 감시 사다리(amr_safety.progress_ladder)도 돈다: Nav2 목표가 남았는데 진행이 없으면
 3 s 풀기 움직임 → 8 s costmap 지우기 → 20 s 막힌 자리 표시·돌아가기 → 45 s Nav2 목표 취소(관제에 넘김).
+표시 뒤 다른 길이 없으면(새 경로가 잇달아 표시 자리를 지나거나 경로가 4 s 안 옴) 바로 표시를 거두고 취소한다.
 
 사슬 (safety.launch.py escape:=true, 식당 기본):
     ... → (구역 클라이언트) → cmd_vel_zone_limited → [탈출 노드] → cmd_vel_escape → [안전 노드] → cmd_vel(바퀴)
@@ -58,6 +59,7 @@ from .progress_ladder import (
     ACT_CLEAR,
     ACT_UNBLOCK,
     ACT_UNLOCK,
+    EV_DETOUR_NONE,
     MODE_CLEARANCE,
     MODE_PATH,
     NEAR_GOAL,
@@ -65,7 +67,6 @@ from .progress_ladder import (
     LadderParams,
     ProgressLadder,
     Unlocker,
-    barrier_points,
     classify_wait,
     path_length,
     peer_on_path,
@@ -312,7 +313,10 @@ class EscapeNode(Node):
         step = self.ladder.update(now, LadderInput(
             goal_id=goal_id, remaining=None if plan is None else path_length(plan[1]),
             position=self.position, yaw=self.yaw, wait=classify_wait(safety, zone, peer),
-            acting=self.unlocker.active or self.supervisor.escaping))
+            acting=self.unlocker.active or self.supervisor.escaping,
+            # 표시 선·표시 뒤 다른 길 확인용: 가장 최근 경로와 받은 시각 (이 목표에서 아직 없으면 -inf = "경로 못 받음")
+            plan_xy=None if self.plan is None else self.plan[1],
+            plan_t=-math.inf if self.plan is None else self.plan[0]))
         for event, detail in step.events:
             self._report(f'ladder {event}', detail)
         for action in step.actions:
@@ -321,8 +325,7 @@ class EscapeNode(Node):
             elif action == ACT_CLEAR:
                 self._clear_costmaps()
             elif action == ACT_BLOCK:
-                self.block_points = None if plan is None else barrier_points(
-                    plan[1], self.ladder_params.block_ahead, self.ladder_params.block_half_width)
+                self.block_points = self.ladder.block_points     # 가장 최근 경로 앞 표시 선 (이 목표에서 경로가 없었으면 None)
                 self.t_block_pub = -math.inf
             elif action == ACT_UNBLOCK:
                 self.block_points = None
@@ -377,7 +380,7 @@ class EscapeNode(Node):
     def _report(self, event: str, detail: str):
         text = f'{event}: {detail}'
         if event in (EV_FAIL, EV_GIVE_UP) or event.startswith('ladder ') and event[7:] in (
-                ACT_BLOCK, ACT_CANCEL, 'stall'):
+                ACT_BLOCK, ACT_CANCEL, 'stall', EV_DETOUR_NONE):
             self.get_logger().warn(f'탈출 {text}')
         else:
             self.get_logger().info(f'탈출 {text}')

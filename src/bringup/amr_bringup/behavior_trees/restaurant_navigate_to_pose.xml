@@ -1,0 +1,44 @@
+<!--
+  식당 NavigateToPose BT (nav2.launch.py가 nav2_profile restaurant일 때만 쓴다. 물류센터는 Nav2 기본 BT 그대로).
+  바탕: nav2_bt_navigator navigate_to_pose_w_replanning_and_recovery.xml (1 Hz 재계획 + 복구). 바꾼 것은 바깥 복구뿐이다.
+
+  복구 역할 (12/3 설계 v2 ③): ~3 s MPPI 비키기 → 3~20 s 진행 감시 사다리 풀기·지우기 → 20 s 막힌 자리 표시 → 45 s 관제 넘기기.
+  기본 바깥 복구(지우기 → Spin 1.57 → Wait 5 s → BackUp 0.3 m, 차례로 한 번씩)는 사다리와 겹쳤다:
+  - 12/3 stall1 (75ec422, 90 s): spin 9·wait 8·backup 8. 회전·후진은 키운 몸으로 검사해 거의 다 "Collision Ahead"로 바로 실패,
+    5 s 대기 동안 재계획이 멈춰 사다리 풀기가 쓸 경로가 낡았다(풀기 절반이 "스캔·경로·자세 없음"). 성공한 회전·후진은 사다리 풀기
+    명령과 같은 시각에 cmd_vel_nav로 나간다. 영상에서는 한 번에 5~8 s 제자리 회전·후진이 어색하다
+  - 한 목표 안 실패 6번이면 abort → amr_bt가 새 목표로 다시 보냄 → 사다리가 처음부터 (같은 실행에서 52.5·82 s ABORTED)
+  그래서 바깥 복구 = 지역 costmap 지우기 + 1 s 대기 (MPPI가 새 costmap으로 다시 해 본다). 움직임은 MPPI와 사다리만 낸다.
+  - 남긴 것: 1 Hz 재계획, 계획 실패 → 전역 지우기 후 한 번 더(Context), 따라가기 실패 → 지역 지우기 후 한 번 더(Context)
+  - 바깥에서 전역은 안 지운다: 사다리 막힌 자리 표시를 지우고(관측 유지 1 s 동안 다시 칠할 때까지) 표시 없는 경로가 나온다.
+    전역 지우기는 계획 실패(Context)와 사다리 8 s 지우기가 한다
+  - Wait 1 s: 실패가 이어질 때 지우기를 0.3 s마다 되풀이하지 않게(MPPI 실패 → 바깥 복구 한 바퀴 약 0.3 s, stall1 로그).
+    재계획 틈 = 1 + 재계획 주기 1.15 + 0.3 ≈ 2.5 s < 사다리 표시 뒤 경로 없음 판정 4 s (escape.yaml ladder.detour_no_plan_s)
+  - number_of_retries 60: 한 바퀴가 1 s 넘으니 실패가 이어져도 BT abort는 60 s 뒤. 사다리 넘기기(45 s + amr_bt 재시도 취소
+    약 6 s)가 먼저 끝낸다. 사다리가 꺼졌을 때는 관제 갇힘(stall_s 60 s)이 받는다. test_restaurant_bt.py가 값을 맞춘다
+-->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="60" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath path="{path}" controller_id="FollowPath"/>
+          <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <Sequence name="RestaurantRecovery">
+          <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+          <Wait wait_duration="1"/>
+        </Sequence>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

@@ -38,7 +38,8 @@ import os
 import tempfile
 
 import yaml
-from amr_bringup.nav2_profile import CONGESTION_FILTERS, PROFILES, build_overrides, uses_velocity_smoother
+from amr_bringup.nav2_profile import (
+    CONGESTION_FILTERS, PROFILES, RESTAURANT_BT_XML, build_overrides, uses_velocity_smoother)
 from amr_bringup.planner import PLANNERS, planner_overrides
 from amr_bringup.robots import smoother_topics
 from ament_index_python.packages import get_package_share_directory
@@ -75,9 +76,10 @@ def _nav2(context):
     # SpeedFilter 기본 토픽은 costmap 자신의 네임스페이스(<ns>/global_costmap/speed_limit)인데
     # controller_server는 <ns>/speed_limit을 구독해서 절대 경로로 맞춰 줘야 만난다(실측 확인 -
     # 안 맞추면 SpeedFilter publisher count 0, DWA가 평생 제한을 못 받는다)
+    # 사다리 막힌 자리 표시도 같은 까닭으로 절대 이름 (탈출 노드는 <ns>/progress_ladder/blocked에 낸다)
     overrides = {ns: build_overrides(
         nav2_params, arg('nav2_profile'), arg('congestion_filter'), odom_topic,
-        speed_limit_topic=f'/{ns}/speed_limit')}
+        speed_limit_topic=f'/{ns}/speed_limit', ladder_block_topic=f'/{ns}/progress_ladder/blocked')}
     # local_costmap 기준 프레임. 따로 뜰 때는 controller_params 재작성과 같은 값이고, 컴포지션(한 프로세스에 지도 기준
     # 파일 하나)일 때는 이것만 local_costmap을 <ns>/odom으로 맞춘다
     overrides[ns]['local_costmap']['local_costmap']['ros__parameters']['global_frame'] = odom_frame
@@ -105,13 +107,13 @@ def _nav2(context):
     controller_remap = [('cmd_vel', topics['controller_out'])] if smoother else cmd_vel_remap
     lifecycle_nodes = LIFECYCLE_NODES + (['velocity_smoother'] if smoother else [])
 
-    # restaurant일 때만 기본 BT(아래 bt_navigator dict)를 1초 재계획 BT로 덮어쓴다. FindPackageShare는
+    # restaurant일 때만 기본 BT(아래 bt_navigator dict)를 식당 BT(1초 재계획, 바깥 복구는 지역 지우기 + 1 s 대기 -
+    # 회전·후진은 진행 감시 사다리 몫, behavior_trees/restaurant_navigate_to_pose.xml 머리말)로 덮어쓴다. FindPackageShare는
     # 생성만 해서는 아무 것도 안 찾는다(실제 launch의 evaluate() 때만 찾는다)
     restaurant_bt_override = []
     if arg('nav2_profile') == 'restaurant':
         restaurant_bt_override.append({'default_nav_to_pose_bt_xml': PathJoinSubstitution([
-            FindPackageShare('nav2_bt_navigator'), 'behavior_trees',
-            'navigate_to_pose_w_replanning_and_recovery.xml'])})
+            FindPackageShare('amr_bringup'), 'behavior_trees', RESTAURANT_BT_XML])})
 
     # (패키지, 실행 파일, 컴포넌트 플러그인, 노드 이름, 파라미터, 리맵)
     servers = [

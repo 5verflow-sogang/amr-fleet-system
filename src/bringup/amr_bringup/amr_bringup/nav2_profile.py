@@ -63,9 +63,15 @@ RESTAURANT_BAND_HYSTERESIS = 0.03
 # 미룬다 - 사다리가 안 돌 때(탈출 노드 꺼짐·멈춤)의 마지막 받침. 관제 갇힘(stall_s 60 s)보다는 먼저.
 # 사다리는 정상 대기(손님·구역·다른 로봇, 30 s까지)를 빼고 세지만 이 시계는 빼지 않아, 대기가 길었던 자리에서는 이쪽이 먼저 올 수 있다
 RESTAURANT_PROGRESS_TIME_ALLOWANCE = 55.0
+# 식당 NavigateToPose BT (amr_bringup share/behavior_trees). 바깥 복구는 지역 costmap 지우기 + 1 s 대기뿐: 회전·후진·5 s 대기는
+# 사다리 풀기와 겹쳐 뺐다 (파일 머리말). 그래서 progress checker 55 s가 사다리 중에 와도 움직임 명령이 끼어들지 않는다
+RESTAURANT_BT_XML = 'restaurant_navigate_to_pose.xml'
 # 사다리 막힌 자리 표시를 받는 전역 costmap 장애물 층 관측원 (escape_node가 map 좌표 PointCloud2로 0.5 s마다 낸다).
 # 표시만 하고 지우지 않는다(clearing false): 스캔 지우기가 먼저, 표시가 나중이라 다시 낼 때마다 남는다. 관측 유지 1.0 s라
 # 사다리가 그만 내면 1 s 뒤 관측이 빠지고, 남은 칸은 사다리가 전역 costmap 지우기로 없앤다. 원점이 map 원점이라 거리 제한은 넉넉히
+# 토픽은 nav2.launch.py가 로봇마다 절대 이름(/<ns>/progress_ladder/blocked)으로 준다 (build_overrides ladder_block_topic):
+# 상대 이름은 costmap 노드 네임스페이스(<ns>/global_costmap)로 풀려 탈출 노드(<ns>)와 못 만난다. 12/3 stall1 사다리 실행에서
+# 표시 뒤 30 s 동안 경로 62개가 모두 표시 자리를 그대로 지났다 (SpeedFilter speed_limit_topic과 같은 함정)
 RESTAURANT_LADDER_BLOCK_SOURCE = 'progress_ladder'
 _LADDER_BLOCK_OBSERVATION = {
     'topic': 'progress_ladder/blocked',
@@ -415,6 +421,7 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '')
 
 def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
+    ladder_block_topic: str = '',
 ) -> dict:
     """로봇 하나의 controller_server(FollowPath)·global_costmap·local_costmap(·velocity_smoother)에 덧붙일 오버레이 전체.
 
@@ -422,6 +429,7 @@ def build_overrides(
     parameters 소스로 얹는다. FollowPath에는 프로필의 컨트롤러 블록(CONTROLLER_BLOCK: 물류센터 DWA, 식당 MPPI)을
     등록한다. 기본(warehouse, none)은 지금 controller_server override와 똑같고 global_costmap·local_costmap 쪽은
     빈 dict(변경 없음), velocity_smoother 키는 없다.
+    ladder_block_topic: 진행 감시 사다리 표시를 받을 절대 토픽 (식당 전역 costmap 관측원이 있을 때만 쓴다)
     """
     params = nav2_params['controller_server']['ros__parameters']
     profile_over = profile_overrides(nav2_params, profile)
@@ -429,6 +437,9 @@ def build_overrides(
     controller_config = _deep_update(params[block], profile_over.get(block, {}))
 
     global_over = dict(profile_over.get('global_costmap', {}))
+    ladder_source = global_over.get('obstacle_layer', {}).get(RESTAURANT_LADDER_BLOCK_SOURCE)
+    if ladder_block_topic and ladder_source is not None:
+        ladder_source['topic'] = ladder_block_topic
     global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic))
     local_over = dict(profile_over.get('local_costmap', {}))
 
