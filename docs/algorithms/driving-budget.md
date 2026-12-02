@@ -143,6 +143,14 @@ Nav2를 올려 거리 계산이 고쳐지면 같은 기준이 된다.
 더 도는 각(반응 t 동안 + 평활기 회전 감속)이 2·yaw 허용 안이 되는 최고 속도다. GoalCritic·GoalAngleCritic·PreferForwardCritic
 무게나 goal checker 허용을 바꾸는 방법은 MPPI가 vx 0 근처 샘플을 고르도록 "기대"할 뿐 전진을 막지 못해 쓰지 않았다.
 
+**MPPI GoalAngleCritic은 shim과 같은 거리(xy 허용 0.25 m) 안에서만 켠다.** Nav2 기본 0.5 m로 두면 0.25~0.5 m에서
+위치 대신 방향부터 맞춘다(그 띠에서는 PathAlign·PathAngle·PreferForward가 꺼지고 GoalCritic·GoalAngleCritic만 남는데, 궤적 평균
+비용이라 일찍 도는 쪽이 싸다). 들어온 방향과 반대인 자리에서는 목표가 등 뒤로 가고 vx_min 0이라 0만 낸다. 12/3 integ1:
+amr_01이 wait_1(남쪽을 봄)에 북쪽으로 들어오다 0.43 m에서 시계 방향 제자리 회전을 시작해 0.31 m 앞에서 -90.8°로 멈췄고,
+명령은 (0, 0), 뒤쪽 스캔 2.9 m 비어 있음, spin 복구로 동쪽을 보게 해도 MPPI가 제자리에서 다시 남쪽으로 돌렸다. 약 400 s(벽시계,
+RTF 0.24) 뒤 backup 복구가 0.3 m 뒤로 가서야 도착했다. 같은 위험(전역 경로 마지막 0.5 m 방향과 자리 방향 차이 > 90°)은
+대기 wait_1~5뿐이다(다른 자리 출발 38곳 중 35곳). 매장·테이블은 45~65°, 부스 b02 87°.
+
 **평활기 잘림은 MPPI 샘플 분산 탓이 아니다.** Humble 1.1.20 MPPI에는 가속 제한 파라미터가 없다(`ax_max` 등은 Jazzy부터,
 Savitzky-Golay 평활은 늘 켜짐). 12/2 bag에서 잘린 명령(평활 전·후 차 > 0.01 m/s 또는 0.02 rad/s)을 나눴다:
 

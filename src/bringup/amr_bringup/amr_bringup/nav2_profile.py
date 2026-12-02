@@ -104,7 +104,7 @@ def restaurant_local_inflation_radius(resolution: float) -> float:
 # --- 목표 방향 맞추기 (nav2_rotation_shim_controller, Humble 1.1.20에 rotate_to_goal_heading 있음) ---
 # 12/2 측정: 정지 시간 90 %가 매장 픽업 자리에서 마지막 방향 맞추기 중 MPPI가 조금씩 전진해 안전 띠에 막힌 것.
 # MPPI는 vx_min 0이라 제자리 회전 대신 앞으로 조금 가며 돈다. shim은 xy 허용(goal_checker 0.25 m) 안에 들면 선속도 0으로
-# 목표 방향까지 돈다(나머지는 MPPI 그대로).
+# 목표 방향까지 돈다(나머지는 MPPI 그대로). 그래서 MPPI GoalAngleCritic도 그 안에서만 켠다(위치 먼저, 방향은 나중).
 # 회전 속도 w: 도착 판정(yaw 허용 안) 뒤에도 반응 t 동안 돌고, 평활기가 회전 가속으로 세우며 더 돈다.
 #   더 돈 각 = w·t + w²/(2·회전 가속). 허용 끝(+tol)에서 판정돼도 반대편 끝(−tol) 안에 멈추려면 더 돈 각 ≤ 2·tol
 #   -> w = 그 2차식의 근 (t 0.3, 3.2 rad/s², tol 0.25 → 1.07 rad/s, 180°에 약 3 s)
@@ -263,6 +263,10 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'max_angular_accel': RESTAURANT_ANGULAR_ACCEL,
             'angular_dist_threshold': _SHIM_ANGULAR_DIST_THRESHOLD,
             'angular_disengage_threshold': _SHIM_ANGULAR_DISENGAGE_THRESHOLD,
+            # MPPI가 목표 방향을 보기 시작하는 거리 = shim이 넘겨받는 거리(goal_checker xy 허용). 더 멀면(Nav2 기본 0.5 m)
+            # 위치에 닿기 전 제자리에서 목표 방향부터 맞추고, 들어온 방향과 반대인 자리는 목표가 등 뒤에 남아 뒤로 못 가는
+            # MPPI(vx_min 0)가 0만 낸다 (12/3 integ1: amr_01이 wait_1 31 cm 앞에서 약 400 s(벽시계) 섬, 후진 복구로 풀림)
+            'GoalAngleCritic': {'threshold_to_consider': goal_checker['xy_goal_tolerance']},
             # 회전 가속을 실제 각속도(odom)에서 잰다 - 안전 노드가 세웠다 풀어도 0에서 다시 가속 (평활기 CLOSED_LOOP와 같은 이유)
             'closed_loop': True,
             'vx_max': RESTAURANT_MAX_V,

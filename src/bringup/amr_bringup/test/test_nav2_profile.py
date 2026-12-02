@@ -464,6 +464,19 @@ def test_shim_start_rotation_only_when_path_is_behind(nav2_params):
     assert 0 < follow['angular_disengage_threshold'] < follow['angular_dist_threshold']
 
 
+def test_mppi_goal_heading_only_inside_goal_tolerance(nav2_params):
+    # 위치 먼저, 방향은 나중: MPPI가 목표 방향을 보는 거리 <= shim이 넘겨받는 거리(goal_checker xy 허용).
+    # 더 멀면 들어온 방향과 반대인 자리(대기 wait_1~5: 북쪽으로 들어와 남쪽을 본다)에서 위치에 닿기 전 제자리에서
+    # 남쪽으로 돌고, 목표가 등 뒤라 뒤로 못 가는 MPPI가 0만 낸다 (12/3 integ1 amr_01, wait_1 31 cm 앞)
+    follow = _restaurant_follow(nav2_params)
+    xy_tol = nav2_params['controller_server']['ros__parameters']['general_goal_checker']['xy_goal_tolerance']
+    assert follow['GoalAngleCritic']['threshold_to_consider'] <= xy_tol
+    assert follow['GoalAngleCritic']['enabled'] is True  # shim 회전이 충돌 검사로 빠질 때 MPPI가 대신 돈다
+    # 0.25 ~ 0.5 m에서 위치로 끌어당기는 critic은 남아 있다
+    assert follow['GoalCritic']['threshold_to_consider'] > xy_tol
+    assert follow['vx_min'] == 0.0
+
+
 def test_warehouse_follow_path_has_no_shim(nav2_params):
     follow = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
