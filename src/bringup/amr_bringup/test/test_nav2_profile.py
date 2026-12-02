@@ -13,7 +13,7 @@ from amr_bringup.nav2_profile import (
     RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BAND_HYSTERESIS, RESTAURANT_BAND_MINIMUM,
     RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_PATH_HORIZON_MIN,
     RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
-    RESTAURANT_MAX_V, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides,
+    RESTAURANT_MAX_V, RESTAURANT_OBSTACLES_CRITIC, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides,
     goal_rotation_speed, grown_footprint, mppi_horizon, profile_overrides, restaurant_mppi_window, safety_band_critic,
     uses_velocity_smoother)
 
@@ -64,9 +64,9 @@ def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     # FollowPath = 회전 shim, 길 따라가기는 그 안의 MPPI (MPPI 파라미터는 같은 FollowPath.* 아래)
     assert follow['plugin'] == 'nav2_rotation_shim_controller::RotationShimController'
     assert follow['primary_controller'] == 'nav2_mppi_controller::MPPIController'
-    # Nav2 기본 critic 구성 + 안전 노드 규칙(SafetyBandCritic, ObstaclesCritic 바로 뒤) + 식당 값
+    # Nav2 기본 critic 구성(ObstaclesCritic → 같은 비용의 FootprintObstaclesCritic) + 안전 노드 규칙(그 바로 뒤) + 식당 값
     assert follow['critics'] == [
-        'ConstraintCritic', 'ObstaclesCritic', 'SafetyBandCritic', 'GoalCritic', 'GoalAngleCritic',
+        'ConstraintCritic', 'FootprintObstaclesCritic', 'SafetyBandCritic', 'GoalCritic', 'GoalAngleCritic',
         'PathAlignCritic', 'PathFollowCritic', 'PathAngleCritic', 'PreferForwardCritic']
     assert follow['motion_model'] == 'DiffDrive'
     assert (follow['vx_max'], follow['vx_min'], follow['wz_max']) == pytest.approx((0.8, 0.0, 1.5))
@@ -76,7 +76,7 @@ def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     dwa = nav2_params['controller_server']['ros__parameters']['DWA']
     assert not (set(dwa) - {'plugin'}) & set(follow)
     # critic 블록은 일부 키만 덮어써도 나머지(Nav2 기본)는 남는다
-    assert follow['ObstaclesCritic']['critical_weight'] == pytest.approx(20.0)
+    assert follow[RESTAURANT_OBSTACLES_CRITIC]['critical_weight'] == pytest.approx(20.0)
 
 
 def test_restaurant_obstacles_critic_inflation_matches_local_costmap(nav2_params):
@@ -84,8 +84,8 @@ def test_restaurant_obstacles_critic_inflation_matches_local_costmap(nav2_params
     follow = overrides['controller_server']['ros__parameters']['FollowPath']
     base = nav2_params['local_costmap']['local_costmap']['ros__parameters']['inflation_layer']
     local = _deep_merge(base, overrides['local_costmap']['local_costmap']['ros__parameters']['inflation_layer'])
-    assert follow['ObstaclesCritic']['inflation_radius'] == local['inflation_radius']
-    assert follow['ObstaclesCritic']['cost_scaling_factor'] == local['cost_scaling_factor']
+    assert follow[RESTAURANT_OBSTACLES_CRITIC]['inflation_radius'] == local['inflation_radius']
+    assert follow[RESTAURANT_OBSTACLES_CRITIC]['cost_scaling_factor'] == local['cost_scaling_factor']
 
 
 def _deep_merge(base, over):
@@ -99,7 +99,7 @@ def test_obstacles_critic_follows_profile_local_inflation(nav2_params, monkeypat
     monkeypatch.setattr(nav2_profile, 'restaurant_local_inflation_radius', lambda resolution: 0.77)
     overrides = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
     local = overrides['local_costmap']['local_costmap']['ros__parameters']
-    critic = overrides['controller_server']['ros__parameters']['FollowPath']['ObstaclesCritic']
+    critic = overrides['controller_server']['ros__parameters']['FollowPath'][RESTAURANT_OBSTACLES_CRITIC]
     base = nav2_params['local_costmap']['local_costmap']['ros__parameters']['inflation_layer']
     assert local['inflation_layer']['inflation_radius'] == pytest.approx(0.77)
     assert critic['inflation_radius'] == pytest.approx(0.77)
@@ -194,7 +194,7 @@ def test_velocity_smoother_survives_yaml_round_trip(nav2_params):
     overrides = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
     restored = yaml.safe_load(yaml.safe_dump(overrides))
     assert restored['velocity_smoother']['ros__parameters']['max_velocity'] == pytest.approx([0.8, 0.0, 1.5])
-    assert restored['controller_server']['ros__parameters']['FollowPath']['ObstaclesCritic']['enabled'] is True
+    assert restored['controller_server']['ros__parameters']['FollowPath'][RESTAURANT_OBSTACLES_CRITIC]['enabled'] is True
 
 
 def test_unknown_profile_is_rejected(nav2_params):
@@ -411,12 +411,33 @@ def test_restaurant_global_inflation_is_085_and_warehouse_keeps_055(nav2_params)
 def test_obstacles_critic_checks_footprint_with_body_clearance_margin(nav2_params):
     follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
-    critic = follow['ObstaclesCritic']
+    critic = follow[RESTAURANT_OBSTACLES_CRITIC]
     assert critic['consider_footprint'] is True
     assert critic['collision_margin_distance'] == pytest.approx(RESTAURANT_BODY_CLEARANCE)
     # 원본은 nav2_profile 한 곳: yaml MPPI 블록에는 이 둘을 적지 않는다
     base = nav2_params['controller_server']['ros__parameters']['MPPI']['ObstaclesCritic']
     assert 'consider_footprint' not in base and 'collision_margin_distance' not in base
+
+
+def test_restaurant_swaps_obstacles_critic_for_same_cost_footprint_critic(nav2_params):
+    # 계산량만 줄인 같은 비용 critic (amr_nav2_plugins FootprintObstaclesCritic): 목록 자리·가중치·여유는 ObstaclesCritic 그대로
+    follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    base = nav2_params['controller_server']['ros__parameters']['MPPI']
+    assert RESTAURANT_OBSTACLES_CRITIC == 'FootprintObstaclesCritic'
+    assert 'ObstaclesCritic' not in follow['critics']
+    assert follow['critics'].index(RESTAURANT_OBSTACLES_CRITIC) == base['critics'].index('ObstaclesCritic')
+    critic = follow[RESTAURANT_OBSTACLES_CRITIC]
+    for key, value in base['ObstaclesCritic'].items():
+        assert critic[key] == value
+    # critics 목록 이름 = "mppi::critics::" + 이름으로 pluginlib이 찾는다 - amr_nav2_plugins가 내보내는 클래스여야 한다
+    critics_xml = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'navigation', 'amr_nav2_plugins',
+                               'critics.xml')
+    with open(critics_xml) as f:
+        assert f'type="mppi::critics::{RESTAURANT_OBSTACLES_CRITIC}"' in f.read()
+    # 물류센터(DWA)는 그대로
+    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')
+    assert RESTAURANT_OBSTACLES_CRITIC not in warehouse['controller_server']['ros__parameters']['FollowPath']
 
 
 def test_mppi_sampling_stays_nav2_default(nav2_params):
@@ -544,7 +565,7 @@ def test_safety_band_weight_between_soft_critics_and_collision(nav2_params):
         'ros__parameters']['FollowPath']
     critic = follow['SafetyBandCritic']
     worst = critic['cost_weight'] * critic['check_steps']
-    assert worst < follow['ObstaclesCritic']['collision_cost']
+    assert worst < follow[RESTAURANT_OBSTACLES_CRITIC]['collision_cost']
     soft = [follow[name]['cost_weight'] for name in follow['critics'] if 'cost_weight' in follow.get(name, {})
             and name != 'SafetyBandCritic']
     assert critic['cost_weight'] > 5 * max(soft)

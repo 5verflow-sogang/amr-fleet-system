@@ -196,6 +196,14 @@ _SAFETY_BAND_COST_WEIGHT = 100.0
 _SAFETY_BAND_STEP_STRIDE = 3
 
 
+# --- 몸 모양 충돌 검사 계산량 (amr_nav2_plugins FootprintObstaclesCritic) ---
+# 12/3 integ1(몸 ⊕ 0.10 12각형 검사 켬)에서 제어 주기 놓침이 12/2의 20배(875 → 17,488번)였다. Gazebo 없는 벤치
+# (amr_nav2_plugins mppi_cycle_bench, tools/dev/mppi_cycle_bench.py)로 좁은 통로 한 주기 CPU를 나누면 몸 모양 검사가 절반이다:
+# Humble ObstaclesCritic은 자세마다 footprint vector를 세 번 복사하고 돌린 점을 push_back으로 새로 만든다(11만 자세 × 할당 7~8번).
+# 같은 비용(비트 단위, test_footprint_obstacles_critic)을 할당 없이 내는 critic으로 바꾼다 - 몸 ⊕ e+s 여유·가중치·파라미터 이름은 그대로
+RESTAURANT_OBSTACLES_CRITIC = 'FootprintObstaclesCritic'
+
+
 def safety_band_critic(model_dt: float) -> dict:
     """SafetyBandCritic 파라미터: 안전 노드와 같은 띠·옆 여유·몸 크기를 기준 원본에서, 앞 t(반응+지연)까지 스텝 수."""
     # 지금(0)부터 반응 t 뒤까지 간격 _SAFETY_BAND_STEP_STRIDE 스텝마다: 0.3 s / 0.15 s + 1 = 3개 (0, 0.15, 0.3 s)
@@ -272,9 +280,10 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'vx_max': RESTAURANT_MAX_V,
             'prune_distance': window['prune_distance'],
             # Nav2 기본 critic 구성 + 안전 노드 규칙(ObstaclesCritic 바로 뒤). 물류센터(DWA)는 그대로
-            'critics': _with_safety_band(mppi['critics']),
+            'critics': _with_safety_band(_with_footprint_obstacles(mppi['critics'])),
             'SafetyBandCritic': safety_band_critic(mppi['model_dt']),
-            'ObstaclesCritic': {
+            # yaml ObstaclesCritic 블록(Nav2 기본 가중치) + 식당 값을 같은 파라미터 이름 그대로 새 critic 이름 아래로
+            RESTAURANT_OBSTACLES_CRITIC: _deep_update(mppi['ObstaclesCritic'], {
                 # 몸을 원(내접 0.27)으로 보면 모서리 약 12 cm를 모른다. 키운 몸 모양(로컬 footprint)으로 검사한다
                 'consider_footprint': True,
                 # e + s. 단, Humble 1.1.20은 consider_footprint면 이 값이 효과가 없다: 몸 모양 비용을 거리로 되돌릴 때
@@ -284,7 +293,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
                 # Humble ObstaclesCritic은 costmap 비용을 거리로 되돌릴 때 팽창 값을 직접 받는다 - local_costmap과 같아야 한다
                 'inflation_radius': local_inflation['inflation_radius'],
                 'cost_scaling_factor': local_inflation['cost_scaling_factor'],
-            },
+            }),
         },
         # 평활기 속도 한계 = MPPI 한계 (평활기가 MPPI보다 빠듯하면 MPPI가 낸 궤적과 실제 움직임이 어긋난다), 가속 = 원본 a·회전 가속
         'velocity_smoother': {
@@ -296,9 +305,14 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     }
 
 
+def _with_footprint_obstacles(critics: list) -> list:
+    return [RESTAURANT_OBSTACLES_CRITIC if c == 'ObstaclesCritic' else c for c in critics]
+
+
 def _with_safety_band(critics: list) -> list:
     out = [c for c in critics if c != 'SafetyBandCritic']
-    at = out.index('ObstaclesCritic') + 1 if 'ObstaclesCritic' in out else len(out)
+    obstacles = next((c for c in out if c in ('ObstaclesCritic', RESTAURANT_OBSTACLES_CRITIC)), None)
+    at = out.index(obstacles) + 1 if obstacles else len(out)
     return out[:at] + ['SafetyBandCritic'] + out[at:]
 
 
