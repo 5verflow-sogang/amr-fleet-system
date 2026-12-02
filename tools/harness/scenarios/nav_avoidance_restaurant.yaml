@@ -25,8 +25,9 @@ seed_base: 1
 timeout_s: 3600
 params:
   # 목표 = t07 (amr_fleet_manager config/stations_restaurant.yaml, 테이블 북쪽에서 남쪽을 본다). 식당 지도는 map = world
+  # 정차 자리는 #388(11/30)에서 테이블과 0.34 m로 물렸다 (t07 y -0.27 → -0.1, t02 2.73 → 2.9)
   goal_x: -5.75
-  goal_y: -0.27
+  goal_y: -0.1
   goal_qz: -0.70710678
   goal_qw: 0.70710678
   map: $(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
@@ -116,7 +117,7 @@ param_sets:
     cross: {guests: dynamic_obstacles_restaurant_avoid.yaml, guest_id: customer_cross}
     # 매장 앞 통로(더 넓다)에서 마주침: 출발 자리와 목표(t02)도 바뀐다
     headon_stall: {guests: dynamic_obstacles_restaurant_avoid_headon_stall.yaml, guest_id: customer_headon,
-                   robots: robots_restaurant_avoid_stall.yaml, goal_x: '-5.75', goal_y: '2.73'}
+                   robots: robots_restaurant_avoid_stall.yaml, goal_x: '-5.75', goal_y: '2.9'}
     # 두 사람: 매장 앞 통로에서 마주 오는 손님 A를 비켜 지나친 직후 손님 B가 테이블 사이에서 나와 앞을 가로지른다
     two_stall: {guests: dynamic_obstacles_restaurant_avoid_two_stall.yaml, guest_id: customer_headon,
-                robots: robots_restaurant_avoid_stall.yaml, goal_x: '-5.75', goal_y: '2.73'}
+                robots: robots_restaurant_avoid_stall.yaml, goal_x: '-5.75', goal_y: '2.9'}
