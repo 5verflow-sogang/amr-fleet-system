@@ -10,12 +10,16 @@ import yaml
 
 from amr_bringup import nav2_profile
 from amr_bringup.nav2_profile import (
-    RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS,
+    RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BAND_HYSTERESIS, RESTAURANT_BAND_MINIMUM,
+    RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_PATH_HORIZON_MIN,
     RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
     RESTAURANT_MAX_V, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides,
-    goal_rotation_speed, grown_footprint, mppi_horizon, profile_overrides, restaurant_mppi_window, uses_velocity_smoother)
+    goal_rotation_speed, grown_footprint, mppi_horizon, profile_overrides, restaurant_mppi_window, safety_band_critic,
+    uses_velocity_smoother)
 
 PARAMS = os.path.join(os.path.dirname(__file__), '..', 'config', 'nav2_params.yaml')
+# 안전 노드 설정 (같은 저장소 src/perception/amr_safety). SafetyBandCritic이 같은 값을 쓰는지 본다
+SAFETY_CONFIG = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'perception', 'amr_safety', 'config')
 
 
 @pytest.fixture(scope='module')
@@ -60,10 +64,10 @@ def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     # FollowPath = 회전 shim, 길 따라가기는 그 안의 MPPI (MPPI 파라미터는 같은 FollowPath.* 아래)
     assert follow['plugin'] == 'nav2_rotation_shim_controller::RotationShimController'
     assert follow['primary_controller'] == 'nav2_mppi_controller::MPPIController'
-    # Nav2 기본 critic 구성 + 식당 값
+    # Nav2 기본 critic 구성 + 안전 노드 규칙(SafetyBandCritic, ObstaclesCritic 바로 뒤) + 식당 값
     assert follow['critics'] == [
-        'ConstraintCritic', 'ObstaclesCritic', 'GoalCritic', 'GoalAngleCritic', 'PathAlignCritic',
-        'PathFollowCritic', 'PathAngleCritic', 'PreferForwardCritic']
+        'ConstraintCritic', 'ObstaclesCritic', 'SafetyBandCritic', 'GoalCritic', 'GoalAngleCritic',
+        'PathAlignCritic', 'PathFollowCritic', 'PathAngleCritic', 'PreferForwardCritic']
     assert follow['motion_model'] == 'DiffDrive'
     assert (follow['vx_max'], follow['vx_min'], follow['wz_max']) == pytest.approx((0.8, 0.0, 1.5))
     assert (follow['time_steps'], follow['model_dt']) == (56, pytest.approx(0.05))
@@ -464,3 +468,71 @@ def test_warehouse_follow_path_has_no_shim(nav2_params):
     follow = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
     assert 'primary_controller' not in follow and 'rotate_to_goal_heading' not in follow
+
+
+# --- 안전 노드 규칙을 MPPI가 미리 보기 (amr_nav2_plugins SafetyBandCritic) ---
+
+def _safety_params(name):
+    with open(os.path.join(SAFETY_CONFIG, name)) as f:
+        return yaml.safe_load(f)['/**/safety']['ros__parameters']
+
+
+def test_safety_band_critic_only_in_restaurant(nav2_params):
+    base = nav2_params['controller_server']['ros__parameters']['MPPI']
+    # 원본 yaml MPPI 블록에는 없다 - 식당 프로필이 기준 원본에서 넣는다
+    assert 'SafetyBandCritic' not in base['critics'] and 'SafetyBandCritic' not in base
+    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')
+    assert 'SafetyBandCritic' not in warehouse['controller_server']['ros__parameters']['FollowPath']
+    follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    assert follow['critics'].count('SafetyBandCritic') == 1
+    assert follow['SafetyBandCritic']['enabled'] is True
+
+
+def test_safety_band_critic_uses_safety_node_rule_from_source(nav2_params):
+    # 안전 노드(식당 = safety.yaml + safety_restaurant.yaml)와 같은 띠·옆 여유·몸 크기여야 MPPI가 막힐 궤적을 미리 안다
+    safety = _deep_merge(_safety_params('safety.yaml'), _safety_params('safety_restaurant.yaml'))
+    assert safety['front_band_enabled'] is True
+    critic = safety_band_critic(0.05)
+    assert critic['reaction_time'] == pytest.approx(safety['front_band_reaction_time']) == RESTAURANT_REACTION_TIME
+    assert critic['decel'] == pytest.approx(safety['front_band_decel']) == RESTAURANT_ACCEL
+    assert critic['stop_margin'] == pytest.approx(safety['front_band_stop_margin'])
+    assert critic['band_minimum'] == pytest.approx(safety['front_band_minimum']) == RESTAURANT_BAND_MINIMUM
+    assert critic['extra_margin'] == pytest.approx(safety['front_band_hysteresis']) == RESTAURANT_BAND_HYSTERESIS
+    assert critic['side_margin'] == pytest.approx(safety['side_margin'])
+    assert critic['horizon_min'] == pytest.approx(safety['path_horizon_min']) == RESTAURANT_PATH_HORIZON_MIN
+    assert (critic['half_length'], critic['half_width']) == pytest.approx(
+        (safety['robot_length'] / 2, safety['robot_width'] / 2))
+    assert (critic['half_length'], critic['half_width']) == (RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH)
+    assert critic['angular_accel'] == RESTAURANT_ANGULAR_ACCEL
+
+
+def _deep_merge(base, over):
+    out = dict(base)
+    out.update(over)
+    return out
+
+
+def test_safety_band_critic_looks_ahead_reaction_time(nav2_params):
+    # 지금(0)부터 반응 t(0.3 s)까지 0.15 s 간격: 스텝 0·3·6
+    model_dt = nav2_params['controller_server']['ros__parameters']['MPPI']['model_dt']
+    critic = safety_band_critic(model_dt)
+    assert critic['step_stride'] == 3
+    assert critic['check_steps'] == 3
+    last = (critic['check_steps'] - 1) * critic['step_stride'] * model_dt
+    assert last == pytest.approx(RESTAURANT_REACTION_TIME)
+    # model_dt가 바뀌면 따라간다 (0.1 s면 간격 0.3 s라 스텝 0·3 = 0, 0.3 s)
+    assert safety_band_critic(0.1)['check_steps'] == 2
+
+
+def test_safety_band_weight_between_soft_critics_and_collision(nav2_params):
+    # 막히는 샘플이 평균에서 빠질 만큼 크고(temperature 0.3에서 e^-333), 실제 충돌(collision_cost)보다는 늘 작다
+    follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    critic = follow['SafetyBandCritic']
+    worst = critic['cost_weight'] * critic['check_steps']
+    assert worst < follow['ObstaclesCritic']['collision_cost']
+    soft = [follow[name]['cost_weight'] for name in follow['critics'] if 'cost_weight' in follow.get(name, {})
+            and name != 'SafetyBandCritic']
+    assert critic['cost_weight'] > 5 * max(soft)
+    assert critic['cost_weight'] / follow['temperature'] > 100

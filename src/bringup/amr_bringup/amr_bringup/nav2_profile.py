@@ -49,6 +49,12 @@ RESTAURANT_MAX_V = 0.8
 # 전부 비용 0이라 planner가 그 띠의 아무 끝으로 경로를 붙였다(11/30 1-2 켬: 의자 몇 cm 옆에서 105 s 정지). 0.85면 통로
 # 반폭(0.825)까지 비용이 남아 가운데가 가장 싸다. 층 순서: 전역 팽창 0.85 > MPPI 몸 여유 e+s 0.10 > 안전선 s 0.05
 RESTAURANT_GLOBAL_INFLATION_RADIUS = 0.85
+# 안전 노드 진행 경로 판정 값 (amr_safety safety.yaml·safety_restaurant.yaml과 같은 값, test_nav2_profile이 맞는지 본다).
+# 앞 띠 d(v) = |v|·t + v²/(2a) + s의 최소 [m], 내다보는 시간 t + |v|/(2a)의 최소 [s](제자리 회전),
+# 진행 경로로 멈춰 있을 때 띠에 더하는 여유 [m](LiDAR 잡음 σ 0.03 m). MPPI SafetyBandCritic이 같은 규칙으로 미리 피한다
+RESTAURANT_BAND_MINIMUM = 0.05
+RESTAURANT_PATH_HORIZON_MIN = 0.5
+RESTAURANT_BAND_HYSTERESIS = 0.03
 
 
 def _rect_footprint(half_length: float, half_width: float) -> list:
@@ -176,6 +182,45 @@ def _restaurant_costmap(obstacle_scan: dict, footprint: str = _RESTAURANT_FOOTPR
     }
 
 
+# --- 안전 노드 규칙을 MPPI가 미리 보기 (amr_nav2_plugins SafetyBandCritic, 설계 원칙 3) ---
+# 12/2 측정: 안전 노드 정지 대부분이 MPPI가 앞 띠·옆 s 규칙을 몰라 막힐 명령을 계속 고른 "조용한 정지"였다.
+# 막히는 스텝마다 비용 100: MPPI temperature 0.3에서 비용 차 100은 가중치 e^-333이라 막히지 않는 샘플이 하나라도 있으면
+# 막히는 샘플은 평균에서 빠진다. 모두 막히면(점이 이미 띠 안) 막힌 스텝 수로 줄을 세운다. 최대 3 × 100 = 300은
+# ObstaclesCritic collision_cost 10000보다 작아 실제 충돌 궤적이 늘 더 나쁘다. 다른 critic(가중치 2~14 × 거리·각)보다는 크다
+_SAFETY_BAND_COST_WEIGHT = 100.0
+# 판정할 스텝 간격 (model_dt 0.05 × 3 = 0.15 s). 계산량은 스텝 수에 비례한다: 좁은 통로(aisle_5) 장면 batch 2000에서
+# 1스텝 약 6 ms, 0.15 s 간격 3스텝 약 10 ms, 0.1 s 간격 4스텝 11~17 ms (docker -O2, test_safety_band CriticCycleCostInNarrowAisle).
+# 0.15 s 간격 3스텝(0·0.15·0.3 s)으로
+# t까지 보면서 ObstaclesCritic 몸 모양 검사(~14 ms)와 합쳐 20 Hz 주기(50 ms) 안에 둔다. 사이 스텝은 MPPI 제어가 평활(Savitzky-Golay)이라
+# 앞뒤 스텝과 명령이 비슷하고, 0 s 스텝(실제로 나가는 명령)은 늘 본다
+_SAFETY_BAND_STEP_STRIDE = 3
+
+
+def safety_band_critic(model_dt: float) -> dict:
+    """SafetyBandCritic 파라미터: 안전 노드와 같은 띠·옆 여유·몸 크기를 기준 원본에서, 앞 t(반응+지연)까지 스텝 수."""
+    # 지금(0)부터 반응 t 뒤까지 간격 _SAFETY_BAND_STEP_STRIDE 스텝마다: 0.3 s / 0.15 s + 1 = 3개 (0, 0.15, 0.3 s)
+    steps = int(math.floor(RESTAURANT_REACTION_TIME / (_SAFETY_BAND_STEP_STRIDE * model_dt) + 1e-9)) + 1
+    return {
+        'enabled': True,
+        'cost_power': 1,
+        'cost_weight': _SAFETY_BAND_COST_WEIGHT,
+        'reaction_time': RESTAURANT_REACTION_TIME,
+        'decel': RESTAURANT_ACCEL,
+        'angular_accel': RESTAURANT_ANGULAR_ACCEL,
+        'stop_margin': RESTAURANT_SAFETY_MARGIN,
+        'band_minimum': RESTAURANT_BAND_MINIMUM,
+        # 안전 노드는 멈춰 있을 때만 더하지만 critic은 늘 더한다: 안 더하면 MPPI가 띠 끝까지 다가가고, 한 번 세워지면
+        # 넓어진 띠 안에 남아 막힌 명령을 계속 고른다
+        'extra_margin': RESTAURANT_BAND_HYSTERESIS,
+        'side_margin': RESTAURANT_SAFETY_MARGIN,
+        'horizon_min': RESTAURANT_PATH_HORIZON_MIN,
+        'half_length': RESTAURANT_HALF_LENGTH,
+        'half_width': RESTAURANT_HALF_WIDTH,
+        'check_steps': steps,
+        'step_stride': _SAFETY_BAND_STEP_STRIDE,
+    }
+
+
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
     """{'global_costmap': {...}, 'local_costmap': {...}, 'MPPI': {...}, 'velocity_smoother': {...}}에 덮어쓸 키만.
 
@@ -222,6 +267,9 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'closed_loop': True,
             'vx_max': RESTAURANT_MAX_V,
             'prune_distance': window['prune_distance'],
+            # Nav2 기본 critic 구성 + 안전 노드 규칙(ObstaclesCritic 바로 뒤). 물류센터(DWA)는 그대로
+            'critics': _with_safety_band(mppi['critics']),
+            'SafetyBandCritic': safety_band_critic(mppi['model_dt']),
             'ObstaclesCritic': {
                 # 몸을 원(내접 0.27)으로 보면 모서리 약 12 cm를 모른다. 키운 몸 모양(로컬 footprint)으로 검사한다
                 'consider_footprint': True,
@@ -242,6 +290,12 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'max_decel': [-RESTAURANT_ACCEL, 0.0, -RESTAURANT_ANGULAR_ACCEL],
         },
     }
+
+
+def _with_safety_band(critics: list) -> list:
+    out = [c for c in critics if c != 'SafetyBandCritic']
+    at = out.index('ObstaclesCritic') + 1 if 'ObstaclesCritic' in out else len(out)
+    return out[:at] + ['SafetyBandCritic'] + out[at:]
 
 
 def uses_velocity_smoother(profile: str) -> bool:

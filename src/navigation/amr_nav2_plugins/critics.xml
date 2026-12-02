@@ -1,0 +1,8 @@
+<library path="safety_band_critic">
+  <class type="mppi::critics::SafetyBandCritic" base_class_type="mppi::critics::CriticFunction">
+    <description>
+      안전 노드(amr_safety)의 진행 경로 판정(속도별 앞 띠·옆 여유, 가까워지는 점만)을 샘플 궤적 앞 몇 스텝에
+      돌려, 안전 노드가 막을 궤적에 큰 비용을 준다. 입력은 안전 노드와 같은 scan 점.
+    </description>
+  </class>
+</library>

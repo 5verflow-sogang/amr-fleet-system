@@ -24,8 +24,12 @@
   <depend>nav_msgs</depend>
   <depend>std_msgs</depend>
   <depend>builtin_interfaces</depend>
+  <depend>nav2_mppi_controller</depend>
+  <depend>sensor_msgs</depend>
+  <depend>xtensor</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>nlohmann-json-dev</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

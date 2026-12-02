@@ -3,6 +3,7 @@
 #include "nav2_core/controller.hpp"
 #include "nav2_core/global_planner.hpp"
 #include "nav2_costmap_2d/layer.hpp"
+#include "nav2_mppi_controller/critic_function.hpp"
 #include "pluginlib/class_loader.hpp"
 
 // configure()는 호출하지 않는다(실제 LifecycleNode·Costmap2DROS가 필요해서 무겁다).
@@ -42,4 +43,18 @@ TEST(FleetPeerLayerPluginTest, LoadableAsCostmapLayer)
   std::shared_ptr<nav2_costmap_2d::Layer> layer;
   ASSERT_NO_THROW(layer = loader.createSharedInstance("amr_nav2_plugins::FleetPeerLayer"));
   EXPECT_NE(layer, nullptr);
+}
+
+TEST(SafetyBandCriticPluginTest, LoadableAsMppiCritic)
+{
+  // MPPI critic 관리자와 같은 로더(기준 패키지 nav2_mppi_controller)·같은 이름 규칙("mppi::critics::" + critics 목록 이름)
+  pluginlib::ClassLoader<mppi::critics::CriticFunction> loader(
+    "nav2_mppi_controller", "mppi::critics::CriticFunction");
+
+  ASSERT_TRUE(loader.isClassAvailable("mppi::critics::SafetyBandCritic"));
+
+  std::unique_ptr<mppi::critics::CriticFunction> critic;
+  ASSERT_NO_THROW(
+    critic.reset(loader.createUnmanagedInstance("mppi::critics::SafetyBandCritic")));
+  EXPECT_NE(critic, nullptr);
 }
