@@ -356,7 +356,9 @@ class FleetManager(Node):
                 # 대기열에 섰는데 기다릴 점유 로봇이 없으면(방향이 바뀌기를 기다림) 예전처럼 뺀다
                 active=msg.mode in (RobotState.MODE_IDLE, RobotState.MODE_BUSY) and moving
                 and (not queued or bool(waiting_for)),
-                waiting_for=waiting_for)
+                waiting_for=waiting_for,
+                # 멈춤은 이 목표(작업·단계)를 받은 때부터 잰다: 대기 자리에서 막 일을 받은 로봇은 막힌 게 아니다 (12/3)
+                goal=(msg.current_task_id, self._phase.get(msg.robot_id, '')))
         self._assign()
 
     def _on_ack(self, msg: TaskAssignmentAck):

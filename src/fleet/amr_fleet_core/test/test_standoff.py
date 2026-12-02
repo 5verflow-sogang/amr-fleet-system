@@ -188,3 +188,113 @@ def test_permit_waiter_near_an_unrelated_robot_is_not_grouped():
     feed_waiting(det, 'amr_02', 0.0, 0.0, 0.0, waiting_for=('amr_01',))
     feed(det, 'amr_03', 0.7, 0.0, yaw=math.pi)                            # 점유 로봇이 아닌 이웃
     assert det.check(30.0, no_priority) == []
+
+
+# ---- 일 없이 서 있는 로봇 (12/3 식당 소크 integ1·integ3peak 오판) ----
+# 대기 자리 config/stations_restaurant.yaml wait_1~5: y 5.2, x 6.9부터 1.1 m 간격, 남쪽(-90°)을 본다
+WAIT = {f'amr_0{i + 1}': (6.9 + 1.1 * i, 5.2) for i in range(5)}
+SOUTH = -math.pi / 2
+
+
+def stand(det, robot, x, y, t0, t1, busy=False, goal=None, step=0.5):
+    t = t0
+    while t <= t1 + 1e-9:
+        det.update(robot, t, x, y, SOUTH, busy, True, goal=goal)
+        t += step
+
+
+def replay(det, state_at, t1, step=0.5):
+    """서버처럼 RobotState(2 Hz)를 시간 순서대로 넣고 1 s마다 check. 나온 지시 전부 (시각, 지시)."""
+    orders = []
+    for k in range(int(round(t1 / step)) + 1):
+        t = k * step
+        for robot, (x, y, busy, goal) in sorted(state_at(t).items()):
+            det.update(robot, t, x, y, SOUTH, busy, True, goal=goal)
+        if k % int(round(1.0 / step)) == 0:
+            orders += [(t, o) for o in det.check(t, no_priority)]
+    return orders
+
+
+def test_robot_just_assigned_at_the_wait_line_is_not_a_standoff():
+    """integ3peak 첫 할당: 5대가 대기 자리에 서 있다가 amr_01이 일을 받고 출발한 지 3.8 s에
+    '['amr_01'..'amr_05']가 멈춰 있음 → amr_05가 뒤로 비켜 amr_04에게 양보'가 났다 (integ1 첫 할당도 같다: 3.1 s).
+    amr_01은 그 사이 4 cm만 움직였고(창 10 s 대부분이 일 받기 전), 나머지 넷은 일이 없다."""
+    assigned = 30.0
+    goal = ('task_s1_0001', 'move_to_pickup')
+    # robot_states.csv 826.77 (6.900, 5.200) 할당 → 828.49 (6.899, 5.158) → 830.21 (6.881, 4.991) → 831.99 (6.842, 4.753)
+    track = ((0.0, 5.200), (1.7, 5.158), (3.4, 4.991), (5.2, 4.753))
+
+    def state_at(t):
+        s = {r: (x, y, False, None) for r, (x, y) in WAIT.items()}
+        if t >= assigned:
+            y = [y for dt, y in track if dt <= t - assigned][-1]
+            s['amr_01'] = (6.9, y, True, goal)
+        return s
+
+    assert replay(StandoffDetector(CFG), state_at, assigned + 5.0) == []
+
+
+def test_second_assignment_at_the_wait_line_is_not_a_standoff():
+    """integ1·integ3peak 두 번째 할당: amr_02가 wait_2에서 일을 받은 지 2.9 s(integ1)·3.6 s(integ3peak)에
+    '['amr_02','amr_03','amr_04']가 멈춰 있음 → amr_03가 뒤로 비켜 amr_02에게 양보'. amr_02는 3 cm 움직였고 amr_03·04는
+    일이 없다 (amr_05는 그 전 대치 양보로 줄에서 0.6 m 내려가 있다, amr_01은 일하러 멀리)."""
+    assigned = 60.0
+
+    def state_at(t):
+        s = {r: (*WAIT[r], False, None) for r in ('amr_02', 'amr_03', 'amr_04')}
+        s['amr_05'] = (11.306, 4.576, False, None)
+        s['amr_01'] = (-8.274, 3.276, False, None)
+        if t >= assigned:
+            # 일을 받고 3 cm 움직인 채 (integ1 1796224094.84: 7.991, 5.174)
+            s['amr_02'] = (7.991, 5.174, True, ('task_s1_0002', 'move_to_pickup'))
+        return s
+
+    assert replay(StandoffDetector(CFG), state_at, assigned + 4.0) == []
+
+
+def test_robot_assigned_at_the_wait_line_but_boxed_in_is_still_caught():
+    """막 일을 받은 로봇이라도 목표를 받고 still_s 넘게 옆 로봇에 막혀 있으면 대치다. 묶음은 막힌 로봇과 그 곁의 작업 없는
+    로봇뿐이고(줄 전체가 아니다), 작업 없는 로봇이 비킨다."""
+    det = StandoffDetector(CFG)
+    for r, xy in WAIT.items():
+        stand(det, r, *xy, 0.0, 30.0)
+    for t0, t1 in ((30.5, 39.0), (39.5, 41.0)):
+        stand(det, 'amr_03', *WAIT['amr_03'], t0, t1, busy=True, goal=('task_9', 'move_to_pickup'))
+        for r, xy in WAIT.items():
+            if r != 'amr_03':
+                stand(det, r, *xy, t0, t1)
+        if t1 == 39.0:
+            assert det.check(39.0, no_priority) == []       # 목표를 받은 지 still_s(10 s)가 안 됐다
+    [o] = det.check(41.0, no_priority)
+    assert o.group == ('amr_02', 'amr_03', 'amr_04')
+    assert o.robot_id in ('amr_02', 'amr_04') and o.yield_to == 'amr_03'
+
+
+def test_returning_robot_stuck_next_to_an_idle_robot_is_still_caught():
+    """integ1 440 s(벽시계 1796224440): 대기 자리로 돌아가던 amr_01(RETURN 작업)이 wait_1 31 cm 앞에서 14 s 넘게 서 있고
+    작업 없는 amr_02가 1.13 m 옆에 있다 - 이동 목표가 있는 로봇이 못 움직이므로 계속 잡고, 작업 없는 amr_02가 비킨다."""
+    det = StandoffDetector(CFG)
+    stand(det, 'amr_02', 8.135, 5.043, 0.0, 30.0)
+    stand(det, 'amr_01', 7.014, 4.911, 0.0, 30.0, busy=True, goal=('return_amr_01_0001', 'move_to_dropoff'))
+    [o] = det.check(30.0, no_priority)
+    assert (o.group, o.robot_id, o.yield_to) == (('amr_01', 'amr_02'), 'amr_02', 'amr_01')
+
+
+def test_new_goal_restarts_the_still_clock():
+    """같은 자리에서 다음 목표(작업·단계)를 받은 로봇은 그때부터 다시 잰다 (적재를 마치고 막 배달을 시작하는 등)."""
+    det = StandoffDetector(CFG)
+    feed(det, 'amr_01', 0.0, 0.0, busy=False)
+    stand(det, 'amr_02', 0.6, 0.0, 0.0, 30.0, busy=True, goal=('task_1', 'move_to_pickup'))
+    feed(det, 'amr_01', 0.0, 0.0, busy=False, t0=30.5, t1=35.0)
+    stand(det, 'amr_02', 0.6, 0.0, 30.5, 35.0, busy=True, goal=('task_2', 'move_to_pickup'))
+    assert det.check(35.0, no_priority) == []
+
+
+def test_idle_robots_in_a_line_with_a_far_busy_robot_are_not_grouped():
+    """작업 없는 로봇끼리는 묶지 않는다: 줄 끝 근처에서 막힌 busy 로봇이 있어도 줄 반대편 끝 로봇이 비키지 않는다."""
+    det = StandoffDetector(CFG)
+    for r, xy in WAIT.items():
+        stand(det, r, *xy, 0.0, 30.0)
+    stand(det, 'amr_06', 6.9, 4.3, 0.0, 30.0, busy=True, goal=('task_1', 'move_to_dropoff'))   # wait_1 바로 앞에 막힘
+    [o] = det.check(30.0, no_priority)
+    assert o.group == ('amr_01', 'amr_06') and o.robot_id == 'amr_01'

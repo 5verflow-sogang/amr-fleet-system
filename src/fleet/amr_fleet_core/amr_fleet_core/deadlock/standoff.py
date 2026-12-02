@@ -12,6 +12,14 @@
 로봇은 길을 기다린다. 쥔 자원이 한쪽뿐이라 wait-for 그래프(graph.py)에도 안 잡힌다. 그래서 대기 로봇은 자기가
 기다리는 점유 로봇(waiting_for)과만 묶고(같은 입구 앞에 줄 선 대기 로봇끼리는 안 묶는다), 둘 다 still_s 동안 서
 있으면 대기 로봇을 먼저 비키게 한다: 점유 로봇은 좁은 통로 안이라 비킬 데가 없고, 대기 로봇은 방금 넓은 쪽에서 왔다.
+
+일 없이 서 있는 로봇은 대치가 아니다 (12/3): 대치는 이동 목표가 있는 로봇(busy)이 그 목표를 받은 뒤 still_s 동안 못
+움직인 것이다. 12/3 식당 소크(integ1·integ3peak) 오판 4건은 모두 대기 자리(wait_1~5, 1.1 m 간격 한 줄)의 로봇 하나가
+일을 받고 3~4 s 만에 났다: 멈춤 창 10 s의 대부분이 일 받기 전 대기 시간이라 막 출발한 로봇이 '멈춤'이었고, 작업 없는
+이웃끼리 1.1 m 사슬로 줄 전체가 한 묶음이 되어 출발한 로봇과 상관없는 amr_05가 amr_04에게 비켰다. 그래서
+  - busy 로봇의 멈춤은 지금 이동 목표(goal 키, 서버는 (작업, 단계))를 받은 때부터 잰다. 받은 지 still_s가 안 됐으면 멈춤 아님
+  - 작업 없는 로봇은 작업 중인 로봇과만 묶는다 (길을 막는 장애물로서. 작업 없는 로봇끼리는 줄 서 있는 것이다).
+    작업 없는 로봇은 스스로 움직이지 않는다 - 대기 자리 복귀도 RETURN 작업(busy)이다
 """
 
 from __future__ import annotations
@@ -61,6 +69,9 @@ class _Robot:
     history: deque = None    # (t, x, y)
     # 구역 허가 대기열에 서서 기다리는 점유 로봇들 (모듈 설명). 비어 있으면 대기 중이 아니다
     waiting_for: tuple = ()
+    # 지금 이동 목표(active·busy, goal 키 같음)를 받은 시각. 목표가 없으면 None (모듈 설명: 일 없이 서 있는 로봇)
+    goal_since: Optional[float] = None
+    goal: Hashable = None
 
 
 class StandoffDetector:
@@ -72,10 +83,11 @@ class StandoffDetector:
         self._last_victim: dict[tuple[str, ...], str] = {}
 
     def update(self, robot_id: str, t: float, x: float, y: float, yaw: float, busy: bool, active: bool = True,
-               waiting_for: tuple = ()):
+               waiting_for: tuple = (), goal: Hashable = None):
         """로봇 상태 하나. active=False(충전·오류·E-Stop, 도킹·적재 중)면 대치 묶음에 넣지 않는다
         (비킬 쪽 장애물로는 본다). busy는 작업 중. waiting_for는 구역 허가 대기열에 선 로봇이 기다리는 점유 로봇들:
-        비어 있지 않으면 그 로봇들과만 묶는다 (모듈 설명)."""
+        비어 있지 않으면 그 로봇들과만 묶는다 (모듈 설명). goal은 지금 이동 목표를 가리키는 키(서버는 (작업, 단계)):
+        바뀌면 멈춤을 그때부터 다시 잰다 (같은 자리에서 새 목표를 받은 로봇은 아직 막힌 게 아니다)."""
         robot = self._robots.setdefault(robot_id, _Robot(history=deque()))
         robot.active = active
         robot.busy = busy
@@ -83,6 +95,12 @@ class StandoffDetector:
         robot.waiting_for = tuple(waiting_for)
         if robot.history and t <= robot.history[-1][0]:
             return
+        if active and busy:
+            if robot.goal_since is None or goal != robot.goal:
+                robot.goal_since = t
+            robot.goal = goal
+        else:
+            robot.goal_since, robot.goal = None, None
         robot.history.append((t, x, y))
         # still_s보다 오래된 점은 하나만 남긴다 (창이 still_s를 덮는지 확인용)
         while len(robot.history) >= 2 and robot.history[1][0] <= t - self._config.still_s:
@@ -91,6 +109,9 @@ class StandoffDetector:
     def _still(self, robot: _Robot, now: float) -> bool:
         h = robot.history
         if not h or h[0][0] > now - self._config.still_s:
+            return False
+        # 이동 목표가 있는 로봇은 그 목표를 받은 뒤로 still_s 동안 서 있어야 막힌 것이다 (모듈 설명)
+        if robot.busy and (robot.goal_since is None or robot.goal_since > now - self._config.still_s):
             return False
         _, lx, ly = h[-1]
         return all(math.hypot(x - lx, y - ly) <= self._config.still_m for _, x, y in h)
@@ -107,8 +128,10 @@ class StandoffDetector:
         waiting = {r for r, rb in still.items() if rb.waiting_for}
 
         def linked(r, o):
-            """허가 대기 로봇은 자기가 기다리는 점유 로봇과만 묶는다 (모듈 설명)."""
+            """허가 대기 로봇은 자기가 기다리는 점유 로봇과만, 작업 없는 로봇은 작업 중인 로봇과만 묶는다 (모듈 설명)."""
             if math.dist(pos[r], pos[o]) > self._config.radius_m:
+                return False
+            if not still[r].busy and not still[o].busy:
                 return False
             if r in waiting or o in waiting:
                 return o in still[r].waiting_for or r in still[o].waiting_for
