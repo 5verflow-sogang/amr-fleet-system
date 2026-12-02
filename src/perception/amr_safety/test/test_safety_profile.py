@@ -36,9 +36,18 @@ def test_restaurant_overrides_only_existing_keys(base, restaurant):
 
 
 def test_restaurant_keeps_stop_rules_and_warning_limit(restaurant):
-    # 정지(진행 경로 0.3 m·TTC)와 0.6 m/s 상한은 물류센터와 같다
+    # TTC 정지·0.6 m/s 상한·옆 여유·진행 경로 밖 근접 0.3 m는 물류센터와 같다 (앞 띠만 속도별로)
     for key in ('critical_distance', 'ttc_critical', 'ttc_warning', 'warning_speed_limit', 'side_margin'):
         assert key not in restaurant, key
+
+
+def test_front_band_off_in_warehouse_on_in_restaurant(base, restaurant):
+    # 물류센터는 0.3 m 고정 그대로, 식당만 d(v) = |v|·0.3 + v²/2 + 0.05 (주행 층 공통 값)
+    assert base['front_band_enabled'] is False
+    assert restaurant['front_band_enabled'] is True
+    assert (restaurant['front_band_reaction_time'], restaurant['front_band_decel'],
+            restaurant['front_band_stop_margin'], restaurant['front_band_minimum']) == pytest.approx(
+        (0.3, 1.0, 0.05, 0.05))
 
 
 def test_restaurant_body_is_serving_robot(restaurant):
@@ -53,6 +62,10 @@ def test_restaurant_values_pass_safety_config_checks(base, restaurant):
     assert config.dynamic_slow_distance == pytest.approx(0.4)
     assert config.dynamic_slow_speed_limit == pytest.approx(0.3)
     assert config.dynamic_warning_distance == pytest.approx(1.0)
+    assert config.front_margin(0.8) == pytest.approx(0.61)
+    assert config.front_margin(0.05) == pytest.approx(0.06625)
+    warehouse = SafetyConfig(**{k: v for k, v in base.items() if k in fields})
+    assert warehouse.front_margin(0.8) == warehouse.front_margin(0.05) == 0.3
 
 
 def load_launch_module():

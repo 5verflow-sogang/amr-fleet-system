@@ -1,8 +1,8 @@
 # 식당(서빙 로봇, amr_bringup body:=serving) 덮어쓰기. safety.launch.py profile:=restaurant가 safety.yaml 뒤에 얹어
 # 여기 적은 키만 바뀐다. 물류센터 값(safety.yaml)과 I17 회피 판정은 그대로다.
 # 11/6~7 식당 녹화 6번(0초부터 50 s, 5대)에서 안전 상태가 정지 27 %, 근접 저속 0.15 m/s 22 %, 0.6 m/s 상한 37 %,
-# 제한 없음 15 %였다. 정지 규칙(진행 경로 0.3 m·TTC 1 s)과 0.6 m/s 상한은 사람과 부딪히지 않게 하는 마지막 장치라 그대로 두고,
-# 근접 저속만 식당 손님(0.3~1.0 m/s)에 맞춘다
+# 제한 없음 15 %였다. TTC 1 s 정지와 0.6 m/s 상한은 사람과 부딪히지 않게 하는 마지막 장치라 그대로 두고,
+# 근접 저속은 식당 손님(0.3~1.0 m/s)에 맞추며, 진행 경로 앞 띠는 0.3 m 고정 대신 속도별 정지 거리로 바꾼다(맨 아래)
 /**/safety:
   ros__parameters:
     # 서빙 로봇 몸체 (amr_bringup nav2_profile, #299). 물류 0.6 x 0.4 m 그대로면 양옆 약 7 cm를 차체 밖으로 본다
@@ -14,3 +14,12 @@
     # (safety.yaml 0.15 m/s·0.5 m와 같은 계산)
     dynamic_slow_distance: 0.4
     dynamic_slow_speed_limit: 0.3
+    # 진행 경로 앞 띠를 속도별로: d(v) = |v|·0.3 + v²/(2·1.0) + 0.05 (0.8 m/s 0.61, 0.3 m/s 0.185, 0.05 m/s 0.066 m).
+    # 고정 0.3 m 띠는 LiDAR로 카운터가 몸 앞 0.25 m인 픽업 자리(stall_*)에서 방향 맞추기 저속 전진까지 막아
+    # 진행 실패(10 s)×4 + 복구 회전 뒤에야 도착했다 (12/2 MPPI 5대 300 s: 정지 910 s 중 정적 장애물 817 s).
+    # t·a·s는 주행 층 공통 값(반응 0.2 + 명령 지연 0.1 s, 감속 1.0 m/s², 안전선 0.05 m)이라 MPPI·평활기와 같은 기준이다
+    front_band_enabled: true
+    front_band_reaction_time: 0.3
+    front_band_decel: 1.0
+    front_band_stop_margin: 0.05
+    front_band_minimum: 0.05

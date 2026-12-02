@@ -11,6 +11,16 @@
     # 원 명세 긴급정지 거리 [m]. 지금 명령의 진행 방향 차체 앞(후진이면 뒤) 이 띠 안에 LiDAR 점이 들어오면
     # CRITICAL(정지). 진행 방향이 아닌 점이 이 안이면 WARNING(저속). 멀어지는 명령은 막지 않는다
     critical_distance: 0.3
+    # 속도별 앞 띠 (amr_perception_core collision.front_band). true면 진행 경로 앞 띠가 위 0.3 m 대신
+    # d(v) = |v|·t + v²/(2a) + s, 최소 minimum이고 내다보는 시간은 t + |v|/(2a) (최소 path_horizon_min).
+    # 물류센터는 끔 (0.3 m 고정 그대로). 식당은 safety_restaurant.yaml에서 켠다
+    front_band_enabled: false
+    front_band_reaction_time: 0.3   # t [s] = 반응 0.2 + 명령 지연 0.1
+    front_band_decel: 1.0           # a [m/s²]
+    front_band_stop_margin: 0.05    # s [m] 멈춘 뒤 남길 안전선
+    front_band_minimum: 0.05        # [m]
+    # 진행 경로로 멈춰 있는 동안만 띠에 더하는 여유 [m] (경계 깜빡임 방지, LiDAR 빔 잡음 σ 0.03 m)
+    front_band_hysteresis: 0.03
     # 진행 경로 판정: 옆·모서리 스침 여유 [m] (0.6 m 통로의 옆 여유 0.1 m보다 작게), 내다보는 시간
     # = 반응 reaction_time [s] + |v| / decel [m/s²] (최소 path_horizon_min [s], 제자리 회전용)
     side_margin: 0.05

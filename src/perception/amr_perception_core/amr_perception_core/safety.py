@@ -7,8 +7,13 @@
 단계와 조건 (하나라도 맞으면):
 - ESTOP: E-Stop 요청이 걸려 있음 (해제 요청 전까지 유지)
 - CRITICAL: 지금 명령의 진행 경로에 LiDAR 점이 걸림 (collision.path_hazard)
+  - 앞 띠는 front_band_enabled=False(물류센터 기본)면 critical_distance 고정 0.3 m, True(식당)면 지금 명령 속도의
+    정지 거리 d(v) = |v|·t + v²/(2a) + s (collision.front_band, SafetyConfig.front_margin).
+    그래서 식당의 SafetyStatus CRITICAL·REASON_OBSTACLE_PROXIMITY는 '0.3 m 안'이 아니라 '지금 속도로 멈추면 안전선 s
+    안까지 들어갈 점이 진행 경로에 있음'을 뜻한다 (0.05 m/s면 0.066 m, 0.8 m/s면 0.61 m). 아주 느린 전진은 0.3 m보다
+    가까이 갈 수 있고, 빠른 전진은 0.3 m보다 먼저 선다. speed_limit 0.0·min_obstacle_distance 뜻은 그대로다
   / 지금 움직이는 트랙의 TTC ≤ ttc_critical / 스캔 끊김
-- WARNING: 진행 경로 밖이지만 LiDAR 점이 차체에서 critical_distance 이내
+- WARNING: 진행 경로 밖이지만 LiDAR 점이 차체에서 critical_distance 이내 (속도별 띠를 켜도 0.3 m 그대로)
   / 지금 움직이는 트랙의 TTC ≤ ttc_warning / 동적 트랙이 dynamic_warning_distance 이내 / 추적·odom 끊김
   ('지금 움직이는' = 동적 트랙 중 추정 속력이 moving_min_speed 이상. 바깥 원은 멈춘 동적 트랙에도 건다)
   - 움직이는 트랙이 dynamic_slow_distance 이내면 speed_limit을 dynamic_slow_speed_limit으로 더 낮춘다.
@@ -34,6 +39,8 @@ from dataclasses import dataclass, replace
 import math
 from typing import List, Optional, Sequence
 
+from .collision import front_band
+
 _TIME_EPS = 1e-9   # 시각 뺄셈의 부동소수점 오차 (0.7 − 0.2 = 0.4999…)
 
 LEVEL_NORMAL, LEVEL_WARNING, LEVEL_CRITICAL, LEVEL_ESTOP = 0, 1, 2, 3
@@ -51,6 +58,19 @@ class SafetyConfig:
     # 원 명세 긴급정지 거리 [m]. 진행 방향 차체 앞 띠 (collision.path_hazard front_margin)이자,
     # 진행 방향이 아닌 점의 WARNING 거리
     critical_distance: float = 0.3
+    # 속도별 앞 띠 (설계 원칙: 모든 층이 같은 기준값에서 계산). 켜면 진행 경로 앞 띠가 critical_distance 대신
+    # d(v) = |v|·t + v²/(2a) + s, 최소 minimum (collision.front_band). 끄면(물류센터 기본) 지금처럼 0.3 m 고정
+    front_band_enabled: bool = False
+    front_band_reaction_time: float = 0.3   # t [s] = 반응 0.2 + 명령 지연 0.1
+    front_band_decel: float = 1.0           # a [m/s²]
+    front_band_stop_margin: float = 0.05    # s [m] 멈춘 뒤 남길 안전선
+    front_band_minimum: float = 0.05        # [m]
+    # 진행 경로로 멈춰 있는 동안 띠에 더하는 여유 [m] (풀릴 때만 넓은 띠, 걸릴 때는 d(v) 그대로).
+    # 띠가 명령 속도에 따라 움직여 경계에서 정지·해제가 반복될 수 있다: LiDAR 빔 잡음 σ 0.03 m(sensors.yaml)로 가까운 점이
+    # 프레임마다 ±0.03 m 흔들리고, MPPI 명령이 ±0.05 m/s 흔들리면 d(v)가 약 ±0.02 m 움직인다. 0.03 m면 풀린 뒤 다시
+    # 걸리려면 점이 빔 잡음 1σ 넘게 다가와야 한다. 저속(0.05 m/s)에서 띠 0.066 → 0.096 m라 카운터 0.25 m 앞 픽업 자리는 그대로 연다.
+    # 멀어지는 명령(후진)은 띠와 상관없이 바로 풀린다 (path_hazard는 가까워지는 점만 본다)
+    front_band_hysteresis: float = 0.03
     # TTC 임계 [s]. CRITICAL: 0.6 m/s에서 반응 0.2 s + 1.0 m/s² 정지 0.6 s ≈ 0.8 s에 여유.
     # WARNING: 최고속 2.0 m/s에서 0.6까지 줄이는 반응 0.2 s + 1.4 s ≈ 1.6 s에 여유.
     # 3 s 미만은 DWA 회피 모드가 먼저 맡는다 (명세서 8장 TTC 역할 분담)
@@ -105,12 +125,30 @@ class SafetyConfig:
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f'{name}는 0 이상이어야 한다: {value}')
+        if not (math.isfinite(self.front_band_decel) and self.front_band_decel > 0.0):
+            raise ValueError(f'front_band_decel은 양수여야 한다: {self.front_band_decel}')
+        for name in ('front_band_reaction_time', 'front_band_stop_margin', 'front_band_minimum',
+                     'front_band_hysteresis'):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and value >= 0.0):
+                raise ValueError(f'{name}는 0 이상이어야 한다: {value}')
         if self.ttc_critical > self.ttc_warning:
             raise ValueError('ttc_critical은 ttc_warning 이하여야 한다')
         if self.dynamic_slow_distance > self.dynamic_warning_distance:
             raise ValueError('dynamic_slow_distance는 dynamic_warning_distance 이하여야 한다')
         if self.dynamic_slow_speed_limit > self.warning_speed_limit:
             raise ValueError('dynamic_slow_speed_limit은 warning_speed_limit 이하여야 한다')
+
+    def front_margin(self, linear_x: float, path_stopped: bool = False) -> float:
+        """진행 경로 앞 띠 [m] (collision.path_hazard front_margin).
+
+        끄면 critical_distance 고정. 켜면 d(v), 진행 경로로 멈춰 있으면(path_stopped) front_band_hysteresis를 더한다.
+        """
+        if not self.front_band_enabled:
+            return self.critical_distance
+        band = front_band(linear_x, self.front_band_reaction_time, self.front_band_decel,
+                          self.front_band_stop_margin, self.front_band_minimum)
+        return band + (self.front_band_hysteresis if path_stopped else 0.0)
 
 
 @dataclass(frozen=True)
@@ -169,6 +207,12 @@ class SafetyMonitor:
     @property
     def estop(self) -> bool:
         return self._estop
+
+    @property
+    def path_stopped(self) -> bool:
+        """지금 진행 경로 정지(CRITICAL·장애물 근접) 중인지 (속도별 띠 hysteresis 입력)."""
+        return self._state is not None and (self._state.level, self._state.reason) == (
+            LEVEL_CRITICAL, REASON_OBSTACLE_PROXIMITY)
 
     def set_estop(self, active: bool) -> None:
         """E-Stop 걸기·해제. 해제 요청이 올 때까지 ESTOP을 유지한다."""

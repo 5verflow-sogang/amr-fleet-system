@@ -310,3 +310,41 @@ def test_close_slow_kept_for_stopped_dynamic_track():
 
 def test_moving_min_speed_off_by_default():
     assert _update(SafetyMonitor(), obstacles=[_dyn(0.8, 0.2, 0.0)]).level == LEVEL_CRITICAL
+
+
+# --- 속도별 앞 띠 (front_band_enabled) ---
+
+def test_front_margin_fixed_by_default():
+    # 물류센터 기본: 속도와 상관없이 critical_distance 0.3 m, 정지 중 여유도 없다
+    config = SafetyConfig()
+    assert not config.front_band_enabled
+    for v in (0.0, 0.05, 0.8, -0.3):
+        assert config.front_margin(v) == 0.3
+        assert config.front_margin(v, path_stopped=True) == 0.3
+
+
+@pytest.mark.parametrize('v, band', [(0.8, 0.61), (0.3, 0.185), (0.05, 0.06625), (0.0, 0.05),
+                                     (-0.3, 0.185)])
+def test_front_margin_speed_band(v, band):
+    config = SafetyConfig(front_band_enabled=True)
+    assert config.front_margin(v) == pytest.approx(band)
+    assert config.front_margin(v, path_stopped=True) == pytest.approx(band + 0.03)
+
+
+def test_path_stopped_tracks_path_stop_only():
+    monitor = SafetyMonitor()
+    assert not monitor.path_stopped
+    _update(monitor, now=0.0, scan=0.2, path=0.2)
+    assert monitor.path_stopped
+    _update(monitor, now=0.1, scan=0.2, path=None)          # 멀어지는 명령이면 바로 풀린다
+    assert not monitor.path_stopped
+    _update(monitor, now=0.2, obstacles=[_obs(ttc=0.5)])     # TTC 정지는 띠 여유와 상관없다
+    assert not monitor.path_stopped
+
+
+@pytest.mark.parametrize('kwargs', [dict(front_band_decel=0.0), dict(front_band_reaction_time=-0.1),
+                                    dict(front_band_stop_margin=math.nan),
+                                    dict(front_band_minimum=-0.01), dict(front_band_hysteresis=-0.01)])
+def test_front_band_config_rejects_bad_values(kwargs):
+    with pytest.raises(ValueError):
+        SafetyConfig(**kwargs)
