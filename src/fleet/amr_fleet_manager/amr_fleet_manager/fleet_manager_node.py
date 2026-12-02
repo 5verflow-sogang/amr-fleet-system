@@ -102,6 +102,7 @@ def format_charge_event(e: ChargeEvent) -> str:
         'exited': f'출차 확인: {who}가 {e.station} 반경을 벗어남 → 충전기 놓음',
         'unreachable': f'필수 충전 보류: {who} → {e.station} - {e.detail}',
         'reclassified': f'기회 → 필수 충전으로 바꿈 (배터리 기준 밑): {who} {e.station}',
+        'adopted': f'충전 장부 다시 만듦 [{reason}]: {who} {e.station} ({e.task_id}) - {e.detail}',
         'shortage': f'운영 부족: {who + " - " if who else ""}{e.detail}',
         'clamp': f'최소 운영 대수 조정: {e.detail}',
     }
@@ -155,6 +156,7 @@ class FleetManager(Node):
             max_resends=self.declare_parameter('resend.max_resends', 5).value,
             failed_retries=self.declare_parameter('assignment.failed_retries', 1).value,
             reclaim_timeout_s=self.declare_parameter('assignment.reclaim_timeout_s', 5.0).value,
+            orphan_timeout_s=self.declare_parameter('assignment.orphan_timeout_s', 15.0).value,
             station_clearance_m=self.declare_parameter('assignment.station_clearance_m', 1.0).value,
             retry_loaded_on_same_robot=self.declare_parameter('assignment.retry_loaded_on_same_robot', True).value,
             standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
@@ -190,6 +192,8 @@ class FleetManager(Node):
                 idle_horizon_s=self.declare_parameter('charging.idle_horizon_s', 300.0).value,
                 recall_min_percent=self.declare_parameter('charging.recall_min_percent', 35.0).value,
                 busy_target_percent=self.declare_parameter('charging.busy_target_percent', 0.0).value,
+                exit_timeout_s=self.declare_parameter('charging.exit_timeout_s', 30.0).value,
+                recall_low_margin_percent=self.declare_parameter('charging.recall_low_margin_percent', 10.0).value,
             ),
             chargers=tuple(Station(name, pose[:2]) for name, pose in chargers.items()),
             wait_stations=tuple(Station(name, pose[:2]) for name, pose in waits.items()),
@@ -548,7 +552,7 @@ class FleetManager(Node):
                     continue
                 self._event_logged[key] = now
             line = format_charge_event(e)
-            if e.kind in ('cancel_timeout', 'unreachable', 'shortage', 'cancel_inferred'):
+            if e.kind in ('cancel_timeout', 'unreachable', 'shortage', 'cancel_inferred', 'adopted'):
                 self.get_logger().warn(line)
             else:
                 self.get_logger().info(line)
@@ -616,6 +620,10 @@ class FleetManager(Node):
         for task_id, robot_id in reclaimed:
             self.get_logger().warn(
                 f'{robot_id}의 RobotState가 {self._dispatcher.config.reclaim_timeout_s:g}초 끊김, '
+                f'작업 회수해 다시 할당: {task_id}')
+        for task_id, robot_id in self._dispatcher.reclaim_orphans(now):
+            self.get_logger().warn(
+                f'{robot_id}가 {self._dispatcher.config.orphan_timeout_s:g}초 동안 작업 없음을 보고 (로봇 프로그램 재시작?), '
                 f'작업 회수해 다시 할당: {task_id}')
         commands, given_up = self._dispatcher.due_resends(now)
         for task_id in given_up:

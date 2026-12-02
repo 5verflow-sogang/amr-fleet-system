@@ -40,6 +40,10 @@ def _bt(context):
             name='amr_bt',
             namespace=ns,
             parameters=[config, *([extra] if extra else []), overrides],
+            # 4시간 운용 중 죽으면 다시 띄운다 (12/3 생존 감시). 새 BT는 맡았던 작업을 모르고 IDLE로 보고하므로 관제 서버가
+            # 주인 잃은 작업으로 회수해 다시 맡긴다 (fleet_manager assignment.orphan_timeout_s). 배터리 값은 처음 값부터 다시
+            # 센다 (시뮬레이션 배터리 모델이 BT 안에 있다: 남은 위험)
+            respawn=True, respawn_delay=2.0,
             output='screen',
         ),
     ]

@@ -1425,15 +1425,17 @@ def test_at10_cancel_without_final_status_quarantines_then_recovers():
 
 
 def test_at10_restart_and_decentral_switch_never_double_book():
-    # 서버 재시작: 장부는 비었지만 로봇이 옛 충전 작업으로 충전기 위에 있다 → 그 충전기를 다른 로봇에게 주지 않는다
+    # 서버 재시작: 장부는 비었지만 로봇이 옛 충전 작업으로 충전기 위에 있다 → 그 로봇의 장부를 다시 만들고
+    # (11/30 정책 점검 1-다), 그 충전기를 다른 로봇에게 주지 않는다
     d = opp()
     d.update_robot(robot('amr_01', (2.0, -10.0), mode=CHARGING_MODE, battery=60.0), 'charge_amr_01_0007', 6.0)
     robots_at(d, [], 6.0)
     for i, rid in enumerate(('amr_02', 'amr_03', 'amr_04', 'amr_05'), start=2):
         d.update_robot(robot(rid, (float(i), 0.0), battery=50.0), '', 6.0)
     tick(d, 6.0)
-    assert 'charger_c1' not in {s.station for s in d.sessions.values()}
-    assert 'amr_01' not in {s.robot_id for s in d.sessions.values()}
+    assert [(s.robot_id, s.reason) for s in d.sessions.values() if s.station == 'charger_c1'] == [
+        ('amr_01', REASON_REQUIRED)]
+    assert not any(s.cancel_assignment_id for s in d.sessions.values())
     # 분산 전환: 그 로봇의 충전 작업이 끝나기 전에는 충전기를 놓지 않고, 운영 가능으로 세지 않는다
     d = opp()
     _three_charging(d)

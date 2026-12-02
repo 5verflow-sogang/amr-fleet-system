@@ -94,6 +94,16 @@ class ChargeConfig:
     # 회수한다 (기회 충전을 먼저 부른 뒤). 몰림이 길면 다섯 대가 같이 내려가 필수 충전 세 대가 충전기를 100 %까지(약 140 s)
     # 잡고, 남은 로봇은 충전기를 기다리다 할당 하한 밑으로 내려가 일할 로봇이 0대가 됐다. 0이면 끔 (늘 충전 목표까지)
     busy_target_percent: float = 0.0
+    # 출차 기다림 한도 [s]. 충전을 끝내고 대기 위치로 가거나 일을 받아 떠나는 중인 로봇의 충전기를 "곧 빔"으로 세는 시간.
+    # 세지 않으면 필수 충전 로봇이 그 2~3 s를 못 기다리고 기회 충전을 하나 더 끊어, 끊긴 로봇은 쿨다운에 들어가고 그
+    # 충전기는 비었다 (11/30 정책 점검 2번). 한도 없이 세면 못 떠나는 로봇(막힘·고장)을 끝없이 기다리므로, 이 시간이
+    # 지나면 그 충전기는 잡힌 것으로 보고 다른 기회 충전을 비킨다 (설계안 v1 C3). 0이면 예전처럼 필수 충전에 비켜 준
+    # 로봇만 한도 없이 센다
+    exit_timeout_s: float = 30.0
+    # 회수 순서 여유 [%p]. 배터리가 low_percent + 이 값 밑인 기회 충전 로봇은 단계(이동 중 등)와 상관없이 회수 순서
+    # 뒤로 보낸다. 단계를 배터리보다 먼저 봐서 30 %대로 충전기에 가는 로봇을 80 % 충전 중 로봇보다 먼저 일에 썼고, 그
+    # 로봇은 일을 끝내자마자 필수 충전으로 돌아와 충전기 왕복만 늘었다 (11/30 정책 점검 3번). 0이면 예전 순서
+    recall_low_margin_percent: float = 10.0
 
     def __post_init__(self):
         if not 0.0 <= self.low_percent <= 100.0:
@@ -130,7 +140,8 @@ class ChargeConfig:
         for name in ('demand_window_s', 'service_time_default_s', 'plan_period_s', 'idle_horizon_s'):
             if not getattr(self, name) > 0.0:
                 raise ValueError(f'{name}는 0보다 커야 한다: {getattr(self, name)}')
-        for name in ('min_idle_s', 'min_charge_s', 'cooldown_s', 'min_net_gain_percent', 'dock_s', 'exit_s'):
+        for name in ('min_idle_s', 'min_charge_s', 'cooldown_s', 'min_net_gain_percent', 'dock_s', 'exit_s',
+                     'exit_timeout_s', 'recall_low_margin_percent'):
             if not getattr(self, name) >= 0.0:
                 raise ValueError(f'{name}는 0 이상: {getattr(self, name)}')
         if not self.low_percent <= self.recall_min_percent <= 100.0:
@@ -310,7 +321,12 @@ def predicted_idle_s(rate: float, spare: int, config: ChargeConfig) -> float:
     return min(config.idle_horizon_s, (max(0, spare) + 1) / rate)
 
 
-def recall_key(robot_id: str, battery_percent: float, phase: str, can_take_work: bool) -> tuple:
-    """기회 충전 회수 순서 (작은 쪽 먼저): 대기 작업을 맡을 수 있는 로봇 → 업무에 빨리 돌아오는 단계
-    (예약 < 이동 < 도킹 < 충전, 충전 중이면 출차까지 걸린다) → 배터리 높은 순 → robot_id."""
-    return (not can_take_work, PHASE_RANK.get(phase, len(PHASE_RANK)), -battery_percent, robot_id)
+def recall_key(robot_id: str, battery_percent: float, phase: str, can_take_work: bool,
+               keep_charging: bool = False) -> tuple:
+    """기회 충전 회수 순서 (작은 쪽 먼저): 대기 작업을 맡을 수 있는 로봇 → 배터리가 낮아 충전을 이어 가야 할 로봇은 뒤
+    (keep_charging, ChargeConfig.recall_low_margin_percent) → 업무에 빨리 돌아오는 단계 (예약 < 이동 < 도킹 < 충전,
+    충전 중이면 출차까지 걸린다) → 배터리 높은 순 → robot_id.
+
+    keep_charging은 빼지 않고 뒤로만 보낸다: 그 로봇밖에 없으면 그래도 회수한다 (에너지 검사는 can_take_work가 이미 봤다).
+    """
+    return (not can_take_work, keep_charging, PHASE_RANK.get(phase, len(PHASE_RANK)), -battery_percent, robot_id)

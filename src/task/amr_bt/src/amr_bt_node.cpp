@@ -80,6 +80,8 @@ public:
   {
     if (pending_) {
       try_send();
+    } else if (sent_ && status_.state == ActionStatus::kRunning) {
+      check_server_alive();
     }
     return status_;
   }
@@ -87,6 +89,8 @@ public:
   void cancel()
   {
     ++gen_;
+    sent_ = false;
+    lost_since_ = -1.0;
     pending_.reset();
     if (handle_) {
       client_->async_cancel_goal(handle_);
@@ -131,6 +135,33 @@ private:
       };
     client_->async_send_goal(*pending_, options);
     pending_.reset();
+    sent_ = true;
+    lost_since_ = -1.0;
+  }
+
+  // 보낸 목표를 수행하던 서버가 사라짐: 서버 프로세스가 죽으면(Nav2 bt_navigator·도킹 서버) 수락·결과 콜백이 영영 오지
+  // 않아, 전에는 작업 전체 시간 상한(task_timeout_s 1800 s)까지 "진행 중"으로 섰다 (12/3 생존 감시 점검). 서버가 그래프에서
+  // server_wait_s 넘게 안 보이면 실패로 끝내 작업을 FAILED로 보고하게 한다 (서버가 큐로 되돌려 다시 맡긴다). 그사이 바퀴는
+  // 안전 노드가 입력 끊김으로 세운다 (cmd_timeout). 서버가 다시 뜨면(launch respawn) 다음 목표는 그대로 보낼 수 있다
+  void check_server_alive()
+  {
+    const double now = node_->now().seconds();
+    if (client_->action_server_is_ready()) {
+      lost_since_ = -1.0;
+      return;
+    }
+    if (lost_since_ < 0.0) {
+      lost_since_ = now;
+      return;
+    }
+    if (now - lost_since_ > server_wait_s_) {
+      ++gen_;              // 늦게 오는 옛 목표의 콜백은 버린다
+      handle_.reset();
+      sent_ = false;
+      lost_since_ = -1.0;
+      status_.state = ActionStatus::kFailed;
+      status_.message = name_ + " server lost during goal";
+    }
   }
 
   rclcpp::Node * node_;
@@ -141,6 +172,9 @@ private:
   typename GoalHandle::SharedPtr handle_;
   std::optional<Goal> pending_;
   double wait_since_ = 0.0;
+  // 목표를 보냈고 아직 결과가 없다 / 서버가 그래프에서 처음 안 보인 시각 (음수면 보임)
+  bool sent_ = false;
+  double lost_since_ = -1.0;
   uint64_t gen_ = 0;
   ActionStatus status_;
 };
