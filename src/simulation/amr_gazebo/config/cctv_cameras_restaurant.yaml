@@ -1,0 +1,31 @@
+# 식당 천장 CCTV (혼잡도 인식용, amr_cctv_perception). 시연 녹화 카메라(demo_cameras_restaurant.yaml)와 따로 스폰한다
+# (demo_cameras.launch.py config:=이 파일 name:=cctv_cameras). 토픽 /demo_cam/<이름>/image (sensor_msgs/Image, rgb8).
+# pose [x, y, z, roll, pitch, yaw] (m, rad, world = map). 카메라는 +x를 본다: pitch +는 아래, yaw는 바라보는 방향.
+#
+# 왜 탑뷰가 아닌가 (11/29 Gazebo 측정, amr_cctv_perception README): 15 m 수직 탑뷰(top)는 COCO yolov8n이 사람을 거의
+# 못 잡았다 (재현율 0.01, imgsz 1920에서도 0.05). 천장 3 m에서 비스듬히 보는 카메라는 12 m 안에서 재현율 0.5~0.6,
+# 정밀도 약 0.9, 발 위치 오차 평균 0.2~0.3 m였다. 실제 푸드코트 CCTV처럼 천장(3.2 m) 바로 밑 벽·모서리에 둔다.
+# 다섯 대의 12 m 시야로 혼잡도 구역 12개를 모두 95 % 이상 덮는다 (amr_fleet_manager config/cctv_coverage_restaurant.yaml).
+# 렌더링 부담 때문에 5 Hz (인식은 카메라마다 1 Hz).
+defaults:
+  width: 1280
+  height: 720
+  fov_deg: 100
+  rate: 5
+
+cameras:
+  # 남서 모서리 → 북동 (서쪽 통로·세로 통로 1~2·남서쪽)
+  cctv_sw:
+    pose: [-11.6, -7.6, 3.0, 0.0, 0.5, 0.75]
+  # 남쪽 벽 가운데 → 북 (세로 통로 2~4·남쪽)
+  cctv_s:
+    pose: [0.0, -7.8, 3.0, 0.0, 0.45, 1.5708]
+  # 남동 모서리 → 북서 (카페·통로 5·남동쪽)
+  cctv_se:
+    pose: [11.6, -7.6, 3.0, 0.0, 0.5, 2.4]
+  # 북서 모서리 → 남동 (서쪽 픽업 줄·매장 1·2 앞)
+  cctv_nw:
+    pose: [-11.6, 4.4, 3.0, 0.0, 0.6, -0.75]
+  # 북동 모서리 → 남서 (매장 3·4 앞·카페 북쪽)
+  cctv_ne:
+    pose: [11.6, 4.4, 3.0, 0.0, 0.5, -2.4]

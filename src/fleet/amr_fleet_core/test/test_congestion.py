@@ -80,3 +80,63 @@ def test_mask_fine_resolution_size():
     m = make_mask([LINE], [1.0], resolution=0.1)
     assert (m.width, m.height) == (40, 15)
     assert sum(1 for c in m.data if c == 90) == 40 * 15
+
+
+# ---- CCTV 입력: 관측 불가 구역 (BT03, BT04) ----
+
+from amr_fleet_core.congestion import ZONE_UNKNOWN, ZONE_VALID  # noqa: E402
+
+
+def test_bt03_capacity3_counts_and_ema_with_observed():
+    z = [CongestionZone('a', (0.0, 10.0, 0.0, 10.0), 3)]
+    tr = CongestionTracker(z, alpha=0.5)
+    raws = []
+    for n in (0, 1, 3, 4):
+        raws.append(min(1.0, n / 3))
+    assert raws == [0.0, 1 / 3, 1.0, 1.0]
+    # 첫 관측은 raw 그대로, 그 뒤 EMA (정답 위치 입력과 같은 규칙)
+    v = [tr.update([(1.0, 1.0)] * n, observed=[True])[0].value for n in (0, 1, 3, 4)]
+    assert v == pytest.approx([0.0, 1 / 6, 1 / 12 + 0.5, 0.5 * 1.0 + 0.5 * (1 / 12 + 0.5)])
+    # observed를 안 주면 예전과 똑같다
+    old = CongestionTracker(z, alpha=0.5)
+    assert [old.update([(1.0, 1.0)] * n)[0].value for n in (0, 1, 3, 4)] == pytest.approx(v)
+
+
+def test_bt04_unknown_zone_is_conservative_immediately_and_reinitializes():
+    z = [CongestionZone('a', (0.0, 1.0, 0.0, 1.0), 2), CongestionZone('b', (5.0, 6.0, 0.0, 1.0), 2)]
+    tr = CongestionTracker(z, alpha=0.5)
+    out = tr.update([(0.5, 0.5)], observed=[True, True])
+    assert [(o.value, o.health) for o in out] == [(0.5, ZONE_VALID), (0.0, ZONE_VALID)]
+    # b만 관측 불가: 0명으로 세지 않고 보수 값 0.7을 평활 없이 바로, a는 그대로 정상
+    out = tr.update([(0.5, 0.5)], observed=[True, False], unknown_value=0.7)
+    assert [(o.value, o.health) for o in out] == [(0.5, ZONE_VALID), (0.7, ZONE_UNKNOWN)]
+    # 마지막 정상 값이 더 크면 그 값을 쓴다
+    tr.update([(0.5, 0.5)] * 2, observed=[True, True])
+    out = tr.update([], observed=[False, False], unknown_value=0.3)
+    assert [o.health for o in out] == [ZONE_UNKNOWN] * 2
+    assert out[0].value == pytest.approx(0.75) and out[1].value == pytest.approx(0.3)
+    # 다시 보이면 첫 새 값(raw)으로 시작 (장애 전 0.75와 섞지 않는다)
+    out = tr.update([], observed=[True, True])
+    assert [o.value for o in out] == [0.0, 0.0]
+    with pytest.raises(ValueError):
+        tr.update([], observed=[True])
+
+
+def test_unknown_zone_people_count_matches_conservative_value():
+    # #378 리뷰: unknown 구역이 혼잡도 0.7인데 people_count가 본 사람 수(0)면 대시보드가 "혼잡 0명"을 띄웠다.
+    # 사람 수도 값에 맞춘 추정 인원(round(value × 정원))으로 내고, 실제로 본 수는 seen_count로 따로 준다
+    z = [CongestionZone('a', (0.0, 1.0, 0.0, 1.0), 4), CongestionZone('b', (5.0, 6.0, 0.0, 1.0), 2),
+         CongestionZone('c', (8.0, 9.0, 0.0, 1.0), 1)]
+    tr = CongestionTracker(z, alpha=0.5)
+    out = tr.update([(0.5, 0.5)], observed=[True, True, True])
+    assert [(o.people_count, o.seen_count) for o in out] == [(1, 1), (0, 0), (0, 0)]     # 정상 구역은 본 수 그대로
+    out = tr.update([], observed=[False, False, False], unknown_value=0.7)
+    assert [o.value for o in out] == pytest.approx([0.7, 0.7, 0.7])
+    assert [(o.people_count, o.seen_count) for o in out] == [(3, 0), (1, 0), (1, 0)]     # 2.8 → 3, 1.4 → 1, 0.7 → 1
+    # 시야 일부에서 본 사람이 추정보다 많으면 본 수
+    out = tr.update([(5.5, 0.5)] * 2, observed=[True, False, True], unknown_value=0.3)
+    assert (out[1].people_count, out[1].seen_count, out[1].health) == (2, 2, ZONE_UNKNOWN)
+    # 정답 위치 입력(observed 없음)은 예전 그대로 (seen_count 없음)
+    old = CongestionTracker(z).update([(0.5, 0.5)])
+    assert [(o.people_count, o.seen_count, o.health) for o in old] == [(1, None, ZONE_VALID), (0, None, ZONE_VALID),
+                                                                        (0, None, ZONE_VALID)]
