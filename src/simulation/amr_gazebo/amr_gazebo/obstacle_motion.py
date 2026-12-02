@@ -9,8 +9,11 @@ config/dynamic_obstacles.yaml의 장애물 1개를 받아, 현재 위치에서 �
 - routine: steps를 차례로 한다. 단계마다 path(경유점)를 따라 걸어 마지막 점에서 wait_s 동안 머문다 (키오스크 결제 → 자리에
   앉기 → 정수대 → 자리처럼). 마지막 단계 뒤에는 loop_from 단계부터 되풀이한다. 경로는 지도에서 미리 뽑아 둔다
   (scripts/gen_guest_routines.py). 걷는 동안은 straight와 같은 규칙(keep_away·yield·peers)으로 서고, 오래 막히면 직전
-  경유점(첫 경유점이면 떠나온 자리)으로 물러났다 다시 간다. 같은 경유점으로 가다 다른 손님에 두 번째 막히면 그 손님이 비킬 때까지
-  기다리지 않고 지나간다 (좁은 통로에서 마주친 두 손님이 번갈아 물러서기만 하지 않게. 몸 충돌체는 마찰 0 구라 미끄러져 지나간다).
+  경유점(첫 경유점이면 떠나온 자리)으로 물러났다 다시 간다. keep_away_m 로봇 때문에 돌아설 때는 물러나기가 먼저다
+  (_retreat): 경로를 거슬러 지금 자리가 아니고 로봇 쪽이 아닌 경유점 쪽으로, 로봇에서 keep_away_m + KEEP_AWAY_CLEAR_M
+  밖이 되는 곳까지(멀어도 그 경유점까지) 물러난다. 닿았을 때 그 로봇이 아직 그 거리 안이면 더 물러나고, 로봇이 다시 갈
+  길(물러난 곳 ~ 막혔던 경유점)에서 keep_away_m 밖으로 나가야(로봇이 지나가야) 다시 간다.
+  같은 경유점으로 가다 다른 손님에 두 번째 막히면 그 손님이 비킬 때까지 기다리지 않고 지나간다 (좁은 통로에서 마주친 두 손님이 번갈아 물러서기만 하지 않게. 몸 충돌체는 마찰 0 구라 미끄러져 지나간다).
   머무는 동안 로봇이 오면 stand처럼 그 단계의 evade_dirs 쪽으로 비켰다가 돌아온다.
 
 속도는 구간(왕복 한 번, 무작위 목표점 하나)마다 speed_range_mps 안에서 무작위로 정한다.
@@ -119,6 +122,8 @@ MAKE_WAY_BEHIND = 0.2
 MAKE_WAY_M = 0.8
 # side_clear가 있으면 비킬 쪽으로 이만큼 [m] 앞까지 비었는지 보고, 막혔으면 비키지 않고 선다 (한 주기에 0.03 m 간다)
 MAKE_WAY_LOOK_M = 0.1
+# routine이 로봇에게서 물러날 때 물러나는 길을 이 간격 [m]으로 보며 로봇에서 충분히 먼 첫 점에서 멈춘다
+RETREAT_SAMPLE_M = 0.1
 # 로봇 차체 [m] (amr_description, avoidance_eval robot_length·width). yield_robot_size가 없을 때 쓴다
 ROBOT_LENGTH = 0.6
 ROBOT_WIDTH = 0.4
@@ -242,6 +247,11 @@ class ObstacleMotion:
         self._dwell_until: Optional[float] = None
         self._leg_start: Optional[Point] = None    # 이번 단계를 떠나온 자리
         self._detour: Optional[Point] = None       # 물러서는 점 (닿으면 원래 경유점으로)
+        # keep_away_m 로봇 때문에 물러나는 중이면 그 로봇들 이름과 물러나는 경유점 번호 (-1: 떠나온 자리, _retreat)
+        self._retreat_from: Tuple[str, ...] = ()
+        self._retreat_j = 0
+        self._retreat_pi = 0                       # 물러나기 시작할 때 가던 경유점 번호 (다시 갈 길의 끝)
+        self._retreat_partial = False              # 물러나는 점이 경유점 _retreat_j까지 가는 길 중간이다
         self._peer_blocks = 0                      # 이번 경유점으로 가다 다른 손님에 막혀 물러선 횟수
         if self.pattern == 'random':
             xs, ys = zip(*waypoints)
@@ -340,6 +350,8 @@ class ObstacleMotion:
     def _turn_away(self, xy: Point, robots: Mapping[str, RobotState]) -> bool:
         """keep_away_m 안의 로봇 쪽으로 걷지 않는 목표로 돌아선다 (straight는 온 쪽으로, random은 그런 점을 뽑는다).
         random이 갈 목표를 못 찾으면 목표를 그대로 두고 False (그 자리에 서 있는다)."""
+        if self.pattern == 'routine':
+            return self._retreat(xy, robots, self.keep_away_m)
         if self.pattern != 'random':
             self._turn_back()
             return True
@@ -385,6 +397,51 @@ class ObstacleMotion:
             return True
         # 그것도 없다: 그 자리에 서 있다가 다시 찾는다. 전에는 로봇 반대쪽 영역 끝을 목표로 했는데, 구석에서는 그 점이
         # 제자리 REACH_TOLERANCE 안이라 다음 걸음에 무작위 목표로 바뀌어 바로 다시 섰다 (aisle_3 배치 500번 중 399번)
+        return False
+
+    def _retreat(self, xy: Point, robots: Mapping[str, RobotState], radius: float) -> bool:
+        """routine: radius 안의 로봇들에게서 경로를 거슬러 물러난다. 물러날 경유점이 없으면 False (그 자리에 선다).
+
+        전에는 _turn_back처럼 직전 경유점으로만 물러났다. 손님은 경유점을 막 지나 서는 일이 많아 그 점이 REACH_TOLERANCE
+        안이라 물러나기가 바로 끝나고, 다시 로봇 쪽 경유점을 향해 KEEP_AWAY_PATIENCE_S마다 섰다
+        (11/30 1-2 켬 seed 101: routine_10이 우회 통로 입구에서 로봇과 0.75 m로 마주 서 18번 돌아서고 17번 0.5 s 안에
+        다시 섬, 로봇 70 s 정지). 그래서 지금 자리와 로봇 쪽 점은 건너뛰고, 물러나는 동안은 원래 길로 돌아가지 않는다."""
+        near = {n: r for n, r in robots.items() if math.hypot(r[0] - xy[0], r[1] - xy[1]) < radius}
+        if not near:
+            return False
+        path = self._steps[self.step_index]['path']
+        if self._retreat_from:
+            start = self._retreat_j if self._retreat_partial else self._retreat_j - 1
+        else:
+            start = self._pi - 1
+        clear = self.keep_away_m + KEEP_AWAY_CLEAR_M
+        for j in range(start, -2, -1):
+            p = path[j] if j >= 0 else self._leg_start
+            if p is None or math.dist(p, xy) < REACH_TOLERANCE:
+                continue
+            ux, uy = p[0] - xy[0], p[1] - xy[1]
+            if any((r[0] - xy[0]) * ux + (r[1] - xy[1]) * uy > 0.0 for r in near.values()):
+                continue
+            # 경유점까지 멀면(긴 구간) 로봇에서 clear 밖이 되는 곳에서 멈춘다 (식당 경로는 한 구간이 8 m도 된다)
+            d = math.hypot(ux, uy)
+            q, partial = p, False
+            k = 1
+            while k * RETREAT_SAMPLE_M < d - REACH_TOLERANCE:
+                c = (xy[0] + ux * k * RETREAT_SAMPLE_M / d, xy[1] + uy * k * RETREAT_SAMPLE_M / d)
+                if k * RETREAT_SAMPLE_M >= REACH_TOLERANCE and all(math.dist(c, r[:2]) >= clear for r in near.values()):
+                    q, partial = c, True
+                    break
+                k += 1
+            if not self._retreat_from:
+                # 돌아선 횟수는 처음 물러날 때만 센다 (더 물러나는 것은 같은 돌아서기다. 노드 "돌아선다" 로그가 부풀지 않게)
+                self._retreat_pi = self._pi
+                self.turn_backs += 1
+            self._detour = self._goal = q
+            self._retreat_j, self._retreat_partial = j, partial
+            self._retreat_from = tuple(sorted(set(self._retreat_from) | set(near)))
+            self._passing = ()
+            self._stuck_since = None
+            return True
         return False
 
     def _make_way(self, xy: Point, robots: Mapping[str, RobotState]) -> Optional[Tuple[float, float]]:
@@ -520,7 +577,23 @@ class ObstacleMotion:
         if self._leg_start is None:
             self._leg_start = xy
         if self._detour is not None and math.dist(xy, self._detour) < REACH_TOLERANCE:
-            self._detour = None
+            if self._retreat_from:
+                # 물러나기가 먼저다: 물러난 로봇이 아직 가까우면 한 칸 더 물러나고, 더 갈 데가 없으면 서서 기다린다
+                gone = {n: r for n, r in robots.items() if n in self._retreat_from}
+                # 다시 갈 길: 지금 자리 → 물러난 경유점 다음 ~ 막혔던 경유점. 로봇이 그 길에서 keep_away_m 안이면
+                # (서 있는 로봇 앞으로 다시 걸어가 또 서지 않게) 기다린다. 로봇이 지나가면 다시 간다
+                ahead = [xy] + path[self._retreat_j + 1:self._retreat_pi + 1]
+                in_way = any(min(_segment_point_distance(a, b, r[:2]) for a, b in zip(ahead, ahead[1:]))
+                             < self.keep_away_m for r in gone.values())
+                if self._retreat(xy, gone, self.keep_away_m + KEEP_AWAY_CLEAR_M):
+                    pass
+                elif in_way:
+                    return 0.0, 0.0
+                else:
+                    self._pi = self._retreat_j + 1
+                    self._detour, self._retreat_from = None, ()
+            else:
+                self._detour = None
         while self._detour is None and math.dist(xy, path[self._pi]) < REACH_TOLERANCE:
             self._peer_blocks = 0
             if self._pi + 1 < len(path):
@@ -573,6 +646,7 @@ class ObstacleMotion:
         nxt = self.step_index + 1
         self.step_index = nxt if nxt < len(self._steps) else self._loop_from
         self._pi, self._leg_start, self._detour, self._peer_blocks = 0, None, None, 0
+        self._retreat_from = ()
         return None
 
     # ---------------------------------------------------------------- stand: 서 있다가 로봇이 오면 비킨다
