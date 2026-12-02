@@ -160,6 +160,7 @@ class FleetManager(Node):
             idle_return_s=self.declare_parameter('assignment.idle_return_s', 10.0).value,
             stuck_after_failures=self.declare_parameter('assignment.stuck_after_failures', 3).value,
             stall_s=self.declare_parameter('assignment.stall_s', 120.0).value,
+            stuck_retry_s=self.declare_parameter('assignment.stuck_retry_s', 300.0).value,
             cost_fn=self.declare_parameter('assignment.cost_fn', 'euclidean').value,
             congestion_weight=self.declare_parameter('assignment.congestion_weight', 3.0).value,
             congestion_timeout_s=self.declare_parameter('assignment.congestion_timeout_s', 3.0).value,
@@ -588,8 +589,12 @@ class FleetManager(Node):
             self.get_logger().error(
                 f'{robot_id}: 대기 위치 복귀가 실패했거나 같은 자리에서 작업이 연달아 실패했다 ({x:.2f}, {y:.2f}). '
                 '갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
+        proving = self._dispatcher.proving_robots()
         for robot_id in sorted(self._stuck - set(stuck)):
-            self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
+            if robot_id in proving:
+                self.get_logger().warn(f'{robot_id}: 격리한 지 오래됐다. 대기 위치 복귀로 움직일 수 있는지 다시 본다')
+            else:
+                self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
         self._stuck = set(stuck)
 
     def _resend(self):

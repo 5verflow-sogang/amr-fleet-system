@@ -97,6 +97,12 @@ class DispatcherConfig:
     # 짐을 실은 뒤면 취소하지 않는다 (실은 로봇은 취소를 거절하고, 짐은 그 로봇이 끝낸다): stalled_loaded()로 알리기만 한다.
     # 구역 허가를 기다리는 로봇(zone_waiting), 도킹·싣기·내리기 단계, 서버가 낸 충전·복귀는 세지 않는다. 0이면 끈다 (기본)
     stall_s: float = 0.0
+    # 갇힌 것으로 격리한 로봇을 이 시간 [s] 뒤에 대기 위치 복귀로 다시 시험한다 (그 뒤로도 이 간격마다). 격리된 로봇은
+    # 작업을 안 받아 스스로 움직이지 않으므로, 잠깐 막혔던 로봇도 풀릴 길이 없었다 (#394 리뷰: 11/30 restaurant_soak
+    # 기록에 연속 실패 규칙을 돌리면 1호가 격리되는데, 실제로는 약 10분 뒤 빠져나와 9건을 더 완료했다).
+    # 시험 중에는 안 움직이는 로봇의 복귀와 똑같이 다룬다 (proving_robots): stuck_release_m 넘게 움직이면 다시 후보이고,
+    # 복귀가 끝내 실패하면 다시 격리한다. 주문은 주지 않는다. 0이면 끈다 (기본). 대기 위치가 없으면 쓰지 않는다
+    stuck_retry_s: float = 0.0
     # 비용 함수 (COST_FNS). congestion: 직선 거리 + congestion_weight × Σ(혼잡도 × 혼잡 구역 통과 길이).
     # 혼잡도는 set_congestion으로 넣는다(노드가 /fleet/congestion을 구독). 식당 시연 1-1 켬/끔 비교
     cost_fn: str = 'euclidean'
@@ -150,6 +156,8 @@ class DispatcherConfig:
             raise ValueError(f'max_resends는 0 이상이어야 한다: {self.max_resends}')
         if self.failed_retries < 0:
             raise ValueError(f'failed_retries는 0 이상이어야 한다: {self.failed_retries}')
+        if not self.stuck_retry_s >= 0:
+            raise ValueError(f'stuck_retry_s는 0 이상이어야 한다: {self.stuck_retry_s}')
         if not self.stall_s >= 0:
             raise ValueError(f'stall_s는 0 이상이어야 한다: {self.stall_s}')
         if self.stuck_after_failures < 0:
@@ -375,6 +383,10 @@ class Dispatcher:
         self._stuck_at: dict[str, tuple[float, float]] = {}
         # 로봇 → (연달아 실패하기 시작한 위치, 그 자리에서 연달아 실패한 횟수). stuck_after_failures에 쓴다
         self._fail_streak: dict[str, tuple[tuple[float, float], int]] = {}
+        # 갇힌 로봇 → 격리한 것을 처음 본 시각 (stuck_retry_s). _stuck_at에서 빠지면 같이 지운다
+        self._stuck_since: dict[str, float] = {}
+        # 격리한 로봇을 대기 위치 복귀로 다시 시험한 횟수
+        self.stuck_retry_count = 0
         # 안 움직이는 로봇 (stall_s). 로봇 → (머물기 시작한 위치, 시각): 이동 단계의 일반 작업을 든 동안만 있다
         self._still: dict[str, tuple[tuple[float, float], float]] = {}
         # 안 움직여서 취소를 보낸 픽업 전 작업 → (명령 번호, 마지막 발송 시각). 끝 보고까지 남긴다 (_interrupting과 같다)
@@ -712,6 +724,7 @@ class Dispatcher:
     def _plan_returns(self, alive: dict[str, RobotEntry], now: float) -> list[ChargeTask]:
         """충전을 마친 로봇·배달 뒤 오래 쉰 로봇·작업이 쓸 자리에 선 로봇: 일을 받아 이미 떠났으면 그만, 아니면 빈
         대기 위치로 (legacy·opportunity 같음). 수시 충전에서는 plan_opportunity가 충전 보낼 로봇을 정한 뒤에 부른다."""
+        self._retry_stuck(alive, now)
         self._mark_idle_returns(alive, now)
         created = []
         reserved = self._reserved()
@@ -819,6 +832,26 @@ class Dispatcher:
             self._interrupting[task_id] = (assignment_id, now)
             out.append(Outgoing(assignment_id, entry.assignee, task_id, first=True))
         return out
+
+    def _retry_stuck(self, alive: dict[str, RobotEntry], now: float) -> None:
+        """갇힌 것으로 격리한 로봇을 stuck_retry_s 뒤에 대기 위치 복귀로 시험한다 (격리를 풀고 proving으로 옮긴다)."""
+        for rid in list(self._stuck_since):
+            if rid not in self._stuck_at:
+                del self._stuck_since[rid]
+        if self.config.stuck_retry_s <= 0 or not self.config.wait_stations:
+            return
+        for rid, xy in list(self._stuck_at.items()):
+            since = self._stuck_since.setdefault(rid, now)
+            robot = alive.get(rid)
+            if now - since < self.config.stuck_retry_s or robot is None or robot.task_id:
+                continue
+            del self._stuck_at[rid]
+            del self._stuck_since[rid]
+            self._fail_streak.pop(rid, None)
+            self.quarantine.discard(rid)
+            self._proving[rid] = robot.info.xy
+            self._return_after.add(rid)
+            self.stuck_retry_count += 1
 
     def _track_still(self, robot: RobotEntry, now: float) -> None:
         """이동 단계의 일반 작업을 든 로봇이 stuck_release_m 안에 머문 시작 시각을 잰다 (stalled_cancels가 본다)."""
@@ -1215,7 +1248,10 @@ class Dispatcher:
     def _close_session(self, task_id: str, state: int, error_code: int, now: float) -> None:
         """충전 작업의 최종 보고. 충전기 반경 안이면 출차 중으로 두고, 필수 충전에 자리를 비켜 준 것이면 대기 위치로."""
         s = self.sessions.pop(task_id)
-        self.quarantine.discard(s.robot_id)
+        # 취소 확인을 못 받아 넣은 격리만 푼다. 이 실패로 방금 갇힌 로봇(같은 자리 연속 실패의 세 번째가 충전 작업)까지
+        # 풀면, 격리했다는 기록(_stuck_at)은 남는데 작업은 계속 받는다 (#394 리뷰)
+        if s.robot_id not in self._stuck_at:
+            self.quarantine.discard(s.robot_id)
         canceled = state == STATE_FAILED and error_code == ERROR_CANCELED
         self._hold_if_near(s.robot_id, s.station)
         if canceled and s.cancel_reason in (CANCEL_REQUIRED_SLOT, CANCEL_BUSY_TARGET):
