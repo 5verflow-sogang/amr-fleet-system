@@ -1,0 +1,30 @@
+# 푸드코트 수시 충전 실험 - 센 몰림 (하네스 fleet_foodcourt_battery load:=rush): foodcourt_burst.yaml과 같고 몰림만 2 s 간격.
+# 가용 로봇이 다 받지 못해 기회 충전 로봇을 업무로 되돌리는지(회수) 본다.
+# 한가할 때 로봇이 수시 충전하고, 몰릴 때 충전을 끊고 업무로 돌아오는지 본다. 총 1020 s (생성기 시작부터).
+# 식당 스테이션(stations_restaurant.yaml) 이름: 매장 stall_*, 테이블 t*, 6인 L0*, 부스 b0*, 2인 c0*, 퇴식구 return_*
+start_delay_s: 5.0
+arrival: poisson
+profile:
+  - {until_s: 180, interval_s: 60.0}     # 한가함
+  - {until_s: 360, interval_s: 2.0}      # 몰림 1 (약 90건, 로봇 5대가 다 못 받는다)
+  - {until_s: 600, interval_s: 60.0}     # 한가함
+  - {until_s: 780, interval_s: 2.0}      # 몰림 2
+  - {until_s: 1020, interval_s: 60.0}    # 한가함
+flows:
+  # 서빙: 매장 → 좌석
+  - type: delivery
+    pickup: [stall_*]
+    dropoff: [t*, L0*, b0*, c0*]
+    weight: 0.7
+  # 퇴식: 좌석 → 퇴식구 (회수 호출은 일반 작업보다 먼저, fleet_manager_restaurant.yaml aging과 같은 규칙)
+  - type: collect
+    pickup: [t*, L0*, b0*, c0*]
+    dropoff: [return_*]
+    weight: 0.3
+    priority: [200, 200]
+items:
+  small: 0.5
+  medium: 0.3
+  large: 0.2
+priority: [100, 100]
+deadline_s: 0.0

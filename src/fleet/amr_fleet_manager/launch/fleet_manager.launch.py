@@ -15,8 +15,6 @@ kill_at_s는 이 launch를 시작한 때부터 잰 실제 시간이다.
 import os
 import signal
 
-import yaml
-
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, TimerAction
@@ -26,6 +24,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from amr_fleet_manager.launch_args import optional_overrides, params_files
 from amr_fleet_manager.records import append_fault_event
 
 # Node 파라미터 이름 ← launch 인자 이름
@@ -36,8 +35,12 @@ SERVER_ARGS = [
     ('traffic.zones_file', 'zones_file'),
     ('traffic.deadlock_strategy', 'deadlock_strategy'),
     ('epoch_file', 'epoch_file'),
-    ('charging.stations_file', 'stations_file'),
 ]
+# 충전·에너지·인터럽트 인자 (launch_args.OPTIONAL_ARGS): 비우면 넘기지 않아 설정 파일(extra_params_file 포함) 값을 쓴다
+OPTIONAL_NAMES = ['charging', 'charging_policy', 'charge_low_percent', 'min_in_service', 'stations_file',
+                  'map_origin_in_world', 'peaks', 'pre_peak_s', 'peak_max_charging', 'peak_target_percent',
+                  'energy_check', 'energy_move_per_m', 'energy_idle_per_s', 'energy_speed_mps', 'energy_path_factor',
+                  'battery_weight', 'interrupt', 'interrupt_reserve_percent']
 
 
 def _record(context, path, event):
@@ -46,7 +49,8 @@ def _record(context, path, event):
 
 
 def _server(context):
-    config = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config', 'fleet_manager.yaml')
+    config_dir = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+    config = os.path.join(config_dir, 'fleet_manager.yaml')
 
     def arg(name):
         return LaunchConfiguration(name).perform(context)
@@ -55,8 +59,9 @@ def _server(context):
         return Node(
             package='amr_fleet_manager',
             executable='fleet_manager',
-            # extra_params_file(시연별 덮어쓰기, 예: config/fleet_manager_restaurant.yaml)는 기본 설정 위에 얹는다
-            parameters=[config, *([arg('extra_params_file')] if arg('extra_params_file') else []), {
+            # extra_params_file(시연별 덮어쓰기, 예: fleet_manager_restaurant.yaml)는 기본 설정 위에 얹는다.
+            # 쉼표로 여러 개면 앞에서부터 차례로 (예: 식당 + 푸드코트 수시 충전). 상대 이름이면 config/ 아래
+            parameters=[config, *params_files(arg('extra_params_file'), config_dir), {
                 param: ParameterValue(arg(launch_arg), value_type=str) for param, launch_arg in SERVER_ARGS
             }, {
                 # 구역 lease는 로봇과 같은 시계로 잰다. Gazebo와 같이 돌리면 true (amr_bringup system.launch.py)
@@ -72,27 +77,11 @@ def _server(context):
                 'assignment.station_clearance_m': float(arg('station_clearance_m')),
                 # 혼잡도 가중치 (식당 시연 1-1). cost_fn:=congestion일 때만 쓴다
                 'assignment.congestion_weight': float(arg('congestion_weight')),
-                # 자동 충전 (배터리 인지 운영). 충전기·대기 위치는 stations_file에서 이름으로 고른다
-                'charging.enabled': arg('charging').lower() == 'true',
-                'charging.low_percent': float(arg('charge_low_percent')),
-                'charging.min_in_service': int(arg('min_in_service')),
-                'charging.map_origin_in_world': [float(v) for v in yaml.safe_load(arg('map_origin_in_world'))],
-                # 피크 대비 (4단계). peaks는 [시작, 끝, ...] (서버 시작부터 s), 비우면 끔
-                'charging.peaks': [float(v) for v in (yaml.safe_load(arg('peaks')) or [0.0])],
-                'charging.pre_peak_s': float(arg('pre_peak_s')),
-                'charging.peak_max_charging': int(arg('peak_max_charging')),
-                'charging.peak_target_percent': float(arg('peak_target_percent')),
-                # 에너지 예측 배정 (2단계). 소모율은 로봇 쪽과 같게 (가짜 로봇 fake_robots_battery.yaml이면 0.1·0.01·1.0·1.0)
-                'energy.enabled': arg('energy_check').lower() == 'true',
-                'energy.move_per_m': float(arg('energy_move_per_m')),
-                'energy.idle_per_s': float(arg('energy_idle_per_s')),
-                'energy.speed_mps': float(arg('energy_speed_mps')),
-                'energy.path_factor': float(arg('energy_path_factor')),
-                'assignment.battery_weight': float(arg('battery_weight')),
-                # 작업 중 배터리 부족 인터럽트 (3단계): 픽업 전 배송을 끊고 바로 충전. 판단은 energy_* 모델
-                'interrupt.enabled': arg('interrupt').lower() == 'true',
-                'interrupt.reserve_percent': float(arg('interrupt_reserve_percent')),
-            }, *([{
+            },
+                # 자동 충전·에너지 예측 배정: 준 인자만 (launch_args.py). 소모율은 로봇 쪽과 같게
+                # (가짜 로봇 fake_robots_battery.yaml이면 0.1·0.01·1.0·1.0)
+                optional_overrides({name: arg(name) for name in OPTIONAL_NAMES}),
+                *([{
                 # 우선순위 aging 비교용 (설정 파일 값을 이 실행만 바꾼다). 비우면 설정 파일(extra_params_file 포함) 값
                 'assignment.aging_rate': float(arg('aging_rate')),
             }] if arg('aging_rate') else []), *([{
@@ -136,47 +125,58 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'congestion_weight', default_value='3.0',
             description='혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),
+        # 충전·에너지·인터럽트 인자는 비우면(기본) 설정 파일 값을 쓴다 (fleet_manager.yaml → extra_params_file 순서,
+        # launch_args.py). 괄호 안은 fleet_manager.yaml 기본값
         DeclareLaunchArgument(
-            'charging', default_value='false',
-            description='자동 충전 배정: 배터리 낮은 로봇을 빈 충전기로 보내고, 최소 운영 대수를 지키며 동시 충전을 묶는다'),
+            'charging', default_value='',
+            description='자동 충전 배정 true/false (false): 배터리 낮은 로봇을 빈 충전기로 보내고, 최소 운영 대수를 지키며 '
+                        '동시 충전을 묶는다'),
         DeclareLaunchArgument(
-            'charge_low_percent', default_value='30.0',
-            description='놀고 있는 로봇이 이보다 낮으면 충전하러 보낸다 (%, charging:=true일 때)'),
+            'charging_policy', default_value='',
+            description='충전 정책 legacy/opportunity (legacy). opportunity: 업무를 먼저 맡기고 남는 유휴 로봇을 수시 충전, '
+                        '수요가 늘면 기회 충전을 취소해 복귀 (푸드코트: extra_params_file:=...,fleet_manager_foodcourt.yaml)'),
         DeclareLaunchArgument(
-            'min_in_service', default_value='0',
-            description='운영 중 로봇 최소 대수 N. 동시 충전 ≤ 살아 있는 로봇 − N (0이면 충전기 수로만 묶는다)'),
+            'charge_low_percent', default_value='',
+            description='놀고 있는 로봇이 이보다 낮으면 충전하러 보낸다 (%, 30.0)'),
         DeclareLaunchArgument(
-            'peaks', default_value='[]',
-            description='피크 시간대 [시작, 끝, ...] (서버 시작부터 s). 비우면 피크 대비를 끈다 (charging:=true일 때)'),
+            'min_in_service', default_value='',
+            description='운영 중 로봇 최소 대수 N (0). 동시 충전 ≤ 살아 있는 로봇 − N (0이면 충전기 수로만 묶는다)'),
         DeclareLaunchArgument(
-            'pre_peak_s', default_value='0.0', description='피크 이만큼 전부터 80 % 밑이면 미리 충전 (s, 0이면 끔)'),
+            'peaks', default_value='',
+            description='피크 시간대 [시작, 끝, ...] (서버 시작부터 s). [] 또는 비우면 피크 대비를 끈다'),
         DeclareLaunchArgument(
-            'peak_max_charging', default_value='0', description='피크 중 동시 충전 상한 (0이면 최소 운영 대수 규칙만)'),
+            'pre_peak_s', default_value='', description='피크 이만큼 전부터 80 % 밑이면 미리 충전 (s, 0.0이면 끔)'),
         DeclareLaunchArgument(
-            'peak_target_percent', default_value='100.0', description='피크 중 충전 목표 (%). 닿으면 충전을 끝낸다'),
+            'peak_max_charging', default_value='', description='피크 중 동시 충전 상한 (0이면 최소 운영 대수 규칙만)'),
         DeclareLaunchArgument(
-            'energy_check', default_value='false',
-            description='에너지 예측 배정: 작업을 끝내고 가장 가까운 충전기까지 갈 배터리가 없는 로봇은 그 작업에서 뺀다'),
-        DeclareLaunchArgument('energy_move_per_m', default_value='0.05', description='이동 1 m당 소모 (%, 로봇과 같게)'),
-        DeclareLaunchArgument('energy_idle_per_s', default_value='0.002', description='정지 소모 (%/s, 로봇과 같게)'),
-        DeclareLaunchArgument('energy_speed_mps', default_value='0.5', description='평균 주행 속도 (m/s)'),
+            'peak_target_percent', default_value='', description='피크 중 충전 목표 (%, 100.0). 닿으면 충전을 끝낸다'),
         DeclareLaunchArgument(
-            'energy_path_factor', default_value='1.3', description='직선 거리 → 경로 길이 비율 (가짜 로봇 1.0)'),
+            'energy_check', default_value='',
+            description='에너지 예측 배정 true/false (false): 작업을 끝내고 가장 가까운 충전기까지 갈 배터리가 없는 로봇은 '
+                        '그 작업에서 뺀다'),
+        DeclareLaunchArgument('energy_move_per_m', default_value='', description='이동 1 m당 소모 (%, 0.05, 로봇과 같게)'),
+        DeclareLaunchArgument('energy_idle_per_s', default_value='', description='정지 소모 (%/s, 0.002, 로봇과 같게)'),
+        DeclareLaunchArgument('energy_speed_mps', default_value='', description='평균 주행 속도 (m/s, 0.5)'),
         DeclareLaunchArgument(
-            'battery_weight', default_value='0.0',
-            description='비용 + 이 값 × (필요 배터리 / 남은 배터리) [m]. 배터리가 많은 로봇이 먼 작업을 맡는다. 0이면 끔'),
+            'energy_path_factor', default_value='', description='직선 거리 → 경로 길이 비율 (1.3, 가짜 로봇 1.0)'),
         DeclareLaunchArgument(
-            'interrupt', default_value='false',
-            description='작업 중 배터리 부족 인터럽트 (3단계): 픽업 전인데 남은 경로 + 충전기까지 모자라면 작업을 되돌리고 바로 충전'),
+            'battery_weight', default_value='',
+            description='비용 + 이 값 × (필요 배터리 / 남은 배터리) [m] (0.0이면 끔). 배터리가 많은 로봇이 먼 작업을 맡는다'),
         DeclareLaunchArgument(
-            'interrupt_reserve_percent', default_value='2.0',
-            description='인터럽트 판단 여유 (%, 배정 여유 5 %보다 작게 둬 배정 직후 바로 끊기지 않게)'),
+            'interrupt', default_value='',
+            description='작업 중 배터리 부족 인터럽트 (3단계) true/false (false): 픽업 전인데 남은 경로 + 충전기까지 모자라면 '
+                        '작업을 되돌리고 바로 충전'),
         DeclareLaunchArgument(
-            'stations_file', default_value=os.path.join(share, 'config', 'stations.yaml'),
-            description='충전기(charger_*)·대기 위치(wait_*) 스테이션 파일 (world 좌표). 식당은 stations_restaurant.yaml'),
+            'interrupt_reserve_percent', default_value='',
+            description='인터럽트 판단 여유 (%, 2.0. 배정 여유 5 %보다 작게 둬 배정 직후 바로 끊기지 않게)'),
         DeclareLaunchArgument(
-            'map_origin_in_world', default_value='[-0.0439, 1.4712, -0.00088]',
-            description='world에서 본 map 원점 [x, y, yaw] (작업 생성기와 같게). 식당은 [0, 0, 0]'),
+            'stations_file', default_value='',
+            description='충전기(charger_*)·대기 위치(wait_*) 스테이션 파일 (world 좌표, stations.yaml). 상대 이름이면 '
+                        'config/ 아래. 식당은 stations_restaurant.yaml'),
+        DeclareLaunchArgument(
+            'map_origin_in_world', default_value='',
+            description='world에서 본 map 원점 [x, y, yaw] (작업 생성기와 같게, 물류센터 [-0.0439, 1.4712, -0.00088]). '
+                        '식당은 [0, 0, 0]'),
         DeclareLaunchArgument(
             'assignments_csv', default_value='',
             description='할당 호출 기록 파일. 비우면 기록하지 않는다 (하네스가 실행마다 경로를 준다)'),
@@ -185,7 +185,9 @@ def generate_launch_description():
             description='우선순위 aging 비율 (s당). 비우면 설정 파일 값 (기본 0.0, 식당 1.667). 비교 실험에서만 준다'),
         DeclareLaunchArgument(
             'extra_params_file', default_value='',
-            description='fleet_manager.yaml 위에 얹을 파라미터 파일 (식당 시연: config/fleet_manager_restaurant.yaml). 비우면 없음'),
+            description='fleet_manager.yaml 위에 얹을 파라미터 파일. 쉼표로 여러 개면 차례로, 상대 이름이면 config/ 아래 '
+                        '(식당 시연: fleet_manager_restaurant.yaml, 푸드코트 수시 충전: '
+                        'fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml). 비우면 없음'),
         DeclareLaunchArgument(
             'zones_file', default_value=os.path.join(share, 'config', 'zones.yaml'),
             description='구역 허가 대상 구역 목록'),

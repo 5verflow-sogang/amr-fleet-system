@@ -1,0 +1,68 @@
+# 푸드코트 수시 충전 비교 (가짜 로봇, 식당 스테이션). 서버·가짜 로봇 5대(압축 배터리)·작업 생성기. 장애 주입 없음.
+# 같은 seed는 같은 주문 일정 (foodcourt_burst.yaml: 한가함 → 몰림 → 한가함 두 번). 충전기 3개(charger_c1~c3).
+#   L: legacy 자동 충전 (30 % 밑만, 최소 운영 2대, 에너지 예측 배정) - 기존 정책을 식당 조건에 그대로
+#   O: 수시 충전 (fleet_manager_foodcourt.yaml: 유휴 시 85 % 밑이면 충전, 수요가 늘면 기회 충전 취소)
+#
+#   python3 tools/harness/run.py fleet_foodcourt_battery -n 1 --set policy=O --label o
+#   python3 tools/harness/run.py fleet_foodcourt_battery -n 1 --set policy=O --set load=rush --label o_rush
+#   tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=L --label l
+#
+# 압축 배터리(fake_robots_battery.yaml: 이동 0.1 %/m, 정지 0.01 %/s, 충전 0.5 %/s, 시작 95/80/65/50/40 %)는 실험 전용이다.
+# 실제 로봇 BT 값(0.05 %/m, 0.002 %/s)이 아니다. 서버 에너지 모델은 가짜 로봇과 같게 준다.
+# 지표 (summary): fleet.battery_min·battery_depleted·charging_max·serviceable_min·charges·charges_opportunity·
+# charge_cancels·charger_overlap(충전소 중복 점유), 배송·회수는 fleet.tasks_completed·assign_wait_s.*·task_time_s.p95·tasks_failed_*
+name: fleet_foodcourt_battery
+packages: amr_fleet_manager
+num_robots: 5
+use_sim_time: false
+seed_base: 1
+timeout_s: 1500
+params:
+  policy: O
+  # 주문 일정 (burst | rush): config/scenarios/foodcourt_{load}.yaml. rush는 몰림이 2 s 간격이라 기회 충전 회수를 본다
+  load: burst
+  num_robots: 5
+  algorithm: nearest
+  duration_s: 1080
+param_sets:
+  policy:
+    # L: launch 인자로 legacy를 켠다 (식당 설정 위)
+    L: {extra: '', charge_args: 'charging:=true charging_policy:=legacy charge_low_percent:=30.0 min_in_service:=2
+         energy_check:=true'}
+    # O: 충전 인자를 넘기지 않아 푸드코트 프로필 값을 쓴다 (launch 인자가 프로필을 덮지 않는지도 같이 본다).
+    # ros2 launch는 빈 값(charging:=)을 받지 않으므로 인자 자체를 뺀다
+    O: {extra: ',fleet_manager_foodcourt.yaml', charge_args: ''}
+processes:
+  - name: fleet_manager
+    # 에너지 모델은 가짜 로봇 fake_robots_battery.yaml과 같은 값 (이동 0.1 %/m, 정지 0.01 %/s, 1 m/s, 직선)
+    cmd: >-
+      ros2 launch amr_fleet_manager fleet_manager.launch.py algorithm:={algorithm}
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch station_clearance_m:=0.0
+      extra_params_file:=fleet_manager_restaurant.yaml{extra}
+      stations_file:=stations_restaurant.yaml map_origin_in_world:='[0.0, 0.0, 0.0]'
+      {charge_args}
+      energy_move_per_m:=0.1 energy_idle_per_s:=0.01 energy_speed_mps:=1.0 energy_path_factor:=1.0
+    ready_topic: /fleet/heartbeat
+  - name: fake_robots
+    cmd: >-
+      ros2 launch amr_fleet_manager fake_robots.launch.py count:={num_robots} config:=fake_robots_restaurant.yaml
+      battery_config:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/fake_robots_battery.yaml
+    settle_s: 3
+  - name: rosbag
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*'
+    settle_s: 3
+  - name: task_generator
+    cmd: >-
+      ros2 launch amr_fleet_manager task_generator.launch.py seed:={seed} schedule_out:={run_dir}/tasks.json
+      map_origin_in_world:="[0.0, 0.0, 0.0]"
+      stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
+      scenario_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/scenarios/foodcourt_{load}.yaml
+driver:
+  mode: wait
+  use_sim_time: false
+  duration_s: "{duration_s}"
+postprocess:
+  - name: fleet_metrics
+    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms 0 --num-robots {num_robots}
+  - name: fleet_plot
+    cmd: ros2 run amr_fleet_manager fleet_plot {run_dir}

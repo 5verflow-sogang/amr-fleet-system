@@ -58,6 +58,17 @@ per_m = move_per_m + idle_per_s / speed_mps        # 이동 소모 + 가는 동�
 
 할당 알고리즘(`assign_nearest`·`assign_load_balance`·`assign_hungarian`)은 `feasible`(기본 None)을 받는다. 배터리가 모자란 로봇은 그 작업에서만 빠지고 짧은 작업은 계속 받는다. 아무도 못 맡는 작업은 `unassigned`로 큐에 남는다. 탐욕 알고리즘은 그 로봇을 다음 작업에 쓰고, Hungarian은 못 맡는 짝을 아주 큰 비용으로 넣었다가 매칭에 들어오면 버린다.
 
+### 수시 충전 계산 (`charging`, `energy`, 푸드코트 명세 A)
+
+`charging.policy='opportunity'`일 때만 쓰는 순수 계산. 순서·회수·장부는 `amr_fleet_manager` dispatcher가 한다.
+
+- `DemandEstimator`: λ = 최근 `demand_window_s` 동안 처음 들어온 일반 작업 수 / 창, T̄ = 완료 작업 수행 시간(배정 → 완료) 최근 20건 평균 (없으면 `service_time_default_s`). 시각이 거꾸로 가면 비운다
+- `required_robots`: `clamp(max(min_in_service, 진행 + 대기, ceil(λ·T̄/target_utilization) + reserve_robots), 0, 운영 가능)`
+- `predicted_idle_s`: λ = 0이면 `idle_horizon_s`, 아니면 `min(idle_horizon_s, (여유 대수 + 1) / λ)`
+- `recall_key`: 회수 순서 (대기 작업을 맡을 수 있는 로봇 → 예약 < 이동 < 도킹 < 충전 → 배터리 높은 순 → id)
+- `energy.opportunity_gain`: 순이득 = min(쓸 수 있는 유휴 × 충전 속도, 목표 − 도착 배터리) − (이동 + 출차 + 도킹 대기 소모)
+- `ChargeConfig` 검사는 opportunity일 때만 더한다 (`low < opportunity_start ≤ 100`, 시간·계수 범위, `peaks`와 같이 못 씀)
+
 ### 작업 할당 (설계 초안)
 
 > 상태: 알고리즘 3종 구현 완료(2주차). 기본 알고리즘 선택과 비교 실험은 아래 미결 참고. 호출 흐름은 [architecture.md 5-1절](../../../docs/architecture.md#5-1-작업-요청--할당--이동--완료-보고-중앙집중-모드) 4~5번이다.

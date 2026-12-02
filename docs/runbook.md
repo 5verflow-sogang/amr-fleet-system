@@ -58,6 +58,22 @@ docker compose exec fleet bash -c 'source /ros2_ws/install/setup.bash && ros2 to
 - 로봇은 장애 주입기를 거친 `/amr_0N/fleet/*`(네임스페이스 안 상대 이름 `fleet/*`)를 구독한다. 자세한 동작은 [amr_fleet_manager README](../src/fleet/amr_fleet_manager/README.md).
 - 서버를 강제종료하는 실험 조건은 `fleet_manager.launch.py`의 `kill_at_s`·`restart_after_s` 인자로 건다(하네스가 쓴다).
 
+### 푸드코트: 수시 충전 (11/29)
+
+```bash
+# Gazebo 식당 5대 + Nav2 + 수시 충전 (컨테이너 안)
+ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
+    robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml \
+    map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' \
+    fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+
+# 확인
+ros2 param get /fleet_manager charging.policy          # opportunity
+
+# 가짜 로봇 비교 (Gazebo 없이, 약 20분): legacy L / 수시 O
+tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set load=rush --label o_rush
+```
+
 ### GPU 사용 (NVIDIA)
 
 `perception`에 GPU를 붙인다. GPU가 없는 PC에서는 이 옵션 없이 실행한다.

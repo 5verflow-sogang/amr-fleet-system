@@ -321,6 +321,29 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 
 ### 4-7. 푸드코트 수시 충전과 CCTV 혼잡도 (11/29)
 
+> 상태: 구현·테스트 (기능 개선 명세 A). 기본값은 모두 예전 동작이고 푸드코트 프로필에서만 켠다.
+
+**켜는 법**
+
+| 기능 | 켜기 | 끄기(기본) |
+| --- | --- | --- |
+| 수시 충전 (A) | `fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml` (system.launch) 또는 `extra_params_file:=...` (fleet_manager.launch) | `charging.policy: legacy` (예전 자동 충전) |
+
+`fleet_manager.launch.py`의 충전·에너지 인자(`charging`, `charging_policy`, `charge_low_percent`, `min_in_service`, `stations_file`,
+`map_origin_in_world`, `peaks` 등)는 이제 **비우면 넘기지 않는다**. 예전에는 launch 기본값이 `extra_params_file` 뒤에 덮어써
+프로필의 충전 설정이 꺼졌다. 비운 인자는 `fleet_manager.yaml` → `extra_params_file` 순서의 값을 쓰고, 그 기본값은 예전 launch
+기본값과 같다. `stations_file`은 상대 이름이면 `amr_fleet_manager/config/` 아래다.
+
+**수시 충전 (`charging.policy: opportunity`)** — 순서와 규칙은 `amr_fleet_manager/dispatcher.py` 수시 충전 절
+
+- 필수 충전: `low_percent`(30 %) 미만 유휴 로봇을 빈 충전기로 보낸다. 최소 운영 대수로 묶지 않는다(부족은 로그). 충전기까지 갈 배터리가 없다고 추정되면 보내지 않고 알린다. 빈 충전기가 없으면 기회 충전 로봇 하나를 비켜 세운다
+- 일반 업무를 먼저 맡긴 뒤: 필요 대수 = `max(min_in_service, 진행 + 대기 작업, ceil(λ × T̄ / target_utilization) + reserve_robots)` (λ: 최근 `demand_window_s` 새 일반 작업률, T̄: 배정 → 완료 이동평균, 대기 작업은 일하지 않는 로봇이 맡을 수 있는 것만). 대기 작업이 있는데 기회 충전 로봇으로 모자라면 `charging.busy_target_percent`(0이면 끔) 이상 충전한 필수 충전도 업무로 돌린다. 운영 가능 대수가 모자라면 기회 충전만 회수한다 (대기 작업을 맡을 수 있는 로봇 → 업무 복귀가 빠른 단계 → 배터리 높은 순)
+- 남는 유휴 로봇: `min_idle_s` 뒤 `opportunity_start_percent`(85 %) 밑이고 cooldown이 아니며 순이득 ≥ `min_net_gain_percent`이면 충전기 3개 안에서 100 %까지 충전
+- 취소: 기존 `TaskAssignment.ACTION_CANCEL`을 같은 `assignment_id`로 최종 보고(`TaskStatus`)까지 재전송. 로봇이 다시 IDLE을 보고해야 새 업무를 준다. 재전송 한도를 넘으면 그 로봇을 격리(업무 안 줌)하고, 로봇이 그 작업 없이 IDLE을 보고하면 취소된 것으로 정리한다. `FAILED + ASSIGN_CANCELED`라 일반 업무 실패로 세지 않는다
+- 출차: 로봇 BT에는 출차 단계가 없다(다음 이동이 곧 출차). 충전을 끝낸 로봇이 보고한 위치가 충전기 반경(0.5 m)을 벗어나야 그 충전기를 놓는다
+- 작업 ID: 필수 `charge_<로봇>_<n>`(예전과 같다), 기회 `charge_opp_<로봇>_<n>`. 하네스 지표 `fleet.charges_opportunity`, `fleet.charge_cancels`, `fleet.charger_overlap`
+- 로그: 충전 예약·취소·끝·출차 확인·격리·운영 부족 한 줄씩, 수요 요약은 바뀔 때만
+
 **CCTV 사람 관측** (`amr_msgs/CctvPeople`, `CctvPerson`)
 
 | 필드 | 뜻 |
