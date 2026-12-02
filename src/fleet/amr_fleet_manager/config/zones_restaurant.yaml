@@ -1,18 +1,58 @@
-# 구역 허가(ZoneRequest/ZoneGrant) 대상 구역, 식당. 한 방향 구역: 같은 입구로 들어온 로봇끼리 2대까지 같이
-# 들어가고, 다른 입구로 온 로봇은 구역이 빌 때까지 기다린다 (amr_fleet_core traffic/zones.py 'one_way'). 넓은 통로는 허가 없음.
+# 구역 허가(ZoneRequest/ZoneGrant) 대상 구역, 식당. 한 대 폭 통로 구간마다 한 방향 구역: 같은 입구로 들어온 로봇끼리
+# capacity대까지 같이 들어가고, 다른 입구로 온 로봇은 구역이 빌 때까지 기다린다 (amr_fleet_core traffic/zones.py 'one_way').
+# 교차점과 넓은 통로는 허가 없음 (교차점은 두 방향 연속 빈 칸이 다 길어 한 대 폭 칸이 아니다).
 # 자동 생성: amr_fleet_core.traffic.permit_zones (restaurant_gt.yaml, stations_restaurant.yaml). 손으로 고치지 말고 다시 만든다.
-# 기준: 통로 폭 < 1.42 m (두 대가 마주 지나갈 최소 폭: 2 x (몸 폭 0.537 + 위치 오차 2 x 0.05) + 안전선 3 x 0.05),
-# 정차 자리 사이 최단 경로가 1 m 이상 지나는 곳, 긴 방향 양 끝 여유 0.6 m,
-# 남북·동서 통로 구간마다 사각형 하나, 겹치는 구간은 한 구역으로, 정차 자리는 뺀다. 검토 그림: 같은 이름의 .png (--png로 다시 그린다)
+# 기준: 로봇 눈 폭(restaurant_gt.yaml + restaurant_loc.yaml (둘 중 하나라도 막힌 곳)) 0.937 m 이상 1.474 m 미만
+# (한 대 = MPPI 키운 몸 0.737 + 5° 비틀림 0.05 + 따라가기 ±0.05 + costmap 한 칸 0.05, 두 대 = 2 x 0.737; amr_bringup nav2_profile과
+# 값 일치 테스트), 길이 0.565 m 이상, 정차 자리 사이 최단 경로가 지나거나 양 끝이 넓은 곳으로 열린 통로,
+# 길이 방향 양 끝 여유 0.35 m(이웃 구간과 겹치기 전까지), 정차 자리는 뺀다, 정원 = 구역 길이에 0.965 m 간격으로
+# 서는 대수(상한 2).
+# 검토 그림: 같은 이름의 .png (--png로 다시 그린다)
 #
 # area_world: [x_min, x_max, y_min, y_max] (m, Gazebo world 좌표 = 식당 map 좌표). 로봇 측 규칙은 zones.yaml과 같다.
-# areas_world: 사각형 여러 개로 된 구역. 로봇이 하나라도 안에 있으면 구역 안이다 (amr_zone_client).
 zones:
-  - id: narrow_01
+  - id: lane_ns_01
     one_way: true
     capacity: 2
-    areas_world:
-      - [5.3, 10.6, -0.35, 0.65]
-      - [7.7, 8.2, -2.65, 0.25]
-      - [7.7, 8.2, 0.05, 3]
-    description: 통로 폭 1.36 m 이하, 통로 3구간 8.2 m². 안의 정차 자리 없음
+    area_world: [-4.65, -3.8, -2.15, -0.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
+  - id: lane_ns_02
+    one_way: true
+    capacity: 2
+    area_world: [-1.6, -0.75, -5.15, -3.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
+  - id: lane_ns_03
+    one_way: true
+    capacity: 2
+    area_world: [-1.6, -0.75, -2.15, -0.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
+  - id: lane_ns_04
+    one_way: true
+    capacity: 2
+    area_world: [-1.6, -0.75, 0.85, 2.55]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.44 m². 안의 정차 자리 없음
+  - id: lane_ns_05
+    one_way: true
+    capacity: 2
+    area_world: [1.45, 2.3, -2.15, -0.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.44 m². 안의 정차 자리 없음
+  - id: lane_ew_01
+    one_way: true
+    capacity: 2
+    area_world: [5.4, 7.7, -0.1, 0.45]
+    description: 동서 통로 폭 0.97~1.05 m, 길이 2.30 m, 1.26 m². 안의 정차 자리 없음
+  - id: lane_ns_06
+    one_way: true
+    capacity: 2
+    area_world: [7.7, 8.2, -2.55, 0]
+    description: 남북 통로 폭 0.97~0.97 m, 길이 2.55 m, 1.27 m². 안의 정차 자리 없음
+  - id: lane_ns_07
+    one_way: true
+    capacity: 2
+    area_world: [7.7, 8.2, 0.3, 2.9]
+    description: 남북 통로 폭 0.97~0.97 m, 길이 2.60 m, 1.30 m². 안의 정차 자리 없음
+  - id: lane_ew_02
+    one_way: true
+    capacity: 2
+    area_world: [8.2, 10.5, -0.1, 0.45]
+    description: 동서 통로 폭 0.97~1.05 m, 길이 2.30 m, 1.27 m². 안의 정차 자리 없음

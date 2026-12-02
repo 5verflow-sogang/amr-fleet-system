@@ -299,8 +299,9 @@ def test_load_zones(tmp_path):
 def test_load_restaurant_one_way_zone_in_map_frame(tmp_path):
     """한 방향 구역은 모양도 읽는다 (입구를 RobotState 위치로 본다). world → map은 스테이션과 같은 원점."""
     shipped = Path(__file__).resolve().parents[1] / 'config' / 'zones_restaurant.yaml'
-    (zone,) = load_zones(str(shipped), [0.0, 0.0, 0.0])
-    assert zone.one_way and zone.capacity == 2 and len(zone.rects) == 3
+    zones = load_zones(str(shipped), [0.0, 0.0, 0.0])
+    # 한 대 폭 통로 구간마다 사각형 하나 (12/3, amr_fleet_core permit_zones)
+    assert len(zones) >= 4 and all(z.one_way and len(z.rects) == 1 and z.capacity >= 1 for z in zones)
 
     path = tmp_path / 'zones.yaml'
     path.write_text('zones:\n  - id: a\n    one_way: true\n    area_world: [1.0, 3.0, 0.0, 0.5]\n')

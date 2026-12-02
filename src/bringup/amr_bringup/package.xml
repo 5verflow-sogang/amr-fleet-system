@@ -46,6 +46,8 @@
   <!-- 관제 대시보드(dashboard/)가 rosbridge WebSocket으로 토픽을 주고받는다 (docker-compose dashboard 서비스) -->
   <exec_depend>rosbridge_server</exec_depend>
 
+  <!-- test_permit_zone_widths: 관제 구역 생성기(amr_fleet_core permit_zones)의 통로 폭 기준이 nav2_profile 원본과 같은지 -->
+  <test_depend>amr_fleet_core</test_depend>
   <test_depend>python3-pytest</test_depend>
   <test_depend>launch</test_depend>
   <test_depend>launch_ros</test_depend>
