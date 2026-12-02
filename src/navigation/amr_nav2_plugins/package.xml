@@ -28,6 +28,8 @@
   <exec_depend>nav2_navfn_planner</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <!-- test_plugin_loadable이 inner_plugin 기본값(NavFn)을 찾는다. CI는 test_depend까지만 설치한다 (ci.yml) -->
+  <test_depend>nav2_navfn_planner</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
