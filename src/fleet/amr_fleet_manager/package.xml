@@ -13,6 +13,8 @@
   <!-- congestion: 손님 정답 위치(Odometry), costmap 마스크(OccupancyGrid)·필터 정보. 단위 테스트에서도 import한다 -->
   <depend>nav_msgs</depend>
   <depend>nav2_msgs</depend>
+  <!-- 혼잡도 노드 source:=cctv의 구역·카메라 상태 (/fleet/congestion_health). 테스트에서도 쓴다 -->
+  <depend>diagnostic_msgs</depend>
   <!-- config/zones.yaml, 시나리오·스테이션 yaml 읽기. 단위 테스트에서도 쓴다 -->
   <depend>python3-yaml</depend>
   <exec_depend>launch</exec_depend>

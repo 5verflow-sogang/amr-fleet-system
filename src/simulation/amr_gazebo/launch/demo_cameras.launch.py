@@ -2,6 +2,9 @@
 
     ros2 launch amr_gazebo demo_cameras.launch.py                      # config/demo_cameras_restaurant.yaml 전부
     ros2 launch amr_gazebo demo_cameras.launch.py cameras:=top,west    # 일부만 (CPU 렌더링 부담 줄이기)
+    # 천장 CCTV (녹화 카메라와 다른 모델로 같이 띄운다)
+    ros2 launch amr_gazebo demo_cameras.launch.py name:=cctv_cameras \
+        config:=$(ros2 pkg prefix amr_gazebo)/share/amr_gazebo/config/cctv_cameras_restaurant.yaml
 
 토픽: /demo_cam/<이름>/image (sensor_msgs/Image). 녹화는 ros2 bag record로 따로 한다.
 """
@@ -35,9 +38,9 @@ def _spawn(context):
     sdf.close()
     use_sim_time = arg('use_sim_time').lower() == 'true'
     return [
-        Node(package='ros_gz_sim', executable='create', arguments=['-file', sdf.name, '-name', 'demo_cameras'],
+        Node(package='ros_gz_sim', executable='create', arguments=['-file', sdf.name, '-name', arg('name')],
              output='screen'),
-        Node(package='ros_gz_bridge', executable='parameter_bridge', name='demo_cameras_bridge',
+        Node(package='ros_gz_bridge', executable='parameter_bridge', name=f'{arg("name")}_bridge',
              arguments=bridge_args(selected), parameters=[{'use_sim_time': use_sim_time}], output='screen'),
     ]
 
@@ -47,5 +50,8 @@ def generate_launch_description():
         DeclareLaunchArgument('config', default_value='', description='카메라 yaml (기본 config/demo_cameras_restaurant.yaml)'),
         DeclareLaunchArgument('cameras', default_value='', description='쓸 카메라 이름 목록 (쉼표). 비우면 전부'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument(
+            'name', default_value='demo_cameras',
+            description='Gazebo 모델 이름 (브리지 노드는 <이름>_bridge). 카메라 묶음 둘을 같이 띄우려면 다르게 준다'),
         OpaqueFunction(function=_spawn),
     ])

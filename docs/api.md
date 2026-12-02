@@ -147,7 +147,9 @@ dot -Tpng frames_*.gv -o tf_tree.png
 | 혼잡도 | `/fleet/congestion` | 토픽 | `amr_msgs/msg/ZoneCongestionArray` | `amr_fleet_manager` `congestion_node` | `amr_fleet_manager`(할당), 대시보드 | 2 Hz ([4-5절](#4-5-혼잡도-d1-115-민지-제안)) |
 | 혼잡도 | `/fleet/congestion_mask` | 토픽 (transient local) | `nav_msgs/msg/OccupancyGrid` | `amr_fleet_manager` `congestion_node` | Nav2 costmap 필터 (keepout·speed) | 2 Hz |
 | 혼잡도 | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | 토픽 (transient local) | `nav2_msgs/msg/CostmapFilterInfo` | `amr_fleet_manager` `congestion_node` | Nav2 costmap 필터 | 시작할 때 한 번 |
+| 혼잡도 | `/fleet/congestion_health` | 토픽 | `diagnostic_msgs/msg/DiagnosticArray` | `amr_fleet_manager` `congestion_node` (`source:=cctv`) | 운영자·로그 | 2 Hz, 구역·카메라 상태 ([4-7절](#4-7-푸드코트-수시-충전과-cctv-혼잡도-1129)) |
 | CCTV | `/fleet/cctv_people` | 토픽 | `amr_msgs/msg/CctvPeople` | `amr_cctv_perception` `cctv_node` | `congestion_node` (`source:=cctv`) | 카메라마다 인식 주기 (식당 1 Hz) |
+| CCTV | `/fleet/cctv_status` | 토픽 | `diagnostic_msgs/msg/DiagnosticArray` | `amr_cctv_perception` `cctv_node` | 운영자·로그 | 1 Hz |
 | 로봇 | `docking/dock` | 액션 | `amr_msgs/action/Dock` | `amr_docking` | `amr_bt` | BT가 요청할 때 |
 | 로봇 | `aruco_pose` | 토픽 | `geometry_msgs/msg/PoseWithCovarianceStamped` | `amr_docking` `aruco_localizer` | `kidnap_recovery` (연결 예정, 민지) | 위치를 잃었을 때(복구 상태 ≠ tracking) 마커판이 보이면 최대 5 Hz |
 
@@ -321,6 +323,30 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 
 ### 4-7. 푸드코트 수시 충전과 CCTV 혼잡도 (11/29)
 
+> 상태: 구현·테스트 (기능 개선 명세 A·B). 기본값은 모두 예전 동작이고 푸드코트 프로필에서만 켠다.
+
+**켜는 법**
+
+| 기능 | 켜기 | 끄기(기본) |
+| --- | --- | --- |
+| 수시 충전 (A) | `fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml` (system.launch) 또는 `extra_params_file:=...` (fleet_manager.launch) | `charging.policy: legacy` (예전 자동 충전) |
+| CCTV 혼잡도 (B) | system.launch `congestion:=restaurant congestion_source:=cctv` (천장 CCTV 스폰 + `amr_cctv_perception` + 혼잡도 `source:=cctv`) | `congestion_source:=ground_truth` |
+
+`fleet_manager.launch.py`의 충전·에너지 인자(`charging`, `charging_policy`, `charge_low_percent`, `min_in_service`, `stations_file`,
+`map_origin_in_world`, `peaks` 등)는 이제 **비우면 넘기지 않는다**. 예전에는 launch 기본값이 `extra_params_file` 뒤에 덮어써
+프로필의 충전 설정이 꺼졌다. 비운 인자는 `fleet_manager.yaml` → `extra_params_file` 순서의 값을 쓰고, 그 기본값은 예전 launch
+기본값과 같다. `stations_file`은 상대 이름이면 `amr_fleet_manager/config/` 아래다.
+
+**수시 충전 (`charging.policy: opportunity`)** — 순서와 규칙은 `amr_fleet_manager/dispatcher.py` 수시 충전 절
+
+- 필수 충전: `low_percent`(30 %) 미만 유휴 로봇을 빈 충전기로 보낸다. 최소 운영 대수로 묶지 않는다(부족은 로그). 충전기까지 갈 배터리가 없다고 추정되면 보내지 않고 알린다. 빈 충전기가 없으면 기회 충전 로봇 하나를 비켜 세운다
+- 일반 업무를 먼저 맡긴 뒤: 필요 대수 = `max(min_in_service, 진행 + 대기 작업, ceil(λ × T̄ / target_utilization) + reserve_robots)` (λ: 최근 `demand_window_s` 새 일반 작업률, T̄: 배정 → 완료 이동평균, 대기 작업은 일하지 않는 로봇이 맡을 수 있는 것만). 대기 작업이 있는데 기회 충전 로봇으로 모자라면 `charging.busy_target_percent`(0이면 끔) 이상 충전한 필수 충전도 업무로 돌린다. 운영 가능 대수가 모자라면 기회 충전만 회수한다 (대기 작업을 맡을 수 있는 로봇 → 업무 복귀가 빠른 단계 → 배터리 높은 순)
+- 남는 유휴 로봇: `min_idle_s` 뒤 `opportunity_start_percent`(85 %) 밑이고 cooldown이 아니며 순이득 ≥ `min_net_gain_percent`이면 충전기 3개 안에서 100 %까지 충전
+- 취소: 기존 `TaskAssignment.ACTION_CANCEL`을 같은 `assignment_id`로 최종 보고(`TaskStatus`)까지 재전송. 로봇이 다시 IDLE을 보고해야 새 업무를 준다. 재전송 한도를 넘으면 그 로봇을 격리(업무 안 줌)하고, 로봇이 그 작업 없이 IDLE을 보고하면 취소된 것으로 정리한다. `FAILED + ASSIGN_CANCELED`라 일반 업무 실패로 세지 않는다
+- 출차: 로봇 BT에는 출차 단계가 없다(다음 이동이 곧 출차). 충전을 끝낸 로봇이 보고한 위치가 충전기 반경(0.5 m)을 벗어나야 그 충전기를 놓는다
+- 작업 ID: 필수 `charge_<로봇>_<n>`(예전과 같다), 기회 `charge_opp_<로봇>_<n>`. 하네스 지표 `fleet.charges_opportunity`, `fleet.charge_cancels`, `fleet.charger_overlap`
+- 로그: 충전 예약·취소·끝·출차 확인·격리·운영 부족 한 줄씩, 수요 요약은 바뀔 때만
+
 **CCTV 사람 관측** (`amr_msgs/CctvPeople`, `CctvPerson`)
 
 | 필드 | 뜻 |
@@ -331,6 +357,18 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 | `people[].position` | map 바닥 좌표 (z = 0) |
 | `people[].track_id` | 카메라·실행 안에서만 이어지는 임시 번호 |
 | `people[].age_s` | 마지막 실제 관측 뒤 시간. 0이면 이번 프레임에 보임, > 0이면 잠깐 놓친 사람을 마지막 관측 위치로 유지 |
+
+**혼잡도 `source:=cctv`** (식당 값 `congestion_cctv_restaurant.yaml`)
+
+| 항목 | 정의 |
+| --- | --- |
+| 쓰는 묶음 | 카메라별 마지막 묶음이 `valid`이고 받은 지 `cctv.stale_timeout_s`(식당 8 s: 한 주기 묶음을 다 처리한 뒤 같이 내서 최대 약 두 바퀴 묵는다) 안. 잠깐 놓친 사람 유지는 인식 노드 `tracker.hold_frames`(1프레임)가 정하고, 여기서는 `age_s ≤ cctv.max_person_age_s`(8 s) 상한만 본다. 여러 카메라가 같은 사람을 보면 일대일로 합친다 (`cctv.fusion_distance_m` 1.2 m, 서로의 시야를 이만큼 넓혀 본다. `fusion_time_window_s` 0.6 s, 같은 카메라끼리는 안 합친다). 인식 노드가 한 주기 영상을 한꺼번에 꺼내 같이 내므로 같은 주기 묶음의 시각 차이는 0.2 s 안팎이다. 인식 노드는 카메라에서 12 m 넘는 사람을 버린다 |
+| 셀 수 있는 구역 | 그 카메라들의 시야(`cctv_coverage_restaurant.yaml`: 화면 ∩ 12 m)가 구역을 `cctv.min_coverage`(0.9) 이상 덮을 때 |
+| 관측 불가 구역 | `value = max(마지막 정상 값, cctv.unknown_congestion)`(0.7)을 평활 없이 바로. 다시 보이면 첫 새 값(raw)으로 시작. 마스크 63이라 치명 아님. `people_count`도 그 값에 맞춘 추정 인원 `max(본 사람 수, round(value × capacity))`이다 (0.7·정원 4 → 3명. 대시보드가 "혼잡 0명"을 띄우지 않게) |
+| 상태 | `/fleet/congestion_health`. 구역별 `people_count`·`seen_count`(실제로 본 사람 수)·`value`·`coverage`. `ZoneCongestion` 형식은 그대로다 |
+| 끊김 | 카메라만 끊기면 구역이 unknown(보수 값)으로 계속 발행된다. 혼잡도 노드 자체가 죽으면 Fleet은 예전처럼 `congestion_timeout_s` 뒤 직선 거리로 돌아가고, 마스크는 latched라 마지막 것이 남는다 (정답 위치 모드와 같다). 로봇 LiDAR·안전 노드는 늘 따로 돈다 |
+
+CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 68 % 속도). keepout은 예전 시연용으로 그대로 둔다.
 
 ## 5. 패키지별 인터페이스
 
@@ -423,7 +461,9 @@ ros2 topic pub --once /fleet/task_requests amr_msgs/msg/Task   "{task_id: collec
 
 | 종류 | 이름 | 타입 | 설명 |
 | --- | --- | --- | --- |
-| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | 손님 정답 위치. `<id>`는 동적 장애물 설정 파일에서 읽는다 |
+| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | `source:=ground_truth`(기본): 손님 정답 위치. `<id>`는 동적 장애물 설정 파일에서 읽는다 |
+| Subscribe | `/fleet/cctv_people` | `amr_msgs/msg/CctvPeople` | `source:=cctv`: 고정 카메라 사람 관측. 이때는 정답 위치를 구독하지 않는다 |
+| Publish | `/fleet/congestion_health` | `diagnostic_msgs/msg/DiagnosticArray` | `source:=cctv`: 구역별 valid·unknown(관측 불가)과 카메라별 ok·stale·invalid·no_data |
 | Publish | `/fleet/congestion` | `amr_msgs/msg/ZoneCongestionArray` | 2 Hz |
 | Publish | `/fleet/congestion_mask` | `nav_msgs/msg/OccupancyGrid` | 2 Hz, transient local |
 | Publish | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | `nav2_msgs/msg/CostmapFilterInfo` | 시작할 때 한 번, transient local |
