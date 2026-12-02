@@ -295,3 +295,32 @@ def test_carry_forward_adds_odom_motion_in_robot_frame():
     x, y, yaw = carry_forward((10.0, 3.0, 0.0), then, now)    # map에서는 그때 동쪽을 봄
     assert (x, y) == pytest.approx((11.0, 3.0)) and yaw == pytest.approx(math.pi / 2)
     assert carry_forward((1.0, 2.0, 3.0), then, then) == pytest.approx((1.0, 2.0, 3.0))   # 안 움직였으면 그대로
+
+
+def test_turning_samples_are_skipped_when_gated():
+    # 식당: 회전 중 낮은 일치율은 세지 않고, 연속 횟수를 0으로 되돌리지도 않는다
+    m = KidnapRecovery(RecoveryConfig(lost_checks=3, max_turn_rate=0.5))
+    assert m.step(0.0, 0.3, 0.05, 1.4) == [] and m.step(0.5, 0.3, 0.05, -1.4) == []
+    assert m.step(1.0, 0.3, 0.05, 1.0) == []
+    assert m.state == 'tracking' and m._low == 0
+    m.step(1.5, 0.3, 0.05, 0.1)
+    m.step(2.0, 0.3, 0.05, 1.4)       # 회전 중 표본: 건너뜀 (1번 센 것 유지)
+    m.step(2.5, 0.3, 0.05, 0.0)
+    assert m.state == 'tracking' and m._low == 2
+    assert m.step(3.0, 0.3, 0.05, 0.2) == [STOP, LOCAL_REINIT, NOMOTION] and m.state == 'settling'
+
+
+def test_turn_gate_off_by_default():
+    # 물류센터(max_turn_rate 0)는 예전처럼 회전 중에도 센다
+    m = KidnapRecovery(RecoveryConfig(lost_checks=3))
+    run(m, [(0.3, 0.05)] * 2)
+    assert m.step(1.0, 0.3, 0.05, 1.4) == [STOP, LOCAL_REINIT, NOMOTION]
+
+
+def test_no_rotation_goes_straight_to_next_attempt():
+    # 식당(allow_rotate false): 정지 settle_s 뒤 회전 없이 다음 시도(전역)
+    m = KidnapRecovery(RecoveryConfig(lost_checks=1, allow_rotate=False, settle_s=10.0, max_attempts=2))
+    m.step(0.0, 0.3, 1.0)
+    acts = [m.step(t, 0.3, 1.0) for t in (5.0, 10.0)]
+    assert ROTATE not in sum(acts, []) and acts[-1] == [STOP, REINIT, NOMOTION]
+    assert m.step(20.0, 0.3, 1.0) == [STOP] and m.state == 'failed'

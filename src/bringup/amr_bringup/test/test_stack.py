@@ -146,6 +146,12 @@ def test_body_picks_amcl_profile(body, profile):
     assert args(stack(body=body), 'localization.launch.py')['profile'] == profile
 
 
+@pytest.mark.parametrize('body, on', [('amr', 'false'), ('serving', 'true')])
+def test_kidnap_recovery_only_for_restaurant(body, on):
+    # 위치추정 건강 감시는 식당(serving)만 켠다. 물류센터는 그대로
+    assert args(stack(body=body), 'localization.launch.py')['kidnap_recovery'] == on
+
+
 def test_loc_map_explicit_path_is_used_as_is():
     assert localization_map('/maps/custom.yaml', '/maps/restaurant_gt.yaml') == '/maps/custom.yaml'
 

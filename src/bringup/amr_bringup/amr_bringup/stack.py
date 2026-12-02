@@ -144,9 +144,14 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
         Include('amr_odometry', 'sensor_filters.launch.py', dict(namespace=name, use_sim_time='true')),
     ]
     if opt.localization == 'amcl':
+        # 위치추정 건강 감시(kidnap_recovery): 식당(serving)만 켠다. 모든 주행 여유가 위치 오차 5 cm를 전제로 하므로 amcl이
+        # 튀면 로봇을 세우고 다시 잡는다. 물류센터는 하네스 kidnap 시나리오가 따로 띄우므로 그대로 끈다.
+        # 식당 임계값·회전 끔 근거: amr_localization config/kidnap_recovery_restaurant.yaml
         stack.append(Include('amr_localization', 'localization.launch.py', dict(
             namespace=name, map=opt.map, loc_map=localization_map(opt.loc_map, opt.map), profile=NAV2_PROFILE[opt.body],
-            start_map_server='true' if index == 0 else 'false', use_imu=opt.use_imu, initial_x=mx, initial_y=my, initial_yaw=myaw, use_sim_time='true')))
+            start_map_server='true' if index == 0 else 'false', use_imu=opt.use_imu,
+            initial_x=mx, initial_y=my, initial_yaw=myaw,
+            kidnap_recovery='true' if opt.body == 'serving' else 'false', use_sim_time='true')))
     elif opt.localization == 'ground_truth':
         # 식당 시연 녹화 전용 (물류센터 KPI에는 안 씀) - amr_localization README "정답 위치로 대신하기"
         stack.append(Include('amr_localization', 'ground_truth_localization.launch.py', dict(
