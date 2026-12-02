@@ -471,6 +471,8 @@ def run_once(scenario: dict, params: dict, run_dir: Path, overrides: Optional[Co
 
     if meta['outcome'] == 'completed':
         for step in render(scenario.get('postprocess', []), params):
+            if not enabled(step):   # 프로세스와 같은 enabled (예: 영상을 안 찍으면 mp4 변환도 건너뛴다)
+                continue
             with (log_dir / f"{step['name']}.log").open('w', encoding='utf-8') as f:
                 res = subprocess.run(step['cmd'], shell=True, executable='/bin/bash', stdout=f,
                                      stderr=subprocess.STDOUT)

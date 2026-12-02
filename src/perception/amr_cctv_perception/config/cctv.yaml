@@ -1,0 +1,51 @@
+# 고정 카메라(CCTV) 사람 인식 노드 (amr_cctv_perception cctv_node). 기능 개선 명세 B.3.
+# 보정 파일(calibration_file)은 launch가 amr_gazebo config/cctv_cameras_restaurant.yaml(스폰하는 바로 그 파일)을 넣는다.
+cctv_perception:
+  ros__parameters:
+    # 쓸 카메라 (보정 파일의 이름). 식당 천장 CCTV 다섯 대. 카메라마다 /fleet/cctv_people 묶음을 따로 낸다.
+    # 탑뷰(top, demo_cameras_restaurant.yaml)도 받지만 COCO 모델이 탑뷰 사람을 거의 못 잡는다 (README 측정)
+    camera_ids: [cctv_sw, cctv_s, cctv_se, cctv_nw, cctv_ne]
+    image_topic_pattern: /demo_cam/{camera}/image
+    # world → map (식당 정답 지도는 map = world)
+    map_origin_in_world: [0.0, 0.0, 0.0]
+    # 이 밖에 투영된 점은 버린다 [x_min, x_max, y_min, y_max] (식당 정답 지도 25 x 17 m)
+    map_bounds: [-12.5, 12.5, -8.5, 8.5]
+    # 카메라 바로 아래에서 이보다 먼 사람은 버린다 [m] (0이면 안 본다). 천장 카메라 12 m 밖은 재현율·위치 정확도가 크게
+    # 떨어지고(README 측정) 겹치는 카메라끼리 같은 사람을 두 번 셌다. 혼잡도 시야 파일(cctv_coverage)과 같은 12 m
+    max_range_m: 12.0
+    frame_id: map
+    # 카메라마다 최신 프레임만 이 주기로 처리한다 (밀린 프레임은 버린다). 실행 성능에 맞춰 낮춘다.
+    # 다섯 대 × 1280 추론이 맥 CPU에서 한 장 0.1 s 넘게 걸려 1 Hz (명세 시작값 5 Hz는 카메라 한 대 기준)
+    inference_rate_hz: 1.0
+    # valid=false heartbeat·진단 토픽 주기
+    status_rate_hz: 1.0
+    # 이 확신도 밑 검출은 쓰지 않는다 (검증용 시작값)
+    confidence_threshold: 0.35
+    # 프레임이 이 시간 넘게 안 오거나 이만큼 오래된 프레임이면 valid=false (노드 시계, use_sim_time이면 시뮬레이션 시간)
+    stale_timeout_s: 2.0
+    output_topic: /fleet/cctv_people
+    status_topic: /fleet/cctv_status
+    model:
+      # COCO 원본 (amr_detection detection_restaurant.yaml과 같은 모델, person만). 이미지가 /opt/models에 받아 둔다
+      path: /opt/models/yolov8n.pt
+      classes: [person]
+      device: cpu
+      # 원본 크기 (천장 카메라 12 m 안 재현율: 640이면 0.22~0.31, 1280이면 0.35~0.46, README 측정)
+      image_size: 1280
+      iou: 0.45
+      num_threads: 2
+    # 유지·삭제는 초가 아니라 이 카메라 프레임 수로 센다. 한 카메라 처리 간격(한 바퀴)이 카메라 수·추론 속도·RTF마다 다르다
+    # (11/29 맥 통합 실행 bag: 시뮬레이션 시간 중앙값 1.0 s, p90 1.6~2.2 s, 가장 길 때 3.4 s). 초(유지 1 s, 삭제 3 s)로
+    # 잡았을 때는 주기가 길면 한 번만 놓쳐도 사람이 빠지고 트랙이 지워졌다 (#378 리뷰)
+    tracker:
+      # 이만큼 이어 본 사람만 낸다 (한 프레임 오검출 거름). 주기 1 s면 1 s 늦다
+      confirm_hits: 2
+      # 이 카메라 프레임을 이만큼 넘게 이어서 못 보면 트랙을 지운다 [프레임]. 그 안에 다시 보이면 같은 트랙으로 바로 낸다.
+      # bag 주기(1 s)에서 예전 3 s와 같다
+      coast_frames: 3
+      # 이번 프레임에 안 보인 확정 트랙을 마지막 실제 관측 위치로 이 프레임 수까지 낸다 (CctvPerson.age_s > 0, 예측 위치
+      # 아님). 한 프레임 검출률이 약 0.55라 잠깐 놓친 사람을 0명으로 세지 않게 한다. 0이면 이번 프레임에 보인 사람만.
+      # bag 주기(1 s)에서 예전 유지 1 s와 같다 (12 m·합치기 1.2 m와 함께 인원 비 1.01, README. 수정 뒤 다시 잴 것)
+      hold_frames: 1
+      # 투영 오차(키·자세)를 반영한 측정 잡음 [m]
+      measurement_noise_std: 0.3

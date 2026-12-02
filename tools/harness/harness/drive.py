@@ -14,6 +14,9 @@ command: 셸 명령 하나를 끝날 때까지 돌린다(예: Nav2 목표를 보
 /clock이 없으면(가짜 로봇만 띄우는 시나리오) sim_s·rtf는 null이다.
 wait에 stop_after_tasks: N을 주면 /fleet/task_status에서 서로 다른 작업 N개가 COMPLETED가 되는 순간 stop_tail_s(기본 5 s,
 시뮬레이션 시간)만 더 기다리고 끝낸다. duration_s는 상한으로 남는다 (정면 대치처럼 작업 몇 개만 보는 장면).
+wait에 stop_on_t0_phase: "loading"(쉼표로 여럿)을 주면 /demo/t0이 가리키는 핵심 요청이 그 단계를 보고하는 순간 stop_tail_s만
+더 기다리고 끝낸다 (식당 1-1·1-2 2차 측정: 지표가 배식대 1.5 m 도착·도킹 시작까지라 그 뒤 녹화는 필요 없다). 못 닿으면
+duration_s까지 녹화한다. 비우면 끈다.
 segments·wait는 노드 시계(use_sim_time)로 기다린다. 시뮬레이션 시간으로 기다리는데 시계가 실제 60초 동안 멈추면
 (Gazebo가 죽음) 종료 코드 3으로 끝낸다 (clock_watch, #285 하연 리뷰).
 """
@@ -30,6 +33,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rosgraph_msgs.msg import Clock
 
 from clock_watch import ClockStall  # 같은 폴더 (runner가 이 파일을 스크립트로 부른다)
+from order_stop import OrderPhaseStop
 from proc import TIMEOUT, run_group
 
 # /clock이 60 s 안에 안 옴. runner가 기동 실패로 보고 다시 시도한다 (runner.DRIVE_NO_CLOCK과 같은 값)
@@ -102,17 +106,36 @@ def main(argv):
             spin_for(float(spec.get('then_wait_s', 0.0)))
         elif mode == 'wait':
             need = int(spec.get('stop_after_tasks') or 0)
+            order = OrderPhaseStop.parse(spec.get('stop_on_t0_phase'))
             done = set()
-            if need:
+            if need or order:
                 from amr_msgs.msg import TaskStatus   # 이 옵션을 쓰는 시나리오만 amr_msgs가 필요하다
                 from rclpy.qos import QoSProfile, ReliabilityPolicy
+
+                def on_status(m):
+                    if m.state == TaskStatus.STATE_COMPLETED:
+                        done.add(m.task_id)
+                    if order:
+                        order.on_status(m.task_id, m.phase)
                 node.create_subscription(
-                    TaskStatus, '/fleet/task_status',
-                    lambda m: done.add(m.task_id) if m.state == TaskStatus.STATE_COMPLETED else None,
-                    QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))   # Fleet 서버와 같은 QoS
-            spin_for(float(spec['duration_s']), until=(lambda: len(done) >= need) if need else None)
-            if need and len(done) >= need:
-                print(f'작업 {len(done)}개 완료: {spec.get("stop_tail_s", 5.0)} s 더 기다리고 끝낸다', file=sys.stderr, flush=True)
+                    TaskStatus, '/fleet/task_status', on_status,
+                    QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE))   # Fleet 서버와 같은 QoS
+            if order:
+                from rclpy.qos import DurabilityPolicy
+                from std_msgs.msg import Header
+                # demo_scene.py와 같은 QoS (latched): 늦게 붙어도 받는다
+                node.create_subscription(
+                    Header, '/demo/t0', lambda m: order.on_t0(m.frame_id),
+                    QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                               durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
+            def stop_now():
+                return bool((need and len(done) >= need) or (order and order.reached))
+            spin_for(float(spec['duration_s']), until=stop_now if (need or order) else None)
+            if stop_now():
+                why = f'핵심 요청 {order.task}이 {sorted(order.phases)} 단계' if order and order.reached \
+                    else f'작업 {len(done)}개 완료'
+                print(f'{why}: {spec.get("stop_tail_s", 5.0)} s 더 기다리고 끝낸다', file=sys.stderr, flush=True)
                 spin_for(float(spec.get('stop_tail_s', 5.0)))
         elif mode == 'command':
             # 명령의 출력은 이 프로세스의 stderr(drive.log)로 보낸다. stdout은 마지막 JSON 한 줄만 쓴다
