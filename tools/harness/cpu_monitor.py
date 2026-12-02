@@ -6,7 +6,8 @@
 열: time, cores(컨테이너가 쓴 코어 수), allowed_cores, cpu_pct(쓸 수 있는 코어 대비 %), host_cpu_pct(VM 전체, 참고),
 cores_<묶음>(sim·nav2·localization·fleet·perception·other). 계산은 harness/cpu.py.
 끝날 때 같은 폴더에 cpu_procs.csv(프로세스별 평균 코어 수, 큰 순서 40개)와 mem_procs.csv(프로세스별 처음·마지막·최대
-RSS MB, 마지막이 큰 순서 40개. 연속 운용 누수 확인)를 남긴다. 메모리 열은 mem_mb(컨테이너)·mem_mb_<역할>.
+RSS MB, 마지막이 큰 순서 40개. 연속 운용 누수 확인)를 남긴다. 메모리 열은 mem_mb(컨테이너, 파일 캐시 포함)·
+mem_mb_rss(프로세스 RSS 합, 누수 판정)·mem_mb_<역할>.
 """
 
 import argparse

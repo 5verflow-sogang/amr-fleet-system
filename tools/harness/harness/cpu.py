@@ -7,7 +7,8 @@
 - 사용률: 사용 코어 수 ÷ 컨테이너가 쓸 수 있는 코어 수(cgroup cpu.max, 없으면 CPU 수). docker --cpus로 기준 기기를 흉내 낼 수 있다
 - 호스트 사용률: /proc/stat (컨테이너 안에서도 VM 전체 값). 참고용
 - 묶음별 코어 수: /proc/<pid>/stat의 utime+stime을 명령줄로 묶는다 (시뮬레이터를 뺀 값을 보고하려고)
-- 메모리 (연속 4시간 운용, I15): 컨테이너 cgroup memory.current(없으면 프로세스 RSS 합)와 역할별 RSS 합 (MB).
+- 메모리 (연속 4시간 운용, I15): 컨테이너 cgroup memory.current(없으면 프로세스 RSS 합), 프로세스 RSS 합(mem_mb_rss),
+  역할별 RSS 합 (MB). memory.current에는 파일 캐시(rosbag·로그 쓰기)도 들어가 누수가 없어도 커지므로 누수 판정은 mem_mb_rss로 한다.
   프로세스별 처음·마지막·최대 RSS는 top_memory()로 본다 (누수는 마지막 − 처음)
 """
 
@@ -40,7 +41,7 @@ ROBOT_NS = re.compile(r'__ns:=/?(amr_\d+)')
 SERVER = re.compile(r'(amr_fleet_manager/fleet_manager\b|__node:=fleet_manager\b)')
 CSV_HEADER = (['time', 'cores', 'allowed_cores', 'cpu_pct', 'host_cpu_pct'] + [f'cores_{g}' for g in GROUP_NAMES]
               + ['cores_server', 'cores_tool', 'cores_robot_max', 'cores_robot_mean']
-              + ['mem_mb', 'mem_mb_sim', 'mem_mb_server', 'mem_mb_robot_max'])
+              + ['mem_mb', 'mem_mb_sim', 'mem_mb_server', 'mem_mb_robot_max', 'mem_mb_rss'])
 MB = 1024 * 1024
 
 
@@ -244,12 +245,13 @@ class Sampler:
             self.mem_first.setdefault(label, rss)
             self.mem_last[label] = rss
             self.mem_max[label] = max(self.mem_max.get(label, 0), rss)
+        rss = sum(by_label.values())
         total = self.read_cgroup_memory()
         if total is None:
-            total = sum(by_label.values())
+            total = rss
         robots = [v for k, v in roles.items() if k.startswith('amr_')]
         return {'mem_mb': total / MB, 'mem_mb_sim': sim / MB, 'mem_mb_server': roles.get('server', 0) / MB,
-                'mem_mb_robot_max': max(robots, default=0) / MB}
+                'mem_mb_robot_max': max(robots, default=0) / MB, 'mem_mb_rss': rss / MB}
 
     def top_memory(self, limit: int = 40) -> list:
         """마지막 RSS가 큰 순서로 [(이름, 처음 MB, 마지막 MB, 최대 MB)]. 누수는 마지막 − 처음으로 본다."""

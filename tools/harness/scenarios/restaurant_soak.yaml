@@ -2,10 +2,12 @@
 # 자동 충전 + 작업 4시간. 카메라는 뺀다 (RTF). 중단 없이 도는지와 메모리·지연 추이를 본다.
 #   label=soak  params="slot=s1"                              # 시뮬레이션 4시간 (s1: n2-32 일반 VM)
 #   label=soak_smoke  params="duration_s=600 slot=c1"          # 10분 스모크
-# 판정: 기동 뒤 끝까지 outcome completed, 요약 sys.mem_mb.growth(앞뒤 10 % 평균 차)·mem_procs.csv(프로세스별 처음·마지막 RSS),
+# 판정: 기동 뒤 끝까지 outcome completed, 요약 sys.mem_mb_rss.growth(프로세스 RSS 합, 앞뒤 10 % 평균 차. sys.mem_mb는
+#   파일 캐시 포함이라 참고)·mem_procs.csv(프로세스별 처음·마지막 RSS),
 #   fleet.tasks_completed 시간대별 추이(task_outcomes.csv), fleet.response_ms, 충전 교대(robot_states.csv mode)
 # 배터리는 압축하지 않은 실제 소모율(amr_bt 기본: 이동 1 m당 0.05 %, 정지 0.002 %/s)이라 계속 움직이면 1~2시간에
-# 한 번 충전한다. 충전기·대기 자리는 식당 정차 자리 파일(stations_file)에서 고른다 (#336)
+# 한 번 충전한다. 시작 배터리는 100·85·70·55·40 %로 흩어 첫 충전이 겹치지 않게 한다(amr_bt_battery_soak.yaml).
+# 충전기·대기 자리는 식당 정차 자리 파일(stations_file)에서 고른다 (#336)
 name: restaurant_soak
 packages: amr_bringup
 num_robots: 5
@@ -43,7 +45,7 @@ processes:
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
       guest_keep_away_m:=1.2 guest_avoid_peers:=true
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
-      stations_file:=stations_restaurant.yaml
+      stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
       idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
