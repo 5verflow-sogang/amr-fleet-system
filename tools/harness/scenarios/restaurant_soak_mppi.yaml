@@ -35,6 +35,9 @@ params:
   # restaurant_soak과 같게 (#397): 구역 클라이언트 켬 = 서버 대치 양보가 로봇에 닿는다. 구역 파일은 빈 것(구역 허가 끔)
   zone_client: "true"
   zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
+  # 식당 관제 교통 (12/3): 대치 양보 켬, 갇힘 판정 60 s. 좁은 통로 한 방향 허가는 끔(zones_none) - 같이 켜면 처리량 변화의
+  # 원인을 가를 수 없어 따로 잰다 (zones_file:=…/zones_restaurant.yaml)
+  fleet_params_file: fleet_manager_restaurant_traffic.yaml
 processes:
   - name: stack
     # body:=serving → nav2_profile restaurant (FollowPath = MPPI, controller → cmd_vel_controller → 평활기 → cmd_vel_nav)
@@ -43,6 +46,7 @@ processes:
       tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
       delay_ms:={delay_ms} loss_pct:={loss_pct}
       zone_client:={zone_client} zones_file:={zones_file} zone_stop_margin_m:=1.0
+      fleet_params_file:={fleet_params_file}
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
