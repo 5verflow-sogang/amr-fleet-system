@@ -28,12 +28,18 @@ params:
   charging: "true"
   charge_low_percent: "30.0"
   min_in_service: "3"
+  # 구역 클라이언트 켬 (12/2). 서버의 대치 양보(traffic.standoff, #352)는 구역 클라이언트가 받아 움직이는데 꺼져 있어서,
+  # 12/2 스모크에서 서버가 "대치 해소"를 8번 냈지만 비킨 로봇이 없었다. 구역 허가(zones_restaurant.yaml, 6인석 사이
+  # 통로에 한 대씩)도 같이 켜진다. 정지선 여유 1.0 m는 demo_restaurant와 같다
+  zone_client: "true"
 processes:
   - name: stack
     cmd: >-
       ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization}
       tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
       delay_ms:={delay_ms} loss_pct:={loss_pct}
+      zone_client:={zone_client} zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml
+      zone_stop_margin_m:=1.0
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
