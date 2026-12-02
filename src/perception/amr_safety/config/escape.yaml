@@ -1,0 +1,29 @@
+# 탈출 노드 (escape_node, safety.launch.py escape:=true, 식당 기본). 근거는 amr_safety/escape.py 머리말.
+# 몸 크기·앞 띠·옆 여유 같은 진행 경로 판정 값은 여기 적지 않는다: safety.launch.py가 안전 노드와 같은 파일
+# (safety.yaml + safety_restaurant.yaml)에서 읽어 넘긴다 (기준 하나, escape.RULE_KEYS).
+/**/escape:
+  ros__parameters:
+    escape:
+      cmd_vel_in_topic: cmd_vel_zone_limited   # launch가 안전 노드 입력 자리로 바꿔 준다
+      cmd_vel_out_topic: cmd_vel_escape        # 안전 노드 입력
+      rate: 20.0                # Hz. 탈출 명령 주기 (안전 노드 cmd_timeout 0.5 s보다 훨씬 짧게)
+      status_timeout: 0.5       # s. safety/status(10 Hz)가 이만큼 안 오면 탈출하지 않는다
+      # 진행 실패(Nav2 progress checker 0.5 m/10 s)보다 먼저. 안전 노드는 띠 경계에서 정지·해제를 0.1 s 단위로 되풀이할 수 있어
+      # (hysteresis 0.03 m) 2 s는 "잠깐 걸림"이 아니라 그 자리에서 못 나가는 것으로 본다
+      trigger_s: 2.0
+      linear: 0.05              # m/s. 1.5 s에 7.5 cm, 앞 띠 d(0.05) = 0.066 m
+      angular: 0.3              # rad/s. 1.5 s에 26°, 몸 모서리 약 0.12 m
+      step_s: 1.5               # s. 후보 하나를 내는 시간 (끝나면 다시 고른다)
+      attempt_s: 4.0            # s. 한 번 탈출 상한
+      target_clearance: 0.10    # m. e + s (위치 오차 0.05 + 안전선 0.05)
+      target_gain: 0.05         # m. 이미 0.10 밖에서 섰으면 지금보다 이만큼
+      min_progress: 0.02        # m. 목표(0.10)에 못 닿아도 이만큼 늘었으면 부분 성공 (옆 벽 7 cm 통로처럼 0.10이 불가능한 자리)
+      min_gain: 0.005           # m
+      reverse_penalty: 0.01     # m. 거의 같으면 후진보다 앞·회전
+      spot_radius: 1.0          # m. 같은 자리 (#395 DWA 탈출 반복 상한과 같다)
+      spot_window_s: 60.0
+      max_failures: 3           # 같은 자리 실패 3번 또는 시도 5번 → costmap 지우고 재계획
+      max_attempts: 5
+      replan_failures: 2        # 그 뒤 실패 2번 또는 시도 3번 → 포기
+      replan_attempts: 3
+      give_up_s: 60.0           # s. 포기한 자리에서 탈출 멈춤 (관제 stall_s 60 s가 대기 자리·작업 회수로 넘긴다)

@@ -84,3 +84,22 @@ def test_launch_profile_picks_config_files(profile, last):
     assert os.path.basename(files[0]) == 'safety.yaml'
     assert os.path.basename(files[-1]) == last
     assert all(os.path.exists(f) for f in files)
+
+
+@pytest.mark.parametrize('profile, escape, expected', [
+    ('restaurant', 'auto', True), ('warehouse', 'auto', False),
+    ('warehouse', 'true', True), ('restaurant', 'false', False)])
+def test_launch_escape_enabled(profile, escape, expected):
+    assert load_launch_module().escape_enabled(profile, escape) is expected
+
+
+def test_launch_escape_parameters_come_from_safety_files():
+    # 탈출 노드는 안전 노드와 같은 파일에서 몸·앞 띠·옆 여유를 받는다 (기준 하나)
+    module = load_launch_module()
+    params = module.escape_parameters('restaurant', 'cmd_vel_zone_limited')
+    assert (params['robot_length'], params['robot_width']) == pytest.approx((0.565, 0.537))
+    assert params['front_band_enabled'] is True
+    assert params['side_margin'] == pytest.approx(0.05)
+    assert params['escape.cmd_vel_in_topic'] == 'cmd_vel_zone_limited'
+    assert params['escape.cmd_vel_out_topic'] == module.ESCAPE_OUT_TOPIC == 'cmd_vel_escape'
+    assert set(params) - {'escape.cmd_vel_in_topic', 'escape.cmd_vel_out_topic'} <= set(module.ESCAPE_RULE_KEYS)

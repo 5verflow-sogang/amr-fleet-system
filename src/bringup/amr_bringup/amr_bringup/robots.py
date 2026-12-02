@@ -83,6 +83,8 @@ def cmd_vel_chain(zone_client: bool, safety: bool) -> dict:
     체인: cmd_vel_nav(Nav2) → 구역 클라이언트 → cmd_vel_zone_limited → 안전 노드 → cmd_vel.
     식당은 Nav2 안에서 controller_server → cmd_vel_controller → 속도 평활기 → cmd_vel_nav다 (smoother_topics).
     안전 노드가 최종 cmd_vel을 내는 것이 원칙이다 (9/28 회의). 둘 다 없으면 Nav2가 cmd_vel을 바로 낸다.
+    식당은 safety.launch.py가 안전 노드 바로 앞에 탈출 노드를 끼운다(safety_in → escape → cmd_vel_escape → 안전 노드).
+    탈출 명령도 안전 노드를 거친다 (amr_safety escape.py).
     """
     return {
         'nav_out': 'cmd_vel_nav' if (zone_client or safety) else 'cmd_vel',

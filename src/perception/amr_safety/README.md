@@ -32,6 +32,9 @@
 
 cmd_vel 체인: `cmd_vel_nav` (Nav2·`amr_control`) → `amr_zone_client` → `cmd_vel_zone_limited` → **`amr_safety`** → `cmd_vel`
 
+식당(`escape` 기본 `auto` = `profile:=restaurant`)은 안전 노드 바로 앞에 탈출 노드가 낀다:
+`cmd_vel_zone_limited` → `escape` → `cmd_vel_escape` → `safety` → `cmd_vel` (아래 "탈출" 절)
+
 ## 판정 규칙
 
 | 단계 | `speed_limit` | 조건 (하나라도) |
@@ -80,6 +83,32 @@ ros2 topic echo /amr_01/safety/status
 ```
 
 launch는 안전 노드와 함께 E-Stop 버튼 노드(`estop_button`)도 띄운다. RViz를 쓰지 않는 헤드리스 실험에서는 `estop_button:=false`로 끈다.
+
+## 탈출 (`escape_node`, 식당)
+
+의자·테이블·카운터에 붙어 진행 경로 정지가 이어질 때 Nav2 복구(진행 실패 10 s 뒤 고정 순서)를 기다리지 않고 "지금 멀어지는
+움직임"을 몇 초 안에 낸다. 규칙·근거는 [`amr_safety/escape.py`](amr_safety/escape.py) 머리말, 값은 `config/escape.yaml`.
+
+```
+Nav2(controller → 평활기) ─┐
+behavior_server(spin/backup)┴→ cmd_vel_nav → zone_client → cmd_vel_zone_limited
+   → escape (평소 그대로 넘김 / 탈출 중엔 탈출 명령) → cmd_vel_escape → safety (막을 수 있음) → cmd_vel → 바퀴
+```
+
+- 시작: `safety/status`가 CRITICAL·장애물 근접(진행 경로 정지)을 2 s 이어서 내고, 그동안 입력 명령이 0이 아님
+- 후보 8개(앞·뒤·좌우 회전·앞/뒤 + 회전, 0.05 m/s·0.3 rad/s, 1.5 s)를 원시 LiDAR 점으로 안전 노드와 같은 `path_hazard` 규칙에
+  거른 뒤, 끝 자세의 몸–장애물 최소 여유(이웃 빔 평균 스캔으로 잰다)가 가장 많이 늘어나는 것. 후진은 같으면 덜 친다
+- 끝: 여유 0.10 m(e+s) 밖 → 성공, 4 s 상한·더 늘릴 후보 없음 → 0.02 m 이상 늘었으면 부분 성공, 아니면 실패
+- 같은 자리(1 m·60 s) 실패 3번·시도 5번 → costmap 지우기 서비스(재계획) → 실패 2번·시도 3번 → 그 자리 60 s 포기
+  (Nav2 복구와 관제 갇힘 판정 stall_s 60 s에 넘긴다)
+- `escape/status` (`std_msgs/String`): `start`·`success`·`partial`·`fail`·`abort`·`clear_costmaps`·`give_up: 설명`
+- 한계: 긴 벽이 몸 옆 5 cm(옆 여유) 안이면 안전 노드 규칙상 어떤 움직임도 통과하지 못해 탈출도 실패로 센다
+
+```bash
+ros2 launch amr_safety safety.launch.py profile:=restaurant               # 탈출 켬 (auto)
+ros2 launch amr_safety safety.launch.py profile:=restaurant escape:=false # 끔 (비교)
+ros2 topic echo /amr_01/escape/status
+```
 
 ## E-Stop 버튼 (RViz2)
 
@@ -252,4 +281,8 @@ colcon test --packages-select amr_perception_core amr_safety
 
 - `test_gate.py`, `test_safety_node.py`: 노드 없이 게이트·판정 입력·메시지 변환
 - `test_safety_profile.py`: 식당 설정이 있는 키만 바꾸는지, 정지 규칙을 건드리지 않는지, 합친 값이 `SafetyConfig` 검사를 통과하는지, `profile`에 따라 launch가 고르는 설정 파일
+- `test_escape.py`: 탈출 판정·후보 선택 (픽업 카운터 4 cm, 의자 모서리 2 cm, 좁은 통로 7 cm, 뒤가 막힌 경우, 옆 벽 3 cm 한계,
+  빔 잡음 σ 0.03) + 안전 규칙을 흉내 낸 닫힌 고리로 시작 2 s·성공·부분 성공·실패 → costmap 지우기 → 포기
+- `test_escape_launch.py` (`launch_testing`): 탈출 노드 + 안전 노드(식당 설정)를 띄워 카운터 4 cm 스캔·전진 명령 → 정지 → 2 s 뒤
+  안전 노드 출력 `cmd_vel`에 후진이 나오는지
 - `test_safety_launch.py` (I14, `launch_testing`): `safety_node`를 띄우고 가짜 입력으로 NORMAL → 진행 경로 장애물 CRITICAL → TTC WARNING(0.6 m/s, 곡률 유지) → 스캔 끊김 CRITICAL을 차례로 걸어 `safety/status`와 최종 `cmd_vel`을 본다
