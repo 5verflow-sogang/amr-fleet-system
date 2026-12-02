@@ -109,7 +109,7 @@ def _safety(context):
     0을 내고 내려간다, safety_node main) 로봇이 그 속도로 계속 간다 (12/3 점검). 그래서
     1. 프로세스가 끝나면 launch가 바로 정지 명령을 낸다 (publish_stop).
     2. RESPAWN_DELAY_S 뒤 다시 띄운다 (respawn). 새 노드는 센서를 받기 전까지 정지(센서 끊김 CRITICAL)라 그 사이에도 선다.
-    탈출 노드가 죽으면 안전 노드 입력이 끊겨 cmd_timeout으로 서고, 같은 방식으로 다시 뜬다.
+    탈출 노드는 같은 프로세스라 함께 죽고 함께 다시 뜬다.
     멈춤(hang)은 프로세스가 살아 있어 잡지 못한다: 남은 위험 (amr_safety README).
     """
     profile = LaunchConfiguration('profile').perform(context)
@@ -118,10 +118,16 @@ def _safety(context):
     escape = escape_enabled(profile, LaunchConfiguration('escape').perform(context))
     ns = LaunchConfiguration('namespace').perform(context).strip('/')
     out_topic = f'/{ns}/cmd_vel' if ns else '/cmd_vel'      # safety_node cmd_vel_out_topic 기본값(상대 cmd_vel)
+    escape_yaml = os.path.join(get_package_share_directory('amr_safety'), 'config', 'escape.yaml')
+    # 탈출 노드는 안전 노드와 같은 프로세스(safety_node --with-escape): 프로세스마다 DDS 참가자가 하나 늘고, 5대 시스템은
+    # 참가자 수 한계 가까이라 따로 띄우면 늦게 뜬 노드가 서로 못 찾는다 (12/3 integ2, safety_node.WITH_ESCAPE_ARG).
+    # 그래서 name=을 주지 않는다: __node 이름 바꾸기는 프로세스 안 모든 노드에 걸린다 (노드 이름 safety·escape는 코드가 정한다)
     node = Node(
-        package='amr_safety', executable='safety_node', name='safety',
+        package='amr_safety', executable='safety_node',
+        **({} if escape else {'name': 'safety'}),
         namespace=LaunchConfiguration('namespace'),
-        parameters=config_files(profile) + [{
+        arguments=['--with-escape'] if escape else [],
+        parameters=config_files(profile) + ([escape_yaml, escape_parameters(profile, cmd_in)] if escape else []) + [{
             'use_sim_time': use_sim_time,
             'cmd_vel_in_topic': ESCAPE_OUT_TOPIC if escape else cmd_in,
         }],
@@ -133,14 +139,6 @@ def _safety(context):
         on_exit=[LogInfo(msg=f'안전 노드 종료 → {out_topic} 정지 명령, {RESPAWN_DELAY_S:.0f} s 뒤 다시 띄움'),
                  OpaqueFunction(function=lambda _context: publish_stop(publisher))]))
     actions = [node, on_exit]
-    if escape:
-        escape_yaml = os.path.join(get_package_share_directory('amr_safety'), 'config', 'escape.yaml')
-        actions.append(Node(
-            package='amr_safety', executable='escape_node', name='escape',
-            namespace=LaunchConfiguration('namespace'),
-            parameters=[escape_yaml, escape_parameters(profile, cmd_in), {'use_sim_time': use_sim_time}],
-            respawn=True, respawn_delay=RESPAWN_DELAY_S,
-            output='screen'))
     return actions
 
 

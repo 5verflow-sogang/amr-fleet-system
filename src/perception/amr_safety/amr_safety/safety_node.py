@@ -322,15 +322,36 @@ class SafetyNode(Node):
         self.cmd_pub.publish(msg)
 
 
+# 같은 프로세스에서 탈출 노드도 돌린다 (safety.launch.py escape). 프로세스 = DDS 참가자 하나:
+# 12/3 integ2에서 탈출 노드를 따로 띄우자(5대 → 참가자 +5) 작업 생성기가 관제 서버를 끝내 못 찾아 일이 0건이었다.
+# docker 안 Fast DDS(Humble)는 참가자 97개면 새 참가자가 서로 찾고 112개면 못 찾았다 (같은 실험 두 번).
+WITH_ESCAPE_ARG = '--with-escape'
+
+
 def main(args=None):
+    import sys
+
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.utilities import remove_ros_args
+
+    argv = sys.argv if args is None else args
+    with_escape = WITH_ESCAPE_ARG in remove_ros_args(argv)
     rclpy.init(args=args)
     node = SafetyNode()
+    nodes = [node]
+    if with_escape:
+        from .escape_node import EscapeNode
+        nodes.append(EscapeNode())
+    executor = SingleThreadedExecutor()
+    for n in nodes:
+        executor.add_node(n)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         if rclpy.ok():
             node.publish_cmd(0.0, 0.0)     # 안전 노드가 내려가면 로봇도 선다
-        node.destroy_node()
+        for n in reversed(nodes):
+            n.destroy_node()
