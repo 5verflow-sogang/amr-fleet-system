@@ -462,19 +462,26 @@ def critical_episodes(events, end):
     return eps
 
 
-def classify_stop(rid, t, gt, occupied):
-    """정지 시각 t(시뮬)에 로봇 위치로 원인 가르기 → ('robot'|'static'|'other', x, y). 위치를 모르면 ('unknown', None, None)."""
+# 안전 노드가 움직이는 물체(추적 트랙)로 세운 정지: 사람(손님). 정적 장애물 옆이어도 정적으로 세지 않는다
+# (12/3 integ3peak: 5호가 손님 track 521 TTC로 선 6.6 s가 카운터 옆이라 '정적'으로 잡혔다)
+MOVING_STOP = re.compile(r'TTC|움직이는|track \d+')
+
+
+def classify_stop(rid, t, gt, occupied, detail=''):
+    """정지 시각 t(시뮬)에 로봇 위치로 원인 가르기 → ('robot'|'static'|'other', x, y). 위치를 모르면 ('unknown', None, None).
+    detail(안전 노드 정지 이유)이 움직이는 물체면 다른 로봇이 가깝지 않은 한 'other'(손님)."""
     pose = interp_pose(gt.get(rid, []), t) or (last_before(gt.get(rid, []), t) or (None,) * 4)[1:]
     if pose[0] is None:
         return 'unknown', None, None
     x, y, yaw = pose
+    moving = bool(MOVING_STOP.search(detail or ''))
     for other, series in gt.items():
         if other == rid:
             continue
         q = interp_pose(series, t) or (last_before(series, t) or (None,) * 4)[1:]
         if q[0] is not None and math.hypot(q[0] - x, q[1] - y) < STOP_ROBOT_NEAR:
             return 'robot', x, y
-    if occupied and static_gap([(t, x, y, yaw)], occupied, search=STOP_STATIC_NEAR):
+    if not moving and occupied and static_gap([(t, x, y, yaw)], occupied, search=STOP_STATIC_NEAR):
         return 'static', x, y
     return 'other', x, y
 
@@ -492,7 +499,7 @@ def stop_breakdown(log, gt, to_sim, occupied=None, window_start=None):
                 if t1 <= window_start:
                     continue
                 t0 = max(t0, window_start)
-            cause, x, y = classify_stop(rid, t0, gt, occupied)
+            cause, x, y = classify_stop(rid, t0, gt, occupied, detail)
             c = by_cause.setdefault(cause, {'count': 0, 'time': 0.0})
             c['count'] += 1
             c['time'] += t1 - t0

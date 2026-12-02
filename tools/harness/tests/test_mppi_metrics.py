@@ -245,3 +245,11 @@ def test_stop_breakdown_drops_stops_before_measurement_window():
     assert out['robots']['amr_01']['by_cause'] == {}
     assert out['robots']['amr_02']['by_cause']['other']['time'] == pytest.approx(1.0)
     assert 'unknown' not in out['by_cause']
+
+
+def test_moving_object_stop_next_to_wall_is_not_static():
+    # 손님 TTC 정지는 카운터 옆이어도 정적 장애물 정지가 아니다 (12/3 integ3peak 5호)
+    gt = {'amr_01': [(0.0, 0.0, 0.0, 0.0), (100.0, 0.0, 0.0, 0.0)]}
+    occupied = [(0.2825 + 0.2, 0.0)]
+    assert mm.classify_stop('amr_01', 50.0, gt, occupied, '(limit 0.0): TTC 0.9 s (track 521)')[0] == 'other'
+    assert mm.classify_stop('amr_01', 50.0, gt, occupied, '(limit 0.0): 진행 경로에 장애물 0.25 m')[0] == 'static'
