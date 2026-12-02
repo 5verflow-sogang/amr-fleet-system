@@ -4,6 +4,7 @@ system.launch.py가 이 목록을 launch 동작(include)으로 바꾼다. "무�
 launch 라이브러리 객체를 뜯어보지 않고도 테스트할 수 있게 한다.
 """
 
+import os
 from dataclasses import dataclass
 from typing import List, NamedTuple, Optional
 
@@ -23,6 +24,22 @@ LOCALIZATION_MODES = ('off', 'amcl', 'ground_truth')
 LOCALIZATION_ALIASES = {'true': 'amcl', 'false': 'off'}
 # system.launch.py choices에 넣는 값 (launch choices는 대소문자를 가른다)
 LOCALIZATION_CHOICES = LOCALIZATION_MODES + tuple(v for a in LOCALIZATION_ALIASES for v in (a, a.capitalize()))
+
+
+def localization_map(loc_map: str, map_path: str) -> str:
+    """AMCL이 볼 위치추정 지도. auto면 경로 지도 옆 같은 이름의 _loc 지도(restaurant_gt → restaurant_loc)가 있을 때 그것,
+    없으면 ''(경로 지도를 그대로 씀). 경로 지도(충돌 상자를 바닥~상판 통째로 칠함)와 LiDAR가 보는 모양이 다른 월드에서
+    AMCL만 보이는 단면 지도를 쓰게 한다 (amr_mapping tools/restaurant_loc_map.py, docs/algorithms/driving-budget.md)."""
+    value = (loc_map or '').strip()
+    if value.lower() in ('', 'none', 'off'):
+        return ''
+    if value.lower() != 'auto':
+        return value
+    stem, ext = os.path.splitext(map_path or '')
+    if not stem.endswith('_gt'):
+        return ''
+    candidate = stem[:-len('_gt')] + '_loc' + ext
+    return candidate if os.path.isfile(candidate) else ''
 
 
 def localization_mode(value) -> str:
@@ -60,6 +77,8 @@ class Options:
     payload_mass: str = '0.0'
     seed: int = 0
     map: str = ''
+    # AMCL만 볼 위치추정 지도 (auto / 경로 / 빈 값). localization_map()이 정한다
+    loc_map: str = ''
     map_origin_in_world: str = '[0, 0, 0]'
     use_imu: str = 'true'
     zones_file: str = ''
@@ -126,8 +145,8 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
     ]
     if opt.localization == 'amcl':
         stack.append(Include('amr_localization', 'localization.launch.py', dict(
-            namespace=name, map=opt.map, start_map_server='true' if index == 0 else 'false',
-            use_imu=opt.use_imu, initial_x=mx, initial_y=my, initial_yaw=myaw, use_sim_time='true')))
+            namespace=name, map=opt.map, loc_map=localization_map(opt.loc_map, opt.map), profile=NAV2_PROFILE[opt.body],
+            start_map_server='true' if index == 0 else 'false', use_imu=opt.use_imu, initial_x=mx, initial_y=my, initial_yaw=myaw, use_sim_time='true')))
     elif opt.localization == 'ground_truth':
         # 식당 시연 녹화 전용 (물류센터 KPI에는 안 씀) - amr_localization README "정답 위치로 대신하기"
         stack.append(Include('amr_localization', 'ground_truth_localization.launch.py', dict(

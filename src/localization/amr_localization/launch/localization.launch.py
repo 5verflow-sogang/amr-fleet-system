@@ -10,6 +10,7 @@
     /<ns>/imu/data      sensor_msgs/Imu     IMU 필터 출력 (amr_odometry, use_imu:=true일 때)
     /<ns>/scan          sensor_msgs/LaserScan  스캔 필터 출력 (AMCL)
     /map                nav_msgs/OccupancyGrid  지도 (start_map_server:=true면 여기서 띄움)
+    /map_loc            nav_msgs/OccupancyGrid  AMCL 전용 위치추정 지도 (loc_map을 주면 AMCL이 /map 대신 이것을 본다)
 발행:
     /<ns>/amcl_pose          AMCL 추정 (ekf_global 입력)
     /<ns>/odometry/local     ekf_local 출력, odom 기준
@@ -41,6 +42,9 @@ def _localization(context):
     ekf_config = os.path.join(share, 'config', 'ekf.yaml')
     recovery_config = os.path.join(share, 'config', 'kidnap_recovery.yaml')
     amcl_config = os.path.join(share, 'config', 'amcl.yaml')
+    # 몸체 프로필 덧씌움 (식당: 빔 건너뛰기). warehouse는 amcl.yaml 그대로
+    profile = LaunchConfiguration('profile').perform(context)
+    amcl_overlay = [os.path.join(share, 'config', f'amcl_{profile}.yaml')] if profile != 'warehouse' else []
 
     ns = LaunchConfiguration('namespace').perform(context)
     prefix = f'{ns}/' if ns else ''
@@ -58,25 +62,37 @@ def _localization(context):
     if _is_true(context, 'use_imu'):
         inputs['imu0'] = imu_topic
 
+    # 경로 지도(/map)와 LiDAR가 보는 모양이 다르면 AMCL만 따로 위치추정 지도(/map_loc)를 본다 (식당: 경로 지도는 충돌 상자를
+    # 바닥~상판 통째로 칠해 테이블 다리 점이 덩어리 안 어디에 떨어져도 맞다고 봐 10~20 cm 미끄러진다, driving-budget.md)
+    loc_map = LaunchConfiguration('loc_map').perform(context).strip()
     actions = []
     if _is_true(context, 'start_map_server'):
-        actions += [
-            Node(
+        servers = [Node(
+            package='nav2_map_server',
+            executable='map_server',
+            name='map_server',
+            parameters=[{
+                'yaml_filename': LaunchConfiguration('map').perform(context),
+                'use_sim_time': use_sim_time,
+            }],
+            output='screen',
+        )]
+        if loc_map:
+            servers.append(Node(
                 package='nav2_map_server',
                 executable='map_server',
-                name='map_server',
-                parameters=[{
-                    'yaml_filename': LaunchConfiguration('map').perform(context),
-                    'use_sim_time': use_sim_time,
-                }],
+                name='map_server_loc',
+                parameters=[{'yaml_filename': loc_map, 'topic_name': 'map_loc', 'use_sim_time': use_sim_time}],
                 output='screen',
-            ),
+            ))
+        actions += servers + [
             Node(
                 package='nav2_lifecycle_manager',
                 executable='lifecycle_manager',
                 name='lifecycle_manager_map',
                 parameters=[{'use_sim_time': use_sim_time, 'autostart': True,
-                             'node_names': ['map_server'], 'bond_timeout': BOND_TIMEOUT_S}],
+                             'node_names': ['map_server'] + (['map_server_loc'] if loc_map else []),
+                             'bond_timeout': BOND_TIMEOUT_S}],
                 output='screen',
             ),
         ]
@@ -87,7 +103,7 @@ def _localization(context):
             executable='amcl',
             name='amcl',
             namespace=ns,
-            parameters=[amcl_config, {
+            parameters=[amcl_config] + amcl_overlay + [{
                 'use_sim_time': use_sim_time,
                 'base_frame_id': prefix + 'base_footprint',
                 'odom_frame_id': prefix + 'odom',
@@ -96,7 +112,7 @@ def _localization(context):
                 'initial_pose.x': initial[0],
                 'initial_pose.y': initial[1],
                 'initial_pose.yaw': initial[2],
-            }],
+            }] + ([{'map_topic': '/map_loc'}] if loc_map else []),
             output='screen',
         ),
         Node(
@@ -162,6 +178,12 @@ def generate_launch_description():
         DeclareLaunchArgument('namespace', default_value='amr_01', description='로봇 네임스페이스'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('map', default_value=default_map, description='지도 yaml (map_server)'),
+        DeclareLaunchArgument(
+            'profile', default_value='warehouse', choices=['warehouse', 'restaurant'],
+            description='AMCL 프로필. restaurant면 config/amcl_restaurant.yaml(빔 건너뛰기)을 amcl.yaml 위에 얹는다'),
+        DeclareLaunchArgument(
+            'loc_map', default_value='',
+            description='AMCL 전용 위치추정 지도 yaml. 주면 /map_loc으로 띄우고 AMCL이 그것을 본다 (비우면 /map)'),
         DeclareLaunchArgument(
             'start_map_server', default_value='true',
             description='지도 서버를 여기서 띄울지. 로봇 여러 대면 한 번만 띄우고 나머지는 false'),
