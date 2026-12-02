@@ -24,6 +24,8 @@
   <depend>nav_msgs</depend>
   <depend>std_msgs</depend>
   <depend>builtin_interfaces</depend>
+  <!-- EscapeGlobalPlanner 기본 inner_plugin (실행 때 pluginlib으로 찾는다) -->
+  <exec_depend>nav2_navfn_planner</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
 

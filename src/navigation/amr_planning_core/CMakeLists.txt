@@ -19,6 +19,7 @@ add_library(${PROJECT_NAME}
   src/path_smoothing.cpp
   src/dwa.cpp
   src/passing.cpp
+  src/escape.cpp
 )
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -52,6 +53,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_dwa ${PROJECT_NAME})
   ament_add_gtest(test_passing test/test_passing.cpp)
   target_link_libraries(test_passing ${PROJECT_NAME})
+  ament_add_gtest(test_escape test/test_escape.cpp)
+  target_link_libraries(test_escape ${PROJECT_NAME})
 endif()
 
 ament_package()
