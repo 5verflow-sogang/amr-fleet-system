@@ -44,12 +44,12 @@ def test_nav2_builds_for_every_profile_and_filter_combination(profile, filter_ch
     module = load_module()
     nodes = module._nav2(context_with_defaults(
         module, nav2_profile=profile, congestion_filter=filter_choice))
-    # planner_server, controller_server, behavior_server, bt_navigator, lifecycle_manager
-    assert len(nodes) == 5
+    # planner_server, controller_server, behavior_server, bt_navigator, lifecycle_manager (+ 식당은 velocity_smoother)
+    assert len(nodes) == (6 if profile == 'restaurant' else 5)
     assert all(isinstance(n, Node) for n in nodes)
 
 
-def test_nav2_composition_puts_five_servers_in_one_container():
+def test_nav2_composition_puts_servers_and_restaurant_smoother_in_one_container():
     from launch_ros.actions import ComposableNodeContainer
 
     module = load_module()
@@ -58,5 +58,5 @@ def test_nav2_composition_puts_five_servers_in_one_container():
     descriptions = actions[0]._ComposableNodeContainer__composable_node_descriptions
     plugins = [perform_substitutions(LaunchContext(), d.node_plugin) for d in descriptions]
     assert plugins == ['nav2_planner::PlannerServer', 'nav2_controller::ControllerServer',
-                       'behavior_server::BehaviorServer', 'nav2_bt_navigator::BtNavigator',
+                       'nav2_velocity_smoother::VelocitySmoother', 'behavior_server::BehaviorServer', 'nav2_bt_navigator::BtNavigator',
                        'nav2_lifecycle_manager::LifecycleManager']

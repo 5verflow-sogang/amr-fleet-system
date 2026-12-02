@@ -103,11 +103,12 @@ MPPI가 내다보는 거리 H = vx_max × time_steps × model_dt = 0.8 × 56 × 
 
 | 조건 | 값 | 지금 |
 | --- | --- | --- |
-| 로컬 창 반폭 ≥ H + 외접 0.39 + v/갱신(0.16) | ≥ 2.8 m → 창 6 × 6 m | 3 × 3 m (부족) |
-| 장애물 표시 / 지우기 거리 ≥ 창 반폭 / + 0.5 | 3.0 / 3.5 m | 2.5 / 3.0 m (부족) |
-| MPPI `prune_distance` ≥ H | 2.5 m | 기본 1.7 m (부족) |
+| 로컬 창 반폭 ≥ H + 외접 0.39 + v/갱신(0.16) | ≥ 2.8 m → 창 6 × 6 m | 식당 6 × 6 m (물류센터 3 × 3 m 그대로) |
+| 장애물 표시 / 지우기 거리 ≥ 창 반폭 / + 0.5 | 3.0 / 3.5 m | 식당 3.0 / 3.5 m (로컬 costmap) |
+| MPPI `prune_distance` ≥ H | 2.5 m | 식당 2.5 m |
 
-이 값들은 원본(최고 속도·time_steps·model_dt·몸)에서 계산해 넣고, 조건은 테스트로 고정한다 (MPPI 연결 단계).
+이 값들은 원본(최고 속도·time_steps·model_dt·몸)에서 계산해 넣고(`amr_bringup/nav2_profile.py` `restaurant_mppi_window`),
+조건은 테스트로 고정한다(`test_nav2_profile.py`). 식당은 MPPI 출력 뒤에 `nav2_velocity_smoother`(가속 1.0 m/s², 실제 속도 기준)를 둔다.
 LiDAR 자체 거리는 25 m라 여유가 있다. 로컬 costmap에 static_layer(지도)가 있어 가려진 가구도 창 안에서 보인다.
 
 ## 5. 다음

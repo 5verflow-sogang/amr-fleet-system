@@ -81,6 +81,7 @@ def cmd_vel_chain(zone_client: bool, safety: bool) -> dict:
     """켜진 단계만 이어서 마지막 출력이 항상 cmd_vel(Gazebo 브리지)이 되게 하는 속도 토픽 이름.
 
     체인: cmd_vel_nav(Nav2) → 구역 클라이언트 → cmd_vel_zone_limited → 안전 노드 → cmd_vel.
+    식당은 Nav2 안에서 controller_server → cmd_vel_controller → 속도 평활기 → cmd_vel_nav다 (smoother_topics).
     안전 노드가 최종 cmd_vel을 내는 것이 원칙이다 (9/28 회의). 둘 다 없으면 Nav2가 cmd_vel을 바로 낸다.
     """
     return {
@@ -88,6 +89,19 @@ def cmd_vel_chain(zone_client: bool, safety: bool) -> dict:
         'zone_out': 'cmd_vel_zone_limited' if safety else 'cmd_vel',
         'safety_in': 'cmd_vel_zone_limited' if zone_client else 'cmd_vel_nav',
     }
+
+
+# 속도 평활기(nav2_velocity_smoother, 식당 프로필)를 켜면 controller_server는 이 토픽으로 내고, 평활기가 받아 가속을 묶은 뒤
+# cmd_vel_chain()의 nav_out(사슬 시작)으로 낸다. 복구 행동(behavior_server)·도킹 서버는 그대로 nav_out으로 바로 낸다
+CONTROLLER_CMD_VEL = 'cmd_vel_controller'
+
+
+def smoother_topics(nav_out: str) -> dict:
+    """controller_server → 평활기 → nav_out. 평활기가 사슬 앞에 끼어도 nav_out 뒤(구역 클라이언트·안전 노드)는 그대로다.
+
+    Nav2 Humble velocity_smoother는 cmd_vel을 받아 cmd_vel_smoothed로 내므로 둘 다 리맵한다.
+    """
+    return {'controller_out': CONTROLLER_CMD_VEL, 'smoother_in': CONTROLLER_CMD_VEL, 'smoother_out': nav_out}
 
 
 def world_to_map_tf_args(map_origin_in_world: Sequence[float]) -> list[str]:
