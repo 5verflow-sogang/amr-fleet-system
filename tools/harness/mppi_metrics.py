@@ -12,6 +12,9 @@
       외삽)으로 그린 상자 중심이 실제 위치(ground_truth/odom)에서 얼마나 떨어졌나 p50/p95/최대. 상태 자체의 위치
       오차(상태 시각 기준 = 위치추정 오차)도 따로 낸다
   (d) 최소 간격: 로봇끼리(서빙 로봇 몸 사각형 사이, 정답 위치), 정적 장애물(정답 지도 점유 칸과 몸 사각형 사이)
+  (e) 안전 정지: stack.log 안전 노드 단계 로그로 CRITICAL 시간을 원인별(정적 장애물·로봇끼리·그 밖)로 나누고, 진행 실패
+      ("Failed to make progress")·복구 행동(behavior_server "Running …") 횟수, 정지가 몰린 자리를 낸다.
+      정적 장애물 때문의 정지는 0이어야 한다 (바깥 층이 먼저 비켜야 함, 12/2: 정지 90 %가 매장 픽업 자리)
 그리고 stack.log의 "Control loop missed its desired rate" 경고 횟수(로봇별)를 센다.
 
 시각: 명령(Twist)은 header가 없어 bag 수신 시각을 bag 안 /clock으로 시뮬레이션 시각에 맞춘다. 정답 위치·상태는 header.stamp.
@@ -52,6 +55,17 @@ SAMPLE_DT = 0.2
 
 ROBOT_TOPIC = re.compile(r'^/(amr_\d\d)/(cmd_vel_controller|cmd_vel_nav|cmd_vel|ground_truth/odom)$')
 MISSED_RATE = 'Control loop missed its desired rate'
+# (e) 정지 원인: 안전 노드 단계 로그·진행 실패·복구 행동 (stack.log, 벽시계 시각)
+SAFETY_LOG = re.compile(r'\[(\d+\.\d+)\] \[(amr_\d\d)\.safety\]: (NORMAL|WARNING|CRITICAL|ESTOP)\b(.*)')
+PROGRESS_LOG = re.compile(r'\[(\d+\.\d+)\] \[(amr_\d\d)\.controller_server\]: Failed to make progress')
+ANY_STAMP = re.compile(r'\] \[(\d+\.\d+)\] \[')
+RECOVERY_LOG = re.compile(r'\[(\d+\.\d+)\] \[(amr_\d\d)\.behavior_server\]: Running (spin|backup|wait|drive_on_heading|assisted_teleop)\b')
+# 정지 원인 가르기: 다른 로봇 중심이 이 안이면 '로봇끼리', 아니고 몸에서 정적 장애물이 이 안이면 '정적' [m].
+# 1.3 = 두 몸 외접(0.39 × 2) + 0.5 여유. 0.35 = 안전 앞 띠 0.3 + 지도 칸 0.05 (12/2 픽업 자리 정지가 몸 앞 0.25 m)
+STOP_ROBOT_NEAR = 1.3
+STOP_STATIC_NEAR = 0.35
+# 정지가 몰린 자리를 묶는 칸 [m]
+STOP_SPOT_CELL = 0.5
 LOGGER_ROBOT = re.compile(r'\b(amr_\d\d)[./]')
 
 
@@ -410,6 +424,102 @@ def count_missed_rate(lines):
     return {'total': sum(by_robot.values()), 'by_robot': dict(sorted(by_robot.items()))}
 
 
+def parse_stop_log(lines):
+    """stack.log 줄들 → {'safety': {rid: [(벽시계, 단계, 내용)]}, 'progress_fail': {rid: [벽시계]},
+    'recovery': {rid: [(벽시계, 이름)]}, 'end': 로그 마지막 벽시계(아무 노드)}. 끝까지 CRITICAL인 구간은 'end'에서 닫는다."""
+    out = {'safety': {}, 'progress_fail': {}, 'recovery': {}, 'end': None}
+    for line in lines:
+        m = ANY_STAMP.search(line)
+        if m:
+            wall = float(m.group(1))
+            out['end'] = wall if out['end'] is None else max(out['end'], wall)
+        for pat, key in ((SAFETY_LOG, 'safety'), (PROGRESS_LOG, 'progress_fail'), (RECOVERY_LOG, 'recovery')):
+            m = pat.search(line)
+            if not m:
+                continue
+            wall, rid = float(m.group(1)), m.group(2)
+            if key == 'safety':
+                out[key].setdefault(rid, []).append((wall, m.group(3), m.group(4).strip(' :')))
+            elif key == 'recovery':
+                out[key].setdefault(rid, []).append((wall, m.group(3)))
+            else:
+                out[key].setdefault(rid, []).append(wall)
+            break
+    return out
+
+
+def critical_episodes(events, end):
+    """안전 단계 바뀜 [(시각, 단계, 내용)] → CRITICAL 구간 [(시작, 끝, 내용)]. 같은 단계가 다시 찍혀도 이어 본다."""
+    eps, start, detail = [], None, ''
+    for t, level, text in sorted(events):
+        if level == 'CRITICAL' and start is None:
+            start, detail = t, text
+        elif level != 'CRITICAL' and start is not None:
+            eps.append((start, t, detail))
+            start = None
+    if start is not None and end is not None and end > start:
+        eps.append((start, end, detail))
+    return eps
+
+
+def classify_stop(rid, t, gt, occupied):
+    """정지 시각 t(시뮬)에 로봇 위치로 원인 가르기 → ('robot'|'static'|'other', x, y). 위치를 모르면 ('unknown', None, None)."""
+    pose = interp_pose(gt.get(rid, []), t) or (last_before(gt.get(rid, []), t) or (None,) * 4)[1:]
+    if pose[0] is None:
+        return 'unknown', None, None
+    x, y, yaw = pose
+    for other, series in gt.items():
+        if other == rid:
+            continue
+        q = interp_pose(series, t) or (last_before(series, t) or (None,) * 4)[1:]
+        if q[0] is not None and math.hypot(q[0] - x, q[1] - y) < STOP_ROBOT_NEAR:
+            return 'robot', x, y
+    if occupied and static_gap([(t, x, y, yaw)], occupied, search=STOP_STATIC_NEAR):
+        return 'static', x, y
+    return 'other', x, y
+
+
+def stop_breakdown(log, gt, to_sim, occupied=None):
+    """(e) 로봇별 안전 정지(CRITICAL) 시간을 원인별로, 진행 실패·복구 횟수, 정지가 몰린 자리. 시간은 시뮬레이션 초."""
+    robots, spots = {}, {}
+    for rid in sorted(set(log['safety']) | set(log['progress_fail']) | set(log['recovery'])):
+        by_cause = {}
+        for start, end, detail in critical_episodes(log['safety'].get(rid, []), log['end']):
+            t0, t1 = to_sim(start), to_sim(end)
+            cause, x, y = classify_stop(rid, t0, gt, occupied)
+            c = by_cause.setdefault(cause, {'count': 0, 'time': 0.0})
+            c['count'] += 1
+            c['time'] += t1 - t0
+            if x is not None:
+                key = (cause, round(x / STOP_SPOT_CELL) * STOP_SPOT_CELL, round(y / STOP_SPOT_CELL) * STOP_SPOT_CELL)
+                spot = spots.setdefault(key, {'time': 0.0, 'count': 0, 'robots': set()})
+                spot['time'] += t1 - t0
+                spot['count'] += 1
+                spot['robots'].add(rid)
+        rec = {}
+        for _, name in log['recovery'].get(rid, []):
+            rec[name] = rec.get(name, 0) + 1
+        robots[rid] = {
+            'critical_time': sum(c['time'] for c in by_cause.values()),
+            'by_cause': by_cause,
+            'progress_fail': len(log['progress_fail'].get(rid, [])),
+            'recovery': rec,
+        }
+    total = {}
+    for r in robots.values():
+        for cause, c in r['by_cause'].items():
+            tc = total.setdefault(cause, {'count': 0, 'time': 0.0})
+            tc['count'] += c['count']
+            tc['time'] += c['time']
+    top = sorted(spots.items(), key=lambda kv: -kv[1]['time'])[:5]
+    return {
+        'robots': robots,
+        'by_cause': total,
+        'top_spots': [{'cause': k[0], 'x': k[1], 'y': k[2], 'time': v['time'], 'count': v['count'],
+                       'robots': sorted(v['robots'])} for k, v in top],
+    }
+
+
 # ---------------- 합치기 ----------------
 
 def summarize(data, occupied=None):
@@ -489,6 +599,7 @@ def read_bag(bag_dir):
         data['cmd'].setdefault(rid, {}).setdefault(kind, []).append((to_sim(wall), v, w))
     # 상태 도착 시각도 시뮬레이션 시각으로 (fleet_peer_layer는 받은 뒤에야 쓴다 - 지연 delay_ms 포함)
     data['states'] = [(to_sim(wall), stamp, rid, x, y) for wall, stamp, rid, x, y in raw_states]
+    data['clock'] = clock
     for series in data['gt'].values():
         series.sort()
     return data
@@ -532,6 +643,23 @@ def to_text(summary, missed):
         g = r['static_gap']
         if g:
             lines.append(f"{rid} 정적 장애물: {_f(g['min'])} m (t={_f(g['t'], 1)} s, ({_f(g['x'], 2)}, {_f(g['y'], 2)}))")
+    st = summary.get('stops')
+    if st:
+        names = {'static': '정적', 'robot': '로봇끼리', 'other': '그 밖(손님 등)', 'unknown': '위치 모름'}
+        lines += ['', '## (e) 안전 정지(CRITICAL) 원인 [시뮬 s] (정적 장애물 정지는 0이어야 한다 - 층이 포개졌는지)',
+                  '전체: ' + ', '.join(f"{names.get(k, k)} {v['count']}번 {_f(v['time'], 1)} s"
+                                      for k, v in sorted(st['by_cause'].items())),
+                  '로봇 | 정지 합 | 정적 | 로봇끼리 | 그 밖 | 진행 실패 | 복구']
+        for rid, r in st['robots'].items():
+            bc = r['by_cause']
+            cell = [_f(bc.get(k, {}).get('time', 0.0), 1) for k in ('static', 'robot', 'other')]
+            rec = ', '.join(f'{k} {v}' for k, v in sorted(r['recovery'].items())) or '-'
+            lines.append(f"{rid} | {_f(r['critical_time'], 1)} | {' | '.join(cell)} | {r['progress_fail']} | {rec}")
+        if st['top_spots']:
+            lines.append('정지가 몰린 자리 (0.5 m 칸):')
+            for sp in st['top_spots']:
+                lines.append(f"  ({_f(sp['x'], 1)}, {_f(sp['y'], 1)}) {names.get(sp['cause'], sp['cause'])} "
+                             f"{_f(sp['time'], 1)} s {sp['count']}번 {','.join(sp['robots'])}")
     lines += ['', '## 제어 주기 놓침 ("Control loop missed its desired rate")',
               f"전체 {missed['total']}번: " + ', '.join(f'{k} {v}' for k, v in missed['by_robot'].items())]
     return '\n'.join(lines)
@@ -553,10 +681,13 @@ def main(argv=None):
     if a.map:
         ox, oy = (float(v) for v in a.map_origin.split(','))
         occupied = occupied_cells(a.map, (ox, oy))
-    summary = summarize(read_bag(bag), occupied)
+    data = read_bag(bag)
+    summary = summarize(data, occupied)
     if log.exists():
         with log.open(encoding='utf-8', errors='replace') as f:
-            missed = count_missed_rate(f)
+            lines = f.readlines()
+        missed = count_missed_rate(lines)
+        summary['stops'] = stop_breakdown(parse_stop_log(lines), data['gt'], ClockMap(data.get('clock', [])), occupied)
     else:
         print(f'로그 없음: {log} (제어 주기 놓침은 세지 않음)', file=sys.stderr)
         missed = {'total': None, 'by_robot': {}}

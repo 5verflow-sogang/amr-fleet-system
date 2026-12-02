@@ -195,3 +195,36 @@ def test_restaurant_map_loads():
     cells = mm.occupied_cells(REPO / 'src/localization/amr_mapping/maps/restaurant_gt.yaml')
     xs = [c[0] for c in cells]
     assert cells and -12.5 <= min(xs) and max(xs) <= 30.0
+
+
+def test_stop_breakdown_splits_critical_time_by_cause_and_counts_recoveries():
+    log_lines = [
+        '[safety_node-1] [WARN] [100.0] [amr_01.safety]: CRITICAL (limit 0.0): 진행 경로에 장애물 0.25 m',
+        '[safety_node-1] [WARN] [101.0] [amr_01.safety]: CRITICAL (limit 0.0): 진행 경로에 장애물 0.24 m',
+        '[safety_node-1] [INFO] [104.0] [amr_01.safety]: NORMAL (limit inf): ',
+        '[safety_node-2] [WARN] [110.0] [amr_02.safety]: CRITICAL (limit 0.0): 진행 경로에 장애물 0.3 m',
+        '[safety_node-2] [INFO] [112.0] [amr_02.safety]: WARNING (limit 0.6): 근접 0.26 m',
+        '[c-3] [ERROR] [105.0] [amr_01.controller_server]: Failed to make progress',
+        '[c-4] [INFO] [106.0] [amr_01.behavior_server]: Running spin',
+        '[safety_node-3] [WARN] [120.0] [amr_03.safety]: CRITICAL (limit 0.0): TTC 0.9 s (track 5)',
+        '[c-5] [INFO] [130.0] [amr_03.controller_server]: Received a goal',
+    ]
+    log = mm.parse_stop_log(log_lines)
+    assert mm.critical_episodes(log['safety']['amr_01'], log['end']) == [(100.0, 104.0, '(limit 0.0): 진행 경로에 장애물 0.25 m')]
+    # amr_01: 벽 앞(점유 칸이 몸 앞 0.2 m), amr_02: 다른 로봇 1 m 옆, amr_03: 혼자 열린 곳 (끝까지 CRITICAL → 로그 끝까지)
+    gt = {
+        'amr_01': [(0.0, 0.0, 0.0, 0.0), (100.0, 0.0, 0.0, 0.0)],
+        'amr_02': [(0.0, 5.0, 0.0, 0.0), (100.0, 5.0, 0.0, 0.0)],
+        'amr_03': [(0.0, 10.0, 5.0, 0.0), (100.0, 10.0, 5.0, 0.0)],
+        'amr_04': [(0.0, 6.0, 0.0, 0.0), (100.0, 6.0, 0.0, 0.0)],
+    }
+    occupied = [(0.2825 + 0.2, 0.0)]
+    to_sim = mm.ClockMap([(100.0, 10.0), (140.0, 20.0)])      # 벽시계 4 s에 시뮬 1 s
+    out = mm.stop_breakdown(log, gt, to_sim, occupied)
+    r1, r2, r3 = (out['robots'][k] for k in ('amr_01', 'amr_02', 'amr_03'))
+    assert r1['by_cause']['static'] == {'count': 1, 'time': pytest.approx(1.0)}
+    assert r1['progress_fail'] == 1 and r1['recovery'] == {'spin': 1}
+    assert r2['by_cause']['robot']['time'] == pytest.approx(0.5)
+    assert r3['by_cause']['other']['time'] == pytest.approx(2.5)
+    assert out['by_cause']['static']['count'] == 1
+    assert out['top_spots'][0]['cause'] == 'other'

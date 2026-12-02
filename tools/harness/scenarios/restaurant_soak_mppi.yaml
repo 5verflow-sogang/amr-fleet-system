@@ -32,6 +32,9 @@ params:
   min_in_service: "3"
   idle_return_s: "10.0"
   standing_radius_m: "0.5"
+  # restaurant_soak과 같게 (#397): 구역 클라이언트 켬 = 서버 대치 양보가 로봇에 닿는다. 구역 파일은 빈 것(구역 허가 끔)
+  zone_client: "true"
+  zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
 processes:
   - name: stack
     # body:=serving → nav2_profile restaurant (FollowPath = MPPI, controller → cmd_vel_controller → 평활기 → cmd_vel_nav)
@@ -39,12 +42,13 @@ processes:
       ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization}
       tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
       delay_ms:={delay_ms} loss_pct:={loss_pct}
+      zone_client:={zone_client} zones_file:={zones_file} zone_stop_margin_m:=1.0
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
       guest_keep_away_m:=1.2 guest_avoid_peers:=true
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
-      stations_file:=stations_restaurant.yaml
+      stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
       idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
