@@ -2006,6 +2006,17 @@ def test_stalled_robot_whose_return_also_fails_is_quarantined():
     assert d.assign(140.0)[0] == [] and d.plan_charging(151.0) == []
 
 
+def test_stalled_robot_gets_its_return_even_with_idle_return_and_charging_off():
+    # #399 리뷰: 충전도 배달 뒤 복귀도 꺼져 있으면 plan_charging이 앞에서 끝나 복귀를 만들지 않았다. 그 로봇은 복귀도
+    # 일반 작업도 격리 로그도 없이 빠졌다 (측정하려고 idle_return_s:=0만 주면 걸린다)
+    d = make(stall_s=120.0, idle_return_s=0.0, wait_stations=WAITS)
+    _stalled_out(d)
+    assert d.proving_robots() == {'amr_01': (-1.5, 2.0)}
+    [ret] = d.plan_charging(122.0)
+    assert (ret.robot_id, ret.task_type) == ('amr_01', TYPE_RETURN)
+    assert [(c.robot_id, c.task_id) for c in d.assign(122.0)[0]] == [('amr_01', ret.task_id)]
+
+
 def test_stalled_robot_is_quarantined_at_once_when_there_is_no_wait_station():
     d = make(stall_s=120.0)
     _stalled_out(d)
@@ -2124,6 +2135,15 @@ def test_robot_quarantined_by_a_failed_charge_stays_quarantined():
     assert d.stuck_robots() == {'amr_01': here} and 'amr_01' in d.quarantine
     d.update_robot(robot('amr_01', here, battery=25.0), '', 6.0)
     assert d.assign(6.0)[0] == []
+
+
+def test_quarantined_robot_is_tried_again_even_with_idle_return_and_charging_off():
+    d = make(stuck_after_failures=3, stuck_retry_s=300.0, idle_return_s=0.0, wait_stations=WAITS)
+    _quarantined_by_failures(d)
+    d.update_robot(robot('amr_01', (8.5, -4.2)), '', 12.0)
+    assert d.plan_charging(12.0) == []
+    d.update_robot(robot('amr_01', (8.5, -4.2)), '', 313.0)
+    assert [(o.robot_id, o.task_type) for o in d.plan_charging(313.0)] == [('amr_01', TYPE_RETURN)]
 
 
 def test_quarantine_retry_is_off_by_default():

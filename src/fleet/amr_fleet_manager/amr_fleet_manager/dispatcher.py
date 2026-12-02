@@ -704,7 +704,9 @@ class Dispatcher:
         # 배터리 부족 인터럽트로 작업을 놓은 로봇: 최소 운영 대수와 상관없이 가장 가까운 빈 충전기로 (자동 충전을 꺼도)
         created = self._charge_interrupted(alive, now)
         charging = self.config.charging_enabled and bool(self.config.chargers)
-        if not charging and not self._idle_return:
+        # 충전도 배달 뒤 복귀도 꺼져 있어도, 안 움직여 작업을 되돌린 로봇의 복귀(_return_after)와 격리한 로봇의 다시
+        # 시험(stuck_retry_s)은 내야 한다. 여기서 끝내면 그 로봇은 복귀도 일반 작업도 격리 로그도 없이 빠진다 (#399 리뷰)
+        if not charging and not self._idle_return and not self._return_after and not self._stuck_retry_due():
             return created
         for task_id, entry in list(self.tasks.items()):
             if entry.for_robot and not entry.assignee and entry.state == STATE_PENDING and entry.for_robot not in alive:
@@ -832,6 +834,10 @@ class Dispatcher:
             self._interrupting[task_id] = (assignment_id, now)
             out.append(Outgoing(assignment_id, entry.assignee, task_id, first=True))
         return out
+
+    def _stuck_retry_due(self) -> bool:
+        """격리한 로봇을 다시 시험할 일이 있는지 (stuck_retry_s가 켜져 있고 대기 위치와 갇힌 로봇이 있다)."""
+        return self.config.stuck_retry_s > 0 and bool(self.config.wait_stations) and bool(self._stuck_at)
 
     def _retry_stuck(self, alive: dict[str, RobotEntry], now: float) -> None:
         """갇힌 것으로 격리한 로봇을 stuck_retry_s 뒤에 대기 위치 복귀로 시험한다 (격리를 풀고 proving으로 옮긴다)."""
