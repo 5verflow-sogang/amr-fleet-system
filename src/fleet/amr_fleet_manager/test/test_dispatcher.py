@@ -1955,9 +1955,8 @@ def _stand(d, xy, start, stop, step=1.0):
     return out
 
 
-def test_robot_holding_a_task_before_pickup_without_moving_loses_it_and_is_quarantined():
-    # 12/2 스모크 2호: 막힌 로봇은 주행을 다시 시도하며 "진행 중"만 보고한다. 실패가 0번이라 실패 횟수 판정에 안 걸린다
-    d = _on(stall_s=120.0)
+def _stalled_out(d):
+    """amr_01이 픽업 전 t1을 든 채 (-1.5, 2.0)에 120 s 서서 취소됐다. 취소 명령."""
     _carrying(d, 'move_to_pickup')
     assert _stand(d, (-1.5, 2.0), 1.0, 60.0) == []
     assert _stand(d, (-1.3, 2.1), 61.0, 119.0) == []                    # 0.5 m 안에서 꿈틀대는 것은 같은 자리
@@ -1966,14 +1965,52 @@ def test_robot_holding_a_task_before_pickup_without_moving_loses_it_and_is_quara
     assert [(c.assignment_id, c.first) for c in _stand(d, (-1.5, 2.0), 121.0, 121.0)] \
         == [(cancels[0].assignment_id, False)]                          # 취소 완료 전에는 같은 번호로 다시
     assert d.on_status('t1', 'amr_01', STATE_FAILED, ERROR_CANCELED, now=121.5)
+    d.update_robot(robot('amr_01', (-1.5, 2.0)), '', 122.0)
+    return cancels
+
+
+def test_robot_holding_a_task_before_pickup_without_moving_loses_it_and_is_sent_to_a_wait_station():
+    # 12/2 스모크 2호: 막힌 로봇은 주행을 다시 시도하며 "진행 중"만 보고한다. 실패가 0번이라 실패 횟수 판정에 안 걸린다
+    d = _on(stall_s=120.0)
+    _stalled_out(d)
     t1 = d.tasks['t1']
     assert (t1.state, t1.assignee, t1.failures) == (STATE_PENDING, '', 0)      # 재시도로 세지 않는다
-    assert d.stuck_robots() == {'amr_01': (-1.5, 2.0)} and d.stall_count == 1
-    # 그 로봇에게는 아무것도 주지 않고, 다른 로봇이 t1을 픽업부터 받는다
-    d.update_robot(robot('amr_01', (-1.5, 2.0)), '', 122.0)
-    d.update_robot(robot('amr_02', (0.0, 0.0)), '', 122.0)
-    assert [(c.robot_id, c.task_id) for c in d.assign(122.0)[0]] == [('amr_02', 't1')]
-    assert d.stalled_cancels(123.0) == []
+    assert d.proving_robots() == {'amr_01': (-1.5, 2.0)} and d.stuck_robots() == {} and d.stall_count == 1
+    # 그 로봇에게는 큐의 작업(t1·t2)을 주지 않고 대기 위치 복귀만 낸다. 다른 로봇이 t1을 픽업부터 받는다
+    assert d.assign(122.0)[0] == []
+    [ret] = d.plan_charging(122.0)
+    assert (ret.robot_id, ret.task_type) == ('amr_01', TYPE_RETURN)
+    assert [(c.robot_id, c.task_id) for c in d.assign(122.0)[0]] == [('amr_01', ret.task_id)]
+    d.update_robot(robot('amr_02', (0.0, 0.0)), '', 122.5)
+    assert [(c.robot_id, c.task_id) for c in d.assign(122.5)[0]] == [('amr_02', 't1')]
+    # 큐에 t2가 남아 있어도 이 복귀는 끊지 않는다 (움직일 수 있는지 보는 중)
+    d.on_status(ret.task_id, 'amr_01', STATE_IN_PROGRESS, now=123.0)
+    d.update_robot(robot('amr_01', (-1.5, 2.0), mode=BUSY), ret.task_id, 123.0)
+    assert d.recall_returns(123.0) == []
+    # 손님이 비켜 0.5 m 넘게 움직였다: 다시 후보다 (복귀 중 호출도 된다)
+    d.update_robot(robot('amr_01', (-1.5, 3.0), mode=BUSY), ret.task_id, 130.0)
+    assert d.proving_robots() == {}
+    assert [c.task_id for c in d.recall_returns(130.0)] == [ret.task_id]
+
+
+def test_stalled_robot_whose_return_also_fails_is_quarantined():
+    d = _on(stall_s=120.0)
+    _stalled_out(d)
+    [ret] = d.plan_charging(122.0)
+    for now in (123.0, 133.0):                                          # 복귀가 재시도까지 실패
+        d.update_robot(robot('amr_01', (-1.5, 2.0)), '', now)
+        assert [c.task_id for c in d.assign(now)[0]] == [ret.task_id]
+        d.on_status(ret.task_id, 'amr_01', STATE_FAILED, now=now + 5.0)
+    assert d.stuck_robots() == {'amr_01': (-1.5, 2.0)} and d.proving_robots() == {}
+    d.update_robot(robot('amr_01', (-1.5, 2.0)), '', 140.0)
+    assert d.assign(140.0)[0] == [] and d.plan_charging(151.0) == []
+
+
+def test_stalled_robot_is_quarantined_at_once_when_there_is_no_wait_station():
+    d = make(stall_s=120.0)
+    _stalled_out(d)
+    assert d.stuck_robots() == {'amr_01': (-1.5, 2.0)} and d.proving_robots() == {}
+    assert d.assign(122.0)[0] == []
 
 
 def test_robot_that_keeps_moving_or_stands_while_loading_is_not_stalled():

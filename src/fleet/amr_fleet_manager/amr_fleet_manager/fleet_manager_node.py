@@ -515,7 +515,8 @@ class FleetManager(Node):
         elif command.first and stalled:
             self.get_logger().warn(
                 f'안 움직이는 로봇: {command.robot_id}가 {self._dispatcher.config.stall_s:.0f} s 넘게 '
-                f'{self._dispatcher.config.stuck_release_m:g} m 안에 있다. 픽업 전 {command.task_id}를 취소해 큐로 되돌린다')
+                f'{self._dispatcher.config.stuck_release_m:g} m 안에 있다. 픽업 전 {command.task_id}를 취소해 큐로 되돌리고 '
+                '대기 위치로 보내 본다')
         elif command.first and recall:
             self.get_logger().info(f'복귀 중 호출: {command.robot_id} 복귀 취소 ({command.task_id}), 큐의 작업을 맡긴다')
         elif command.first and not self._dispatcher.opportunity:
@@ -585,7 +586,7 @@ class FleetManager(Node):
         for robot_id in sorted(set(stuck) - self._stuck):
             x, y = stuck[robot_id]
             self.get_logger().error(
-                f'{robot_id}: 대기 위치 복귀 실패, 같은 자리 연속 실패, 또는 작업을 든 채 안 움직임 ({x:.2f}, {y:.2f}). '
+                f'{robot_id}: 대기 위치 복귀가 실패했거나 같은 자리에서 작업이 연달아 실패했다 ({x:.2f}, {y:.2f}). '
                 '갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
         for robot_id in sorted(self._stuck - set(stuck)):
             self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
