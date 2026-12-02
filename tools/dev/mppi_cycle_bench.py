@@ -118,19 +118,41 @@ HW = nav2_profile.RESTAURANT_HALF_WIDTH
 CL = nav2_profile.RESTAURANT_BODY_CLEARANCE
 
 # 이름 -> (설명, 바꾸는 함수). 'base'가 이 브랜치 식당 값(FootprintObstaclesCritic), 'integ1'이 Nav2 원본 critic
+def _hz(freq):
+    """controller_frequency를 낮춘다. Humble MPPI는 제어 주기 = model_dt여야 해서(optimizer.cpp setOffset, 주기 > model_dt면
+    예외) model_dt를 같이 키우고, 예측 시간(time_steps × model_dt = 2.8 s)은 그대로 두려고 time_steps를 줄인다.
+    SafetyBandCritic 스텝 수도 원본 규칙(반응 t까지)으로 다시 계산한다"""
+    def apply(cfg):
+        horizon = cfg['follow']['time_steps'] * cfg['follow']['model_dt']
+        dt = 1.0 / freq
+        cfg['controller_frequency'] = float(freq)
+        cfg['follow']['model_dt'] = dt
+        cfg['follow']['time_steps'] = int(round(horizon / dt))
+        if 'SafetyBandCritic' in cfg['follow']:
+            enabled = cfg['follow']['SafetyBandCritic'].get('enabled', True)
+            cfg['follow']['SafetyBandCritic'] = nav2_profile.safety_band_critic(dt)
+            cfg['follow']['SafetyBandCritic']['enabled'] = enabled
+    return apply
+
+
+# 이름 -> (설명, 바꾸는 함수). 'base'가 통합 브랜치 식당 값(FootprintObstaclesCritic), 'integ1'이 Nav2 원본 critic
 VARIANTS = {
-    'base': ('이 브랜치 (shim + MPPI 2000×56 + 12각형 몸 검사(할당 없음) + SafetyBand)', lambda cfg: None),
-    'integ1': ('통합 브랜치 지금 = Nav2 ObstaclesCritic 몸 검사', _nav2_obstacles),
+    'base': ('통합 브랜치 지금 (shim + MPPI 2000×56 @20 Hz + 12각형 몸 검사(할당 없음) + SafetyBand)', lambda cfg: None),
+    'integ1': ('Nav2 ObstaclesCritic 몸 검사 (7e2036c 전)', _nav2_obstacles),
     'no_safety_band': ('SafetyBandCritic 끔', _no_safety_band),
+    'sb_1step': ('SafetyBandCritic 지금 스텝(0 s)만', _set(['SafetyBandCritic', 'check_steps'], 1)),
     'circle': ('consider_footprint 끔 (중심 칸 + 내접 원)', _circle),
     'octagon': ('바깥 8각형 footprint (몸 ⊕ 0.10 감쌈)', _footprint(outer_octagon(HL, HW, CL))),
     'rect': ('바깥 사각형 footprint (모서리 +4 cm)', _footprint(outer_rect(HL, HW, CL))),
     'batch1000': ('batch_size 1000', _set(['batch_size'], 1000)),
+    'batch500': ('batch_size 500', _set(['batch_size'], 500)),
     'steps40': ('time_steps 40 (예측 2.0 s)', _set(['time_steps'], 40)),
+    'hz15': ('15 Hz (model_dt 0.067, 42 스텝 = 2.8 s)', _hz(15)),
+    'hz10': ('10 Hz (model_dt 0.1, 28 스텝 = 2.8 s)', _hz(10)),
+    'hz15_batch1000': ('15 Hz + batch 1000', _all(_hz(15), _set(['batch_size'], 1000))),
+    'batch1000_octagon': ('batch 1000 + 바깥 8각형', _all(_set(['batch_size'], 1000),
+                                                     _footprint(outer_octagon(HL, HW, CL)))),
     'no_shim': ('회전 shim 없이 MPPI만', _no_shim),
-    'integ1_octagon': ('Nav2 critic + 바깥 8각형', _all(_nav2_obstacles, _footprint(outer_octagon(HL, HW, CL)))),
-    'integ1_batch1000': ('Nav2 critic + batch 1000', _all(_nav2_obstacles, _set(['batch_size'], 1000))),
-    'base_batch1000': ('이 브랜치 + batch 1000', _set(['batch_size'], 1000)),
     'before_1202': ('12/2 측정 때 (shim·몸 검사·SafetyBand 없음)', _all(_no_shim, _nav2_obstacles, _circle,
                                                               _no_safety_band)),
 }
@@ -186,7 +208,7 @@ def run_one(bench, variant, scene, cycles, warmup, info):
     write_params(cfg, params, info)
     cmd = [bench, '--scene', scene, '--map', info['pgm'], '--resolution', str(info['resolution']),
            '--origin-x', str(info['origin'][0]), '--origin-y', str(info['origin'][1]),
-           '--cycles', str(cycles), '--warmup', str(warmup),
+           '--cycles', str(cycles), '--warmup', str(warmup), '--dt', repr(1.0 / cfg['controller_frequency']),
            '--ros-args', '--params-file', params, '--log-level', 'error']
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
@@ -201,12 +223,16 @@ def run_one(bench, variant, scene, cycles, warmup, info):
 
 
 def table(results):
-    rows = ['| 변형 | 장면 | CPU 평균 ms | CPU p95 ms | 벽시계 평균 ms | 벽시계 p95 ms | 도착/실패 |',
-            '| --- | --- | ---: | ---: | ---: | ---: | --- |']
+    """CPU 코어 % = 한 주기 CPU 평균 × 주기 수(초당) - 로봇 하나의 제어 스레드가 코어 하나를 얼마나 쓰는가"""
+    rows = ['| 변형 | 장면 | CPU 평균 ms | CPU p95 ms | 벽시계 p95 ms | 코어 % | 평균 속도 m/s | 몸–장애물 최소 m '
+            '| 여유 0.10 안 비율 | 경로 오차 평균 m | 도착/실패 |',
+            '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |']
     for r in results:
+        core = r['cpu_ms']['mean'] / (r['dt'] * 1000.0) * 100.0
         rows.append(
             f"| {r['variant']} | {r['scene']} | {r['cpu_ms']['mean']:.1f} | {r['cpu_ms']['p95']:.1f} | "
-            f"{r['wall_ms']['mean']:.1f} | {r['wall_ms']['p95']:.1f} | {r['goals']}/{r['fails']} |")
+            f"{r['wall_ms']['p95']:.1f} | {core:.0f} | {r['mean_speed']:.2f} | {r['clearance_min']:.3f} | "
+            f"{r['below_margin_frac']:.3f} | {r['path_error']['mean']:.3f} | {r['goals']}/{r['fails']} |")
     return '\n'.join(rows)
 
 

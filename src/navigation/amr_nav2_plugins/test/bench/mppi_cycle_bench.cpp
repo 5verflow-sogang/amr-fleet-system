@@ -256,6 +256,41 @@ nav_msgs::msg::Path makePath(const Scene & s, const std::string & frame)
   return path;
 }
 
+// 몸 사각형(여유 없이)에서 가장 가까운 점유 칸 중심까지 거리 [m] (겹치면 0). 1 m 밖은 보지 않는다 (1.0을 돌려줌)
+double bodyClearance(const Grid & g, double x, double y, double yaw, double hl, double hw)
+{
+  const int r = static_cast<int>(std::ceil(1.0 / g.resolution));
+  const int cx = static_cast<int>(std::floor((x - g.origin_x) / g.resolution));
+  const int cy = static_cast<int>(std::floor((y - g.origin_y) / g.resolution));
+  const double c = std::cos(yaw);
+  const double s = std::sin(yaw);
+  double best = 1.0;
+  for (int dy = -r; dy <= r; ++dy) {
+    for (int dx = -r; dx <= r; ++dx) {
+      if (!g.occ(cx + dx, cy + dy)) {
+        continue;
+      }
+      const double wx = g.origin_x + (cx + dx + 0.5) * g.resolution - x;
+      const double wy = g.origin_y + (cy + dy + 0.5) * g.resolution - y;
+      const double bx = std::abs(c * wx + s * wy) - hl;
+      const double by = std::abs(-s * wx + c * wy) - hw;
+      const double d = std::hypot(std::max(bx, 0.0), std::max(by, 0.0));
+      best = std::min(best, d);
+    }
+  }
+  return best;
+}
+
+// 경로 점까지 가장 가까운 거리 [m] (경로 0.05 m 간격이라 옆 오차와 같다)
+double pathError(const nav_msgs::msg::Path & path, double x, double y)
+{
+  double best = 1e9;
+  for (const auto & p : path.poses) {
+    best = std::min(best, std::hypot(p.pose.position.x - x, p.pose.position.y - y));
+  }
+  return best;
+}
+
 double threadCpuMs()
 {
   timespec ts{};
@@ -307,6 +342,8 @@ int main(int argc, char ** argv)
   int cycles = 300;
   int warmup = 30;
   bool scan_on = true;
+  // 한 주기 시간 = 명령을 적분하는 간격 (controller_frequency의 역수, 드라이버가 넘긴다)
+  double dt = 0.05;
   for (std::size_t i = 1; i + 1 < args.size(); i += 2) {
     const std::string & k = args[i];
     const std::string & v = args[i + 1];
@@ -316,7 +353,11 @@ int main(int argc, char ** argv)
       k == "--cycles")
     {
       cycles = std::stoi(v);
-    } else if (k == "--warmup") {warmup = std::stoi(v);} else if (k == "--scan") {scan_on = v != "0";} else {
+    } else if (k == "--warmup") {warmup = std::stoi(v);} else if (k == "--scan") {scan_on = v != "0";} else if (
+      k == "--dt")
+    {
+      dt = std::stod(v);
+    } else {
       std::cerr << "모르는 인자: " << k << "\n";
       return 2;
     }
@@ -386,7 +427,6 @@ int main(int argc, char ** argv)
   double y = start.position.y;
   double yaw = start_yaw;
   geometry_msgs::msg::Twist speed;
-  const double dt = 0.05;
   std::vector<double> wall;
   std::vector<double> cpu;
   std::vector<double> scan_cb;
@@ -395,6 +435,12 @@ int main(int argc, char ** argv)
   int restarts = 0;
   int since_start = 0;
   double travelled = 0.0;
+  // 주행 품질: 몸(여유 없이)–장애물 거리, 경로에서 벗어난 거리 (잰 주기만)
+  const double half_length = 0.2825;
+  const double half_width = 0.2685;
+  std::vector<double> clearance;
+  std::vector<double> path_error;
+  double measured_travel = 0.0;
 
   sensor_msgs::msg::LaserScan scan;
   scan.header.frame_id = base_frame;
@@ -480,6 +526,11 @@ int main(int argc, char ** argv)
     x += speed.linear.x * std::cos(yaw) * dt;
     y += speed.linear.x * std::sin(yaw) * dt;
     travelled += std::abs(speed.linear.x) * dt;
+    if (i >= warmup) {
+      measured_travel += std::abs(speed.linear.x) * dt;
+      clearance.push_back(bodyClearance(grid, x, y, yaw, half_length, half_width));
+      path_error.push_back(pathError(path, x, y));
+    }
     ++since_start;
     pose.pose.position.x = x;
     pose.pose.position.y = y;
@@ -495,11 +546,20 @@ int main(int argc, char ** argv)
     }
   }
 
+  std::sort(clearance.begin(), clearance.end());
+  const double clear_min = clearance.empty() ? 0.0 : clearance.front();
+  const double clear_p5 = clearance.empty() ? 0.0 : clearance[clearance.size() / 20];
+  const double below_margin = clearance.empty() ? 0.0 :
+    static_cast<double>(std::count_if(clearance.begin(), clearance.end(), [](double d) {return d < 0.10;})) /
+    clearance.size();
   std::printf(
-    "{\"scene\": \"%s\", \"controller\": \"%s\", \"cycles\": %d, \"wall_ms\": %s, \"cpu_ms\": %s, "
-    "\"scan_cb_ms\": %s, \"fails\": %d, \"goals\": %d, \"restarts\": %d, \"travelled_m\": %.2f}\n",
-    scene_name.c_str(), controller_type.c_str(), cycles, statsJson(stats(wall)).c_str(),
-    statsJson(stats(cpu)).c_str(), statsJson(stats(scan_cb)).c_str(), fails, goals, restarts, travelled);
+    "{\"scene\": \"%s\", \"controller\": \"%s\", \"cycles\": %d, \"dt\": %.4f, \"wall_ms\": %s, "
+    "\"cpu_ms\": %s, \"scan_cb_ms\": %s, \"fails\": %d, \"goals\": %d, \"restarts\": %d, \"travelled_m\": %.2f, "
+    "\"mean_speed\": %.3f, \"clearance_min\": %.3f, \"clearance_p5\": %.3f, \"below_margin_frac\": %.4f, "
+    "\"path_error\": %s}\n",
+    scene_name.c_str(), controller_type.c_str(), cycles, dt, statsJson(stats(wall)).c_str(),
+    statsJson(stats(cpu)).c_str(), statsJson(stats(scan_cb)).c_str(), fails, goals, restarts, travelled,
+    measured_travel / (cycles * dt), clear_min, clear_p5, below_margin, statsJson(stats(path_error)).c_str());
   std::fflush(stdout);
 
   controller->deactivate();
