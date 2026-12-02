@@ -56,7 +56,9 @@
 
 | 종류 | 이름 | 타입 | 설명 |
 | --- | --- | --- | --- |
-| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | 손님 정답 위치 (frame `world`). `<id>`는 `obstacles_file`에서 읽는다 |
+| Subscribe | `/dynamic_obstacles/<id>/ground_truth/odom` | `nav_msgs/msg/Odometry` | `source:=ground_truth`(기본): 손님 정답 위치 (frame `world`). `<id>`는 `obstacles_file`에서 읽는다 |
+| Subscribe | `/fleet/cctv_people` | `amr_msgs/msg/CctvPeople` | `source:=cctv`: 고정 카메라 사람 관측 (`amr_cctv_perception`). 정답 위치는 구독하지 않는다 |
+| Publish | `/fleet/congestion_health` | `diagnostic_msgs/msg/DiagnosticArray` | `source:=cctv`: 구역 valid·unknown, 카메라 ok·stale·invalid·no_data |
 | Publish | `/fleet/congestion` | `amr_msgs/msg/ZoneCongestionArray` | `rate_hz`(2 Hz)마다 모든 구역 |
 | Publish | `/fleet/congestion_mask` | `nav_msgs/msg/OccupancyGrid` | 같은 주기, transient local |
 | Publish | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | `nav2_msgs/msg/CostmapFilterInfo` | 시작할 때 한 번, transient local |
@@ -73,7 +75,15 @@
 ros2 launch amr_fleet_manager congestion.launch.py                                  # 물류센터 가짜 구역 + 동적 장애물 5개
 ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant guests:=peak    # 식당: 구역 13개, 일과 손님 20명(기본 10 + 몰림 10), map = world
 ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacles_file:=<손님 yaml> map_origin_in_world:='[x, y, yaw]'
+ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant source:=cctv    # 식당: 천장 CCTV 인식 입력
 ```
+
+**CCTV 입력 (`source:=cctv`, 푸드코트 명세 B)**: 카메라별 마지막 정상 묶음(`cctv.stale_timeout_s` 안)만 쓰고, 그 카메라들의 시야
+(`config/cctv_coverage_restaurant.yaml`)가 구역을 `cctv.min_coverage` 이상 덮어야 센다. 아니면 unknown: `max(마지막 정상 값,
+cctv.unknown_congestion)`을 평활 없이 바로 쓴다 (0명으로 세지 않는다). 그 구역 `people_count`도 그 값에 맞춘 추정 인원이다(실제로 본
+수는 `/fleet/congestion_health`의 `seen_count`). 다시 보이면 첫 새 값으로 시작한다. 여러 카메라가 같은 사람을
+보면 일대일로 합친다(`amr_fleet_core.cctv_fusion`, 같은 카메라끼리·먼 시각끼리는 안 합친다). 식당 값은
+`config/congestion_cctv_restaurant.yaml`. 정의는 [api.md 4-7절](../../../docs/api.md#4-7-푸드코트-수시-충전과-cctv-혼잡도-1129).
 
 전체 API 명세는 [docs/api.md](../../../docs/api.md)에 반영한다.
 
@@ -109,6 +119,41 @@ ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacle
   - launch 인자는 `stations_file`, `map_origin_in_world`이고, 식당은 `stations_restaurant.yaml`, `[0, 0, 0]`이다.
   - 패턴 기본값은 `charger_*`, `wait_*`이다.
 - 로그에 충전·복귀를 낼 때와 충전 차례를 기다리는 로봇이 바뀔 때를 남긴다.
+
+### 수시 충전 (`charging.policy: opportunity`, 푸드코트 명세 A)
+
+푸드코트 프로필(`config/fleet_manager_foodcourt.yaml`)에서만 켠다. 기본 `legacy`는 위 자동 충전·아래 피크 대비 그대로이고 코드 경로도 따로다.
+opportunity에서는 고정 피크(`charging.peaks`)를 쓰지 않는다 (설정돼 있으면 경고하고 뺀다).
+
+한 번 배정할 때의 순서 (`dispatcher.py` 수시 충전 절, 한 스레드에서 같은 장부를 본다):
+
+1. 정리: 죽은 로봇의 보내지 않은 작업을 지우고, 충전기 반경을 벗어난 로봇의 충전기를 놓는다(출차 확인)
+2. 필수 충전: 배터리 부족 인터럽트(3단계)로 작업을 놓은 로봇(먼저), `low_percent`(30 %) 미만 유휴 로봇을 빈 충전기로. 최소 운영 대수로 묶지 않고 부족은 로그로 알린다. 충전기까지 갈 배터리가 없다고 추정되면 보내지 않는다. 빈 충전기가 없으면 기회 충전 하나를 비켜 세운다(취소 뒤 대기 위치로)
+3. 일반 업무: 기존 배정 그대로 (우선순위·aging·claim·에너지 검사)
+4. 수요: 필요 대수 = `max(min_in_service, 진행 + 대기 작업, ceil(λ × T̄ / target_utilization) + reserve_robots)`. 대기 작업은 일하지 않는 로봇(유휴·기회 충전)이 맡을 수 있는 것만 센다 (그런 로봇이 아무도 못 하는 작업은 일하는 로봇이 끝내고 맡는다). 모자라면 기회 충전만 회수한다. 실제 대기 작업이 있으면 `min_charge_s`를 무시하고 그 작업을 맡을 수 있는 로봇부터, 예측만으로는 `recall_min_percent` 이상·`min_charge_s` 지난 로봇만. 대기 작업이 있는데 기회 충전 로봇으로 모자라면 `busy_target_percent`(푸드코트 60 %) 이상 충전한 필수 충전도 업무로 돌린다 (한가할 때는 100 %까지)
+5. 기회 충전: `min_idle_s` 이상 놀고 `opportunity_start_percent`(85 %) 밑, cooldown 아님, 맡을 작업 없음, 순이득(`amr_fleet_core.energy.opportunity_gain`) ≥ `min_net_gain_percent`이면 가장 가까운 빈 충전기로 (100 %까지)
+6. 충전기 위에 서서 충전하지 않는 유휴 로봇은 대기 위치로 비켜 준다 (85 % 이상, 필수 충전 대기, cooldown 끝)
+
+- 기본값 근거 (`config/fleet_manager_foodcourt.yaml`)
+  - `reserve_robots` 1: 명세 기본값. 몰림 첫 주문을 기회 충전 회수(취소 → 출차) 없이 바로 맡을 로봇 한 대를 남긴다
+  - `recall_min_percent` 35: 예측만으로 회수할 때 필수 기준(30 %) + 여유 5 %p. 회수한 로봇이 업무 하나만 하고 바로 필수 충전으로 돌아가지 않게 한다
+  - `busy_target_percent` 60: 몰림이 길면 기회 충전을 못 한 다섯 대가 같이 내려가, 필수 충전 세 대가 충전기를 100 %까지(약 140 s) 잡는 동안 남은 로봇이 충전을 기다리다 일할 로봇이 0대가 됐다(rush seed 1). 30 → 60 %는 약 60 s라 충전기가 일찍 빈다. 0이면 끈다
+  - 둘 다 실측으로 맞춘 값이 아니라 출발값이다. 가짜 로봇 rush(seed 1)에서 배터리 최저가 17.5 %로 할당 하한(`min_battery_percent` 20 %) 밑이었다. 하한은 새 작업을 줄 때만 보므로 일하는 중에는 그 밑으로 내려갈 수 있다(방전 0). 몰림이 더 길거나 잦으면 `reserve_robots` 2를 먼저 재 본다
+- 충전 장부(`Dispatcher.sessions`): 로봇·작업·충전기·이유(필수/기회)·만든 시각·충전 시작·취소 번호·취소 이유. 단계(reserved → go_charge → docking → charging, cancel_pending)는 작업 장부와 로봇 보고에서 읽는다
+- 배터리 부족 인터럽트(3단계)로 작업을 놓은 로봇의 충전도 장부에 필수로 연다. 그래서 출차 확인을 같이 타고 자동 취소에서 빠진다
+- 필수 충전에 충전기를 비켜 준 로봇이 아직 충전기 위에 있으면, 그 충전기를 기다리고 다른 기회 충전은 더 끊지 않는다
+- 취소는 `ACTION_CANCEL`을 같은 번호로 최종 보고까지 재전송한다. 재전송 한도(`resend.max_resends`, 할당 명령이 포기하는 때와 같다)를 넘으면 그 로봇을 격리해 업무를 주지 않고, 취소는 계속 보낸다. 로봇이 그 작업 없이 IDLE을 보고하면 취소된 것으로 정리한다
+- 취소·완료 뒤 로봇이 IDLE을 보고해야 새 명령(업무·충전·복귀)을 준다. 회수한 로봇이 업무를 받으면 그 이동이 곧 출차이고 RETURN은 보내지 않는다
+- 기회 충전 작업 ID는 `charge_opp_<로봇>_<번호>` (필수는 예전과 같은 `charge_<로봇>_<번호>`)
+- 시작 로그에 스테이션 파일·map 원점·충전기 좌표를 찍는다. 충전 결정은 한 줄씩(같은 경고는 30 s에 한 번), 수요 요약은 바뀔 때만
+
+```bash
+# 식당 + 푸드코트 수시 충전 (Fleet만)
+ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true \
+    extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+# 가짜 로봇 비교 (legacy L / 수시 O, 주문 burst 또는 rush)
+tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set load=rush --label o_rush
+```
 
 ### 피크 대비 충전 (`charging.peaks`, 4단계)
 
@@ -155,6 +200,7 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 - 필요 배터리는 에너지 예측 배정과 같은 모델(`energy.*`)로 계산하고, 여유만 `interrupt.reserve_percent`(2 %)를 쓴다. 배정 여유(5 %)보다 작게 둬 배정 직후 바로 끊기지 않게 한다.
 - 로봇이 취소 완료(FAILED + `ASSIGN_CANCELED`)를 보고하면 작업은 큐로 되돌리고(재시도로 세지 않는다), 로봇은 최소 운영 대수와 상관없이 가장 가까운 빈 충전기로 보낸다. 자동 충전을 꺼도 보낸다.
   - 다른 로봇이 충전 중이거나 예약 없이 서 있는 충전기는 뺀다. 빈 충전기가 없으면 기다리고, 그동안 배송은 주지 않는다.
+  - 수시 충전(`charging.policy: opportunity`)에서는 필수 충전으로 충전 장부에 연다. 출차 확인을 같이 타고, 빈 충전기가 없으면 기회 충전 하나를 비켜 세운다.
 - 취소를 보낸 뒤 로봇이 픽업 도킹·짐 싣기로 넘어가면 재전송만 멈춘다. 이미 떠난 취소는 거둘 수 없다:
   - 로봇이 짐을 싣기 전에 그 취소를 받으면 멈추고, 서버는 그것도 인터럽트 취소 완료로 받아 큐로 되돌린다.
   - 로봇이 짐을 실은 뒤(`loading`부터)에 받으면 거절하고(Ack `REJECTED`, `ASSIGN_ALREADY_BUSY`) 끝까지 배달한다. amr_bt와 가짜 로봇 모두 같다.

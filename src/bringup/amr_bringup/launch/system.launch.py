@@ -13,6 +13,9 @@
         guest_keep_away_m:=1.2 guest_avoid_peers:=true \
         congestion:=restaurant cost_fn:=congestion congestion_filter:=keepout \
         enable_camera:=amr_01                                               # 식당 5대 (혼잡도 켬, 1호만 카메라)
+    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
+        congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
+        fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml   # 푸드코트: CCTV 혼잡도 + 수시 충전
     ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
         localization:=ground_truth                                         # 식당 시연 녹화 전용 - KPI에는 안 씀
 
@@ -42,7 +45,10 @@ cmd_vel 체인: cmd_vel_nav(Nav2) → 구역 클라이언트 → cmd_vel_zone_li
 전역:
     amr_gazebo world            월드, /clock
     amr_gazebo dynamic_obstacles  (dynamic_obstacles:=true)
-    amr_fleet_manager congestion  (congestion:=restaurant 등) 혼잡도 노드. 손님 스폰과 같은 손님 파일·지도 원점을 쓴다
+    amr_fleet_manager congestion  (congestion:=restaurant 등) 혼잡도 노드. 손님 스폰과 같은 손님 파일·지도 원점을 쓴다.
+                                 congestion_source:=cctv면 정답 위치 대신 고정 카메라 인식(/fleet/cctv_people)을 센다
+    amr_gazebo demo_cameras      (congestion_source:=cctv, cctv_spawn_camera:=true) 고정 카메라 cctv_cameras 스폰·브리지
+    amr_cctv_perception          (congestion_source:=cctv) 고정 카메라 사람 인식 → /fleet/cctv_people
     amr_fleet_manager           Fleet 서버 (use_sim_time:=true: 구역 lease를 로봇과 같은 시계로)
     amr_fault_injector          서버 → 로봇 지연·손실 (로봇 목록을 robots.yaml에서 넘긴다)
 """
@@ -128,7 +134,19 @@ def _system(context):
         # 좁은 통로 구역)이 하위 launch로 보여 혼잡도 노드가 그 파일을 읽고 죽는다 (KeyError 'area', 11/6 녹화 스모크)
         actions.append(_launch('amr_fleet_manager', 'congestion.launch.py', site=arg('congestion'),
                                zones_file='', obstacles_file=obstacles,
-                               map_origin_in_world=arg('map_origin_in_world'), use_sim_time='true'))
+                               map_origin_in_world=arg('map_origin_in_world'), use_sim_time='true',
+                               source=arg('congestion_source')))
+        if arg('congestion_source') == 'cctv':
+            # 고정 카메라 인식 (정답 위치 대신). 천장 CCTV(amr_gazebo cctv_cameras_restaurant.yaml)는 월드가 뜬 뒤 한 번,
+            # 녹화 카메라(demo_cameras)와 다른 모델 이름(cctv_cameras)으로 스폰해 녹화 하네스와 같이 써도 겹치지 않는다
+            if flag('cctv_spawn_camera'):
+                cctv_config = os.path.join(get_package_share_directory('amr_gazebo'), 'config',
+                                           'cctv_cameras_restaurant.yaml')
+                actions.append(TimerAction(period=interval, actions=[
+                    _launch('amr_gazebo', 'demo_cameras.launch.py', config=cctv_config, name='cctv_cameras',
+                            cameras=arg('cctv_cameras'), use_sim_time='true')]))
+            actions.append(_launch('amr_cctv_perception', 'cctv.launch.py', camera_ids=arg('cctv_cameras'),
+                                   device=arg('cctv_device'), use_sim_time='true'))
 
     for i, robot in enumerate(robots):
         pose = (robot.x, robot.y, robot.yaw)
@@ -142,27 +160,28 @@ def _system(context):
         actions.append(TimerAction(period=interval, actions=[_launch('amr_docking', 'aruco_markers.launch.py')]))
 
     if fleet:
-        # 시연별 서버 설정 덮어쓰기 (예: fleet_manager_restaurant.yaml의 aging_rate). 상대 이름이면 amr_fleet_manager config/
-        # 충전기(charger_*)·대기 위치(wait_*) 스테이션 파일. 상대 이름이면 amr_fleet_manager config/
-        stations_file = arg('stations_file')
-        if not os.path.isabs(stations_file):
-            stations_file = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config', stations_file)
-        fleet_params = arg('fleet_params_file')
-        if fleet_params and not os.path.isabs(fleet_params):
-            fleet_params = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config', fleet_params)
+        # 시연별 서버 설정 덮어쓰기 (예: fleet_manager_restaurant.yaml의 aging_rate). 쉼표로 여러 개면 차례로 얹는다
+        # (푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml). 상대 이름이면 amr_fleet_manager config/
+        fleet_config = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+        fleet_params = ','.join(f if os.path.isabs(f) else os.path.join(fleet_config, f)
+                                for f in (v.strip() for v in arg('fleet_params_file').split(',')) if f)
         actions.append(_launch(
             'amr_fleet_manager', 'fleet_manager.launch.py',
             algorithm=arg('algorithm'), assignments_csv=arg('assignments_csv'), epoch_file=arg('epoch_file'),
             kill_at_s=arg('kill_at_s'), restart_after_s=arg('restart_after_s'),
             fault_events_file=arg('fault_events_file'), zones_file=arg('zones_file'),
             deadlock_strategy=arg('deadlock_strategy'), cost_fn=arg('cost_fn'),
-            congestion_weight=arg('congestion_weight'), extra_params_file=fleet_params, use_sim_time='true',
-            # 배터리 인지 운영 (1·2·3단계). 충전기·대기 위치는 stations_file, 좌표는 이 launch의 지도 원점
+            congestion_weight=arg('congestion_weight'), extra_params_file=fleet_params,
+            # 배터리 인지 운영 (1·2·3단계). 비운 인자는 넘기지 않아 Fleet 설정 파일 값을 쓴다 (fleet_manager.launch.py
+            # launch_args.py): 푸드코트 프로필(fleet_manager_foodcourt.yaml)의 수시 충전이 여기 기본값에 덮이지 않는다
             charging=arg('charging'), charge_low_percent=arg('charge_low_percent'),
             min_in_service=arg('min_in_service'), energy_check=arg('energy_check'),
             energy_move_per_m=arg('energy_move_per_m'), energy_idle_per_s=arg('energy_idle_per_s'),
             energy_speed_mps=arg('energy_speed_mps'), interrupt=arg('interrupt'),
-            stations_file=stations_file, map_origin_in_world=arg('map_origin_in_world')))
+            # 충전기·대기 위치는 로봇과 같은 지도 원점으로 옮긴다. 스테이션 파일은 비우면 설정 파일 값
+            # (fleet_manager.yaml 물류센터, fleet_manager_foodcourt.yaml 식당), 상대 이름이면 amr_fleet_manager config/
+            map_origin_in_world=arg('map_origin_in_world'), stations_file=arg('stations_file'),
+            use_sim_time='true'))
         injector_config = os.path.join(
             get_package_share_directory('amr_fault_injector'), 'config', 'fault_injector.yaml')
         actions.append(Node(
@@ -231,11 +250,20 @@ def generate_launch_description():
         # Fleet
         ('fleet', 'true', 'Fleet 서버 + 장애 주입기'),
         ('congestion', 'none', '혼잡도 노드 site: none / warehouse / restaurant. 손님 파일은 dynamic_obstacles_file을 같이 쓴다'),
+        ('congestion_source', 'ground_truth', '혼잡도 사람 입력: ground_truth(손님 정답 위치) / cctv(고정 카메라 인식, '
+                                              '식당 천장 CCTV. 카메라·인식 노드를 같이 띄운다). congestion:=restaurant 필요'),
+        ('cctv_cameras', 'cctv_sw,cctv_s,cctv_se,cctv_nw,cctv_ne',
+         'congestion_source:=cctv 천장 CCTV (amr_gazebo cctv_cameras_restaurant.yaml 이름, 쉼표)'),
+        ('cctv_spawn_camera', 'true', 'congestion_source:=cctv에서 천장 CCTV를 이 launch가 스폰할지 (밖에서 띄우면 false)'),
+        ('cctv_device', '', 'CCTV 인식 장치 cpu / cuda:0. 비우면 amr_cctv_perception config (cpu)'),
         ('algorithm', 'nearest', '할당 알고리즘'),
         ('cost_fn', 'euclidean', '할당 비용: euclidean 또는 congestion (식당 혼잡도, congestion:=restaurant로 혼잡도 노드를 같이 띄운다)'),
         ('congestion_weight', '3.0', '혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),
-        ('fleet_params_file', '', 'Fleet 서버 설정 덮어쓰기 yaml (fleet_manager.launch.py extra_params_file). 상대 이름이면 '
-                                  'amr_fleet_manager config/ 아래. 식당 장면 2 aging: fleet_manager_restaurant.yaml'),
+        ('fleet_params_file', '', 'Fleet 서버 설정 덮어쓰기 yaml (fleet_manager.launch.py extra_params_file). 쉼표로 여러 개, '
+                                  '상대 이름이면 amr_fleet_manager config/ 아래. 식당 장면 2 aging: fleet_manager_restaurant.yaml, '
+                                  '푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml'),
+        ('stations_file', '', 'Fleet 서버 충전기·대기 위치 스테이션 파일 (world 좌표). 비우면 Fleet 설정 파일 값 '
+                              '(물류센터 stations.yaml, 푸드코트 프로필은 stations_restaurant.yaml). 상대 이름이면 amr_fleet_manager config/ 아래'),
         ('delay_ms', '100.0', '서버 → 로봇 지연 (원 명세 "통신 지연 100ms 반영")'),
         ('loss_pct', '0.0', '서버 → 로봇 손실률'),
         ('relay_auction', 'false', '분산 경매 토픽도 중계 (분산·하이브리드 비교군)'),
@@ -250,17 +278,16 @@ def generate_launch_description():
         ('zone_stop_margin_m', '0.5',
          '구역 허가 없이 서는 자리: 경계 이만큼 앞 [m]. 식당 1.0 (0.5면 기다리는 로봇이 통로 출구 길목을 막는다)'),
         ('deadlock_strategy', 'revoke', '교착 해소 전략: revoke / avoid'),
-        # 배터리 인지 운영 (1단계 자동 충전, 2단계 에너지 예측 배정, 3단계 작업 중 인터럽트). 기본은 모두 꺼짐
-        ('charging', 'false', '자동 충전 배정 (낮은 로봇을 빈 충전기로, 최소 운영 대수 유지)'),
-        ('charge_low_percent', '30.0', '놀고 있는 로봇이 이보다 낮으면 충전하러 보낸다 (%)'),
-        ('min_in_service', '0', '운영 중 로봇 최소 대수 N (0이면 충전기 수로만 묶는다)'),
-        ('energy_check', 'false', '에너지 예측 배정 (작업 + 충전기까지 갈 배터리가 없으면 그 작업에서 뺀다)'),
-        ('energy_move_per_m', '0.05', '서버 배터리 모델: 이동 1 m당 소모 (%, 로봇 amr_bt battery.move_per_m과 같게)'),
-        ('energy_idle_per_s', '0.002', '서버 배터리 모델: 정지 소모 (%/s, 로봇 battery.idle_per_s와 같게)'),
-        ('energy_speed_mps', '0.5', '서버 배터리 모델: 평균 주행 속도 (m/s)'),
-        ('interrupt', 'false', '작업 중 배터리 부족 인터럽트 (3단계): 픽업 전 배송을 끊고 바로 충전'),
-        ('stations_file', 'stations.yaml',
-         '충전기·대기 위치 스테이션 파일 (amr_fleet_manager config/ 아래 이름 또는 절대 경로). 식당 stations_restaurant.yaml'),
+        # 배터리 인지 운영 (1단계 자동 충전, 2단계 에너지 예측 배정, 3단계 작업 중 인터럽트). 비우면 Fleet 설정 파일 값
+        # (fleet_manager.yaml → fleet_params_file 순서, 괄호 안은 fleet_manager.yaml 기본값). 기본은 모두 꺼짐
+        ('charging', '', '자동 충전 배정 true/false (false): 낮은 로봇을 빈 충전기로, 최소 운영 대수 유지'),
+        ('charge_low_percent', '', '놀고 있는 로봇이 이보다 낮으면 충전하러 보낸다 (%, 30.0)'),
+        ('min_in_service', '', '운영 중 로봇 최소 대수 N (0: 충전기 수로만 묶는다)'),
+        ('energy_check', '', '에너지 예측 배정 true/false (false): 작업 + 충전기까지 갈 배터리가 없으면 그 작업에서 뺀다'),
+        ('energy_move_per_m', '', '서버 배터리 모델: 이동 1 m당 소모 (%, 0.05, 로봇 amr_bt battery.move_per_m과 같게)'),
+        ('energy_idle_per_s', '', '서버 배터리 모델: 정지 소모 (%/s, 0.002, 로봇 battery.idle_per_s와 같게)'),
+        ('energy_speed_mps', '', '서버 배터리 모델: 평균 주행 속도 (m/s, 0.5)'),
+        ('interrupt', '', '작업 중 배터리 부족 인터럽트 (3단계) true/false (false): 픽업 전 배송을 끊고 바로 충전'),
         ('bt_params_file', '',
          'amr_bt.yaml 위에 얹을 파일 (amr_bt config/ 아래 이름). 배터리 실험: amr_bt_battery_restaurant.yaml'),
     ]
