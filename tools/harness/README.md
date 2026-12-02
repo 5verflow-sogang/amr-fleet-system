@@ -75,6 +75,7 @@ python3 tools/harness/summarize.py tools/harness/results/loc_basic_*
 | `nav_avoidance_restaurant` | 식당 돌발 손님 회피 장면 (2안 영상 녹화). 서빙 로봇 1대(식당 안전 설정·추적, 1호 카메라 + YOLO)가 가로 통로를 따라 t07로 가는 동안, 손님 1명이 1호가 다가오면(`start_trigger`) 테이블 사이에서 나와 앞을 한 번 가로지른다. 위치추정 정답, 장애물은 고정 파일(`dynamic_obstacles_restaurant_avoid.yaml`). `--set scene=headon_stall`이면 매장 앞 통로에서 마주 오는 손님을 비켜 가고, `scene=two_stall`이면 그 뒤 손님 하나가 더 앞을 가로지른다 (시연 영상 소스) | `avoidance/`(충돌·이격), `rosbag/`(정답 위치·스캔·추적·안전 상태·경로·인식 결과), `video/`(1호 카메라 mp4), `logs/obstacles.log`의 손님 '출발 신호' 시각 |
 | `tracking_kpi_a·b·c05·c10·c15·d·e` | 추적 정확도 KPI. 로봇 1대(화면·카메라 끔) + LiDAR 필터 + 추적 + `tracking_eval`, 장애물은 맨 마지막에 띄운다. A·B·D 로봇 정지 300 s, C 정면 접근 0.5·1.0·1.5 m/s 40 s, E 로봇 주행. 장애물 시드 = seed + `seed_offset`(기본 0, 추적기 개발용 녹화는 `--set seed_offset=1000`). 개발용 장면 `tracking_kpi_cdev`(정면 1.25 m/s, 12 m 출발, 판정에 안 씀). 공통 틀 `tracking_kpi`는 직접 돌리지 않는다 ([perception.md](../../docs/algorithms/perception.md) 1-7) | `tracking/`의 `frames.csv`·`episodes.csv`·`summary.json`, `rosbag/`(world → `amr_01/odom` 고정 TF = 출발 자세가 있어 Foxglove에서 world 기준으로 GT·트랙이 겹친다. E는 휠 오도메트리가 어긋난 만큼 틀어진다). 요약 `track.*`(아래 "추적 지표") |
 | `yolo_fps` | YOLO 인식 추론 속도 KPI. 로봇 1대(위치 추정 + 카메라 + `detection:=true`, 서 있음) + 동적 장애물 5개 + 화물 상자. 표지판 2개·화물·작업자가 보이는 자리([fps_robots.yaml](../../experiments/yolo/fps_robots.yaml))에서 데움 10 s 뒤 실제 시간 120 s를 잰다. 약 4분 | `detection/fps.json`(`detection_fps.py`가 `logs/system.log`의 5 s 통계 줄 중 측정 구간 안 것만 모은다), `cpu.csv`. 요약 `detect.*`(아래 "인식 지표") |
+| `restaurant_soak_mppi` | 식당 로컬 플래너(Nav2 MPPI) 측정. 서빙 로봇 5대·amcl·전체 스택(추적·안전·충전)에 일과 손님·작업 일정을 300 s 돌린다(`timeout_s` 3600). `restaurant_soak`과 달리 평활 전·후 명령과 정답 위치(`ground_truth/odom`)도 기록한다. 끝나면 `postprocess`가 `mppi_metrics.py`를 자동으로 돌린다 | `rosbag/`, `mppi_metrics.json`·`mppi_metrics.md`, `assignments.csv`, `tasks.json`, `cpu.csv` (아래 "MPPI 측정 지표") |
 
 `fleet_fake`는 Fleet 계층(지연·손실·Ack)만 잰다. 가짜 로봇은 `odom`을 내지 않아 응답 시간 KPI(200 ms)는 비어 있으므로, 그 Before 데이터는 실제 로봇 스택 시나리오가 따로 필요하다. 서버 강제종료 `kill_at_s`는 서버 launch 시작 기준이라 작업 시작보다 약 10초 빠르다.
 
@@ -117,6 +118,26 @@ seed로 묶이지 않는 무작위성도 있다. 같은 seed로 다시 돌려도
 - 가짜 동적 트랙 때문에 늘어난 감속·정지(참고): 안전 노드 판정 규칙을 가짜를 넣고 한 번, 빼고 한 번 돌려 다른 시간을 잰다. `track.false_limited_frac`(감속 또는 정지인 시간 비율)·`false_stop_frac`(정지)·`false_stop_events`(정지 횟수)·`false_min_clearance`(가장 가까운 가짜의 차체 거리 [m])
 
 **인식 지표** (`yolo_fps`, 원 명세 6장 "추론 속도는 CPU 기준 10 FPS 이상 유지"): `detect.infer_fps.min` = 측정 구간 중 가장 느린 5 s 구간의 추론 속도(1000 ÷ 그 구간 추론 ms, `detection_node` 통계 줄. 발행 0인 구간은 0). **최악값**으로 판정한다: 3회 이상, 모든 실행이 10 이상(= 모든 구간이 10 이상)이면 PASS, 하나라도 밑이면 FAIL (11/17 #357 등록). GPU 30 FPS는 러너에 GPU가 없어 판정하지 않는다. 참고: `infer_fps.mean`(1000 ÷ 추론 평균), `infer_ms.mean`, `empty_windows`, `fps.mean`·`fps.min`(처리 FPS = 발행 프레임 수 ÷ 실제 시간, 첫 측정의 판정 지표), `latency_ms.mean`(촬영→발행, 시뮬레이션 시계), `frames`·`windows`, `objects_per_frame`, `no_depth`, `tf_fail`, `deferred`·`tf_drop`(TF 미뤄 발행·버림). 카메라를 CPU로 렌더링해 FPS가 기계에 따라 달라지므로 RTF와 `sys.cpu_cores.sim`·`perception`을 같이 본다(이 시나리오는 CPU 80 % KPI를 판정하지 않는다).
+
+**MPPI 측정 지표** (`restaurant_soak_mppi`, `mppi_metrics.py`): MPPI 다음 단계를 정하는 데 쓸 숫자를 실행 하나의 bag(`rosbag/`)과 `logs/stack.log`에서 로봇마다 뽑는다.
+
+- (a) 평활기 잘림: `cmd_vel_controller`(MPPI 출력, 평활 전)와 바로 뒤 `cmd_vel_nav`(평활 후)의 선속도·각속도 차이, 잘린 비율, MPPI가 가속 한계(평활기 `max_accel` 1.0 m/s², 회전 3.2 rad/s²)를 넘게 요청한 비율
+- (b) 단계별 속도: `ground_truth/odom` 속력의 최고·p95·움직일 때 평균, 명령 단계별(평활 전·후·최종) 최고 선속도. 느린 원인이 MPPI 요청인지, 평활기인지, 안전 노드(`cmd_vel`)인지 가른다
+- (c) 다른 로봇 상자 어긋남: `fleet_peer_layer`와 같은 방식(`/fleet/robot_states` 2 Hz를 마지막 두 상태 속도로 최대 1 s 외삽)으로 그린 상자 중심이 실제 위치(`ground_truth/odom`)에서 얼마나 떨어졌나(p50·p95·최대). 상태 자체의 위치 오차(= 위치추정 오차)도 따로 낸다
+- (d) 최소 간격·제어 주기 놓침: 로봇끼리(몸 사각형 사이, 정답 위치)·정적 장애물(정답 지도 점유 칸과 몸 사각형 사이)의 최소 간격, `stack.log`의 `Control loop missed its desired rate` 경고 횟수(로봇별)
+
+```bash
+tools/harness/docker_run.sh restaurant_soak_mppi -n 1 --label mppi
+
+# 이미 있는 결과 폴더를 다시 분석 (컨테이너 안. bag 읽기에 rosbag2_py가 필요하다)
+python3 /repo/tools/harness/mppi_metrics.py <run_dir> --map /repo/src/localization/amr_mapping/maps/restaurant_gt.yaml
+```
+
+결과는 `<run_dir>/mppi_metrics.json`·`mppi_metrics.md`다(`--out`으로 json 위치를 바꾼다). 계산 함수는 `tools/harness/tests/test_mppi_metrics.py`가 가짜 데이터로 본다.
+
+- 명령(Twist)에는 header가 없어, bag 수신 시각을 bag 안 `/clock`으로 시뮬레이션 시각에 맞춘다. 정답 위치·상태는 `header.stamp`를 쓴다.
+- 지도 좌표 = 월드 좌표로 본다(식당 `map_origin_in_world [0, 0, 0]`). 다르면 `--map-origin x,y`를 준다.
+- 분석이 실패하면 `postprocess` 실패로 취급되어 실행 outcome이 `error`가 된다.
 
 **작업·로봇 장애 지표** (`fleet_fake`): `fleet.tasks_requested`·`tasks_completed`·`task_completion_rate`(`task_outcomes.csv`), 완료한 작업의 `fleet.task_time_s.mean`(요청~완료)·`distance_m.total`·`distance_m.mean`, `fleet.throughput_per_min`(완료 작업 수 / 첫 요청~마지막 완료 분), `fleet.duplicate_tasks`(같은 작업을 둘 이상의 로봇이 움직이며 한 수, `runners` 열. 하이브리드 중복 실행), 하이브리드 실행이면 `fleet.fallbacks`(분산 전환 횟수)·`fleet.decentral_s`(분산 모드 시간 합, `fleet_modes.csv`), 로봇 장애 실행이면 `fleet.reclaimed_tasks`·`recovery_s.mean`·`recovery_s.max`·`reclaimed_completed_rate`(`recovery.csv`). 실행 끝 무렵에 요청된 작업은 실행 안에 못 끝나므로 완료율은 같은 seed(같은 작업 일정)의 장애 있음·없음끼리 비교한다. `task_outcomes.csv`에 `error_code` 열이 있으면 실패한 작업을 원인별로 센다: `fleet.tasks_failed_<묶음>` (assign 101·102, canceled 103·104, localization 203, nav 201·202, traffic 3xx, comm 4xx, task_timeout 501, charge 502, docking 9xx, 그 밖의 코드는 other. 합 = 실패 수, `summary.py` `FAILURE_CAUSES`).
 

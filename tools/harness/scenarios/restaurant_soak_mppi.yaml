@@ -1,0 +1,88 @@
+# 식당 로컬 플래너 MPPI 측정 (12/2). restaurant_soak과 같은 식당 월드·서빙 로봇 5대·전체 스택(amcl·Nav2 MPPI·추적·안전)·
+# 일과 손님·작업 일정을 짧게(300 s) 돌려, MPPI 다음 단계 결정에 필요한 숫자를 bag 하나로 모은다.
+#   label=mppi  params="slot=c1"
+# 보는 것 (tools/harness/mppi_metrics.py가 bag·stack.log에서 뽑는다):
+#   (a) 속도 평활기가 MPPI 명령을 얼마나 자주·얼마나 잘랐나: cmd_vel_controller(평활 전) vs cmd_vel_nav(평활 후)
+#   (b) 로봇별 최고·평균 주행 속도: ground_truth/odom (12/2 시험 최고 0.58 m/s로 느렸던 원인 가르기)
+#   (c) 다른 로봇 상자 어긋남: /fleet/robot_states 위치(fleet_peer_layer가 그리는 자리) vs ground_truth/odom
+#   (d) 로봇끼리·정적 장애물 최소 간격, 제어 주기 놓침(stack.log "Control loop missed its desired rate")
+# restaurant_soak과 달리 정답 위치(ground_truth/odom)와 평활 전·후 명령을 기록한다. 300 s라 bag 크기는 문제없다
+# (로봇 1대 약 80 KB/s + 정답 위치 약 70 KB/s, 5대·300 s 약 0.3 GB)
+name: restaurant_soak_mppi
+packages: amr_bringup
+num_robots: 5
+use_sim_time: true
+seed_base: 1
+# 시뮬레이션 300 s를 RTF 0.25까지 견딘다 (1200 s + 기동 600 s + 여유)
+timeout_s: 3600
+params:
+  num_robots: 5
+  spawn_interval_s: 25
+  delay_ms: 100
+  loss_pct: 0
+  duration_s: 300
+  guests: dynamic_obstacles_restaurant_routine.yaml
+  guests_on: "true"
+  # 최종 시연과 같은 amcl. 위치추정 오차가 다른 로봇 상자 어긋남(c)에 그대로 들어간다
+  localization: amcl
+  tracking: "true"
+  safety: "true"
+  charging: "true"
+  charge_low_percent: "30.0"
+  min_in_service: "3"
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
+processes:
+  - name: stack
+    # body:=serving → nav2_profile restaurant (FollowPath = MPPI, controller → cmd_vel_controller → 평활기 → cmd_vel_nav)
+    cmd: >-
+      ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization}
+      tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
+      delay_ms:={delay_ms} loss_pct:={loss_pct}
+      robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
+      map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
+      dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
+      stations_file:=stations_restaurant.yaml
+      charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
+    ready_topic: /fleet/heartbeat
+    ready_cmds:
+      - for i in $(seq -f %02g 1 {num_robots}); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done
+      - timeout 20 ros2 lifecycle get /amr_01/velocity_smoother | grep -q '^active'
+      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
+    ready_timeout_s: 600
+    settle_s: 5
+  - name: cpu_monitor
+    cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
+    settle_s: 1
+  - name: rosbag
+    # Fleet 토픽(/fleet/robot_states 포함) + 로봇마다 평활 전·후·최종 명령, 정답 위치, scan·local costmap·전역 경로·안전 상태
+    cmd: >-
+      ros2 bag record -o {run_dir}/rosbag
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|cmd_vel_controller|cmd_vel_nav|ground_truth/odom|safety/status))$'
+    settle_s: 3
+  - name: task_generator
+    cmd: >-
+      ros2 launch amr_fleet_manager task_generator.launch.py seed:={seed} schedule_out:={run_dir}/tasks.json use_sim_time:=true
+      map_origin_in_world:="[0.0, 0.0, 0.0]"
+      stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
+      scenario_file:=/repo/tools/harness/tasks/restaurant_soak.yaml
+driver:
+  mode: wait
+  use_sim_time: true
+  duration_s: "{duration_s}"
+postprocess:
+  - name: fleet_metrics
+    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms} --num-robots {num_robots}
+  - name: mppi_metrics
+    # (a)~(d)·제어 주기 놓침 → {run_dir}/mppi_metrics.json·.md
+    cmd: >-
+      python3 /repo/tools/harness/mppi_metrics.py {run_dir}
+      --map $(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[c]pu_monitor.py" || true

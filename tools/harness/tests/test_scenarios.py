@@ -288,3 +288,30 @@ def test_other_demo_scenes_keep_the_task_generator(name):
     procs = _demo_procs(name)
     assert 'task_generator' in procs and 'scene' not in procs
     assert not any(arg.startswith('fleet_params_file:=') for arg in _stack_launch_args(procs))
+
+
+def test_restaurant_soak_mppi_records_mppi_measurement_topics():
+    # MPPI 측정(12/2): restaurant_soak과 같은 스택을 짧게(300 s) 돌리고, bag 정규식이 평활 전·후 명령·정답 위치·
+    # /fleet/robot_states를 잡는지 정규식을 직접 맞춰 본다 (ros2 bag record -e는 토픽 이름 전체에 regex search)
+    import re
+    import shlex
+    s = run.load_scenario('restaurant_soak_mppi')
+    params = apply_param_sets(s, {**s['params'], 'run_dir': '/tmp/r', 'seed': 1, 'repeat': 0, 'label': ''})
+    procs = {p['name']: p for p in render(s['processes'], params)}
+    assert int(s['params']['num_robots']) == 5 and int(s['params']['duration_s']) == 300
+    stack = procs['stack']['cmd']
+    for arg in ('num_robots:=5', 'localization:=amcl', 'body:=serving', 'world:=restaurant.sdf', 'nav2:=true'):
+        assert arg in stack, arg
+    # 기동 확인에 평활기(식당 MPPI 사슬)가 들어 있다
+    assert any('velocity_smoother' in c for c in s['processes'][0]['ready_cmds'])
+    argv = shlex.split(procs['rosbag']['cmd'])
+    pattern = re.compile(argv[argv.index('-e') + 1])
+    wanted = ['/fleet/robot_states', '/clock'] + [
+        f'/amr_{i:02d}/{t}' for i in range(1, 6)
+        for t in ('cmd_vel_controller', 'cmd_vel_nav', 'cmd_vel', 'ground_truth/odom', 'local_costmap/costmap',
+                  'plan', 'scan', 'safety/status')]
+    for topic in wanted:
+        assert pattern.search(topic), topic
+    for topic in ('/amr_01/odom', '/amr_01/camera/image_raw', '/amr_01/cmd_vel_zone_limited',
+                  '/amr_01/local_costmap/costmap_updates', '/dynamic_obstacles/g1/ground_truth/odom'):
+        assert not pattern.search(topic), topic
