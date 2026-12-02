@@ -12,7 +12,7 @@ note: 'integ3peak amr_05 t=133 s: stall_1 가는 길 6인석 벤치 틈 앞 (7.7
 # 12/3 전역 좁은 통로 비용(NarrowAisleLayer) 뒤: 남북 통로 대신 동서 줄로 나가 5번 중 2번 통과(도착 49~69 s). 실패는 모두 동서 줄
 # 벤치 끝 1.0 m 목(x 6.96~7.43·5.75~6.21, y 0.16)에서 정적 정지 0.07~0.6 s - 로컬 이산화로 0.85~0.9 m로 보이는 목. 아직 fail로 둔다
 source: {run: restaurant_soak_mppi-integ3peak_20261202-160721_00, robot: amr_05, t_sim: 133.0}
-expect: fail
+expect: pass   # 48af609 (길 지도 + 로컬 칸 0.025): 3번 모두 통과, 도착 50.4·54.7·54.4 s, 못 움직인 최장 8.8~9.4 s, 안전 정지 0
 time_limit_s: 90
 localization: amcl
 robots:
