@@ -216,6 +216,69 @@ struct DwaConfig
   double avoid_margin_add = 0.4;
   double avoid_weight_scale = 2.0;
   double avoid_rollout_time = 3.0;
+
+  // --- 탈출 (computeEscapeCommand) ---
+
+  // 풋프린트가 이미 정적 장애물 셀에 닿아 있으면 computeVelocityCommand는 멀어지는 궤적까지 첫 점부터 충돌로 버려
+  // kNoValidTrajectory만 낸다(동적 장애물은 #216에서 멀어지는 궤적을 허용했지만 정적 장애물에는 그 규칙이 없다).
+  // 닿지는 않고 몇 cm 앞이면 DWA는 제자리 회전을 고르는데, 안전 노드가 모서리가 가까워지는 그 회전을 막아 역시 선다.
+  // Nav2 후진·회전 복구도 지금 자세가 충돌이라 시작하지 않는다. 11/30 식당 4시간 운용에서 의자·테이블에 2~8 cm로
+  // 붙은 로봇이 그대로 서 있었다(후진 복구 3,416번 거부, 78번 성공).
+  // 탈출 후보는 선속도 ±escape_speed (m/s), 각속도 0·±escape_turn_rate (rad/s) 여섯 개이고 escape_time (s) 동안
+  // 시뮬레이션한다. 느려서 한 번에 격자 한두 칸만 물러난다. escape_speed가 0 이하면 끈다.
+  double escape_speed = 0.05;
+  double escape_turn_rate = 0.3;
+  double escape_time = 2.0;
+};
+
+// 같은 자리에서 탈출을 되풀이하지 않게 세는 장부 (DwaController가 쓴다). 물러난 뒤 평소 주행이 같은 자리로 다시
+// 들어가면 "섬 → 탈출 → 섬"이 이어진다 (12/2 restaurant_soak 스모크: 탈출 20번 중 9번이 같은 로봇이 1 m 안에서
+// 120 s 안에 다시 한 것, 마주 선 로봇들 사이). 첫 탈출 자리에서 radius (m) 안, 마지막 탈출 뒤 reset_s (s) 안에 시작한
+// 탈출을 한 묶음으로 세고, 묶음이 max_repeats번이면 더 시작하지 않는다. 자리를 벗어나거나 reset_s가 지나면 새 묶음이다.
+// max_repeats 0 이하면 세지 않는다 (늘 허용).
+class EscapeRepeatLimit
+{
+public:
+  EscapeRepeatLimit() = default;
+  EscapeRepeatLimit(int max_repeats, double radius, double reset_s)
+  : max_repeats_(max_repeats), radius_(radius), reset_s_(reset_s) {}
+
+  // (x, y)에서 now (s)에 탈출을 시작해도 되는지
+  bool allowed(double x, double y, double now) const
+  {
+    return max_repeats_ <= 0 || !sameSeries(x, y, now) || count_ < max_repeats_;
+  }
+
+  // 탈출을 시작했다
+  void started(double x, double y, double now)
+  {
+    if (sameSeries(x, y, now)) {
+      ++count_;
+    } else {
+      x_ = x;
+      y_ = y;
+      count_ = 1;
+    }
+    last_ = now;
+  }
+
+  int count() const {return count_;}
+
+private:
+  bool sameSeries(double x, double y, double now) const
+  {
+    const double dx = x - x_;
+    const double dy = y - y_;
+    return count_ > 0 && dx * dx + dy * dy <= radius_ * radius_ && now - last_ <= reset_s_;
+  }
+
+  int max_repeats_ = 0;
+  double radius_ = 0.0;
+  double reset_s_ = 0.0;
+  double x_ = 0.0;
+  double y_ = 0.0;
+  double last_ = 0.0;
+  int count_ = 0;
 };
 
 // 경로 위에서 로봇에 가장 가까운 점부터 누적 거리가 distance 이상이 되는 첫 점
@@ -266,6 +329,23 @@ public:
   // (amr_zone_client/geometry.py의 speed_cap_for_stop과 같은 발상), 한 스텝의 변화는
   // acc_w*dt로 제한한다(kOk) - 오버슈트해서 반대로 넘어갔다가 다시 도는 진동을 막는다.
   DwaCommand rotateToGoalYaw(const RobotState & state, double goal_yaw, double yaw_tolerance) const;
+
+  // 탈출: 장애물에서 멀어지는 느린 명령 하나를 고른다(정적 장애물 Grid만 본다. 사람은 안전 노드가 막는다).
+  // 풋프린트가 덮는 셀 비용의 합(팽창 비용이라 장애물에 가까울수록 크다)이 escape_time 뒤에 지금보다 줄고, 가는 동안
+  // 풋프린트에 닿는 lethal 셀 수가 지금보다 늘지 않는 후보 중 합이 가장 작은 것. 같으면 후진 직선, 전진 직선, 호 순서다.
+  // 그런 후보가 없으면 kNoValidTrajectory(v=0, w=0). 로봇이 장애물 가까이에서 한동안 못 움직일 때만 호출 쪽
+  // (amr_nav2_plugins DwaController)이 부른다 - 평소 주행에는 쓰지 않는다.
+  DwaCommand computeEscapeCommand(const RobotState & state, const Grid & grid) const;
+
+  // 풋프린트를 사방으로 margin(m)만큼 키운 사각형 안에 정적 장애물(lethal 셀)이 있는지. 탈출을 시작하고 끝낼
+  // 거리 판정에 쓴다(DwaController escape_clear_margin).
+  bool footprintNearObstacle(
+    const Grid & grid, double x, double y, double yaw, double margin) const;
+
+  // 풋프린트가 (x, y, yaw) 자세에서 덮는 셀 비용의 합(evaluateFootprint와 같은 샘플링, 범위 밖 셀은 뺀다).
+  // lethal_cells를 주면 lethal_cost_threshold 이상인 샘플 수를 넣는다.
+  double footprintCostSum(
+    const Grid & grid, double x, double y, double yaw, int * lethal_cells = nullptr) const;
 
   // 1단계: 동적 윈도우 계산. 단독으로도 테스트·검사할 수 있도록 공개한다.
   DynamicWindow computeDynamicWindow(const RobotState & state) const;
