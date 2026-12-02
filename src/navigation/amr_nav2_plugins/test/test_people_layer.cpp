@@ -255,21 +255,19 @@ TEST(PeopleLayer, GapBesideGuestIsClosed)
   }
 }
 
-TEST(PeopleLayer, SoftWhenAlreadyInsideCore)
+TEST(PeopleLayer, CoreStaysLethalEvenWhenRobotOverlaps)
 {
+  // 12/3 guest1: 겹친 사람을 252로 낮추던(soft) 규칙이 손님 옆 비집기를 허용했다. 이제 겹쳐도 core 전체가 벽
   PeopleSelector s(restaurantConfig());
-  feed(s, {1, 2}, 0.0, 1.0);
-  auto shapes = s.select(1.0, {track(1, 0.0, 0.0), track(2, 3.0, 0.0)}, {}, {});
-  ASSERT_EQ(shapes.size(), 2u);
-  // 내 몸 (0.5, 0) 중심 0.565 x 0.537: 앞 사람 core(0.35)와 이미 겹침, 3 m 밖 사람과는 안 겹침
-  std::vector<Point2> own{{0.7825, 0.2685}, {0.2175, 0.2685}, {0.2175, -0.2685}, {0.7825, -0.2685}};
-  amr_nav2_plugins::markSoft(shapes, own);
-  EXPECT_TRUE(shapes[0].soft);
-  EXPECT_FALSE(shapes[1].soft);
+  feed(s, {1}, 0.0, 1.0);
+  auto shapes = s.select(1.0, {track(1, 0.0, 0.0)}, {}, {});
+  ASSERT_EQ(shapes.size(), 1u);
   Costmap2D g = grid(0.05);
-  paint(g, {shapes[0]}, 0.5);
-  EXPECT_EQ(costAt(g, 0.0, 0.0), amr_nav2_plugins::people_cost::RAMP_MAX);
-  EXPECT_GT(costAt(g, 0.4, 0.0), costAt(g, 0.9, 0.0));   // 멀어질수록 비용이 준다 → 빠져나오는 쪽
+  amr_nav2_plugins::paintPeople(
+    g, shapes, 0.5, 0, 0, static_cast<int>(g.getSizeInCellsX()), static_cast<int>(g.getSizeInCellsY()));
+  EXPECT_EQ(costAt(g, 0.3, 0.0), nav2_costmap_2d::LETHAL_OBSTACLE);
+  EXPECT_EQ(costAt(g, 0.0, 0.0), nav2_costmap_2d::LETHAL_OBSTACLE);
+  EXPECT_EQ(costAt(g, 0.0, 0.3), nav2_costmap_2d::LETHAL_OBSTACLE);
 }
 
 TEST(PeopleLayer, DoesNotLowerOtherLayers)

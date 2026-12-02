@@ -64,14 +64,13 @@ struct PersonTrack
   std::string class_name;
 };
 
-// 칠할 모양 하나: 선분 a→b에서 core 안 LETHAL, 그 밖 ramp_width 경사. soft면 core도 경사 최댓값(252)까지만
+// 칠할 모양 하나: 선분 a→b에서 core 안 LETHAL, 그 밖 ramp_width 경사
 struct PersonShape
 {
   Point2 a;
   Point2 b;
   double core = 0.6;
   int32_t id = 0;
-  bool soft = false;
   bool held = false;   // 거르기에 걸렸지만 hold_time 유지로 그림 (유지 시계를 다시 늘리지 않는다)
 };
 
@@ -87,46 +86,11 @@ inline double pointSegmentDistance(double px, double py, const Point2 & a, const
   return std::hypot(px - (a.x + t * dx), py - (a.y + t * dy));
 }
 
-inline bool segmentsIntersect(const Point2 & p1, const Point2 & p2, const Point2 & q1, const Point2 & q2)
-{
-  auto cross = [](const Point2 & o, const Point2 & a, const Point2 & b) {
-      return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-    };
-  const double d1 = cross(q1, q2, p1);
-  const double d2 = cross(q1, q2, p2);
-  const double d3 = cross(p1, p2, q1);
-  const double d4 = cross(p1, p2, q2);
-  return ((d1 > 0) != (d2 > 0)) && ((d3 > 0) != (d4 > 0));
-}
-
-// 선분 a→b와 다각형(내 몸) 사이 최소 거리. 겹치면 0
-inline double segmentPolygonDistance(const Point2 & a, const Point2 & b, const std::vector<Point2> & polygon)
-{
-  if (polygon.size() < 3) {
-    return std::numeric_limits<double>::infinity();
-  }
-  if (pointInPolygon(polygon, a.x, a.y) || pointInPolygon(polygon, b.x, b.y)) {
-    return 0.0;
-  }
-  double best = std::numeric_limits<double>::infinity();
-  for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
-    const Point2 & p = polygon[j];
-    const Point2 & q = polygon[i];
-    if (segmentsIntersect(a, b, p, q)) {
-      return 0.0;
-    }
-    best = std::min(
-      {best, pointSegmentDistance(a.x, a.y, p, q), pointSegmentDistance(b.x, b.y, p, q),
-        pointSegmentDistance(p.x, p.y, a, b)});
-  }
-  return best;
-}
-
 // 중심선에서 거리 d인 칸의 비용
-inline unsigned char personCost(double d, double core, double ramp_width, bool soft)
+inline unsigned char personCost(double d, double core, double ramp_width)
 {
   if (d <= core) {
-    return soft ? people_cost::RAMP_MAX : people_cost::LETHAL;
+    return people_cost::LETHAL;
   }
   if (ramp_width <= 0.0 || d >= core + ramp_width) {
     return people_cost::FREE;
@@ -264,16 +228,6 @@ private:
   bool has_stamp_{false};
 };
 
-// 내 몸이 이미 사람 core에 들어가 있으면 그 사람은 soft로: core를 LETHAL로 두면 MPPI 모든 궤적이 충돌이라 멀어지지도
-// 못하고(FleetPeerLayer가 내 몸 칸을 비우는 것과 같은 이유), 전역 NavFn은 출발 칸이 막혀 경로를 못 낸다.
-// soft면 core가 252라 비용은 크지만 벽은 아니고, 멀어질수록 비용이 줄어 빠져나오는 쪽이 고른다
-inline void markSoft(std::vector<PersonShape> & shapes, const std::vector<Point2> & own_footprint)
-{
-  for (PersonShape & s : shapes) {
-    s.soft = segmentPolygonDistance(s.a, s.b, own_footprint) < s.core;
-  }
-}
-
 // 모양들이 차지하는 직사각형 (core + ramp)
 inline void shapeBounds(
   const std::vector<PersonShape> & shapes, double ramp_width,
@@ -290,7 +244,10 @@ inline void shapeBounds(
 
 // Grid: nav2_costmap_2d::Costmap2D와 같은 worldToMapEnforceBounds·mapToWorld·getCost·setCost.
 // [min_i, max_i) × [min_j, max_j) 안만 칠한다. 이미 있는 값보다 클 때만 쓴다 (다른 층 장애물을 지우지 않는다).
-// 알 수 없음(255)은 LETHAL일 때만 덮는다
+// 알 수 없음(255)은 LETHAL일 때만 덮는다.
+// 사람 core는 로봇과 겹쳐도 늘 LETHAL이다. 12/3 전에는 겹친 사람 전체를 252로 낮춰(soft) 그 순간부터 손님 옆을 비집을 수
+// 있었다 (guest1 손님 간격 0.012 m). 겹치면 MPPI 몸 검사(테두리)가 모든 궤적을 충돌로 보고 서서 기다린다 - 식당 BT 복구에
+// 회전이 없어(지우기 + 1 s 대기) 사람이 비킬 때까지 멈춤 = 운용 개념 행동 2·8
 template<class Grid>
 void paintPeople(
   Grid & grid, const std::vector<PersonShape> & shapes, double ramp_width,
@@ -313,7 +270,7 @@ void paintPeople(
         double wx = 0.0;
         double wy = 0.0;
         grid.mapToWorld(i, j, wx, wy);
-        const unsigned char cost = personCost(pointSegmentDistance(wx, wy, s.a, s.b), s.core, ramp_width, s.soft);
+        const unsigned char cost = personCost(pointSegmentDistance(wx, wy, s.a, s.b), s.core, ramp_width);
         if (cost == people_cost::FREE) {
           continue;
         }

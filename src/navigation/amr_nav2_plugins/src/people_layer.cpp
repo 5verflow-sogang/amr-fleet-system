@@ -290,15 +290,6 @@ void PeopleLayer::updateBounds(
   if (shapes_.empty()) {
     return;
   }
-  // 내 몸(costmap footprint, 패딩 포함)과 core가 이미 겹친 사람은 soft
-  std::vector<Point2> own;
-  const double rc = std::cos(robot_yaw);
-  const double rs = std::sin(robot_yaw);
-  for (const auto & pt : getFootprint()) {
-    own.push_back(Point2{robot_x + rc * pt.x - rs * pt.y, robot_y + rs * pt.x + rc * pt.y});
-  }
-  markSoft(shapes_, own);
-
   double bmin_x = std::numeric_limits<double>::max();
   double bmin_y = std::numeric_limits<double>::max();
   double bmax_x = std::numeric_limits<double>::lowest();
