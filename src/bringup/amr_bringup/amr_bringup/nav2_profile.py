@@ -56,8 +56,8 @@ RESTAURANT_BAND_MINIMUM = 0.05
 RESTAURANT_PATH_HORIZON_MIN = 0.5
 RESTAURANT_BAND_HYSTERESIS = 0.03
 # --- 진행 감시 사다리와 Nav2 기본 복구 (amr_safety progress_ladder, escape.yaml ladder) ---
-# 식당은 "목표가 남았는데 진행이 없음"을 탈출 노드 안 사다리가 푼다: 3 s 풀기 움직임 → 8 s costmap 지우기 → 20 s 막힌 자리 표시
-# → 45 s Nav2 목표 취소(관제에 넘김). Nav2 progress checker(기본 0.5 m/10 s)가 그 사이 진행 실패를 내면 BT 복구(회전·후진)가
+# 식당은 "목표가 남았는데 진행이 없음"을 탈출 노드 안 사다리가 푼다: 3 s 풀기 움직임 → 8 s costmap 지우기
+# → 45 s Nav2 목표 취소(관제에 넘김). 막힌 자리 표시·돌아가기는 12/3 뺐다 (손님 앞은 기다리고 60 s에 직원 호출). Nav2 progress checker(기본 0.5 m/10 s)가 그 사이 진행 실패를 내면 BT 복구(회전·후진)가
 # 사다리 움직임과 같은 시각에 명령을 내고(둘 다 탈출 노드를 지난다), 복구 차례가 고정이라 integ3peak 5호처럼 맞는 후진이 약 60 s
 # 뒤에 온다. 그래서 식당만 사다리 넘기기(45 s) + amr_bt 재시도 취소(재시도마다 최대 handoff_retry_s 3 s × 2 = 6 s)보다 뒤로
 # 미룬다 - 사다리가 안 돌 때(탈출 노드 꺼짐·멈춤)의 마지막 받침. 관제 갇힘(stall_s 60 s)보다는 먼저.
@@ -66,27 +66,6 @@ RESTAURANT_PROGRESS_TIME_ALLOWANCE = 55.0
 # 식당 NavigateToPose BT (amr_bringup share/behavior_trees). 바깥 복구는 지역 costmap 지우기 + 1 s 대기뿐: 회전·후진·5 s 대기는
 # 사다리 풀기와 겹쳐 뺐다 (파일 머리말). 그래서 progress checker 55 s가 사다리 중에 와도 움직임 명령이 끼어들지 않는다
 RESTAURANT_BT_XML = 'restaurant_navigate_to_pose.xml'
-# 사다리 막힌 자리 표시를 받는 전역 costmap 장애물 층 관측원 (escape_node가 map 좌표 PointCloud2로 0.5 s마다 낸다).
-# 표시만 하고 지우지 않는다(clearing false): 스캔 지우기가 먼저, 표시가 나중이라 다시 낼 때마다 남는다. 관측 유지 1.0 s라
-# 사다리가 그만 내면 1 s 뒤 관측이 빠지고, 남은 칸은 사다리가 전역 costmap 지우기로 없앤다. 원점이 map 원점이라 거리 제한은 넉넉히
-# 토픽은 nav2.launch.py가 로봇마다 절대 이름(/<ns>/progress_ladder/blocked)으로 준다 (build_overrides ladder_block_topic):
-# 상대 이름은 costmap 노드 네임스페이스(<ns>/global_costmap)로 풀려 탈출 노드(<ns>)와 못 만난다. 12/3 stall1 사다리 실행에서
-# 표시 뒤 30 s 동안 경로 62개가 모두 표시 자리를 그대로 지났다 (SpeedFilter speed_limit_topic과 같은 함정)
-RESTAURANT_LADDER_BLOCK_SOURCE = 'progress_ladder'
-_LADDER_BLOCK_OBSERVATION = {
-    'topic': 'progress_ladder/blocked',
-    'sensor_frame': '',
-    'data_type': 'PointCloud2',
-    'marking': True,
-    'clearing': False,
-    'expected_update_rate': 0.0,
-    'observation_persistence': 1.0,
-    'min_obstacle_height': 0.0,
-    'max_obstacle_height': 2.0,
-    'obstacle_max_range': 100.0,
-    'obstacle_min_range': 0.0,
-    'inf_is_valid': False,
-}
 
 
 def _rect_footprint(half_length: float, half_width: float) -> list:
@@ -345,12 +324,6 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     local['inflation_layer'] = {'inflation_radius': restaurant_local_inflation_radius(RESTAURANT_LOCAL_RESOLUTION)}
     global_costmap = _restaurant_costmap({})
     global_costmap['inflation_layer'] = {'inflation_radius': RESTAURANT_GLOBAL_INFLATION_RADIUS}
-    # 진행 감시 사다리 막힌 자리 (전역만: NavFn이 돌아가는 길을 찾게. 로컬은 MPPI가 그 새 경로를 따른다)
-    base_sources = nav2_params['global_costmap']['global_costmap']['ros__parameters']['obstacle_layer'][
-        'observation_sources'].split()
-    global_costmap['obstacle_layer']['observation_sources'] = ' '.join(
-        [s for s in base_sources if s != RESTAURANT_LADDER_BLOCK_SOURCE] + [RESTAURANT_LADDER_BLOCK_SOURCE])
-    global_costmap['obstacle_layer'][RESTAURANT_LADDER_BLOCK_SOURCE] = dict(_LADDER_BLOCK_OBSERVATION)
     # 길 지도 (식당 길 지도 블록): 전역만. 로컬은 MPPI가 그 경로를 따른다
     global_costmap['plugins'] = restaurant_global_plugins(
         nav2_params['global_costmap']['global_costmap']['ros__parameters']['plugins'])
@@ -543,7 +516,7 @@ def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'n
 
 def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
-    ladder_block_topic: str = '', planner: str = 'navfn',
+    planner: str = 'navfn',
 ) -> dict:
     """로봇 하나의 controller_server(FollowPath)·global_costmap·local_costmap(·velocity_smoother)에 덧붙일 오버레이 전체.
 
@@ -552,7 +525,6 @@ def build_overrides(
     등록한다. 기본(warehouse, none)은 지금 controller_server override와 똑같고 global_costmap·local_costmap 쪽은
     빈 dict(변경 없음), velocity_smoother 키는 없다.
     식당은 planner_server(출발 탈출 EscapePlanner, PR #402)도 덮어쓴다. planner: 그 안쪽 플래너(navfn/astar).
-    ladder_block_topic: 진행 감시 사다리 표시를 받을 절대 토픽 (식당 전역 costmap 관측원이 있을 때만 쓴다)
     """
     params = nav2_params['controller_server']['ros__parameters']
     profile_over = profile_overrides(nav2_params, profile)
@@ -560,9 +532,6 @@ def build_overrides(
     controller_config = _deep_update(params[block], profile_over.get(block, {}))
 
     global_over = dict(profile_over.get('global_costmap', {}))
-    ladder_source = global_over.get('obstacle_layer', {}).get(RESTAURANT_LADDER_BLOCK_SOURCE)
-    if ladder_block_topic and ladder_source is not None:
-        ladder_source['topic'] = ladder_block_topic
     # 필터는 프로필 plugins 목록(식당: 길 비용 층 포함) 뒤에 붙인다 - 덮어쓰면 프로필 층이 빠진다
     global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic, global_over.get('plugins')))
     local_over = dict(profile_over.get('local_costmap', {}))

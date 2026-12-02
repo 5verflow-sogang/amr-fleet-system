@@ -621,33 +621,6 @@ def test_restaurant_progress_checker_waits_for_ladder_and_beats_fleet_stall(nav2
     assert nav2_params['controller_server']['ros__parameters']['progress_checker']['movement_time_allowance'] == 10.0
 
 
-def test_restaurant_global_costmap_takes_ladder_block_marks(nav2_params):
-    obstacle = profile_overrides(nav2_params, 'restaurant')['global_costmap']['obstacle_layer']
-    assert obstacle['observation_sources'].split() == ['scan', nav2_profile.RESTAURANT_LADDER_BLOCK_SOURCE]
-    source = obstacle[nav2_profile.RESTAURANT_LADDER_BLOCK_SOURCE]
-    assert source['data_type'] == 'PointCloud2' and source['marking'] and not source['clearing']
-    # 탈출 노드가 내는 토픽(escape_node ladder.blocked_topic 기본값)과 같다
-    with open(os.path.join(SAFETY_CONFIG, '..', 'amr_safety', 'escape_node.py')) as f:
-        assert f"'ladder.blocked_topic', '{source['topic']}'" in f.read()
-    # 로봇마다 절대 이름으로 준다: 상대 이름은 costmap 노드 네임스페이스(<ns>/global_costmap)로 풀려 탈출 노드(<ns>)와
-    # 못 만난다 (12/3 stall1: 표시 뒤 경로 62개가 모두 표시 자리를 지남)
-    ns_source = build_overrides(nav2_params, 'restaurant', 'none', 'odom',
-                                ladder_block_topic='/amr_01/progress_ladder/blocked')[
-        'global_costmap']['global_costmap']['ros__parameters']['obstacle_layer'][
-        nav2_profile.RESTAURANT_LADDER_BLOCK_SOURCE]
-    assert ns_source['topic'] == '/amr_01/' + source['topic']
-    with open(os.path.join(os.path.dirname(__file__), '..', 'launch', 'nav2.launch.py')) as f:
-        assert "ladder_block_topic=f'/{ns}/" + source['topic'] + "'" in f.read()
-    # 물류센터는 관측원이 없어 토픽을 줘도 그대로
-    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odom', ladder_block_topic='/amr_01/x')
-    assert 'obstacle_layer' not in warehouse['global_costmap']['global_costmap']['ros__parameters']
-    # 관측 유지 > 내는 주기 (escape_node ladder.block_publish_period 0.5 s): 사다리가 내는 동안 칸이 남는다
-    assert source['observation_persistence'] > 0.5
-    # 로컬 costmap은 그대로 (MPPI는 새 경로를 따른다)
-    local = profile_overrides(nav2_params, 'restaurant')['local_costmap']['obstacle_layer']
-    assert 'observation_sources' not in local
-
-
 def _yaml(path):
     with open(path) as f:
         return yaml.safe_load(f)

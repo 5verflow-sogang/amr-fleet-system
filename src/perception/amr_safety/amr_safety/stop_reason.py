@@ -14,7 +14,7 @@
   5 WAIT_GUEST       경로 앞 guest_ahead(2.0 m) 안, 경로에서 몸 반폭 + guest_margin(0.45) 안인 사람 트랙 (서 있든
                      움직이든), 또는 안전 노드가 트랙 때문에 감속·정지 중 (TTC·움직이는 물체 근접)
   6 SAFETY_STOP      사람·로봇 없이 안전 노드가 세움 (CRITICAL, 트랙 없음 = 정적: 바깥 층 버그 신호)
-  7 RECOVERING       사다리 단계 (멈춤 3 s 넘음·풀기·지우기·표시) 또는 탈출 움직임
+  7 RECOVERING       사다리 단계 (멈춤 3 s 넘음·풀기·지우기) 또는 탈출 움직임
   8 BLOCKED          사다리가 목표를 취소해 관제에 넘김 (새 목표가 오거나 blocked_hold_s까지)
   9 DOCKING / MOVING / CHARGING / IDLE
 4~6은 목표(또는 도킹)가 있을 때만 본다 (일 없이 서 있는 로봇은 무엇을 기다리는 것이 아니다).
@@ -59,7 +59,7 @@ LOCALIZATION_OK = 'tracking'
 GUEST_CLASSES = ('', 'unknown', 'person')
 
 # 사다리 단계 → RECOVERING detail
-STAGE_NAMES = {'stall': '멈춤', 'unlock': '풀기', 'clear': '지우기', 'block': '표시', 'escape': '탈출'}
+STAGE_NAMES = {'stall': '멈춤', 'unlock': '풀기', 'clear': '지우기', 'escape': '탈출'}
 
 
 @dataclass(frozen=True)

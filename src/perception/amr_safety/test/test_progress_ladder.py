@@ -31,13 +31,11 @@ from amr_safety.escape import (
     smooth_scan_ranges,
 )
 from amr_safety.progress_ladder import (
-    EV_DETOUR_OK,
-    ACT_BLOCK,
     ACT_CANCEL,
     ACT_CLEAR,
-    ACT_UNBLOCK,
     ACT_UNLOCK,
     EV_HANDOFF_DONE,
+    EV_STAFF_CALL,
     EV_WAIT_CAP,
     MODE_CLEARANCE,
     MODE_PATH,
@@ -45,11 +43,9 @@ from amr_safety.progress_ladder import (
     LadderParams,
     ProgressLadder,
     Unlocker,
-    barrier_points,
     choose_unlock,
     path_length,
     point_along,
-    route_crosses,
     to_body,
     unlock_target,
     wrap,
@@ -210,7 +206,6 @@ def test_integ3peak_ladder_starts_unlock_at_three_seconds_without_safety_stop():
     assert classify_wait((SAFETY_LEVEL_WARNING, 1, -1), 'idle', None) is None
     assert first(log, ACT_UNLOCK) == pytest.approx(3.0, abs=0.11)
     assert first(log, ACT_CLEAR) == pytest.approx(8.0, abs=0.11)
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
     assert first(log, ACT_CANCEL) == pytest.approx(45.0, abs=0.11)
     assert len(unlock_times) == 3 and all(b - a >= 2.0 for a, b in zip(unlock_times, unlock_times[1:]))
 
@@ -281,58 +276,74 @@ def test_guest_ttc_wait_does_not_trigger_anything():
     assert actions(log) == []
 
 
-def test_guest_wait_over_20s_marks_for_other_lane_never_pushes():
-    # 행동 2: 서 있는 손님이 20 s 넘게 막으면 막힌 자리 표시로 다른 길을 찾는다. 손님 쪽으로 미는 풀기는 없다.
-    # 손님이 비켜 다시 가면 표시를 거둔다
+def events_of(log, name):
+    return [(t, d) for t, _, evs in log for e, d in evs if e == name]
+
+
+GUEST = classify_wait((1, 1, 77), None, None)
+
+
+def test_guest_standing_40s_robot_just_waits_then_goes():
+    # 12/3 단순화 (guest1 장면 모양): 서 있는 손님이 40 s 막다 비키면 그동안 아무 움직임·표시·취소 없이 기다렸다 간다
     ladder = ProgressLadder()
 
     def obs(t):
-        if t < 25.0:
-            wait = classify_wait((2, SAFETY_REASON_COLLISION_RISK, 521), None, None)
-            return LadderInput('g', 6.0, (0.0, 0.0), 0.0, wait)
-        if t < 28.5:                                           # 손님이 비킴, 로봇은 아직 그 자리
+        if t < 40.0:
+            return LadderInput('g', 6.0, (0.0, 0.0), 0.0, GUEST)
+        if t < 41.0:                                           # 손님이 비킴, 로봇은 아직 그 자리
             return LadderInput('g', 6.0, (0.0, 0.0), 0.0)
-        return LadderInput('g', 6.0 - 0.4 * (t - 28.5), (0.4 * (t - 28.5), 0.0), 0.0)
-    log = run(ladder, 40.0, obs)
-    acts = actions(log)
-    assert acts[0] == (pytest.approx(20.0, abs=0.11), ACT_BLOCK)
-    assert [a for _, a in acts] == [ACT_BLOCK, ACT_UNBLOCK]
-    assert acts[1][0] == pytest.approx(28.0, abs=0.2)           # 손님 끊김 3 s 뒤 거둠 (원래 길로)
+        return LadderInput('g', 6.0 - 0.4 * (t - 41.0), (0.4 * (t - 41.0), 0.0), 0.0)
+    log = run(ladder, 55.0, obs)
+    assert actions(log) == []
+    assert events_of(log, EV_STAFF_CALL) == []
 
 
-def test_guest_mark_held_while_detouring_past_standing_guest():
-    # 12/3 guest1: 표시 뒤 돌아가는 길로 1 m 들어서자 표시를 거둬 NavFn이 손님 쪽 원래 길로 되돌렸다 → 손님 때문에 낸 표시는
-    # 돌아가는 동안 유지 (손님이 시야에서 사라져도 그 자리에서 멀면 그대로). 목표가 끝날 때 거둔다
+def test_guest_standing_long_calls_staff_at_60s_and_keeps_waiting():
+    # 오래 서 있는 손님: 풀기·지우기·취소 없이 60 s에 직원 호출 한 번, 목표는 그대로 (다른 로봇에 맡기면 그 로봇도 같은 손님 앞)
     ladder = ProgressLadder()
-
-    straight = np.array([[x, 0.0] for x in np.linspace(0.0, 6.0, 25)])
-    detour = np.array([[0.0, -y] for y in np.linspace(0.0, 3.0, 13)] + [[x, -3.0] for x in np.linspace(0.25, 6.0, 24)])
-
-    def obs(t):
-        if t < 25.0:                                           # 손님 앞 대기. 표시 뒤 1 s에 NavFn이 돌아가는 길을 낸다
-            plan = straight if t < 21.0 else detour
-            return LadderInput('g', 6.0, (0.0, 0.0), 0.0, classify_wait((1, 1, 77), None, None),
-                               plan_xy=plan, plan_t=t)
-        d = 0.4 * (t - 25.0)                                   # 표시를 피한 길로 남쪽으로 (손님은 시야에서 빠짐)
-        return LadderInput('g', 12.0 - d, (0.0, -d), -math.pi / 2, plan_xy=detour, plan_t=t)
-    log = run(ladder, 70.0, obs)
-    acts = actions(log)
-    assert acts[0] == (pytest.approx(20.0, abs=0.11), ACT_BLOCK)
-    assert any(e == EV_DETOUR_OK for _, _, evs in log for e, _ in evs)
-    assert ACT_UNBLOCK not in [a for _, a in acts]              # 20 + 60 s 전에는 거두지 않는다 (70 s까지 봄)
+    log = run(ladder, 150.0, lambda t: LadderInput('g', 6.0, (0.0, 0.0), 0.0, GUEST))
+    assert actions(log) == []
+    calls = events_of(log, EV_STAFF_CALL)
+    assert len(calls) == 1 and calls[0][0] == pytest.approx(60.0, abs=0.11)
+    assert ladder.staff_call
 
 
-def test_guest_standing_long_hands_off_at_60s_without_unlock():
-    # 행동 2·7: 손님이 계속 서 있으면 30 s 대기 상한으로 다시 세지 않는다 (12/3 guest1: 30 s 뒤 풀기가 손님 옆으로 밀어
-    # 0.012 m까지 붙음). 20 s 표시 → 60 s 관제로 넘김, 그 사이 풀기·지우기 없음
+def test_staff_call_ends_when_guest_leaves():
     ladder = ProgressLadder()
 
     def obs(t):
-        return LadderInput('g', 6.0, (0.0, 0.0), 0.0, classify_wait((1, 1, 77), None, None))
-    log = run(ladder, 65.0, obs)
-    assert first(log, ACT_UNLOCK) is None and first(log, ACT_CLEAR) is None
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
-    assert first(log, ACT_CANCEL) == pytest.approx(60.0, abs=0.11)
+        if t < 70.0:
+            return LadderInput('g', 6.0, (0.0, 0.0), 0.0, GUEST)
+        return LadderInput('g', 6.0 - 0.4 * (t - 70.0), (0.4 * (t - 70.0), 0.0), 0.0)
+    log = run(ladder, 80.0, obs)
+    calls = events_of(log, EV_STAFF_CALL)
+    assert [round(t) for t, _ in calls] == [60, 73]              # 호출, 손님 3 s 안 보임 → 끝
+    assert not ladder.staff_call
+    assert ACT_UNLOCK not in [a for _, a in actions(log)]       # 끝난 뒤에도 손님 쪽으로 밀지 않음 (곧 진행)
+
+
+def test_guest_track_flicker_keeps_guest_clock():
+    # 12/3 검토 5: 서 있는 손님 트랙이 5 s마다 2 s 끊겨도 60 s 직원 호출 시계는 이어진다
+    ladder = ProgressLadder()
+
+    def obs(t):
+        seen = (t % 5.0) < 3.0
+        wait = classify_wait((1, 1, 77 if seen else -1), None, None)
+        return LadderInput('g', 6.0, (0.0, 0.0), 0.0, wait)
+    log = run(ladder, 62.0, obs)
+    assert actions(log) == []
+    assert events_of(log, EV_STAFF_CALL)[0][0] == pytest.approx(60.0, abs=1.1)
+
+
+def test_turning_in_place_does_not_restart_guest_clock():
+    # 12/3 새 눈 검토 2-1: 손님 앞에서 MPPI가 0.3 rad씩 좌우로 흔들어도 손님 대기 시계는 이어진다
+    ladder = ProgressLadder()
+
+    def obs(t):
+        yaw = 0.35 if int(t // 8) % 2 else 0.0                 # 8 s마다 0.35 rad 돌았다 돌아옴
+        return LadderInput('g', 6.0, (0.0, 0.0), yaw, GUEST)
+    log = run(ladder, 62.0, obs)
+    assert events_of(log, EV_STAFF_CALL)[0][0] == pytest.approx(60.0, abs=0.11)
 
 
 def test_following_walking_guest_while_progressing_never_marks():
@@ -344,64 +355,6 @@ def test_following_walking_guest_while_progressing_never_marks():
         return LadderInput('g', 10.0 - 0.1 * t, (0.1 * t, 0.0), 0.0, wait)
     log = run(ladder, 70.0, obs)
     assert actions(log) == []
-
-
-def test_guest_track_flicker_keeps_guest_clock():
-    # 12/3 검토 5: 서 있는 손님 트랙이 5 s마다 2 s 끊겨도 20 s 표시·60 s 넘기기 시계는 이어진다
-    ladder = ProgressLadder()
-
-    def obs(t):
-        seen = (t % 5.0) < 3.0
-        wait = classify_wait((1, 1, 77 if seen else -1), None, None)
-        return LadderInput('g', 6.0, (0.0, 0.0), 0.0, wait)
-    log = run(ladder, 62.0, obs)
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=1.1)
-    assert first(log, ACT_CANCEL) == pytest.approx(60.0, abs=1.1)
-
-
-def test_guest_mark_withdrawn_when_guest_leaves_before_robot_moves():
-    # 12/3 검토 6: 20 s 표시 뒤 손님이 비키고 로봇이 아직 그 자리면 표시를 거둬 원래 길로 간다
-    ladder = ProgressLadder()
-
-    def obs(t):
-        if t < 23.0:
-            return LadderInput('g', 6.0, (0.0, 0.0), 0.0, classify_wait((1, 1, 77), None, None))
-        return LadderInput('g', 6.0, (0.0, 0.0), 0.0)
-    log = run(ladder, 30.0, obs)
-    acts = actions(log)
-    assert [a for _, a in acts][:2] == [ACT_BLOCK, ACT_UNBLOCK]
-    assert acts[1][0] == pytest.approx(23.0 + 3.0, abs=0.2)
-
-
-def test_turning_in_place_does_not_restart_guest_clock():
-    # 12/3 새 눈 검토 2-1: 손님 앞에서 MPPI가 0.3 rad씩 좌우로 흔들어도 손님 대기 시계는 이어진다 (20 s 표시·60 s 넘기기)
-    ladder = ProgressLadder()
-
-    def obs(t):
-        yaw = 0.35 if int(t // 8) % 2 else 0.0                 # 8 s마다 0.35 rad 돌았다 돌아옴
-        return LadderInput('g', 6.0, (0.0, 0.0), yaw, classify_wait((1, 1, 77), None, None))
-    log = run(ladder, 62.0, obs)
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
-    assert first(log, ACT_CANCEL) == pytest.approx(60.0, abs=0.11)
-
-
-def test_guest_mark_not_expired_by_time_during_long_detour():
-    # 12/3 새 눈 검토 2-2: 손님 표시는 block_hold_s(60 s)로 거두지 않는다. 거두면 긴 돌아가기 도중 NavFn이 손님 쪽 원래 길로
-    # 되돌아가 표시→대기를 되풀이한다
-    ladder = ProgressLadder()
-    straight = np.array([[x, 0.0] for x in np.linspace(0.0, 6.0, 25)])
-    detour = np.array([[0.0, -y] for y in np.linspace(0.0, 3.0, 13)] + [[x, -3.0] for x in np.linspace(0.25, 40.0, 160)])
-
-    def obs(t):
-        if t < 25.0:
-            plan = straight if t < 21.0 else detour
-            return LadderInput('g', 6.0, (0.0, 0.0), 0.0, classify_wait((1, 1, 77), None, None),
-                               plan_xy=plan, plan_t=t)
-        d = 0.3 * (t - 25.0)
-        return LadderInput('g', 43.0 - d, (0.0, -d), -math.pi / 2, plan_xy=detour, plan_t=t)
-    log = run(ladder, 110.0, obs)
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
-    assert first(log, ACT_UNBLOCK) is None                      # 20 + 60 s 지나도 (110 s까지) 그대로
 
 
 def test_brief_passerby_delays_unlock_only_by_its_own_length():
@@ -488,12 +441,10 @@ def test_narrow_aisle_side_walls_block_every_unlock_then_ladder_hands_off():
             log.append((round(t, 2), step.actions, step.events))
     acts = actions(log)
     assert first(log, ACT_CLEAR) == pytest.approx(8.0, abs=0.11)
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
     cancels = [t for t, a in acts if a == ACT_CANCEL]
     assert cancels[0] == pytest.approx(45.0, abs=0.11) and len(cancels) == 3
     assert cancels[-1] - cancels[0] < 2.0                                    # 관제 stall 60 s보다 먼저 끝
     assert any(e == EV_HANDOFF_DONE for _, _, evs in log for e, _ in evs)
-    assert (45.0, ACT_UNBLOCK) in [(round(t), a) for t, a in acts]           # 넘기며 표시를 거둔다
 
 
 def test_new_unrelated_goal_after_handoff_is_not_cancelled():
@@ -522,10 +473,10 @@ def replay(rows, ladder):
     return out
 
 
-def test_stall1_stop_and_go_reaches_detour_before_leaving_the_spot():
+def test_stall1_stop_and_go_clears_then_resets_only_after_leaving_the_spot():
     # 75ec422 Gazebo: 1.0 m 통로(키운 몸 0.737 m)에서 MPPI가 0.2~0.6 m 가다 "경로 계산 실패"로 서기를 되풀이, 90 s에 1.5 m.
-    # 옛 사다리는 작은 진행마다 처음으로 돌아가 지우기를 두 번 하고 막힌 자리 표시·넘기기는 한 번도 못 갔다(최장 정지 30 s).
-    # 단계 시계는 작은 진행 동안만 멈추므로 시작 자리 1 m 안에서 20 s 표시까지 간다
+    # 옛 사다리는 작은 진행마다 처음으로 돌아가 단계가 안 올랐다. 단계 시계는 작은 진행 동안만 멈추므로 지우기까지 가고,
+    # 처음으로는 시작 자리에서 1 m 벗어난 뒤에만 (막힌 자리 표시 단계는 12/3 뺐다: 이 장면에서 유일한 길을 닫았다)
     rows = load_stall1_scene()
     assert rows[-1][0] == pytest.approx(89.8, abs=0.2)
     assert max(r[2] for r in rows) - rows[0][2] == pytest.approx(1.55, abs=0.05)     # 90 s에 1.5 m
@@ -534,13 +485,9 @@ def test_stall1_stop_and_go_reaches_detour_before_leaving_the_spot():
     for t, y, e, _ in log:
         when.setdefault(e, (t, y))
     assert when[ACT_CLEAR][0] == pytest.approx(15.7, abs=0.5)
-    t_block, y_block = when[ACT_BLOCK]
-    assert t_block == pytest.approx(36.6, abs=0.5)
-    assert y_block - rows[0][2] < 1.0                                   # 아직 시작 자리 1 m 안
     resets = [(t, y) for t, y, e, _ in log if e == 'progress']
     assert resets and all(y - rows[0][2] >= 1.0 for _, y in resets)    # 처음으로는 1 m 벗어난 뒤에만
-    assert resets[0][0] > t_block
-
+    assert ACT_CANCEL not in when                                       # 기어서라도 나가면 넘기지 않는다
 
 def test_circling_within_one_metre_goes_all_the_way_to_handoff():
     # 같은 자리에서 0.6 m 앞으로 갔다 돌아오기(남은 거리도 따라 흔들림)를 되풀이: 작은 진행은 많지만 제대로 된 진행은 없다
@@ -551,7 +498,7 @@ def test_circling_within_one_metre_goes_all_the_way_to_handoff():
         x = 0.3 * phase if phase < 2.0 else (0.6 if phase < 4.0 else max(0.6 - 0.3 * (phase - 4.0), 0.0))
         return LadderInput('g', 6.0 - x, (x, 0.0), 0.0)
     log = run(ladder, 120.0, obs, on_unlock=ladder.unlock_finished)
-    assert first(log, ACT_CLEAR) is not None and first(log, ACT_BLOCK) is not None
+    assert first(log, ACT_CLEAR) is not None
     assert first(log, ACT_CANCEL) is not None and first(log, ACT_CANCEL) < 120.0
     assert not [e for _, _, evs in log for e, _ in evs if e == 'progress']
 
@@ -600,21 +547,6 @@ def test_replan_shorter_without_moving_is_not_progress():
     assert first(log, ACT_UNLOCK) == pytest.approx(3.0, abs=0.11)
 
 
-def test_block_released_after_moving_away_and_on_goal_change():
-    ladder = ProgressLadder()
-    run(ladder, 20.0, lambda t: LadderInput('g', 6.0, (0.0, 0.0), 0.0))
-    assert ladder.blocking
-
-    def obs(t):                                                       # 돌아가는 길 (8 m, 새 길 기준) 달리기
-        return LadderInput('g', 8.0 - 0.4 * (t - 20.1), (0.0, -0.4 * (t - 20.1)), 0.0)
-    log = run(ladder, 5.0, obs, t0=20.1)
-    assert first(log, ACT_UNBLOCK) == pytest.approx(20.1 + 2.5, abs=0.15)  # 진행 뒤 1.0 m
-    ladder = ProgressLadder()
-    run(ladder, 20.0, lambda t: LadderInput('g', 6.0, (0.0, 0.0), 0.0))
-    log = run(ladder, 0.2, lambda t: LadderInput('other', 3.0, (0.0, 0.0), 0.0), t0=20.1)
-    assert first(log, ACT_UNBLOCK) == pytest.approx(20.1)
-
-
 def test_acting_holds_new_actions_and_ignores_own_rotation():
     # 풀기·탈출이 명령을 내는 동안 새 동작은 미루고, 그 회전은 진행으로 세지 않는다
     ladder = ProgressLadder()
@@ -627,14 +559,11 @@ def test_acting_holds_new_actions_and_ignores_own_rotation():
 
 
 # ---------------------------------------------------------------------- 기하·설정
-def test_point_along_and_barrier_points():
+def test_point_along_and_to_body():
     path = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 2.0]])
     assert point_along(path, 0.5) == pytest.approx((0.5, 0.0, 0.0))
     assert point_along(path, 1.5) == pytest.approx((1.0, 0.5, math.pi / 2))
     assert point_along(path, 10.0) == pytest.approx((1.0, 2.0, math.pi / 2))
-    b = barrier_points(path, ahead=0.6, half_width=0.8, spacing=0.05)
-    assert b.shape == (33, 2)
-    assert np.allclose(b[:, 0], 0.6) and b[0, 1] == pytest.approx(-0.8) and b[-1, 1] == pytest.approx(0.8)
     assert to_body((1.0, 1.0, math.pi / 2), (1.0, 2.0, math.pi)) == pytest.approx((1.0, 0.0, math.pi / 2))
 
 
@@ -676,135 +605,3 @@ def test_handoff_cancels_match_amr_bt_retries():
     with open(path) as f:
         retries = yaml.safe_load(f)['/**']['ros__parameters']['nav_retries']
     assert LadderParams().handoff_cancels == retries + 1
-
-
-# ---------------------------------------------------------------------- 7. 표시 뒤 다른 길 없음 → 바로 넘기기 (12/3 stall1 교훈)
-# stall1 사다리 실행(progress-ladder 작업 폴더 결과 _20261203-024050, rosbag /amr_01/plan): 20 s 표시 뒤 30 s 동안 경로 62개가
-# 모두 같은 길 - 0.6 m 앞 (7.92, 1.04), 1.5 m 앞 (7.94, 1.94), 3 m 앞 (7.74, 3.31). 표시 자리를 그대로 지나는 경로뿐이라
-# 로봇은 45 s 넘기기까지 서 있었다 (표시 토픽이 전역 costmap에 닿지 않은 것도 원인, amr_bringup nav2_profile 고침)
-STALL1_ROUTE_TAIL = [(7.94, 1.94), (7.74, 3.31), (7.30, 3.60), (-4.5, 4.0)]
-
-
-def stall1_route(x, y):
-    """그 실행의 경로 모양: 로봇에서 x 7.92 통로로 북쪽, 매장 앞 통로(y 3.6)로 서쪽."""
-    north = [(7.92, yy) for yy in np.arange(y + 0.05, 1.94, 0.05)]
-    return np.array([(x, y)] + north + STALL1_ROUTE_TAIL)
-
-
-def stall1_detour(x, y):
-    """표시를 피한 경로 (남쪽 통로로 돌아감, 표시 선에서 멀다)."""
-    return np.array([(x, y), (x, y - 0.5), (7.9, -2.0), (2.0, -2.0), (-4.5, 4.0)])
-
-
-def replay_with_plans(rows, ladder, route_after_block, plan_period=1.15):
-    """stall1 기록 + 경로를 plan_period마다 받은 것으로. 표시 뒤 경로 모양은 route_after_block(x, y).
-    [(t, 동작들, 이벤트들)]"""
-    out, plan_t, plan = [], -math.inf, None
-    for t, x, y, yaw, remaining in rows:
-        if t - plan_t >= plan_period - 1e-9:
-            plan_t = t
-            # 표시 다음 경로부터 표시 뒤 모양 (표시 순간에 받은 경로는 표시 앞 모양)
-            plan = route_after_block(x, y) if ladder.blocking else stall1_route(x, y)
-        step = ladder.update(t, LadderInput('g', remaining, (x, y), yaw, plan_xy=plan, plan_t=plan_t))
-        if ACT_UNLOCK in step.actions:
-            ladder.unlock_finished(t)
-        if step.actions or step.events:
-            out.append((t, step.actions, step.events))
-    return out
-
-
-def test_stall1_block_on_the_only_route_hands_off_right_away():
-    rows = load_stall1_scene()
-    ladder = ProgressLadder()
-    log = replay_with_plans(rows, ladder, stall1_route)
-    t_block = first(log, ACT_BLOCK)
-    # 기록에서 표시 순간엔 3 s 안 경로가 없었다(Nav2 5 s 대기 복구) - 표시 선은 가장 최근 경로로 만든다
-    assert next(r[4] for r in rows if r[0] >= t_block) is None
-    assert t_block == pytest.approx(36.6, abs=0.5)               # 표시 시각은 그대로 (test_stall1_stop_and_go…)
-    t_cancel = first(log, ACT_CANCEL)
-    # 표시 뒤 2.5 s부터 받은 경로 두 개(1.15 s 간격)가 표시 선을 지남 → 45 s 단계(기록에서 약 61 s)를 기다리지 않는다
-    assert t_block + 2.5 < t_cancel <= t_block + 2.5 + 2 * 1.15 + 0.11
-    step = next(acts for t, acts, _ in log if t == t_cancel)
-    assert step[:2] == (ACT_UNBLOCK, ACT_CANCEL)                  # 표시를 먼저 거두고 넘긴다
-    assert not ladder.blocking
-    events = [e for _, _, evs in log for e, _ in evs]
-    assert 'detour_none' in events and 'detour_ok' not in events
-
-
-def test_stall1_block_with_a_detour_keeps_the_mark():
-    rows = load_stall1_scene()
-    ladder = ProgressLadder()
-    log = replay_with_plans(rows, ladder, stall1_detour)
-    t_block = first(log, ACT_BLOCK)
-    events = [(t, e) for t, _, evs in log for e, _ in evs]
-    assert any(e == 'detour_ok' and t_block + 2.5 <= t <= t_block + 4.0 for t, e in events)
-    assert not any(e == 'detour_none' for _, e in events)
-    cancel = first(log, ACT_CANCEL)
-    assert cancel is None or cancel >= t_block + 20.0             # 기록은 서 있으니 45 s 단계는 그대로
-
-
-def integ3peak_ladder(plan_at, seconds=50.0):
-    """integ3peak 5호 자리(실측 경로 앞부분)에 서 있다. plan_at(t) → (경로, 받은 시각)."""
-    _, _, pose, path, _ = load_integ3peak()
-    ladder = ProgressLadder()
-
-    def obs(t):
-        plan, plan_t = plan_at(t, path, pose)
-        return LadderInput('g5', 14.82, pose[:2], pose[2], plan_xy=plan, plan_t=plan_t)
-    return ladder, run(ladder, seconds, obs, on_unlock=lambda t: ladder.unlock_finished(t)), path, pose
-
-
-def test_integ3peak_barrier_crosses_the_measured_route():
-    _, _, pose, path, _ = load_integ3peak()
-    barrier = barrier_points(path)
-    assert route_crosses(path, barrier)
-    north = np.array([pose[:2], (7.95, 0.6), (7.95, 3.6), (-4.5, 4.0)])    # 들어온 북쪽 통로로 되돌아가는 길
-    assert not route_crosses(north, barrier)
-
-
-def test_integ3peak_no_plan_after_block_hands_off_four_seconds_later():
-    # 표시가 유일한 길을 닫아 NavFn이 실패: 경로가 더 안 온다 (마지막은 표시 전 19 s)
-    def plan_at(t, path, pose):
-        return path, math.floor(min(t, 19.0))
-    ladder, log, _, _ = integ3peak_ladder(plan_at)
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
-    assert first(log, ACT_CANCEL) == pytest.approx(24.0, abs=0.11)
-    assert first(log, ACT_UNBLOCK) == pytest.approx(24.0, abs=0.11)
-    assert len(actions(log)) == len(set(actions(log)))              # 같은 시각 같은 동작 두 번 없음
-
-
-def test_integ3peak_plans_through_the_mark_hand_off_after_two():
-    def plan_at(t, path, pose):                                     # 1 Hz로 같은 길
-        return path, math.floor(t)
-    ladder, log, _, _ = integ3peak_ladder(plan_at)
-    # 표시 20 s, 볼 수 있는 경로 22.5 s 뒤 → 23 s·24 s 경로 두 개가 표시를 지남
-    assert first(log, ACT_CANCEL) == pytest.approx(24.0, abs=0.11)
-
-
-def test_integ3peak_one_plan_through_the_mark_is_not_enough():
-    # 전역 costmap 지우기 직후 한 번은 표시 없이 계획될 수 있다: 23 s만 같은 길, 그 뒤 북쪽으로 돌아가는 길
-    def plan_at(t, path, pose):
-        k = math.floor(t)
-        if k <= 20 or k == 23:                                      # 표시 순간(20 s)까지는 원래 길
-            return path, k
-        return np.array([pose[:2], (7.95, 0.6), (7.95, 3.6), (-4.5, 4.0)]), k
-    ladder, log, _, _ = integ3peak_ladder(plan_at)
-    events = [(t, e) for t, _, evs in log for e, _ in evs]
-    assert not any(e == 'detour_none' for _, e in events)
-    assert any(e == 'detour_ok' for _, e in events)
-    assert first(log, ACT_CANCEL) == pytest.approx(45.0, abs=0.11)   # 서 있으니 45 s 넘기기는 그대로
-
-
-def test_detour_check_is_skipped_without_plan_info():
-    # 경로 정보를 안 주면(plan_t None) 예전과 같다: 20 s 표시, 45 s 넘기기
-    ladder = ProgressLadder()
-    log = run(ladder, 46.0, lambda t: LadderInput('g', 6.0, (0.0, 0.0), 0.0))
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
-    assert first(log, ACT_CANCEL) == pytest.approx(45.0, abs=0.11)
-
-
-def test_route_crosses_uses_segments_not_only_vertices():
-    barrier = np.array([[0.0, y] for y in np.linspace(-0.8, 0.8, 33)])
-    assert route_crosses(np.array([[-1.0, 0.0], [1.0, 0.0]]), barrier)          # 꼭짓점은 멀어도 선분이 지남
-    assert not route_crosses(np.array([[-1.0, 1.2], [1.0, 1.2]]), barrier)      # 끝 0.4 m 밖
-    assert not route_crosses(np.zeros((0, 2)), barrier)

@@ -3,7 +3,7 @@
 1. 규칙 표: 위에서 먼저 맞는 것, 같은 단계면 트랙이 있는 쪽, 움직이면 MOVING (1~3은 움직여도 그 이유)
 2. 손님 띠: 경로 앞 2 m, 몸 반폭 + 0.35 안 사람 트랙 (서 있든 움직이든), 가구·다른 로봇 몸·큰 트랙은 뺀다
 3. 사다리: 서 있는 손님은 대기로 시계를 30 s 멈추고, 단계·넘기기가 RECOVERING·BLOCKED로 나온다
-4. 값 일치: 몸 크기 = amr_bringup nav2_profile 식당 몸, 메시지 상수, 시간 사슬 2 < 3 < 8 < 20 < 30 < 45 < 55 < 60
+4. 값 일치: 몸 크기 = amr_bringup nav2_profile 식당 몸, 메시지 상수, 시간 사슬 2 < 3 < 8 < 30 < 45 < 55 < 60
 """
 
 import importlib.util
@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import yaml
 
-from amr_safety.progress_ladder import ACT_BLOCK, ACT_CANCEL, ACT_UNLOCK, LadderInput, LadderParams, ProgressLadder
+from amr_safety.progress_ladder import ACT_CANCEL, ACT_UNLOCK, LadderInput, LadderParams, ProgressLadder
 from amr_safety.stop_reason import (
     BLOCKED,
     CHARGING,
@@ -219,7 +219,7 @@ def ladder_wait(stop_in):
     return None if v is None or v.reason not in LADDER_HOLD_REASONS else v.reason
 
 
-def test_standing_guest_on_path_freezes_ladder_until_handoff():
+def test_standing_guest_on_path_freezes_ladder_and_calls_staff():
     # 12/3 이전 사다리는 서 있는 손님(안전 노드가 정적 점을 골라 트랙 없음)을 대기로 안 봐 3 s에 풀었다
     ladder = ProgressLadder()
     standing = GuestTrack(42, 0.9, 0.2, 0.25, 'unknown')
@@ -228,11 +228,12 @@ def test_standing_guest_on_path_freezes_ladder_until_handoff():
         hit = guest_on_path(STRAIGHT, [standing], P, (0.0, 0.0))
         return LadderInput('g', 5.0, (0.0, 0.0), 0.0, ladder_wait(StopInput(STATIC_STOP, has_goal=True, guest=hit)))
     log = run(ladder, 62.0, obs)
-    # 12/3 운용 개념 행동 2·7: 손님 앞에서는 풀기 움직임 없이 기다리고 20 s 표시, 60 s 관제로 넘긴다 (30 s 대기 상한 없음)
+    # 12/3 운용 개념 행동 2·7 (단순화): 손님 앞에서는 풀기·취소 없이 기다리고, 60 s에 직원 호출 (목표는 그대로)
     assert first(log, ACT_UNLOCK) is None
-    assert first(log, ACT_BLOCK) == pytest.approx(20.0, abs=0.11)
-    assert log[-1][3] is True
-    assert all(stage is None for t, _, stage, _ in log if t < 20.0)
+    assert first(log, ACT_CANCEL) is None
+    assert ladder.staff_call
+    assert log[-1][3] is False                          # 넘기지 않는다 (목표 그대로)
+    assert all(stage is None for _, _, stage, _ in log)
 
 
 def test_ladder_stage_and_handoff_become_recovering_then_blocked():
@@ -243,7 +244,7 @@ def test_ladder_stage_and_handoff_become_recovering_then_blocked():
     log = run(ladder, 60.0, obs)
     stages = {t: s for t, _, s, _ in log}
     assert stages[2.0] is None and stages[3.5] in ('stall', 'unlock')
-    assert stages[10.0] == 'clear' and stages[25.0] == 'block'
+    assert stages[10.0] == 'clear' and stages[25.0] == 'clear'
     assert first(log, ACT_CANCEL) == pytest.approx(45.0, abs=0.11)
     handed = {t: h for t, _, _, h in log}
     assert not handed[44.0] and handed[45.5] and handed[60.0]
@@ -331,7 +332,7 @@ def test_time_chain_invariant():
     # 2 < 3 < 8 < 20 < 30(대기 상한) < 45 < 55(Nav2 진행 검사) < 60(관제 갇힘). 순서가 뒤집혀 사고가 두 번 났다
     esc = _params('escape.yaml', 'escape')
     lad = esc['ladder']
-    chain = [esc['escape']['trigger_s'], lad['unlock_s'], lad['clear_s'], lad['detour_s'], lad['wait_cap_s'],
+    chain = [esc['escape']['trigger_s'], lad['unlock_s'], lad['clear_s'], lad['wait_cap_s'],
              lad['handoff_s']]
     nav = _nav2_profile()
     chain.append(nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE)

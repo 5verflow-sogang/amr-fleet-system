@@ -76,10 +76,9 @@ def _nav2(context):
     # SpeedFilter 기본 토픽은 costmap 자신의 네임스페이스(<ns>/global_costmap/speed_limit)인데
     # controller_server는 <ns>/speed_limit을 구독해서 절대 경로로 맞춰 줘야 만난다(실측 확인 -
     # 안 맞추면 SpeedFilter publisher count 0, DWA가 평생 제한을 못 받는다)
-    # 사다리 막힌 자리 표시도 같은 까닭으로 절대 이름 (탈출 노드는 <ns>/progress_ladder/blocked에 낸다)
     overrides = {ns: build_overrides(
         nav2_params, arg('nav2_profile'), arg('congestion_filter'), odom_topic,
-        speed_limit_topic=f'/{ns}/speed_limit', ladder_block_topic=f'/{ns}/progress_ladder/blocked',
+        speed_limit_topic=f'/{ns}/speed_limit',
         planner=arg('planner'))}
     # local_costmap 기준 프레임. 따로 뜰 때는 controller_params 재작성과 같은 값이고, 컴포지션(한 프로세스에 지도 기준
     # 파일 하나)일 때는 이것만 local_costmap을 <ns>/odom으로 맞춘다

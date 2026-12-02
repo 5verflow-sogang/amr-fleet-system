@@ -70,16 +70,6 @@ def test_bt_does_not_abort_before_ladder_handoff():
     assert handoff_done < stall_s
 
 
-def test_replanning_gap_is_shorter_than_ladder_no_plan_verdict():
-    # 바깥 복구 한 바퀴 동안 재계획이 멈춘다: 실패 + 대기 + 다음 재계획까지. 사다리는 표시 뒤 이보다 길게 경로가 없을 때만
-    # "다른 길 없음"으로 본다 (5 s 대기였던 기본 BT라면 잘못 넘겼다)
-    wait = float(next(_tree().iter('Wait')).get('wait_duration'))
-    ladder = _ladder()
-    assert FAILURE_CYCLE_S + wait + REPLAN_PERIOD_S < ladder['detour_no_plan_s']
-    # 표시가 전역 costmap(1 Hz)에 들어가고 재계획(1 Hz) 한 번 뒤부터 본다
-    assert ladder['detour_settle_s'] >= 1.0 + REPLAN_PERIOD_S
-
-
 def test_progress_checker_still_after_ladder():
     # Nav2 진행 실패(55 s)는 이제 지역 지우기 + 1 s 대기만 부른다. 그래도 사다리 넘기기 뒤
     ladder = _ladder()
