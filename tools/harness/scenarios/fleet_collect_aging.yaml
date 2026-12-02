@@ -32,7 +32,7 @@ processes:
     # station_clearance_m:=0.0: 가짜 로봇은 서로 막히지 않는다(fleet_fake와 같은 조건)
     cmd: >-
       ros2 launch amr_fleet_manager fleet_manager.launch.py algorithm:={algorithm}
-      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0 stall_s:=0.0
       extra_params_file:={extra_params_file} $([ -n "{aging_rate}" ] && echo aging_rate:={aging_rate})
     ready_topic: /fleet/heartbeat
   - name: fake_robots

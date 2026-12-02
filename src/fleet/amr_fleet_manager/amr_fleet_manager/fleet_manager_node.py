@@ -160,6 +160,8 @@ class FleetManager(Node):
             standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
             idle_return_s=self.declare_parameter('assignment.idle_return_s', 10.0).value,
             stuck_after_failures=self.declare_parameter('assignment.stuck_after_failures', 3).value,
+            stall_s=self.declare_parameter('assignment.stall_s', 120.0).value,
+            stuck_retry_s=self.declare_parameter('assignment.stuck_retry_s', 300.0).value,
             cost_fn=self.declare_parameter('assignment.cost_fn', 'euclidean').value,
             congestion_weight=self.declare_parameter('assignment.congestion_weight', 3.0).value,
             congestion_timeout_s=self.declare_parameter('assignment.congestion_timeout_s', 3.0).value,
@@ -208,6 +210,7 @@ class FleetManager(Node):
         ))
         self._charge_waiting: list[str] = []
         self._stuck: set[str] = set()
+        self._stalled_loaded: set[str] = set()
         # 수시 충전 로그: 같은 경고(unreachable·shortage)는 로봇마다 30 s에 한 번, 수요 요약은 바뀔 때만
         self._event_logged: dict[tuple[str, str], float] = {}
         self._demand_logged = None
@@ -325,6 +328,11 @@ class FleetManager(Node):
             battery_percent=msg.battery_percent,
             mode=msg.mode,
         )
+        # 구역 허가 대기열에 선 로봇은 멈춰 있는 게 정상이다 (안 움직이는 로봇 판정 stall_s에서 뺀다)
+        if any(msg.robot_id in self._zones.queue(z) for z in self._zones.zone_ids):
+            self._dispatcher.zone_waiting.add(msg.robot_id)
+        else:
+            self._dispatcher.zone_waiting.discard(msg.robot_id)
         self._dispatcher.update_robot(info, msg.current_task_id, self._now_sec())
         if self._standoff is not None:
             busy = msg.mode == RobotState.MODE_BUSY
@@ -470,6 +478,15 @@ class FleetManager(Node):
             self._send_cancel(command)
         for command in self._dispatcher.interrupt_low_battery(now):
             self._send_cancel(command, interrupt=True)
+        for command in self._dispatcher.stalled_cancels(now):
+            self._send_cancel(command, stalled=True)
+        loaded = self._dispatcher.stalled_loaded()
+        for robot_id in sorted(set(loaded) - self._stalled_loaded):
+            x, y = loaded[robot_id]
+            self.get_logger().error(
+                f'{robot_id}: 짐을 실은 채 {self._dispatcher.config.stall_s:.0f} s 넘게 안 움직인다 ({x:.2f}, {y:.2f}). '
+                '실은 작업은 취소하지 않는다')
+        self._stalled_loaded = set(loaded)
 
     def _attach(self, order: ChargeTask):
         """서버가 만든 충전·복귀 작업에 Task 메시지를 붙인다. 수시 충전의 충전 예약은 ChargeEvent로 따로 남긴다."""
@@ -478,7 +495,8 @@ class FleetManager(Node):
             kind = '충전' if order.task_type == TYPE_CHARGE else '대기 위치 복귀'
             self.get_logger().info(f'{kind}: {order.robot_id} → {order.station} ({order.task_id})')
 
-    def _send_cancel(self, command: Outgoing, interrupt: bool = False, recall: bool = False):
+    def _send_cancel(self, command: Outgoing, interrupt: bool = False, recall: bool = False,
+                     stalled: bool = False):
         """작업 취소 (TaskAssignment ACTION_CANCEL, 재전송은 같은 번호).
 
         피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 배터리 부족 인터럽트(3단계)로 놓게 할
@@ -496,6 +514,11 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'배터리 부족 인터럽트: {command.robot_id} {robot.info.battery_percent:.1f} % < 필요 '
                 f'{need:.1f} %, 픽업 전 {command.task_id} 취소')
+        elif command.first and stalled:
+            self.get_logger().warn(
+                f'안 움직이는 로봇: {command.robot_id}가 {self._dispatcher.config.stall_s:.0f} s 넘게 '
+                f'{self._dispatcher.config.stuck_release_m:g} m 안에 있다. 픽업 전 {command.task_id}를 취소해 큐로 되돌리고 '
+                '대기 위치로 보내 본다')
         elif command.first and recall:
             self.get_logger().info(f'복귀 중 호출: {command.robot_id} 복귀 취소 ({command.task_id}), 큐의 작업을 맡긴다')
         elif command.first and not self._dispatcher.opportunity:
@@ -567,8 +590,12 @@ class FleetManager(Node):
             self.get_logger().error(
                 f'{robot_id}: 대기 위치 복귀가 실패했거나 같은 자리에서 작업이 연달아 실패했다 ({x:.2f}, {y:.2f}). '
                 '갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
+        proving = self._dispatcher.proving_robots()
         for robot_id in sorted(self._stuck - set(stuck)):
-            self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
+            if robot_id in proving:
+                self.get_logger().warn(f'{robot_id}: 격리한 지 오래됐다. 대기 위치 복귀로 움직일 수 있는지 다시 본다')
+            else:
+                self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
         self._stuck = set(stuck)
 
     def _resend(self):

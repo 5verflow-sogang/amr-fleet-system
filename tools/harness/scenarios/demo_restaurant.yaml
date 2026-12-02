@@ -85,6 +85,9 @@ params:
   # 장면 배치가 달라진다 (1-1·1-2·2a·2b 수치는 이 둘 없이 쟀다). 4시간 운용(restaurant_soak)은 켠다
   idle_return_s: "0"
   standing_radius_m: "0"
+  # 안 움직이는 로봇 판정(120 s 서 있으면 픽업 전 작업을 다른 로봇에게)도 시연에서 끈다: 1-2 켬은 로봇이 혼잡 구역 앞에서
+  # 오래 서는 장면이 있어, 켜면 핵심 주문이 다른 로봇으로 넘어간다
+  stall_s: "0"
   # 영상 편집 키트용 (meta.json params로 남는다. 비워 두면 키트가 순간 목록에서 고른다)
   video_hero: ""                                 # 주인공 로봇 (amr_01)
   video_task: ""                                 # 핵심 작업 id (장면 스크립트 없는 실험은 이 작업이 생긴 시각을 0초로 쓴다)
@@ -104,7 +107,7 @@ processes:
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       zone_client:={permit_zones} zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml
       zone_stop_margin_m:=1.0
-      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m} stall_s:={stall_s}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:

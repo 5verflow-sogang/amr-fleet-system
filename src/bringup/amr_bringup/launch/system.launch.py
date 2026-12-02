@@ -175,7 +175,7 @@ def _system(context):
             # launch_args.py): 푸드코트 프로필(fleet_manager_foodcourt.yaml)의 수시 충전이 여기 기본값에 덮이지 않는다
             charging=arg('charging'), charge_low_percent=arg('charge_low_percent'),
             standing_radius_m=arg('standing_radius_m'), idle_return_s=arg('idle_return_s'),
-            stuck_after_failures=arg('stuck_after_failures'),
+            stuck_after_failures=arg('stuck_after_failures'), stall_s=arg('stall_s'),
             min_in_service=arg('min_in_service'), energy_check=arg('energy_check'),
             energy_move_per_m=arg('energy_move_per_m'), energy_idle_per_s=arg('energy_idle_per_s'),
             energy_speed_mps=arg('energy_speed_mps'), interrupt=arg('interrupt'),
@@ -283,6 +283,7 @@ def generate_launch_description():
         ('standing_radius_m', '', '작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리(m) 안이면 그 작업은 그 로봇만 맡는다 (0.5, 0이면 끔)'),
         ('idle_return_s', '', '배송·회수를 끝내고 이 시간(s) 새 작업이 없으면 빈 대기 위치로 보낸다 (10, 0이면 끔)'),
         ('stuck_after_failures', '', '같은 자리에서 작업이 이 횟수만큼 연달아 실패하면 그 로봇을 격리한다 (3, 0이면 끔)'),
+        ('stall_s', '', '작업을 든 로봇이 이동 단계에서 이 시간(s) 넘게 안 움직이면 갇힌 것으로 본다 (120, 0이면 끔)'),
         ('charge_low_percent', '', '놀고 있는 로봇이 이보다 낮으면 충전하러 보낸다 (%, 30.0)'),
         ('min_in_service', '', '운영 중 로봇 최소 대수 N (0: 충전기 수로만 묶는다)'),
         ('energy_check', '', '에너지 예측 배정 true/false (false): 작업 + 충전기까지 갈 배터리가 없으면 그 작업에서 뺀다'),

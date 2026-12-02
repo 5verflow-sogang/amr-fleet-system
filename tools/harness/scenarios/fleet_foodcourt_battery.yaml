@@ -37,7 +37,7 @@ processes:
     # 에너지 모델은 가짜 로봇 fake_robots_battery.yaml과 같은 값 (이동 0.1 %/m, 정지 0.01 %/s, 1 m/s, 직선)
     cmd: >-
       ros2 launch amr_fleet_manager fleet_manager.launch.py algorithm:={algorithm}
-      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch station_clearance_m:=0.0 standing_radius_m:=0.0 idle_return_s:=0.0 stuck_after_failures:=0 stall_s:=0.0
       extra_params_file:=fleet_manager_restaurant.yaml{extra}
       stations_file:=stations_restaurant.yaml map_origin_in_world:='[0.0, 0.0, 0.0]'
       {charge_args}
