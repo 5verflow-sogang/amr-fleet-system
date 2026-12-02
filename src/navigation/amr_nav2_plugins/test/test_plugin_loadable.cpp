@@ -45,6 +45,18 @@ TEST(FleetPeerLayerPluginTest, LoadableAsCostmapLayer)
   EXPECT_NE(layer, nullptr);
 }
 
+TEST(LaneCostLayerPluginTest, LoadableAsCostmapLayer)
+{
+  pluginlib::ClassLoader<nav2_costmap_2d::Layer> loader(
+    "nav2_costmap_2d", "nav2_costmap_2d::Layer");
+
+  ASSERT_TRUE(loader.isClassAvailable("amr_nav2_plugins::LaneCostLayer"));
+
+  std::shared_ptr<nav2_costmap_2d::Layer> layer;
+  ASSERT_NO_THROW(layer = loader.createSharedInstance("amr_nav2_plugins::LaneCostLayer"));
+  EXPECT_NE(layer, nullptr);
+}
+
 TEST(SafetyBandCriticPluginTest, LoadableAsMppiCritic)
 {
   // MPPI critic 관리자와 같은 로더(기준 패키지 nav2_mppi_controller)·같은 이름 규칙("mppi::critics::" + critics 목록 이름)

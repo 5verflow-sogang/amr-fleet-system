@@ -1,0 +1,24 @@
+# 생성물: 손으로 고치지 않는다. 원본 lanes/restaurant_lanes.yaml, 다시 만들기: ros2 run amr_bringup lane_map build
+# 식당 전역 costmap 길 비용 마스크 (amr_nav2_plugins LaneCostLayer가 읽어 전역 costmap과 max로 합친다).
+# 픽셀 값 = Nav2 costmap 값 그대로 (mode raw): 길 위 0, 길 밖 off_lane_cost, 한 대 폭 미만 narrow_cost. lethal 없음
+image: restaurant_lane_mask.pgm
+mode: raw
+resolution: 0.05
+origin: [-12.5, -8.5, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
+lane_mask:
+  grid_map: restaurant_gt
+  width_maps: [restaurant_gt, restaurant_loc]
+  single_lane_width: 0.9362
+  off_lane_cost: 40
+  ramp: 0.3
+  narrow_cost: 252
+  inputs_sha256:
+    lanes: 42e37d46ed323d585471c57b0bf275d9e368186064e4f020dfd8509918f28e6b
+    restaurant_gt: 1af29ff248f4bd85f03e595ca36c19b6c3dcfa357f17c6b426dc735bfe6013c1
+    restaurant_gt_image: d32d4568d751804b75ec590199146bcda50dc5e30fef2c6cbc308cfcacd303b0
+    restaurant_loc: 2d25a311df366718995e6ab7a71c47c2cd1cfd3bc4195147d4691c5cb269749a
+    restaurant_loc_image: 36cf9b0a2b891eb37f3907118619b38793c355bd45a544dcdb2d32c7c605c10d
+    stations: 146796efc261bc61ce80c7f780dc0c013c5c2dedf02d4d3dc30e47c541844f88

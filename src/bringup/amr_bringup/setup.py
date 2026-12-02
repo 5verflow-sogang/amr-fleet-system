@@ -15,6 +15,8 @@ setup(
         ('share/' + package_name + '/config', glob('config/*.yaml')),
         ('share/' + package_name + '/rviz', glob('rviz/*.rviz')),
         ('share/' + package_name + '/behavior_trees', glob('behavior_trees/*.xml')),
+        # 식당 길 지도: 길 파일(원본) + 생성한 길 비용 마스크 (amr_nav2_plugins LaneCostLayer가 package://로 읽는다)
+        ('share/' + package_name + '/lanes', glob('lanes/*')),
     ],
     install_requires=['setuptools'],
     extras_require={'test': ['pytest']},
@@ -25,7 +27,8 @@ setup(
     license='TODO: License declaration',
     entry_points={
         'console_scripts': [
-            # 'node_name = amr_bringup.node_module:main',
+            # 식당 길 지도: 마스크 만들기(build)·폭·연결·경로 길이 검사(check)
+            'lane_map = amr_bringup.lane_map:main',
         ],
     },
 )

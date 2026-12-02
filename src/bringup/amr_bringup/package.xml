@@ -28,6 +28,10 @@
   <exec_depend>amr_nav2_plugins</exec_depend>
   <!-- config/robots.yaml 읽기. 단위 테스트에서도 쓴다 -->
   <depend>python3-yaml</depend>
+  <!-- lane_map (식당 길 지도 마스크·검사): 거리 변환·최단 경로·검토 그림. 단위 테스트에서도 쓴다 -->
+  <depend>python3-numpy</depend>
+  <depend>python3-scipy</depend>
+  <depend>python3-pil</depend>
   <!-- system.launch.py가 include하는 패키지. test_system_launch.py가 설치된 launch 파일을 확인하므로 test에도 둔다 -->
   <depend>amr_gazebo</depend>
   <depend>amr_odometry</depend>

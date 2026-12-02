@@ -36,6 +36,10 @@ find_package(nav2_mppi_controller REQUIRED)
 find_package(sensor_msgs REQUIRED)
 # nav2_mppi_controller(Humble 1.1.20 바이너리)는 xtensor를 xsimd로 빌드했다 - critic이 읽는 텐서 타입이 같아야 한다
 find_package(xtensor REQUIRED)
+# LaneCostLayer: 마스크 yaml 읽기(nav2_map_server와 같은 yaml-cpp), package:// 경로 풀기
+find_package(yaml_cpp_vendor REQUIRED)
+find_package(yaml-cpp REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 
 set(dependencies
   amr_msgs
@@ -107,6 +111,27 @@ target_include_directories(fleet_peer_layer PUBLIC
 )
 ament_target_dependencies(fleet_peer_layer ${dependencies})
 
+# 식당 길 비용 층 (전역 costmap, 12/3 길 지도): 마스크 읽기·max 결합은 ROS 비의존 lane_mask, 층은 lane_cost_layer
+add_library(lane_mask SHARED
+  src/lane_mask.cpp
+)
+target_include_directories(lane_mask PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(lane_mask yaml-cpp)
+ament_target_dependencies(lane_mask nav2_costmap_2d)
+
+add_library(lane_cost_layer SHARED
+  src/lane_cost_layer.cpp
+)
+target_include_directories(lane_cost_layer PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(lane_cost_layer lane_mask)
+ament_target_dependencies(lane_cost_layer ${dependencies} ament_index_cpp)
+
 # 안전 노드 진행 경로 판정(collision.path_hazard stopping_band)의 C++ 판 - ROS 비의존, critic과 gtest가 같이 쓴다
 add_library(safety_band SHARED
   src/safety_band.cpp
@@ -165,7 +190,7 @@ install(
 
 install(
   TARGETS waypoint dwa_controller plan_path astar_planner fleet_peer_layer safety_band safety_band_critic
-    footprint_obstacles_critic
+    footprint_obstacles_critic lane_mask lane_cost_layer
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -174,7 +199,7 @@ install(
 
 ament_export_include_directories(include)
 ament_export_libraries(waypoint dwa_controller plan_path astar_planner fleet_peer_layer safety_band safety_band_critic
-  footprint_obstacles_critic)
+  footprint_obstacles_critic lane_mask lane_cost_layer)
 ament_export_targets(export_${PROJECT_NAME})
 ament_export_dependencies(${dependencies} amr_planning_core)
 
@@ -211,7 +236,7 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_plugin_loadable test/test_plugin_loadable.cpp)
   target_link_libraries(test_plugin_loadable dwa_controller astar_planner fleet_peer_layer safety_band_critic
-    xtensor xtensor::use_xsimd)
+    lane_cost_layer xtensor xtensor::use_xsimd)
   ament_target_dependencies(test_plugin_loadable pluginlib nav2_core nav2_costmap_2d nav2_mppi_controller)
 
   # FootprintObstaclesCritic이 Nav2 ObstaclesCritic과 비트 단위로 같은 비용인지 (식당 정답 지도 + 좁은 통로 궤적)
@@ -223,6 +248,13 @@ if(BUILD_TESTING)
     RESTAURANT_MAP_PGM="${CMAKE_CURRENT_SOURCE_DIR}/../../localization/amr_mapping/maps/restaurant_gt.pgm")
   ament_target_dependencies(test_footprint_obstacles_critic
     rclcpp rclcpp_lifecycle pluginlib nav2_costmap_2d nav2_util nav2_mppi_controller geometry_msgs)
+
+  # 식당 길 비용 층: 마스크 읽기·max 결합·lethal 안 씀 + LayeredCostmap 안에서 얹기 (저장소 식당 마스크도 읽는다)
+  ament_add_gtest(test_lane_cost_layer test/test_lane_cost_layer.cpp)
+  target_link_libraries(test_lane_cost_layer lane_cost_layer lane_mask)
+  target_compile_definitions(test_lane_cost_layer PRIVATE
+    RESTAURANT_LANE_MASK_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../bringup/amr_bringup/lanes/restaurant_lane_mask.yaml")
+  ament_target_dependencies(test_lane_cost_layer rclcpp nav2_costmap_2d nav2_util tf2_ros)
 
   # MPPI 제어 한 주기 계산 시간 벤치 (Gazebo 없이, 식당 지도·고정 경로·가짜 odom/scan). 설치하지 않는다 -
   # tools/dev/mppi_cycle_bench.py가 식당 프로필 yaml을 만들어 build 폴더의 실행 파일을 변형별로 부른다.

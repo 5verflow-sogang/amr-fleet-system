@@ -6,3 +6,11 @@
     </description>
   </class>
 </library>
+<library path="lane_cost_layer">
+  <class type="amr_nav2_plugins::LaneCostLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      식당 "다닐 길 지도" 전역 costmap 층. 길 파일에서 만든 비용 마스크(길 위 0, 길 밖 중간, 한 대 폭 미만 아주 비쌈,
+      lethal 없음)를 읽어 max로 얹는다. planner_server 안 플러그인이라 새 프로세스가 없다 (KeepoutFilter 대신).
+    </description>
+  </class>
+</library>

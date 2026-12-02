@@ -11,6 +11,7 @@
 | `amr_nav2_plugins::DwaController` | `nav2_core::Controller` | `amr_planning_core::DwaPlanner`(DWA, 동적 장애물 등속 예측 포함)를 감싼다 |
 | `amr_nav2_plugins::AStarGlobalPlanner` | `nav2_core::GlobalPlanner` | `amr_planning_core::AStarPlanner`(8방향 A*) + `smoothPath`(평활화)를 감싼다. 비교용 - 기본 planner는 NavFn |
 | `amr_nav2_plugins::FleetPeerLayer` | `nav2_costmap_2d::Layer` | `/fleet/robot_states`의 다른 로봇 위치를 외삽해 차체를 LETHAL로 그린다 (아래) |
+| `amr_nav2_plugins::LaneCostLayer` | `nav2_costmap_2d::Layer` | 식당 "다닐 길 지도" 비용 마스크를 전역 costmap에 max로 얹는다 (아래) |
 
 `plugins.xml`(Controller·Global Planner)과 `layers.xml`(costmap 레이어)로 내보낸다. `nav2_params.yaml`의 `controller_server.controller_plugins`에
 `"DWA"`로 추가하면 로드된다(기존 DWB baseline `"FollowPath"`는 비교용으로 남겨 둔다).
@@ -64,6 +65,20 @@ LiDAR 스캔면(지면 0.38 m = `base_link` 0.18 + extrinsic z 0.2)이 다른 �
 4. `nav2_params.yaml`의 전역·지역 costmap에서 `inflation_layer` 앞에 둔다(팽창된다). 식당 프로필은 서빙 로봇(1.16 m)이
    LiDAR로 서로 보이므로 끈다(`amr_bringup/nav2_profile.py`). 파라미터 이름을 `topic`이 아니라 `states_topic`으로 둔 것은
    `nav2.launch.py`의 `RewrittenYaml`이 `topic` 키를 모두 스캔 토픽으로 바꾸기 때문이다.
+
+### `LaneCostLayer`가 하는 일
+
+식당 전역 costmap 전용 (12/3 주행 설계 v2 "검사한 길로 다닌다"). `amr_bringup/lanes/restaurant_lanes.yaml`(길 = 선 + 폭)에서
+`ros2 run amr_bringup lane_map build`가 만든 마스크(`restaurant_lane_mask.yaml/.pgm`, map_server 꼴 `mode: raw`, 픽셀 = costmap 값)를
+시작할 때 한 번 읽는다. 길 위 0, 길 밖 바닥 중간 비용, 한 대 폭(0.94 m) 슬롯이 안 들어가는 자리 252 - lethal은 없어 다른 길이 없으면
+NavFn이 지나간다.
+
+- `updateCosts`에서 칸마다 `max(지금 비용, 마스크)`. 모르는 칸(NO_INFORMATION)과 lethal은 그대로, 얹는 값은 253 아래로 자른다
+  (`lane_mask.cpp` `applyLaneCost`, ROS 없이 테스트). costmap 크기가 바뀌면(`matchSize`) 칸 중심 기준으로 마스크를 다시 맞춘다.
+- planner_server 안 플러그인이라 새 프로세스가 없다. Nav2 `KeepoutFilter`는 마스크 서버 + 필터 정보 서버가 로봇마다 떠 DDS 참가자
+  한계를 넘는다.
+- 파라미터: `enabled`, `mask_yaml`(절대 경로 또는 `package://<패키지>/<share 안 경로>`). 마스크를 못 읽으면 에러를 남기고 층만 끈다.
+- 식당 프로필(`amr_bringup/nav2_profile.py`)이 전역 costmap `plugins` 맨 뒤(팽창 다음, 혼잡도 필터 앞)에 붙인다. 물류센터는 쓰지 않는다.
 
 ## 파라미터
 

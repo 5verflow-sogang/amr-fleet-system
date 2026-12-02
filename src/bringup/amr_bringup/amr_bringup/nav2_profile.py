@@ -282,7 +282,8 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     local['height'] = window['width']
     # 여유 e + s는 키운 모양에 이미 들어 있다 (padding을 더하면 모서리만 대각선으로 더 나간다)
     local['footprint_padding'] = 0.0
-    local['inflation_layer'] = {'inflation_radius': restaurant_local_inflation_radius(base_local['resolution'])}
+    local['resolution'] = RESTAURANT_LOCAL_RESOLUTION
+    local['inflation_layer'] = {'inflation_radius': restaurant_local_inflation_radius(RESTAURANT_LOCAL_RESOLUTION)}
     global_costmap = _restaurant_costmap({})
     global_costmap['inflation_layer'] = {'inflation_radius': RESTAURANT_GLOBAL_INFLATION_RADIUS}
     # 진행 감시 사다리 막힌 자리 (전역만: NavFn이 돌아가는 길을 찾게. 로컬은 MPPI가 그 새 경로를 따른다)
@@ -291,6 +292,11 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     global_costmap['obstacle_layer']['observation_sources'] = ' '.join(
         [s for s in base_sources if s != RESTAURANT_LADDER_BLOCK_SOURCE] + [RESTAURANT_LADDER_BLOCK_SOURCE])
     global_costmap['obstacle_layer'][RESTAURANT_LADDER_BLOCK_SOURCE] = dict(_LADDER_BLOCK_OBSERVATION)
+    # 길 지도 (식당 길 지도 블록): 전역만. 로컬은 MPPI가 그 경로를 따른다
+    global_costmap['plugins'] = restaurant_global_plugins(
+        nav2_params['global_costmap']['global_costmap']['ros__parameters']['plugins'])
+    global_costmap[RESTAURANT_LANE_LAYER] = {
+        'plugin': 'amr_nav2_plugins::LaneCostLayer', 'enabled': True, 'mask_yaml': RESTAURANT_LANE_MASK}
     # critic 팽창 값은 실제로 뜨는 local_costmap 값(원본 yaml + 이 프로필 오버레이를 합친 것)에서 읽는다.
     # 원본만 읽으면 프로필이 inflation_layer를 바꿀 때 critic이 옛 값으로 비용을 거리로 되돌린다
     local_inflation = _deep_update(base_local['inflation_layer'], local.get('inflation_layer', {}))
@@ -373,6 +379,38 @@ def _deep_update(base: dict, over: dict) -> dict:
     return merged
 
 
+# ===== 식당 길 지도 (전역 길 비용 층 LaneCostLayer, 12/3 설계 v2 "검사한 길로 다닌다") =====
+# 통로 폭 기준과 길 비용 층 설정을 이 블록 하나에 모은다. 폭은 위 식당 기준 원본에서 계산한다 (손 숫자 금지).
+# 로컬 costmap 한 칸 [m] (식당만, 기본 0.05). 점이 든 칸을 통째로 칠하므로 통로 양쪽이 최대 한 칸씩 좁게 보인다:
+# 0.05 칸이면 1.0 m 통로가 0.85~0.9 m로 보여 키운 몸 0.737 m 양옆 6 cm만 남고 5° 비틀림에 MPPI가 길을 못 찾았다
+# (12/3 장면 stall1, 지도·LiDAR 단면은 1.000·0.975 m로 맞았다 - narrow-aisle 조사). 0.025면 깎이는 몫이 절반
+RESTAURANT_LOCAL_RESOLUTION = 0.025
+# 길 파일·마스크 생성·오프라인 검사: amr_bringup lane_map (lanes/restaurant_lanes.yaml → lanes/restaurant_lane_mask.*)
+# MPPI가 지키는 몸 폭 [m] = 몸 폭 + 양옆 e + s (로컬 footprint 키운 몸의 폭, 0.737)
+RESTAURANT_MPPI_BODY_WIDTH = 2 * RESTAURANT_HALF_WIDTH + 2 * RESTAURANT_BODY_CLEARANCE
+# 통로를 따라갈 때 몸 방향 오차 [rad] 5°: 긴 변(0.565 m)이 옆으로 L·sin 5° = 0.049 m 더 쓴다
+RESTAURANT_LANE_YAW_ERROR = math.radians(5.0)
+# 경로 따라가기 옆 오차 [m] (MPPI 경로 추종 ±0.05 → 폭에 양쪽 0.10)
+RESTAURANT_LANE_TRACKING = 0.05
+# 전역 costmap 한 칸 [m] (nav2_params.yaml global_costmap resolution, test_lane_map이 같은지 본다): 통로 벽이 칸으로 잘리는 몫
+RESTAURANT_LANE_CELL = 0.05
+# 한 대가 지나갈 폭 [m] ≈ 0.94 = MPPI 몸 0.737 + 비틀림 0.049 + 따라가기 ±0.05 + 칸 0.05. 이보다 좁으면 "못 감"(길에서 뺀다)
+RESTAURANT_SINGLE_LANE_WIDTH = (
+    RESTAURANT_MPPI_BODY_WIDTH + 2 * RESTAURANT_HALF_LENGTH * math.sin(RESTAURANT_LANE_YAW_ERROR)
+    + 2 * RESTAURANT_LANE_TRACKING + RESTAURANT_LANE_CELL)
+# 두 대가 엇갈릴 폭 [m] ≈ 1.47 = 2 × MPPI 몸. 이보다 좁으면 "한 대 폭"(구역 허가가 순서를 정한다)
+RESTAURANT_TWO_LANE_WIDTH = 2 * RESTAURANT_MPPI_BODY_WIDTH
+# 전역 costmap 길 비용 층: planner_server 안 플러그인이라 새 프로세스가 없다 (KeepoutFilter는 마스크 서버 + 필터 정보
+# 서버 2개가 더 떠 DDS 참가자 한계를 넘는다). 마스크 경로는 package:// 로 주고 플러그인이 share 폴더에서 푼다
+RESTAURANT_LANE_LAYER = 'lane_cost_layer'
+RESTAURANT_LANE_MASK = 'package://amr_bringup/lanes/restaurant_lane_mask.yaml'
+
+
+def restaurant_global_plugins(base_plugins: list) -> list:
+    """식당 전역 costmap plugins: 기본 목록 + 길 비용 층(맨 뒤 - 팽창까지 끝난 비용과 max로 합친다)."""
+    return [p for p in base_plugins if p != RESTAURANT_LANE_LAYER] + [RESTAURANT_LANE_LAYER]
+
+
 CONGESTION_FILTERS = ('none', 'keepout', 'speed')
 
 # 민지 혼잡도 노드(#296)가 내는 필터 정보 토픽 - 절대 이름이라 로봇 네임스페이스와 무관하게 같은
@@ -384,7 +422,7 @@ _SPEED_INFO_TOPIC = '/fleet/congestion_speed_info'
 _BASE_GLOBAL_PLUGINS = ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer']
 
 
-def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '') -> dict:
+def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '', base_plugins: list = None) -> dict:
     """global_costmap에 덧붙일 costmap_filters 플러그인(plugins 리스트 전체 + 플러그인 블록).
 
     plugins는 리스트라 항목만 더하는 병합이 안 되므로(YAML 오버레이는 키 단위) 전체 목록을
@@ -400,9 +438,11 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '')
         raise ValueError(f'congestion_filter는 {", ".join(CONGESTION_FILTERS)} 중 하나: {filter_choice!r}')
     if filter_choice == 'none':
         return {}
+    # 필터 앞 목록: 프로필이 plugins를 바꾸면(식당 길 비용 층) 그 목록, 아니면 기본 목록
+    base = list(base_plugins) if base_plugins else list(_BASE_GLOBAL_PLUGINS)
     if filter_choice == 'keepout':
         return {
-            'plugins': _BASE_GLOBAL_PLUGINS + ['keepout_filter'],
+            'plugins': base + ['keepout_filter'],
             'keepout_filter': {
                 'plugin': 'nav2_costmap_2d::KeepoutFilter',
                 'enabled': True,
@@ -416,7 +456,7 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '')
     }
     if speed_limit_topic:
         speed_filter['speed_limit_topic'] = speed_limit_topic
-    return {'plugins': _BASE_GLOBAL_PLUGINS + ['speed_filter'], 'speed_filter': speed_filter}
+    return {'plugins': base + ['speed_filter'], 'speed_filter': speed_filter}
 
 
 def build_overrides(
@@ -440,7 +480,8 @@ def build_overrides(
     ladder_source = global_over.get('obstacle_layer', {}).get(RESTAURANT_LADDER_BLOCK_SOURCE)
     if ladder_block_topic and ladder_source is not None:
         ladder_source['topic'] = ladder_block_topic
-    global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic))
+    # 필터는 프로필 plugins 목록(식당: 길 비용 층 포함) 뒤에 붙인다 - 덮어쓰면 프로필 층이 빠진다
+    global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic, global_over.get('plugins')))
     local_over = dict(profile_over.get('local_costmap', {}))
 
     controller_over = {

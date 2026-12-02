@@ -27,6 +27,9 @@
   <depend>nav2_mppi_controller</depend>
   <depend>sensor_msgs</depend>
   <depend>xtensor</depend>
+  <!-- LaneCostLayer: 마스크 yaml 읽기, package:// 경로 풀기 -->
+  <depend>yaml_cpp_vendor</depend>
+  <depend>ament_index_cpp</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>nlohmann-json-dev</test_depend>
