@@ -6,6 +6,9 @@
     # 물류 0.6 × 0.4 m 그대로면 옆으로 6.9 cm 좁게 봐 TTC가 안전 노드(safety_restaurant.yaml)·MPPI와 어긋난다
     robot_length: 0.565
     robot_width: 0.537
+    # 정적 지도 대조 (식당만 켬): 테이블·의자(정답 지도 restaurant_gt에 칠해짐) 위 스캔 점을 군집화 전에 뺀다.
+    # 12/3 guest1: 돌아가는 길 테이블 사이 의자 다리가 짧은 가짜 동적 트랙으로 계속 생겨 WAIT_GUEST로 45 s에 4 m만 감
+    use_static_map: true
 
 # 평가 노드(tracking_eval)를 식당에서 돌릴 때: TTC 몸을 추적 노드와 같게
 /**/tracking_eval:
@@ -13,3 +16,4 @@
     robot_length: 0.565
     robot_width: 0.537
     ttc_offset: 0.5325        # m. 차체 반길이 0.2825 + 작업자 반경 0.25 (perception.md 1-7 D1과 같은 식)
+
