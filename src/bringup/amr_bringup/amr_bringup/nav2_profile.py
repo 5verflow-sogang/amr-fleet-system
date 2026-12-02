@@ -10,6 +10,8 @@ FollowPath override와 같은 방식으로, 로봇별 임시 yaml에 이 값만 
 식당(restaurant)은 로컬 플래너가 Nav2 MPPI(nav2_mppi_controller)다 (12/2 팀 결정, docs/algorithms/driving-budget.md 4절).
 MPPI가 내다보는 거리 H = vx_max × time_steps × model_dt에서 로컬 창·장애물 거리·prune_distance를 계산하고,
 이 관계는 test_nav2_profile.py가 불변 조건으로 고정한다 - 속도나 time_steps를 바꾸면 창도 따라 바뀐다.
+몸·위치 오차 e·안전선 s·반응 t·가속 a·최고 속도는 아래 "식당 기준 원본" 한 곳에 두고, 로컬 footprint(몸 ⊕ e+s)·로컬/전역 팽창·
+MPPI 몸 모양 충돌 검사·목표 방향 제자리 회전(rotation shim)·평활기 가속을 거기서 계산한다 (driving-budget.md 4-1절).
 """
 
 import math
@@ -19,24 +21,104 @@ PROFILES = ('warehouse', 'restaurant')
 # 프로필 → FollowPath 이름으로 등록할 nav2_params.yaml controller_server 블록 (bt_navigator 기본 트리가 FollowPath를 부른다)
 CONTROLLER_BLOCK = {'warehouse': 'DWA', 'restaurant': 'MPPI'}
 
+# ===== 식당 기준 원본 (driving-budget.md 3·4절) =====
+# 식당의 거리·속도 값(costmap footprint·팽창, MPPI 충돌 여유, 목표 회전, 평활기 가속)은 모두 아래 상수에서 계산한다.
+# 층마다 다른 "가까움" 기준(12/2 소크 2호: DWA가 의자 1~2 cm까지 들어간 뒤 안전 노드·복구가 못 나오게 막음)을 없애려고
+# 한 곳에 둔다. 다른 세션(안전 노드 앞 띠, 목표 자리 검사)도 같은 값을 쓴다.
+
 # 서빙 로봇(Pudu BellaBot 크기, #299) 바닥 0.565 x 0.537 m -> 중심 기준 반길이(x)·반폭(y).
-# 지금 footprint(0.6 x 0.4 m, nav2_params.yaml 0.3/0.2)와 같은 사각형 형식.
-_RESTAURANT_HALF_LENGTH = 0.565 / 2
-_RESTAURANT_HALF_WIDTH = 0.537 / 2
-_RESTAURANT_FOOTPRINT = (
-    f'[[{_RESTAURANT_HALF_LENGTH}, {_RESTAURANT_HALF_WIDTH}], '
-    f'[{_RESTAURANT_HALF_LENGTH}, -{_RESTAURANT_HALF_WIDTH}], '
-    f'[-{_RESTAURANT_HALF_LENGTH}, -{_RESTAURANT_HALF_WIDTH}], '
-    f'[-{_RESTAURANT_HALF_LENGTH}, {_RESTAURANT_HALF_WIDTH}]]'
-)
+RESTAURANT_HALF_LENGTH = 0.565 / 2
+RESTAURANT_HALF_WIDTH = 0.537 / 2
 # 몸 외접 반지름 [m] (중심에서 모서리까지, 약 0.39). 회전할 때 몸이 쓸고 가는 원
-RESTAURANT_CIRCUMSCRIBED_RADIUS = math.hypot(_RESTAURANT_HALF_LENGTH, _RESTAURANT_HALF_WIDTH)
+RESTAURANT_CIRCUMSCRIBED_RADIUS = math.hypot(RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH)
+# 위치 오차 e [m]: amcl p95 3~5 cm (driving-budget.md 2-1절, 빔 건너뛰기 뒤)
+RESTAURANT_LOCALIZATION_ERROR = 0.05
+# 안전선 s [m]: 안전 노드가 원시 LiDAR로 지키는 몸–장애물 최소 거리 (side_margin)
+RESTAURANT_SAFETY_MARGIN = 0.05
+# MPPI가 몸 모양으로 지키는 여유 e + s [m]: 추정 위치로 계획해도 실제 몸이 안전선 밖에 남게
+RESTAURANT_BODY_CLEARANCE = RESTAURANT_LOCALIZATION_ERROR + RESTAURANT_SAFETY_MARGIN
+# 반응 + 지연 t [s]: 명령→실제 속도 지연 0.1 s(실측) + 제어 주기·costmap 갱신 여유 (안전 앞 띠 d(v)와 같은 값)
+RESTAURANT_REACTION_TIME = 0.3
+# 가속·감속 한계 a [m/s²], 회전 가속 [rad/s²] = 로봇 스펙. 평활기 max_accel·max_decel이 이 값이다
+RESTAURANT_ACCEL = 1.0
+RESTAURANT_ANGULAR_ACCEL = 3.2
 # 식당 순항 속도 [m/s]. 물류센터 DWA max_v(0.5)는 Nav KPI 기준 속도라 그대로 두고 식당만 올린다.
 # 사람이 가까우면 안전 노드가 따로 묶는다(amr_safety config/safety.yaml warning_speed_limit)
 RESTAURANT_MAX_V = 0.8
+# 식당 전역 costmap 팽창 반경 [m] (#392). 공통값 0.55는 식당 넓은 통로(테이블 열 사이 의자~의자 1.65 m)에서 가운데 ±0.27 m가
+# 전부 비용 0이라 planner가 그 띠의 아무 끝으로 경로를 붙였다(11/30 1-2 켬: 의자 몇 cm 옆에서 105 s 정지). 0.85면 통로
+# 반폭(0.825)까지 비용이 남아 가운데가 가장 싸다. 층 순서: 전역 팽창 0.85 > MPPI 몸 여유 e+s 0.10 > 안전선 s 0.05
+RESTAURANT_GLOBAL_INFLATION_RADIUS = 0.85
+
+
+def _rect_footprint(half_length: float, half_width: float) -> list:
+    return [[half_length, half_width], [half_length, -half_width], [-half_length, -half_width],
+            [-half_length, half_width]]
+
+
+def grown_footprint(half_length: float, half_width: float, clearance: float) -> list:
+    """몸 사각형을 모든 방향으로 clearance만큼 키운 모양(사각형 ⊕ 원)을 꼭짓점 12개 다각형으로.
+
+    Nav2 footprint_padding은 꼭짓점 좌표를 x·y로 각각 밀어 모서리가 대각선으로 clearance·√2만큼 나간다(외접 0.39 → 0.53).
+    목표 자리 검사는 회전 반경 외접 + e + s = 0.49를 쓰므로, 모서리는 원호(0°·45°·90°)로 둥글게 해 외접을 정확히 0.49로 맞춘다.
+    호를 현으로 잇는 안쪽 오차 clearance·(1 − cos 22.5°) = 0.8 cm는 costmap 칸(5 cm)보다 작다.
+    """
+    points = []
+    # 시계 방향: 앞왼쪽(+x,+y) 모서리 호 90°→0°, 앞오른쪽 0°→-90°, 뒤오른쪽 -90°→-180°, 뒤왼쪽 180°→90°
+    for sx, sy, start_deg in ((1, 1, 90), (1, -1, 0), (-1, -1, -90), (-1, 1, 180)):
+        cx, cy = sx * half_length, sy * half_width
+        for k in range(3):
+            angle = math.radians(start_deg - 45 * k)
+            points.append((cx + clearance * math.cos(angle), cy + clearance * math.sin(angle)))
+    return [[round(x, 4) + 0.0, round(y, 4) + 0.0] for x, y in points]
+
+
+def _footprint_str(points: list) -> str:
+    return '[' + ', '.join(f'[{x}, {y}]' for x, y in points) + ']'
+
+
+# 전역 costmap은 몸 사각형 그대로 (nav2_params.yaml footprint_padding 0.01 유지 - #402 전역 출발 탈출이 내접 + padding을 쓴다)
+_RESTAURANT_FOOTPRINT = _footprint_str(_rect_footprint(RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH))
+# 로컬 costmap(= MPPI 충돌 검사·회전 shim·복구 행동이 보는 모양)은 몸 ⊕ (e + s). 여유가 모양에 들어 있어 padding은 0
+_RESTAURANT_LOCAL_FOOTPRINT = _footprint_str(
+    grown_footprint(RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_BODY_CLEARANCE))
+# 로컬 팽창 반경 = 키운 몸의 외접(0.49) + 한 칸, 0.05 단위로 올림 -> 0.55.
+# ObstaclesCritic은 중심 칸 비용이 "외접 거리의 팽창 비용" 이상일 때만 몸 모양 전체를 검사한다(Humble 1.1.20
+# obstacles_critic.cpp findCircumscribedCost). 팽창 반경이 외접보다 짧으면 외접~팽창 끝 사이 칸이 비용 0이라 모서리 검사를
+# 건너뛴다 - 그래서 외접보다 한 칸 넉넉해야 한다
+_INFLATION_STEP = 0.05
+
+
+def restaurant_local_inflation_radius(resolution: float) -> float:
+    """로컬 팽창 반경 [m] = 키운 몸 외접(외접 + e + s) + costmap 한 칸, _INFLATION_STEP 단위로 올림."""
+    return round(_ceil_to(
+        RESTAURANT_CIRCUMSCRIBED_RADIUS + RESTAURANT_BODY_CLEARANCE + resolution, _INFLATION_STEP), 4)
+
+
+# --- 목표 방향 맞추기 (nav2_rotation_shim_controller, Humble 1.1.20에 rotate_to_goal_heading 있음) ---
+# 12/2 측정: 정지 시간 90 %가 매장 픽업 자리에서 마지막 방향 맞추기 중 MPPI가 조금씩 전진해 안전 띠에 막힌 것.
+# MPPI는 vx_min 0이라 제자리 회전 대신 앞으로 조금 가며 돈다. shim은 xy 허용(goal_checker 0.25 m) 안에 들면 선속도 0으로
+# 목표 방향까지 돈다(나머지는 MPPI 그대로).
+# 회전 속도 w: 도착 판정(yaw 허용 안) 뒤에도 반응 t 동안 돌고, 평활기가 회전 가속으로 세우며 더 돈다.
+#   더 돈 각 = w·t + w²/(2·회전 가속). 허용 끝(+tol)에서 판정돼도 반대편 끝(−tol) 안에 멈추려면 더 돈 각 ≤ 2·tol
+#   -> w = 그 2차식의 근 (t 0.3, 3.2 rad/s², tol 0.25 → 1.07 rad/s, 180°에 약 3 s)
+# 출발 회전(새 경로가 로봇 방향과 크게 다를 때)은 경로 0.5 m 앞이 옆보다 뒤(> 90°)일 때만: MPPI는 뒤로 못 가(vx_min 0)
+# 앞으로 가며 크게 돌아 경로에서 멀어진다. 90° 이하는 MPPI가 곡선으로 돈다(모퉁이마다 서서 돌지 않게)
+_SHIM_ANGULAR_DIST_THRESHOLD = math.pi / 2
+# 회전 시작 뒤 MPPI로 넘기는 각 (shim 기본 45°)
+_SHIM_ANGULAR_DISENGAGE_THRESHOLD = math.pi / 4
+
+
+def goal_rotation_speed(yaw_goal_tolerance: float) -> float:
+    """제자리 회전 속도 [rad/s]: w·t + w²/(2α) = 2·yaw 허용의 양의 근 (멈춘 방향이 yaw 허용 안에 남는 최고 속도)."""
+    a = 1.0 / (2.0 * RESTAURANT_ANGULAR_ACCEL)
+    b = RESTAURANT_REACTION_TIME
+    c = -2.0 * yaw_goal_tolerance
+    return round((-b + math.sqrt(b * b - 4 * a * c)) / (2 * a), 3)
 
 # --- MPPI 창 불변 조건 (driving-budget.md 4절) ---
-# 로컬 창 반폭 ≥ H + 몸 외접 + 한 갱신 동안 가는 거리(vx_max / local_costmap update_frequency = 0.16 m).
+# 로컬 창 반폭 ≥ H + 키운 몸 외접(외접 + e + s, 로컬 footprint) + 한 갱신 동안 가는 거리(vx_max / local_costmap update_frequency
+# = 0.16 m). 내다본 끝 자세의 몸 모양 전체가 창 안에 있어야 ObstaclesCritic이 그 칸을 본다.
 # 반폭은 1 m 단위로 올린다 - local_costmap width·height는 정수 [m] 파라미터다
 _WINDOW_HALF_STEP = 1
 # 장애물 지우기(raytrace) 거리 = 표시(obstacle) 거리 + 이만큼. 표시 끝의 장애물이 지나간 자리도 지운다
@@ -56,7 +138,7 @@ def mppi_horizon(vx_max: float, time_steps: int, model_dt: float) -> float:
 
 
 def restaurant_mppi_window(nav2_params: dict) -> dict:
-    """원본(최고 속도·MPPI time_steps·model_dt·몸 외접·local costmap 갱신 주기)에서 계산한 창 값.
+    """원본(최고 속도·MPPI time_steps·model_dt·키운 몸 외접·local costmap 갱신 주기)에서 계산한 창 값.
 
     {'horizon', 'update_travel', 'min_half_width', 'half_width', 'width', 'obstacle_max_range',
      'raytrace_max_range', 'prune_distance'}. 값은 손으로 박지 않고 여기서만 계산한다.
@@ -65,7 +147,7 @@ def restaurant_mppi_window(nav2_params: dict) -> dict:
     local = nav2_params['local_costmap']['local_costmap']['ros__parameters']
     horizon = mppi_horizon(RESTAURANT_MAX_V, mppi['time_steps'], mppi['model_dt'])
     update_travel = RESTAURANT_MAX_V / local['update_frequency']
-    min_half_width = horizon + RESTAURANT_CIRCUMSCRIBED_RADIUS + update_travel
+    min_half_width = horizon + RESTAURANT_CIRCUMSCRIBED_RADIUS + RESTAURANT_BODY_CLEARANCE + update_travel
     half_width = int(_ceil_to(min_half_width, _WINDOW_HALF_STEP))
     return {
         'horizon': horizon,
@@ -79,17 +161,17 @@ def restaurant_mppi_window(nav2_params: dict) -> dict:
     }
 
 
-def _restaurant_costmap(obstacle_scan: dict) -> dict:
+def _restaurant_costmap(obstacle_scan: dict, footprint: str = _RESTAURANT_FOOTPRINT) -> dict:
     return {
-        'footprint': _RESTAURANT_FOOTPRINT,
+        'footprint': footprint,
         # 바닥에서 0.38 m 높이의 LiDAR 관측을 식당에서만 장애물로 반영한다.
         'obstacle_layer': {'scan': {'max_obstacle_height': 2.0, **obstacle_scan}},
         # 다른 서빙 로봇은 LiDAR에 지름 8 cm 원통(봉) 하나로만 보인다 - 12/2 실측: 0.6~1.5 m 거리에서 빔 중앙값 7개
         # (몸 전체가 보이면 약 85개). 그래서 식당도 /fleet/robot_states 위치로 몸 전체를 그린다. 크기는 서빙 로봇 몸
         'fleet_peer_layer': {
             'enabled': True,
-            'peer_half_length': _RESTAURANT_HALF_LENGTH,
-            'peer_half_width': _RESTAURANT_HALF_WIDTH,
+            'peer_half_length': RESTAURANT_HALF_LENGTH,
+            'peer_half_width': RESTAURANT_HALF_WIDTH,
         },
     }
 
@@ -104,35 +186,60 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     if profile == 'warehouse':
         return {}
     window = restaurant_mppi_window(nav2_params)
-    mppi = nav2_params['controller_server']['ros__parameters']['MPPI']
+    controller = nav2_params['controller_server']['ros__parameters']
+    mppi = controller['MPPI']
+    base_local = nav2_params['local_costmap']['local_costmap']['ros__parameters']
     local = _restaurant_costmap({
         'obstacle_max_range': window['obstacle_max_range'],
         'raytrace_max_range': window['raytrace_max_range'],
-    })
+    }, footprint=_RESTAURANT_LOCAL_FOOTPRINT)
     local['width'] = window['width']
     local['height'] = window['width']
+    # 여유 e + s는 키운 모양에 이미 들어 있다 (padding을 더하면 모서리만 대각선으로 더 나간다)
+    local['footprint_padding'] = 0.0
+    local['inflation_layer'] = {'inflation_radius': restaurant_local_inflation_radius(base_local['resolution'])}
+    global_costmap = _restaurant_costmap({})
+    global_costmap['inflation_layer'] = {'inflation_radius': RESTAURANT_GLOBAL_INFLATION_RADIUS}
     # critic 팽창 값은 실제로 뜨는 local_costmap 값(원본 yaml + 이 프로필 오버레이를 합친 것)에서 읽는다.
     # 원본만 읽으면 프로필이 inflation_layer를 바꿀 때 critic이 옛 값으로 비용을 거리로 되돌린다
-    local_inflation = _deep_update(
-        nav2_params['local_costmap']['local_costmap']['ros__parameters']['inflation_layer'],
-        local.get('inflation_layer', {}))
+    local_inflation = _deep_update(base_local['inflation_layer'], local.get('inflation_layer', {}))
+    goal_checker = controller['general_goal_checker']
     return {
         # 전역 costmap은 지도 전체라 창·거리는 그대로 둔다
-        'global_costmap': _restaurant_costmap({}),
+        'global_costmap': global_costmap,
         'local_costmap': local,
         'MPPI': {
+            # FollowPath = 회전 shim, 그 안의 primary가 MPPI. MPPI 파라미터는 같은 FollowPath.* 이름 아래에서 읽힌다
+            # (shim이 primary를 자기 이름으로 configure한다 - nav2_rotation_shim_controller.cpp configure)
+            'plugin': 'nav2_rotation_shim_controller::RotationShimController',
+            'primary_controller': mppi['plugin'],
+            'rotate_to_goal_heading': True,
+            'rotate_to_heading_angular_vel': goal_rotation_speed(goal_checker['yaw_goal_tolerance']),
+            'max_angular_accel': RESTAURANT_ANGULAR_ACCEL,
+            'angular_dist_threshold': _SHIM_ANGULAR_DIST_THRESHOLD,
+            'angular_disengage_threshold': _SHIM_ANGULAR_DISENGAGE_THRESHOLD,
+            # 회전 가속을 실제 각속도(odom)에서 잰다 - 안전 노드가 세웠다 풀어도 0에서 다시 가속 (평활기 CLOSED_LOOP와 같은 이유)
+            'closed_loop': True,
             'vx_max': RESTAURANT_MAX_V,
             'prune_distance': window['prune_distance'],
-            # Humble ObstaclesCritic은 costmap 비용을 거리로 되돌릴 때 팽창 값을 직접 받는다 - local_costmap과 같아야 한다
             'ObstaclesCritic': {
+                # 몸을 원(내접 0.27)으로 보면 모서리 약 12 cm를 모른다. 키운 몸 모양(로컬 footprint)으로 검사한다
+                'consider_footprint': True,
+                # e + s. 단, Humble 1.1.20은 consider_footprint면 이 값이 효과가 없다: 몸 모양 비용을 거리로 되돌릴 때
+                # 내접 반지름을 빼지 않아(distanceToObstacle) 거리가 늘 내접 이상으로 나온다. 실제 여유는 키운 footprint가 지킨다.
+                # 같은 원본 값으로 두어 Nav2를 올렸을 때(거리 계산이 고쳐지면) 같은 기준이 되게 한다
+                'collision_margin_distance': RESTAURANT_BODY_CLEARANCE,
+                # Humble ObstaclesCritic은 costmap 비용을 거리로 되돌릴 때 팽창 값을 직접 받는다 - local_costmap과 같아야 한다
                 'inflation_radius': local_inflation['inflation_radius'],
                 'cost_scaling_factor': local_inflation['cost_scaling_factor'],
             },
         },
-        # 평활기 속도 한계 = MPPI 한계 (평활기가 MPPI보다 빠듯하면 MPPI가 낸 궤적과 실제 움직임이 어긋난다)
+        # 평활기 속도 한계 = MPPI 한계 (평활기가 MPPI보다 빠듯하면 MPPI가 낸 궤적과 실제 움직임이 어긋난다), 가속 = 원본 a·회전 가속
         'velocity_smoother': {
             'max_velocity': [RESTAURANT_MAX_V, 0.0, float(mppi['wz_max'])],
             'min_velocity': [float(mppi['vx_min']), 0.0, -float(mppi['wz_max'])],
+            'max_accel': [RESTAURANT_ACCEL, 0.0, RESTAURANT_ANGULAR_ACCEL],
+            'max_decel': [-RESTAURANT_ACCEL, 0.0, -RESTAURANT_ANGULAR_ACCEL],
         },
     }
 

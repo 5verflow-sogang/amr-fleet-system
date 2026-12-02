@@ -414,8 +414,13 @@ controller_server:
 # 12/2 팀 결정: 식당은 DWA 대신 Nav2 MPPI 하나로 간다 (docs/algorithms/driving-budget.md 4절). controller_plugins에는 넣지
 # 않는다 - nav2_profile:=restaurant일 때만 nav2.launch.py가 이 블록을 FollowPath 이름으로 등록한다(DWA와 같은 방식).
 # 값은 Nav2 Humble 기본(nav2_bringup nav2_params.yaml) critic 구성 그대로이고, 로봇에 맞춘 것은 vx_min·wz_max뿐이다.
-# vx_max·prune_distance·ObstaclesCritic 팽창 값은 여기 적지 않는다 - amr_bringup nav2_profile.py가 식당 순항 속도와
-# 이 블록의 time_steps·model_dt, local_costmap 팽창에서 계산해 넣는다 (H = vx_max x time_steps x model_dt = 2.24 m)
+# vx_max·prune_distance·ObstaclesCritic 팽창 값·consider_footprint·collision_margin_distance는 여기 적지 않는다 - amr_bringup
+# nav2_profile.py가 식당 기준 원본(몸·위치 오차 e·안전선 s·최고 속도)과 이 블록의 time_steps·model_dt, local_costmap 팽창에서
+# 계산해 넣는다 (H = vx_max x time_steps x model_dt = 2.24 m). 식당 FollowPath는 이 블록을 primary로 품은
+# nav2_rotation_shim_controller다(목표 xy 허용 안에서 제자리 회전) - shim 값도 nav2_profile.py가 넣는다.
+# vx_std·wz_std·temperature·gamma는 Nav2 기본 그대로다. Humble 1.1.20 MPPI에는 가속 제한 파라미터가 없다(ax_max는 Jazzy부터).
+# 12/2 측정에서 평활기가 자른 명령 중 MPPI 자신의 한 주기 가속 초과는 0.7~1.5 %뿐이고, 나머지는 정지 중(안전 노드가 세움)
+# 29~70 %·뒤 단계가 속도를 더 낮춤 20~53 %·가속 따라잡기 7~16 %라 샘플 분산을 줄여도 잘림이 거의 안 준다 (driving-budget.md 4-1절)
     MPPI:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 56            # x model_dt = 예측 2.8 s
@@ -458,9 +463,7 @@ controller_server:
         cost_power: 1
         repulsion_weight: 1.5
         critical_weight: 20.0
-        consider_footprint: false
         collision_cost: 10000.0
-        collision_margin_distance: 0.1
         near_goal_distance: 0.5
       PathAlignCritic:
         enabled: true
