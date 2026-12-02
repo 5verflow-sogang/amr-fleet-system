@@ -40,9 +40,25 @@ def test_scene_files_load(path):
     assert 30 <= s['time_limit_s'] <= 180, '장면은 짧게 (3~5분 판정)'
 
 
-def test_three_scenes_and_expectations():
+def test_scenes_and_expectations():
     expect = {p.stem: yaml.safe_load(p.read_text(encoding='utf-8'))['expect'] for p in SCENE_FILES}
-    assert expect == {'wait1_goal_angle': 'pass', 'stall4_pickup_align': 'pass', 'stall1_bench_gap_stuck': 'fail'}
+    assert set(expect) == {'wait1_goal_angle', 'stall4_pickup_align', 'stall1_bench_gap_stuck',
+                           'aisle1_headon', 'aisle2_zone_queue', 'guest1_block40'}
+    assert expect['wait1_goal_angle'] == 'pass' and expect['stall1_bench_gap_stuck'] == 'fail'
+
+
+def test_design_scenes_use_fleet_zones_and_leaving_guest():
+    load = {p.stem: scene.load_scene(yaml.safe_load(p.read_text(encoding='utf-8')), p.stem) for p in SCENE_FILES}
+    headon, queue, guest = load['aisle1_headon'], load['aisle2_zone_queue'], load['guest1_block40']
+    assert headon['fleet'] and headon['zones'] is None and len(headon['robots']) == 2
+    assert queue['fleet'] and queue['zones'] == 'zones_restaurant.yaml' and len(queue['robots']) == 3
+    assert queue['robots'][2]['goal_at_s'] == 2.0
+    g = guest['guests'][0]
+    assert g['mode'] == 'fixed' and g['leave']['after_s'] == 40.0 and g['leave']['to'][-1] == [-1.2, -2.8]
+    # 장면 구역 파일 이름이 저장소에 있다
+    cfg = HARNESS.parents[1] / 'src' / 'fleet' / 'amr_fleet_manager' / 'config'
+    scene.resolve_zones(queue, HARNESS.parents[1], str(cfg))
+    assert queue['zones_file'].endswith('config/zones_restaurant.yaml')
 
 
 def test_load_scene_defaults_and_names():
@@ -61,6 +77,9 @@ def test_load_scene_defaults_and_names():
     (base_scene(judge={'arrive': 3}), '모르는 키'),
     (base_scene(expect='maybe'), 'expect'),
     (base_scene(localization='off'), 'localization'),
+    (base_scene(fleet=False, zones='z.yaml'), 'fleet: false'),
+    (base_scene(guests=[{'pose': [0, 0], 'mode': 'stand', 'leave': {'after_s': 1, 'to': [1, 1]}}]), 'fixed 손님만'),
+    (base_scene(guests=[{'pose': [0, 0], 'leave': {'to': [1, 1]}}]), 'after_s'),
 ])
 def test_load_scene_rejects(bad, msg):
     with pytest.raises(ValueError, match=msg):
@@ -105,6 +124,68 @@ def test_launch_args_fleet_task_and_resolve():
     assert s['robots'][0]['task']['pickup_pose'] == [-4.5, 4.0, 1.57]
     with pytest.raises(ValueError, match='L01'):
         scene.resolve_tasks(scene.load_scene({'robots': [{'pose': [0, 0, 0], 'task': {'dropoff': 'L01'}}]}), {})
+
+
+def test_launch_args_fleet_without_task_and_zones():
+    plain = scene.load_scene(base_scene(fleet=True))
+    assert plain['fleet'] and plain['zones'] is None
+    args = scene.launch_args(plain, '/r', 1, '/m.yaml')
+    assert 'fleet:=true' in args and 'bt:=true' in args and 'zone_client:=true' in args
+    assert f'zones_file:={scene.ZONES_NONE}' in args          # 전체 측정과 같이 허가 없음
+    zoned = scene.load_scene(base_scene(zones='zones_restaurant.yaml'))
+    assert zoned['fleet']                                      # 구역 허가는 관제 서버가 준다
+    zoned['zones_file'] = '/share/config/zones_restaurant.yaml'
+    args = scene.launch_args(zoned, '/r', 1, '/m.yaml')
+    assert 'zones_file:=/share/config/zones_restaurant.yaml' in args
+    assert sum(a.startswith('zones_file:=') for a in args) == 1
+
+
+def test_resolve_zones(tmp_path):
+    (tmp_path / 'cfg').mkdir()
+    (tmp_path / 'cfg' / 'z.yaml').write_text('zones: []\n')
+    (tmp_path / 'exp').mkdir()
+    (tmp_path / 'exp' / 'z2.yaml').write_text('zones: []\n')
+    s = scene.load_scene(base_scene(zones='z.yaml'))
+    scene.resolve_zones(s, tmp_path, str(tmp_path / 'cfg'))
+    assert s['zones_file'] == str(tmp_path / 'cfg' / 'z.yaml')
+    s = scene.load_scene(base_scene(zones='exp/z2.yaml'))
+    scene.resolve_zones(s, tmp_path, str(tmp_path / 'cfg'))
+    assert s['zones_file'] == str(tmp_path / 'exp' / 'z2.yaml')
+    with pytest.raises(ValueError, match='구역 파일'):
+        scene.resolve_zones(scene.load_scene(base_scene(zones='none.yaml')), tmp_path, str(tmp_path / 'cfg'))
+    plain = scene.load_scene(base_scene())
+    scene.resolve_zones(plain, tmp_path, str(tmp_path / 'cfg'))
+    assert 'zones_file' not in plain
+
+
+def test_leaving_guest_is_fixed_until_driver_moves_it():
+    s = scene.load_scene(base_scene(guests=[{'pose': [1, 1], 'leave': {'after_s': 40, 'to': [3, 1]}},
+                                            {'pose': [2, 2], 'leave': {'after_s': 5, 'to': [[2, 3], [4, 3]],
+                                                                       'trigger_within_m': 2.0, 'speed': 0.5}}]))
+    a, b = s['guests']
+    assert a['leave'] == {'after_s': 40.0, 'to': [[3.0, 1.0]], 'speed': 0.6, 'robot': 'amr_01'}
+    assert b['leave']['to'] == [[2.0, 3.0], [4.0, 3.0]] and b['leave']['trigger_within_m'] == 2.0
+    obs = scene.guests_yaml(s)['obstacles']
+    motion = ObstacleMotion(obs[0], random.Random(1))
+    assert not motion.started and 'leave' not in obs[0]   # 이동 노드에는 그냥 고정 손님
+    assert motion.step((1.0, 1.0), robots={'amr_01': (1.4, 1.0, 0.0, 0.3)}, t=50.0) == (0.0, 0.0)
+
+
+def test_along_polyline():
+    pts = [[0.0, 0.0], [2.0, 0.0], [2.0, 3.0]]
+    assert scene.along(pts, 0.0) == (0.0, 0.0, 0.0, False)
+    x, y, yaw, end = scene.along(pts, 3.0)
+    assert (round(x, 6), round(y, 6), end) == (2.0, 1.0, False) and yaw == pytest.approx(math.pi / 2)
+    assert scene.along(pts, 10.0)[:2] == (2.0, 3.0) and scene.along(pts, 10.0)[3]
+    assert scene.along([[1.0, 1.0], [1.0, 1.0]], 0.5) == (1.0, 1.0, 0.0, True)
+
+
+def test_zone_wait():
+    ev = [(10.0, 'idle'), (12.0, 'approaching'), (13.0, 'waiting'), (25.0, 'approaching'), (26.0, 'inside'),
+          (30.0, 'blocked'), (32.5, 'idle')]
+    assert scene.zone_wait(ev, 40.0) == (14.5, 13.0)
+    assert scene.zone_wait([(5.0, 'waiting')], 20.0) == (15.0, 5.0)   # 끝까지 기다림
+    assert scene.zone_wait([(5.0, 'idle')], 20.0) == (0.0, None)
 
 
 def test_robots_yaml():
@@ -181,6 +262,26 @@ def test_judge_pass_and_failures():
     assert '통과' in md and 'amr_01 | 8' in md
 
 
+def test_judge_zone_wait_and_robot_gap():
+    s = scene.load_scene(base_scene(fleet=True, judge={'arrive_s': 10, 'max_stuck_s': 6, 'max_zone_wait_s': 5}))
+    d = _drive()
+    d['zone'] = {'amr_01': [(10.0, 'idle'), (11.0, 'waiting'), (14.0, 'inside'), (17.0, 'idle')]}
+    d['guest_events'] = [{'guest': 'g1', 'event': 'leave_start', 't': 50.0}]
+    m = _metrics()
+    m['robot_gaps'] = {'amr_01-amr_02': {'min': 0.12, 't': 15.0}, 'amr_01-amr_03': {'min': 0.4, 't': 15.0}}
+    res = scene.judge(s, d, m)
+    assert res['passed'] and res['robots']['amr_01']['zone_wait_s'] == 3.0
+    assert res['robot_gap'] == {'pair': 'amr_01-amr_02', 'min': 0.12}
+    assert 'amr_01 구역 기다림' in [c['name'] for c in res['checks']]
+    d['zone']['amr_01'] = [(10.0, 'waiting'), (18.0, 'inside')]
+    assert not scene.judge(s, d, m)['passed']
+    md = scene.result_md(res)
+    assert '로봇끼리 최소 간격 0.12' in md and 'g1 leave_start 50' in md
+    # 기록만 (상한 없음)
+    s2 = scene.load_scene(base_scene(fleet=True, judge={'arrive_s': 10, 'max_stuck_s': 6}))
+    assert 'amr_01 구역 기다림' not in [c['name'] for c in scene.judge(s2, d, m)['checks']]
+
+
 def test_draft_from_fake_bag():
     # 주인공: (0, 0)에서 동쪽으로 1 m/s, 5 s 뒤 (5, 0)에서 섬. 다른 로봇 하나는 (6, 1)에 서 있고 하나는 멀다
     hero = [(t * 0.1, min(t * 0.1, 5.0), 0.0, 0.0) for t in range(300)]
@@ -231,7 +332,7 @@ def test_scenes_table_from_result_dirs(tmp_path):
     missing = scenes.row('b', tmp_path / 'none', 10.0)
     assert missing['verdict'].startswith('오류')
     text = scenes.table([r, missing])
-    assert 'a | 실패 | fail' in text and 'b | 오류' in text
+    assert 'a | 실패 | fail' in text and 'b | 오류' in text and '구역 기다림 s' in text
 
 
 def test_escape_events_from_stack_log():
@@ -244,3 +345,15 @@ def test_escape_events_from_stack_log():
     s = scene.load_scene(base_scene(judge={'arrive_s': 10, 'max_stuck_s': 6}))
     md = scene.result_md(scene.judge(s, _drive(), _metrics(), ev))
     assert '+9.4 amr_02 탈출 사다리 2단계' in md
+
+
+def test_scene_clip_helpers(tmp_path):
+    import scene_clip
+    p = tmp_path / 'm.pgm'
+    p.write_bytes(b'P5\n# c\n3 2\n255\n' + bytes([0, 128, 255, 255, 255, 0]))
+    img = scene_clip.read_pgm(p)
+    assert img.shape == (2, 3) and img[0, 1] == 128 and img[1, 2] == 0
+    s = [(1.0, 0, 0, 0), (2.0, 1, 0, 0), (3.0, 2, 0, 0)]
+    assert scene_clip.at(s, 0.5) is None and scene_clip.at(s, 2.5)[1] == 1 and scene_clip.at(s, 9)[1] == 2
+    c = scene_clip.body_corners(1.0, 2.0, math.pi / 2, 0.6, 0.4)
+    assert [(round(x, 6), round(y, 6)) for x, y in c] == [(0.8, 2.3), (1.2, 2.3), (1.2, 1.7), (0.8, 1.7)]

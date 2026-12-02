@@ -3,11 +3,15 @@
 목표를 가진 로봇이 모두 도착하면 2 s(시뮬) 더 보고 끝낸다. 못 끝내면 time_limit_s(시뮬)에서 끊는다.
 Nav2가 목표를 포기(ABORTED)하면 retry_on_abort면 1 s 뒤 같은 목표를 다시 보낸다 (BT가 작업을 이어가는 것과 비슷하게,
 전체 측정에서 갇힌 로봇은 같은 자리로 계속 다시 갔다). 판정은 scene.py judge가 이 기록으로 한다.
+관제를 켠 장면은 로봇마다 구역 클라이언트 상태(zone_client/state)도 기록한다 (구역 허가를 기다린 시간).
+leave가 있는 고정 손님은 정한 때가 되면 Gazebo set_pose로 조금씩 옮겨 걸어 비키게 한다 (이동 노드는 그 손님에 (0, 0)만 낸다).
 """
 
 from __future__ import annotations
 
 import math
+import shutil
+import subprocess
 import time
 
 import rclpy
@@ -19,10 +23,15 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 
+from scene import along
+
 # 기록 간격 [시뮬 s] (정답 위치 100 Hz를 솎는다)
 SAMPLE_DT = 0.1
 TAIL_S = 2.0
 RETRY_DELAY_S = 1.0
+# 손님 걸어 비키기: set_pose 간격 [실제 s] (ign service 한 번이 0.1 s 안팎)
+LEAVE_STEP_WALL_S = 0.2
+WORLD = 'restaurant'
 
 
 def _yaw(q):
@@ -41,6 +50,12 @@ class SceneDriver(Node):
         self.guests = {g['id']: [] for g in scene['guests']}
         self.safety = {r['name']: [] for r in scene['robots']}
         self.goals = {}
+        self.zone = {}
+        self.guest_events = []
+        self._leave = {g['id']: {'spec': g['leave'], 'hold_t': None, 'start_t': None, 'done': False,
+                                 'last_wall': 0.0, 'proc': None}
+                       for g in scene['guests'] if g.get('leave')}
+        self._gz = shutil.which('ign') or shutil.which('gz')
         for r in scene['robots']:
             self.create_subscription(Odometry, f"/{r['name']}/ground_truth/odom",
                                      lambda m, n=r['name']: self._sample(self.gt[n], m), 20)
@@ -52,6 +67,12 @@ class SceneDriver(Node):
             for r in scene['robots']:
                 self.create_subscription(SafetyStatus, f"/{r['name']}/safety/status",
                                          lambda m, n=r['name']: self._on_safety(n, m), 20)
+        if scene.get('fleet'):
+            from std_msgs.msg import String
+            for r in scene['robots']:
+                self.zone[r['name']] = []
+                self.create_subscription(String, f"/{r['name']}/zone_client/state",
+                                         lambda m, n=r['name']: self._on_zone(n, m), 20)
         self.nav_clients = {}
         self.task_pub = None
         for r in scene['robots']:
@@ -80,6 +101,60 @@ class SceneDriver(Node):
         if ev and ev[-1][1] == m.level and ev[-1][2] == m.detail:
             return
         ev.append((round(self.now(), 2), int(m.level), m.detail))
+
+    def _on_zone(self, name, m):
+        ev = self.zone[name]
+        if ev and ev[-1][1] == m.data:
+            return
+        ev.append((round(self.now(), 2), m.data))
+
+    # ---- 손님 비키기 ----
+    def _event(self, gid, event):
+        self.guest_events.append({'guest': gid, 'event': event, 't': round(self.now(), 2)})
+
+    def step_guests(self, t0):
+        """leave 손님: 신호(로봇 접근) 뒤 after_s가 지나면 to까지 speed로 걷게 set_pose를 이어 보낸다."""
+        now = self.now()
+        for g in self.scene['guests']:
+            st = self._leave.get(g['id'])
+            if st is None or st['done']:
+                continue
+            spec = g['leave']
+            if st['hold_t'] is None:
+                near = spec.get('trigger_within_m')
+                track = self.gt.get(spec['robot']) or []
+                if near is None:
+                    st['hold_t'] = t0
+                elif track and math.hypot(track[-1][1] - g['pose'][0], track[-1][2] - g['pose'][1]) <= near:
+                    st['hold_t'] = now
+                    self._event(g['id'], 'robot_near')
+                continue
+            if now - st['hold_t'] < spec['after_s']:
+                continue
+            if st['start_t'] is None:
+                st['start_t'] = now
+                self._event(g['id'], 'leave_start')
+            if st['proc'] is not None and st['proc'].poll() is None:
+                continue        # 앞 set_pose가 아직 안 끝났다
+            if time.monotonic() - st['last_wall'] < LEAVE_STEP_WALL_S:
+                continue
+            x, y, yaw, end = along([g['pose'][:2]] + spec['to'], (now - st['start_t']) * spec['speed'])
+            st['last_wall'] = time.monotonic()
+            st['proc'] = self._set_pose(g['id'], x, y, yaw)
+            if end:
+                st['done'] = True
+                self._event(g['id'], 'left')
+
+    def _set_pose(self, name, x, y, yaw):
+        if self._gz is None:
+            self.get_logger().error('ign/gz 명령이 없어 손님을 옮기지 못한다')
+            return None
+        req = (f'name: "{name}", position: {{x: {x:.3f}, y: {y:.3f}, z: 0.0}}, '
+               f'orientation: {{z: {math.sin(yaw / 2):.6f}, w: {math.cos(yaw / 2):.6f}}}')
+        return subprocess.Popen([self._gz, 'service', '-s', f'/world/{WORLD}/set_pose',
+                                 '--reqtype', 'ignition.msgs.Pose',
+                                 '--reptype', 'ignition.msgs.Boolean', '--timeout', '1000', '--req', req],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     # ---- Nav2 목표 ----
     def send_goal(self, r):
@@ -179,6 +254,7 @@ def drive(scene: dict) -> dict:
     ended_by, tail_until = 'time_limit', None
     while node.now() - t0 < scene['time_limit_s']:
         rclpy.spin_once(node, timeout_sec=0.05)
+        node.step_guests(t0)
         el = node.now() - t0
         for r in list(pending):
             if el >= r.get('goal_at_s', 0.0):
@@ -197,7 +273,8 @@ def drive(scene: dict) -> dict:
                 break
     rec = {'start_t': round(t0, 2), 'end_t': round(node.now(), 2), 'sim_s': node.now() - t0,
            'wall_s': round(time.monotonic() - wall0, 1), 'ended_by': ended_by,
-           'gt': node.gt, 'guests': node.guests, 'safety': node.safety, 'goals': node.goals}
+           'gt': node.gt, 'guests': node.guests, 'safety': node.safety, 'goals': node.goals,
+           'zone': node.zone, 'guest_events': node.guest_events}
     rec['rtf'] = round(rec['sim_s'] / rec['wall_s'], 3) if rec['wall_s'] > 0 else None
     node.destroy_node()
     rclpy.try_shutdown()

@@ -151,7 +151,10 @@ python3 tools/harness/scene_draft.py <run_dir> --robot amr_05 --t 133 --lead 14 
 ```
 
 - 장면 파일 형식은 `scene.py` 머리말: 로봇 시작 자세·목표(Nav2 `NavigateToPose` 또는 관제 작업 하나), 손님(fixed·stand·path), 시간 상한, 판정(`judge`: 도착 시간, 못 움직인 최장 구간 = 갇힘, 정적·손님·로봇 최소 간격, 정적 안전 정지 시간, 진행 실패 수). `expect: fail`은 아직 못 고친 재현 장면이다 — 고쳐서 통과하면 `pass`로 바꾼다. 표의 `(!)`는 기대와 다른 장면이다.
-- 관제 작업이 없는 장면은 관제·BT를 띄우지 않는다(`fleet:=false bt:=false`). 스폰 간격 3 s. 판정의 안전 정지 원인·간격은 `mppi_metrics.py`를 그대로 쓴다.
+- 관제 작업이 없는 장면은 관제·BT를 띄우지 않는다(`fleet:=false bt:=false`). 작업이 없어도 `fleet: true`면 관제·BT를 띄운다(전체 측정처럼 `fleet_peer_layer`·대치 해소, 구역 허가 없음 `zones_none`), `zones: zones_restaurant.yaml`이면 그 구역 허가로 띄우고 로봇마다 구역 허가를 기다린 시간(`zone_client/state` waiting·blocked 합)을 판정에 남긴다(`judge.max_zone_wait_s`로 상한). 스폰 간격 3 s. 판정의 안전 정지 원인·간격은 `mppi_metrics.py`를 그대로 쓴다.
+- 손님을 오래 세웠다 비키게 하려면 고정 손님에 `leave: {after_s, to, speed, trigger_within_m}`: 로봇이 손님 `trigger_within_m` 안에 처음 온 뒤 `after_s`가 지나면 장면 드라이버가 Gazebo `set_pose`로 `to`(점 하나 또는 꺾은선)를 따라 옮긴다(이동 노드는 그대로 고정). 결과 `scene_result.md`에 손님 움직임 시각이 남는다.
+- 눈으로 보기: `python3 tools/harness/scene_clip.py <run_dir> [--speed 4]` → 위에서 본 짧은 영상 `scene_clip.mp4`(ffmpeg 없으면 `.gif`)와 마지막 장면 `scene_clip.png`. 지도 + 로봇 몸(정답 위치)·자국 + 손님. `scene_drive.json`만 읽어 ROS가 필요 없다 (맥: `uv run --with numpy --with matplotlib --with pyyaml python …`).
+- 설계 확인 장면(12/3 길 지도 설계 6절): `aisle1_headon`(1.0 m 남북 통로 마주침, 관제 켬·구역 없음), `aisle2_zone_queue`(같은 통로, 구역 허가 줄서기 북행 2 + 남행 1), `guest1_block40`(1.8 m 통로 가운데 손님 40 s). 측정 사건이 아니라 `source.run: design_1203_lane_map`.
 - 빌드: `scenes.py`는 `docker_run.sh`에 `HARNESS_WS_VOLUME`(빌드 결과를 남기는 docker 볼륨, worktree마다 하나)을 주어 다음 실행은 바뀐 패키지만 빌드한다. `--skip-build`(`HARNESS_SKIP_BUILD=1`)는 빌드를 아예 건너뛴다.
 - 다른 하네스 컨테이너가 돌고 있으면 멈춘다(맥에서 Gazebo는 한 번에 하나, `--force`로 무시).
 - 결과: 장면마다 `results/restaurant_scene-<장면>_<시각>_00/scene_result.md`(검사별 값·기준), `scene_drive.json`(정답 위치·손님·안전 상태·목표 기록), `mppi_metrics.md`, `rosbag/`. 전체 표 `results/scenes_<시각>.md`.

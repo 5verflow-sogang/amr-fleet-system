@@ -14,6 +14,9 @@ restaurant_scene.yaml이 아래 세 단계를 부른다 (실행은 scenes.py, RE
     expect: pass            # 지금 코드에서 기대하는 판정. fail = 아직 못 고친 재현 장면 (고치면 pass로 바꾼다)
     time_limit_s: 60        # 시뮬레이션 상한 (목표를 다 끝내면 일찍 끝낸다)
     localization: amcl      # amcl(전체 측정과 같음) / ground_truth
+    fleet: true             # 작업이 없어도 관제·BT를 띄운다 (fleet_peer_layer·대치 해소·구역 서버가 전체 측정과 같게). 기본 작업 있을 때만
+    zones: zones_restaurant.yaml   # 구역 허가 파일 (fleet을 켠다). 이름만이면 amr_fleet_manager config/, '/'가 있으면 저장소 기준.
+                                   # 없으면 전체 측정과 같은 zones_none (허가 없음)
     robots:
       - pose: [6.95, 4.3, 1.5708]
         goal: [6.9, 5.2, -1.5708]   # Nav2 목표. 없으면 그 자리에 서 있는 로봇(막는 역할)
@@ -25,9 +28,13 @@ restaurant_scene.yaml이 아래 세 단계를 부른다 (실행은 scenes.py, RE
         path: [[7.2, 0.0], [7.2, -2.0]]   # path만
         speed: 0.6                         # path만 [m/s]
         trigger_within_m: 3.0              # path만: amr_01이 처음 자리에서 이 안에 오면 출발 (없으면 바로)
+        leave: {after_s: 40, to: [[7.2, -1.0], [6.0, -1.0]], speed: 0.6, trigger_within_m: 2.5}
+                                # fixed만: amr_01이 손님 trigger_within_m 안에 처음 온 뒤(없으면 시작부터) after_s 지나
+                                # to(점 하나 또는 꺾은선)를 따라 걸어 비킨다. 이동 노드는 손대지 않고 장면 드라이버가 Gazebo set_pose로 옮긴다
     judge:                      # 빠진 키는 DEFAULT_JUDGE
       arrive_s: 45              # 목표를 보낸 뒤 이 안에 도착
       max_stuck_s: 15           # stuck_move_m만큼도 못 움직인 가장 긴 구간 (제자리 회전도 못 움직인 것)
+      max_zone_wait_s: 30       # 구역 허가를 기다린 시간 상한 (zone_client/state waiting·blocked 합). 없으면 기록만
 
 판정 계산(ROS 없음)은 tests/test_scene.py가 본다. drive만 rclpy가 필요하다.
 """
@@ -61,7 +68,10 @@ DEFAULT_JUDGE = {
     'min_robot_gap_m': 0.05,    # 로봇끼리 몸 사이 최소 [m]
     'max_static_stop_s': 0.0,   # 정적 장애물 때문에 안전 정지(CRITICAL)한 시간 [시뮬 s]
     'max_progress_fail': None,  # Nav2 "Failed to make progress" 횟수 상한 (None이면 안 봄)
+    'max_zone_wait_s': None,    # 구역 허가 기다림 합 상한 [시뮬 s] (None이면 기록만)
 }
+# 구역 클라이언트 상태 중 "허가를 기다리며 선" 것 (amr_zone_client zone_client/state)
+ZONE_WAIT_STATES = ('waiting', 'blocked')
 MODES = ('fixed', 'stand', 'path')
 # 탈출 노드(amr_safety escape_node: 탈출·진행 감시 사다리)가 stack.log에 남기는 줄: "[시각] [amr_01.….]: 탈출 …"
 ESCAPE_LOG = re.compile(r'\[(\d+\.\d+)\] \[(amr_\d\d)\.[\w.]+\]: (탈출 .*)$')
@@ -71,9 +81,10 @@ NEVER = {'x': 1.0e6, 'y': 1.0e6, 'within_m': 0.1}
 FLEET_ARGS = [
     'stations_file:=stations_restaurant.yaml', 'bt_params_file:=amr_bt_battery_soak.yaml',
     'fleet_params_file:=fleet_manager_restaurant_traffic.yaml', 'charging:=false', 'idle_return_s:=0.0',
-    'standing_radius_m:=0.0', 'zone_client:=true', 'zones_file:=/repo/experiments/restaurant_headon/zones_none.yaml',
-    'zone_stop_margin_m:=1.0',
+    'standing_radius_m:=0.0', 'zone_client:=true', 'zone_stop_margin_m:=1.0',
 ]
+# 구역 허가 없음 (전체 측정 restaurant_soak_mppi와 같다)
+ZONES_NONE = '/repo/experiments/restaurant_headon/zones_none.yaml'
 
 
 def robot_name(i: int) -> str:
@@ -117,7 +128,11 @@ def load_scene(scene: dict, name: str = '') -> dict:
         out['robots'].append(rr)
     if not any('goal' in r or 'task' in r for r in out['robots']):
         raise ValueError('목표(goal 또는 task)를 가진 로봇이 하나는 있어야 한다')
-    out['fleet'] = any('task' in r for r in out['robots'])
+    out['zones'] = scene.get('zones') or None
+    has_task = any('task' in r for r in out['robots'])
+    out['fleet'] = bool(scene.get('fleet', False)) or out['zones'] is not None or has_task
+    if scene.get('fleet') is False and out['fleet']:
+        raise ValueError('fleet: false인데 작업(task)이나 구역(zones)이 있다 (둘 다 관제가 필요하다)')
     out['guests'] = []
     for i, g in enumerate(scene.get('guests') or []):
         mode = g.get('mode', 'fixed')
@@ -134,6 +149,18 @@ def load_scene(scene: dict, name: str = '') -> dict:
             if 'trigger_within_m' in g:
                 gg['trigger_within_m'] = float(g['trigger_within_m'])
                 gg['trigger_robot'] = g.get('trigger_robot', 'amr_01')
+        if 'leave' in g:
+            lv = g['leave']
+            if mode != 'fixed':
+                raise ValueError(f'guests[{i}]: leave는 fixed 손님만 (stand·path는 이동 노드가 움직인다)')
+            if not isinstance(lv, dict) or 'after_s' not in lv or 'to' not in lv:
+                raise ValueError(f'guests[{i}].leave는 {{after_s, to}} 사전: {lv!r}')
+            to = lv['to'] if lv['to'] and isinstance(lv['to'][0], (list, tuple)) else [lv['to']]
+            gg['leave'] = {'after_s': float(lv['after_s']),
+                           'to': [_pose(q, 2, f'guests[{i}].leave.to')[:2] for q in to],
+                           'speed': float(lv.get('speed', 0.6)), 'robot': lv.get('robot', 'amr_01')}
+            if 'trigger_within_m' in lv:
+                gg['leave']['trigger_within_m'] = float(lv['trigger_within_m'])
         out['guests'].append(gg)
     judge = dict(DEFAULT_JUDGE)
     unknown = set(scene.get('judge') or {}) - set(DEFAULT_JUDGE)
@@ -184,7 +211,7 @@ def launch_args(scene: dict, out_dir: str, seed: int, map_yaml: str, spawn_inter
     ]
     if scene['fleet']:
         args += ['fleet:=true', 'bt:=true', f'assignments_csv:={out_dir}/assignments.csv',
-                 f'epoch_file:={out_dir}/epoch'] + FLEET_ARGS
+                 f'epoch_file:={out_dir}/epoch'] + FLEET_ARGS + [f"zones_file:={scene.get('zones_file') or ZONES_NONE}"]
     else:
         # 관제·BT 없이 Nav2 목표만: 서버·장애 주입기·BT 노드가 빠져 CPU가 준다
         args += ['fleet:=false', 'bt:=false']
@@ -194,6 +221,45 @@ def launch_args(scene: dict, out_dir: str, seed: int, map_yaml: str, spawn_inter
     else:
         args += ['dynamic_obstacles:=false']
     return args
+
+
+def resolve_zones(scene: dict, repo: Path, config_dir: str) -> None:
+    """zones 이름 → 컨테이너 안 절대 경로 (scene['zones_file']). 이름만이면 config_dir, '/'가 있으면 repo 기준."""
+    z = scene.get('zones')
+    if not z:
+        return
+    path = Path(z) if os.path.isabs(z) else (repo / z if '/' in z else Path(config_dir) / z)
+    if not path.exists():
+        raise ValueError(f'구역 파일이 없다: {path}')
+    scene['zones_file'] = str(path)
+
+
+def along(points, s):
+    """꺾은선 points를 따라 처음부터 s [m] 간 자리 → (x, y, 진행 방향, 끝에 닿았나)."""
+    yaw = 0.0
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        seg = math.hypot(x1 - x0, y1 - y0)
+        if seg < 1e-9:
+            continue
+        yaw = math.atan2(y1 - y0, x1 - x0)
+        if s <= seg:
+            return x0 + (x1 - x0) * s / seg, y0 + (y1 - y0) * s / seg, yaw, False
+        s -= seg
+    return points[-1][0], points[-1][1], yaw, True
+
+
+def zone_wait(events, end_t):
+    """zone_client/state 기록 [(t, state)] → 허가를 기다린 시간 합 [s]과 처음 기다리기 시작한 시각."""
+    total, first = 0.0, None
+    for k, (t, state) in enumerate(events):
+        if state not in ZONE_WAIT_STATES:
+            continue
+        nxt = events[k + 1][0] if k + 1 < len(events) else end_t
+        if nxt is None:
+            continue
+        total += max(0.0, nxt - t)
+        first = t if first is None else first
+    return round(total, 1), first
 
 
 def resolve_tasks(scene: dict, stations: dict) -> None:
@@ -309,17 +375,27 @@ def judge(scene: dict, drive: dict, metrics: dict | None, escapes=None) -> dict:
             if j['max_progress_fail'] is not None:
                 check(f'{rid} 진행 실패', info['progress_fail'], j['max_progress_fail'],
                       info['progress_fail'] <= j['max_progress_fail'])
+        zev = drive.get('zone', {}).get(rid)
+        if zev is not None:
+            info['zone_wait_s'], info['zone_wait_from_t'] = zone_wait(zev, drive.get('end_t'))
+            info['zone_states'] = sorted({s for _, s in zev})
+            if j['max_zone_wait_s'] is not None and goal is not None:
+                check(f'{rid} 구역 기다림', info['zone_wait_s'], j['max_zone_wait_s'],
+                      info['zone_wait_s'] <= j['max_zone_wait_s'])
         robots[rid] = info
     gaps = (metrics or {}).get('robot_gaps') or {}
+    robot_gap = None
     if gaps:
         pair, g = min(gaps.items(), key=lambda kv: kv[1]['min'])
+        robot_gap = {'pair': pair, 'min': round(g['min'], 3)}
         check(f'로봇끼리 간격 {pair}', round(g['min'], 3), j['min_robot_gap_m'], g['min'] >= j['min_robot_gap_m'])
     if metrics is None:
         check('mppi_metrics 있음', None, None, False)
     passed = all(c['ok'] for c in checks)
     return {'scene': scene['name'], 'passed': passed, 'expect': scene['expect'],
             'as_expected': passed == (scene['expect'] == 'pass'), 'checks': checks, 'robots': robots,
-            'sim_s': drive.get('sim_s'), 'ended_by': drive.get('ended_by'), 'escape': list(escapes or [])}
+            'sim_s': drive.get('sim_s'), 'ended_by': drive.get('ended_by'), 'escape': list(escapes or []),
+            'robot_gap': robot_gap, 'guest_events': drive.get('guest_events', [])}
 
 
 def result_md(res: dict) -> str:
@@ -330,14 +406,19 @@ def result_md(res: dict) -> str:
              f"시뮬 {f(res.get('sim_s'))} s, 끝난 까닭: {res.get('ended_by')}", '', '검사 | 값 | 기준 | 결과', '--|--|--|--']
     for c in res['checks']:
         lines.append(f"{c['name']} | {f(c['value'])} | {f(c['limit'])} | {'O' if c['ok'] else 'X'}")
-    lines += ['', '로봇 | 도착 s | 못 움직인 최장 s (자리) | 안전 정지 s (원인) | 진행 실패 | 복구 | 손님 간격']
+    lines += ['', '로봇 | 도착 s | 못 움직인 최장 s (자리) | 안전 정지 s (원인) | 진행 실패 | 복구 | 손님 간격 | 구역 기다림 s']
     for rid, r in res['robots'].items():
         cause = ', '.join(f'{k} {v:g}' for k, v in r['critical_by_cause'].items()) or '-'
         rec = ', '.join(f'{k} {v}' for k, v in r['recovery'].items()) or '-'
         pg = r['person_gap']
         lines.append(f"{rid} | {f(r.get('arrive_s'))} | {f(r.get('stuck_s'))} ({f(r.get('stuck_at'))}) | "
                      f"{f(r['critical_s'])} ({cause}) | {r['progress_fail']} | {rec} | "
-                     f"{'-' if pg is None else round(pg['min'], 2)}")
+                     f"{'-' if pg is None else round(pg['min'], 2)} | {f(r.get('zone_wait_s'))}")
+    if res.get('robot_gap'):
+        lines += ['', f"로봇끼리 최소 간격 {res['robot_gap']['min']:g} m ({res['robot_gap']['pair']})"]
+    if res.get('guest_events'):
+        moves = ', '.join(f"{e['guest']} {e['event']} {e['t']:g}" for e in res['guest_events'])
+        lines += ['', f'손님 움직임 (시뮬 s): {moves}']
     if res.get('escape'):
         t0 = res['escape'][0]['t_wall']
         lines += ['', '탈출 노드 (진행 감시 사다리) 줄, 첫 줄부터 벽시계 s:']
@@ -364,9 +445,10 @@ def cmd_prepare(a):
     scene = load_scene(_read_yaml(a.scene), Path(a.scene).stem)
     map_yaml = a.map or os.path.join(get_package_share_directory('amr_mapping'), 'maps', 'restaurant_gt.yaml')
     if scene['fleet']:
-        stations = _read_yaml(os.path.join(get_package_share_directory('amr_fleet_manager'), 'config',
-                                           'stations_restaurant.yaml'))['stations']
+        config_dir = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+        stations = _read_yaml(os.path.join(config_dir, 'stations_restaurant.yaml'))['stations']
         resolve_tasks(scene, stations)
+        resolve_zones(scene, HERE.parents[1], config_dir)
     _write_yaml(out / 'scene.yaml', scene)
     _write_yaml(out / 'robots.yaml', robots_yaml(scene))
     if scene['guests']:
@@ -375,7 +457,8 @@ def cmd_prepare(a):
                                          + '\n', encoding='utf-8')
     (out / 'num_robots').write_text(f"{len(scene['robots'])}\n", encoding='utf-8')
     print(f"장면 {scene['name']}: 로봇 {len(scene['robots'])}대, 손님 {len(scene['guests'])}명, "
-          f"{'관제 작업' if scene['fleet'] else 'Nav2 목표'}, 상한 {scene['time_limit_s']:g} s", flush=True)
+          f"{'관제' if scene['fleet'] else '관제 없음'}, 구역 {scene.get('zones') or '없음'}, "
+          f"상한 {scene['time_limit_s']:g} s", flush=True)
 
 
 def cmd_judge(a):

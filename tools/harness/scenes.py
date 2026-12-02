@@ -55,6 +55,8 @@ def row(scene, d: Path, wall_s):
         'stuck_s': {k: v.get('stuck_s') for k, v in heroes.items()},
         'critical_s': {k: v.get('critical_s') for k, v in heroes.items()},
         'progress_fail': {k: v.get('progress_fail') for k, v in heroes.items()},
+        'zone_wait_s': {k: v.get('zone_wait_s') for k, v in heroes.items() if v.get('zone_wait_s') is not None},
+        'robot_gap': (res.get('robot_gap') or {}).get('min'),
         'failed': failed, 'sim_s': res.get('sim_s'), 'rtf': meta.get('real_time_factor'),
         'ready_s': max((meta.get('ready_s') or {}).values(), default=None), 'wall_s': wall_s, 'dir': d.name,
     }
@@ -67,13 +69,15 @@ def table(rows):
         if isinstance(v, dict):
             return ' '.join(f'{f(x)}' for x in v.values()) or '-'
         return f'{v:.1f}' if isinstance(v, float) else str(v)
-    lines = ['장면 | 판정 | 기대 | 도착 s | 못 움직인 최장 s | 안전 정지 s | 진행 실패 | 실패한 검사 | 시뮬 s | RTF | 기동 s '
-             '| 벽시계 s',
-             '--|--|--|--|--|--|--|--|--|--|--|--']
+    lines = ['장면 | 판정 | 기대 | 도착 s | 못 움직인 최장 s | 안전 정지 s | 진행 실패 | 로봇 간격 m | 구역 기다림 s '
+             '| 실패한 검사 | 시뮬 s | RTF | 기동 s | 벽시계 s',
+             '--|--|--|--|--|--|--|--|--|--|--|--|--|--']
     for r in rows:
         mark = '' if r['as_expected'] in (True, None) else ' (!)'
         lines.append(f"{r['scene']} | {r['verdict']}{mark} | {r['expect']} | {f(r['arrive_s'])} | {f(r['stuck_s'])} | "
-                     f"{f(r['critical_s'])} | {f(r['progress_fail'])} | {', '.join(r['failed']) or '-'} | "
+                     f"{f(r['critical_s'])} | {f(r['progress_fail'])} | {f(r.get('robot_gap'))} | "
+                     f"{f(r.get('zone_wait_s'))} | "
+                     f"{', '.join(r['failed']) or '-'} | "
                      f"{f(r['sim_s'])} | {f(r['rtf'])} | {f(r['ready_s'])} | {f(r['wall_s'])}")
     lines.append('')
     lines.append('(!) = 기대(장면 파일 expect)와 다름. expect: fail은 아직 못 고친 재현 장면 - 고쳐서 통과하면 pass로 바꾼다')
