@@ -35,3 +35,5 @@ params:
   # 0초는 준비 뒤 약 10 s. 11/10 녹화(150 s)는 0초가 80 s대에 나가고 끔 1호가 서쪽 통로에서 1분 넘게 멈춰 둘 다 도착 전에
   # 끝났다. 배식대 → 1번 테이블 배달 완료까지 담으려고 300 s
   duration_s: 300
+  # Actions 워크플로는 이 파일 params에 있는 이름만 받는다. 2차 측정은 loading (demo_restaurant 머리말)
+  stop_at_order_phase: ""
