@@ -68,8 +68,12 @@ processes:
     cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
     settle_s: 1
   - name: rosbag
-    # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다)
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|/clock'
+    # Fleet 토픽 + 로봇마다 주행 원인을 가를 토픽(scan·local costmap·전역 경로·최종 cmd_vel·안전 상태).
+    # 막힌 로봇을 재현 없이 bag으로 진단하려고 넣는다. 로봇 1대 실측 약 80 KB/s(scan 56, 경로 18, costmap 5) - 5대·4시간 약 6 GB.
+    # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
+    cmd: >-
+      ros2 bag record -o {run_dir}/rosbag
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status))$'
     settle_s: 3
   - name: task_generator
     cmd: >-
