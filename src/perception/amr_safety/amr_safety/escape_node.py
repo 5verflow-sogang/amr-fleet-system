@@ -148,6 +148,9 @@ class EscapeNode(Node):
                                  reverse_penalty=self.params.reverse_penalty)
         self.map_frame = p('ladder.map_frame', 'map').value
         self.plan_timeout = p('ladder.plan_timeout', 3.0).value         # s. 1 Hz 재계획 BT 세 번
+        # 풀기 움직임이 따를 경로는 더 오래 쓴다: Nav2가 복구(회전·5 s 대기·후진) 중이면 재계획이 멈춰 3 s 지난 경로뿐이고,
+        # 서 있는 동안 경로 방향은 그대로다 (12/3 장면 stall1: 풀기 절반이 "스캔·경로·자세 없음"으로 바로 끝났다). 목표가 바뀌면 버린다
+        self.unlock_plan_timeout = p('ladder.unlock_plan_timeout', 15.0).value
         self.zone_timeout = p('ladder.zone_state_timeout', 3.0).value   # s. 구역 상태는 바뀔 때·1 Hz
         self.peer_timeout = p('ladder.peer_timeout', 2.0).value         # s. fleet_peer_layer timeout과 같다
         self.block_period = p('ladder.block_publish_period', 0.5).value  # s. 전역 costmap 관측 유지 1.0 s의 절반
@@ -336,10 +339,12 @@ class EscapeNode(Node):
             self._publish_block(self.block_points)
         if self.unlocker.active:
             target, near = None, False
-            pose = self._map_pose() if plan is not None else None
+            route = self.plan if (self.plan is not None
+                                  and now - self.plan[0] <= self.unlock_plan_timeout) else None
+            pose = self._map_pose() if route is not None else None
             if pose is not None:
-                near = path_length(plan[1]) <= NEAR_GOAL and plan[2] is not None
-                target = unlock_target(plan[1], pose, plan[2])
+                near = path_length(route[1]) <= NEAR_GOAL and route[2] is not None
+                target = unlock_target(route[1], pose, route[2])
             if blocked or self.goal_info is None:
                 command, finished = self.unlocker.stop('E-Stop·센서 고장' if blocked else '목표 끝남')
             else:

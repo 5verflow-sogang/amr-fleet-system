@@ -26,7 +26,16 @@ integ3peak 5호 (bag으로 확인, 시뮬 시각): 시뮬 111 s 출발, 북쪽 �
 - 정상 대기는 시계를 멈춘다 (wait): 안전 노드 TTC·움직이는 물체(손님), 구역 클라이언트 허가 대기·대치 양보, 경로 앞 다른 로봇
   (관제 대치 판정 몫). 손님이 오래 서 있으면 다른 길이 필요하므로 대기가 wait_cap_s(30 s) 넘게 이어지면 다시 센다
 
-단계 (진행이 없는 시간, 정상 대기 뺌). 진행이 한 번이라도 있으면 처음으로:
+시계 둘 (12/3 장면 stall1_bench_gap_stuck, 75ec422: 처음엔 "작은 진행 한 번이면 처음으로"였다. 1.0 m 통로에서 MPPI가 0.2~0.6 m
+가다 서기를 되풀이하자 그때마다 1단계로 돌아가 90 s에 1.5 m, 지우기·표시·넘기기까지 한 번도 못 갔다):
+- 풀기 시계(idle): 마지막 작은 진행 뒤 시간. unlock_s(3 s)면 풀기 움직임. 작은 진행마다 0 - 조금 가다 다시 서면 그 자리에서 또 푼다
+- 단계 시계(stalled): 지우기·표시·넘기기. 작은 진행 뒤 progress_hold_s(1.5 s)만 멈추고(0.10 m를 1.5 s 안에 = 0.067 m/s 넘게
+  가는 동안은 안 센다) 0으로는 "제대로 된 진행"에서만 돌린다: 최근 rate_window_s(10 s)에 남은 거리가 rate_distance(0.5 m, 평균
+  0.05 m/s = 순항 0.8 m/s의 6 %) 넘게 줄고, 시계를 잡은 자리에서 몸이 spot_radius(1.0 m, 탈출 spot_radius와 같다) 넘게 벗어났을 때.
+  같은 자리를 맴돌거나(1 m 안) 조금씩 기면 시계가 계속 가서 20 s 막힌 자리 표시·45 s 넘기기까지 반드시 간다.
+  보통 주행(0.3 m/s)은 0.33 s마다 작은 진행이라 시계가 멈춰 있고 3.3 s마다 0으로 돌아간다
+
+단계 (단계 시계, 정상 대기 뺌):
   3 s  풀기 움직임: 탈출 후보 8개 중 안전 노드 규칙에 안 걸리는 것으로 경로 방향·목표 자세로 (attempt_s 4 s, 끝나면 settle_s 2 s
        MPPI에 돌려주고, 진행이 없으면 다시, 최대 max_unlocks 3번)
        근거: 진행 없음 3 s는 MPPI가 사람·로봇 없이 서는 정상 경우(제동 1 s 안팎, 출발 회전은 회전 진행으로 셈)보다 길고
@@ -107,6 +116,10 @@ def unlock_target(path_xy, robot_pose, goal_yaw: Optional[float], lookahead: flo
     목표 근처(남은 경로 ≤ near_goal)이고 목표 방향을 알면 목표 자세 그대로 (integ1: 0.31 m 뒤 목표는 후진이 가장 가깝다).
     그 밖에는 경로 lookahead 앞 점과 그 자리 경로 방향 (MPPI PathAlign·PathAngle이 따르는 자세)."""
     p = np.asarray(path_xy, dtype=float).reshape(-1, 2)
+    if p.shape[0] > 1:
+        # 경로 중 로봇에서 가장 가까운 점부터 (Nav2 복구 중이면 몇 초 전 경로라 시작 점이 로봇 자리가 아닐 수 있다)
+        k = int(np.argmin(np.hypot(p[:, 0] - robot_pose[0], p[:, 1] - robot_pose[1])))
+        p = p[min(k, p.shape[0] - 2):]
     remaining = path_length(p)
     if remaining <= near_goal and goal_yaw is not None:
         target = (float(p[-1, 0]), float(p[-1, 1]), goal_yaw)
@@ -239,17 +252,22 @@ class LadderParams:
     handoff_retry_s: float = 3.0      # 취소 뒤 이 안에 다시 온 목표는 amr_bt 재시도로 본다 [s]
     handoff_cancels: int = 3          # amr_bt nav_retries(2) + 1
     max_dt: float = 1.0               # 한 주기 시간 상한 [s] (실행이 밀려 생긴 큰 틈을 서 있는 시간으로 세지 않게)
+    progress_hold_s: float = 1.5      # 작은 진행 한 번이 단계 시계를 멈추는 시간 [s]
+    rate_window_s: float = 10.0       # 진행 속도를 보는 창 [s]
+    rate_distance: float = 0.5        # 창 안에 남은 거리가 이만큼 줄어야 제대로 된 진행 [m]
+    spot_radius: float = 1.0          # 그리고 시계를 처음 잡은 자리에서 몸이 이만큼 벗어나야 [m] (같은 자리 맴돌기는 진행 아님)
 
     def __post_init__(self):
         steps = (self.unlock_s, self.clear_s, self.detour_s, self.handoff_s)
         if not all(math.isfinite(v) and v > 0.0 for v in steps) or list(steps) != sorted(steps):
             raise ValueError(f'단계 시간은 양수이고 차례대로 커야 한다: {steps}')
         for name in ('progress_distance', 'progress_move', 'progress_turn', 'max_turn_credit', 'route_jump',
-                     'wait_cap_s', 'block_release_move', 'block_hold_s', 'handoff_retry_s', 'max_dt'):
+                     'wait_cap_s', 'block_release_move', 'block_hold_s', 'handoff_retry_s', 'max_dt',
+                     'rate_window_s', 'rate_distance', 'spot_radius'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f'{name}는 양수여야 한다: {value}')
-        for name in ('wait_hold_s', 'settle_s', 'block_ahead', 'block_half_width'):
+        for name in ('wait_hold_s', 'settle_s', 'block_ahead', 'block_half_width', 'progress_hold_s'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f'{name}는 0 이상이어야 한다: {value}')
@@ -289,7 +307,11 @@ class _Episode:
     anchor: Optional[Tuple[float, float]] = None
     anchor_yaw: Optional[float] = None
     turn_credit: float = 0.0
-    stalled: float = 0.0
+    stalled: float = 0.0              # 단계 시계 (지우기·표시·넘기기): 제대로 된 진행에서만 0으로
+    idle: float = 0.0                 # 마지막 작은 진행 뒤 시간 (풀기 움직임): 작은 진행마다 0으로
+    last_small: float = -math.inf     # 마지막 작은 진행 시각
+    spot: Optional[Tuple[float, float]] = None     # 단계 시계를 0으로 잡은 자리
+    history: List[Tuple[float, float]] = field(default_factory=list)   # (시각, 남은 거리) rate_window_s 안
     unlocks: int = 0
     last_unlock_end: float = -math.inf
     cleared: bool = False
@@ -372,20 +394,25 @@ class ProgressLadder:
         else:
             e.wait_since, e.wait_capped = None, False
         frozen = waiting and not e.wait_capped
+        # 작은 진행(0.10 m·회전 0.3 rad) 뒤 progress_hold_s 동안은 움직이는 중으로 본다: 단계 시계를 멈춘다(0으로 돌리지 않음)
+        moving = now - e.last_small < p.progress_hold_s
         if not frozen:
-            e.stalled += dt
+            e.idle += dt
+            if not moving:
+                e.stalled += dt
         if frozen or obs.acting:
             return LadderStep(tuple(actions), tuple(events), e.stalled, waiting)
 
         t = e.stalled
-        if t >= p.unlock_s and not e.stall_reported:
+        if e.idle >= p.unlock_s and not e.stall_reported:
             e.stall_reported = True
-            events.append((EV_STALL, f'진행 없음 {t:.1f} s (남은 거리 {self._fmt(obs.remaining)}, 기준 {self._fmt(e.best)})'))
+            events.append((EV_STALL, f'진행 없음 {e.idle:.1f} s, 단계 시계 {t:.1f} s (남은 거리 '
+                                     f'{self._fmt(obs.remaining)}, 기준 {self._fmt(e.best)})'))
         if t >= p.handoff_s:
             e.handed_off = True
             self.cancels, self.last_cancel_t = 1, now
             actions.append(ACT_CANCEL)
-            events.append((ACT_CANCEL, f'진행 없음 {t:.0f} s → Nav2 목표 취소, 관제에 넘긴다 (1/{p.handoff_cancels})'))
+            events.append((ACT_CANCEL, f'제대로 된 진행 없음 {t:.0f} s → Nav2 목표 취소, 관제에 넘긴다 (1/{p.handoff_cancels})'))
             if self.blocking:
                 self._unblock(actions, events, '넘기기')
             return LadderStep(tuple(actions), tuple(events), t)
@@ -393,16 +420,16 @@ class ProgressLadder:
             e.blocked = True
             self.block_t, self.block_at = now, obs.position
             actions.append(ACT_BLOCK)
-            events.append((ACT_BLOCK, f'진행 없음 {t:.0f} s → 경로 앞 막힌 자리 표시, 돌아가는 길로'))
+            events.append((ACT_BLOCK, f'제대로 된 진행 없음 {t:.0f} s → 경로 앞 막힌 자리 표시, 돌아가는 길로'))
         if t >= p.clear_s and not e.cleared:
             e.cleared = True
             actions.append(ACT_CLEAR)
-            events.append((ACT_CLEAR, f'진행 없음 {t:.0f} s → costmap 지우고 재계획'))
-        if (t >= p.unlock_s and e.unlocks < p.max_unlocks and now - e.last_unlock_end >= p.settle_s):
+            events.append((ACT_CLEAR, f'제대로 된 진행 없음 {t:.0f} s → costmap 지우고 재계획'))
+        if (e.idle >= p.unlock_s and e.unlocks < p.max_unlocks and now - e.last_unlock_end >= p.settle_s):
             e.unlocks += 1
             e.last_unlock_end = now           # 끝나면 unlock_finished가 끝 시각으로 다시 적는다
             actions.append(ACT_UNLOCK)
-            events.append((ACT_UNLOCK, f'진행 없음 {t:.1f} s → 풀기 움직임 ({e.unlocks}/{p.max_unlocks})'))
+            events.append((ACT_UNLOCK, f'진행 없음 {e.idle:.1f} s → 풀기 움직임 ({e.unlocks}/{p.max_unlocks})'))
         return LadderStep(tuple(actions), tuple(events), t)
 
     # ------------------------------------------------------------------ 내부
@@ -440,13 +467,35 @@ class ProgressLadder:
             if turned >= p.progress_turn - 1e-9 and e.turn_credit + turned <= p.max_turn_credit + 1e-9:
                 e.turn_credit += turned
                 progressed = f'제자리 회전 {math.degrees(turned):.0f}° (회전 합 {math.degrees(e.turn_credit):.0f}°)'
-        if progressed is None:
+        if progressed is not None:
+            # 작은 진행: 풀기 움직임은 다시 셀 수 있게(MPPI가 조금 가다 다시 서면 그 자리에서 또 푼다), 단계 시계는 잠깐 멈춘다
+            e.anchor, e.anchor_yaw = obs.position, obs.yaw
+            e.last_small, e.idle, e.unlocks, e.stall_reported = now, 0.0, 0, False
+            e.last_unlock_end = -math.inf
+        self._check_rate(now, obs, e, events)
+
+    def _check_rate(self, now, obs: LadderInput, e: _Episode, events):
+        """제대로 된 진행: 최근 rate_window_s에 남은 거리가 rate_distance 넘게 줄고, 단계 시계를 잡은 자리에서 몸이
+        spot_radius 넘게 벗어났다 → 단계 시계를 0으로 (지우기·표시를 다시 쓸 수 있게)."""
+        p = self.params
+        if e.spot is None:
+            e.spot = obs.position
+        if obs.remaining is None:
             return
-        if e.stall_reported or e.unlocks or e.cleared or e.blocked:
-            events.append((EV_PROGRESS, f'진행 다시 ({progressed}) - 서 있던 {e.stalled:.1f} s, 사다리 처음으로'))
-        e.anchor, e.anchor_yaw = obs.position, obs.yaw
-        e.stalled, e.unlocks, e.cleared, e.blocked, e.stall_reported = 0.0, 0, False, False, False
-        e.last_unlock_end = -math.inf
+        e.history.append((now, obs.remaining))
+        while len(e.history) > 1 and e.history[1][0] <= now - p.rate_window_s + 1e-9:
+            e.history.pop(0)
+        if obs.position is None or e.spot is None:
+            return
+        gained = max(r for _, r in e.history) - obs.remaining
+        away = math.hypot(obs.position[0] - e.spot[0], obs.position[1] - e.spot[1])
+        if gained < p.rate_distance - 1e-9 or away < p.spot_radius - 1e-9:
+            return
+        if e.stalled >= p.unlock_s or e.cleared or e.blocked:
+            events.append((EV_PROGRESS, f'진행 다시 (최근 {p.rate_window_s:.0f} s에 남은 거리 {gained:.2f} m 줆, '
+                                        f'자리에서 {away:.2f} m) - 단계 시계 {e.stalled:.1f} s, 사다리 처음으로'))
+        e.spot = obs.position
+        e.stalled, e.cleared, e.blocked = 0.0, False, False
 
     def _check_block_release(self, now, obs: LadderInput, actions, events):
         if not self.blocking:

@@ -6,6 +6,7 @@
 3. 손님 앞 정상 대기 (TTC·움직이는 물체): 사다리가 움직이지 않는다
 4. 관제 대치 양보 대기 (구역 클라이언트 backing, 경로 앞 다른 로봇): 사다리가 움직이지 않는다
 5. 좁은 통로: 느려도 진행하면 조용하고, 옆 벽이 몸 5 cm 안이라 아무 움직임도 못 하면 단계대로 넘긴다
+6. 가다 서기 (Gazebo 장면 stall1, test/data/stall1_scene_75ec422.json): 작은 진행이 있어도 제대로 된 진행이 없으면 단계가 오른다
 닫힌 고리 시험은 장애물 점을 map에 고정하고, 풀기 명령을 0.1 s씩 적분해 몸 좌표 점을 다시 만든다. 매 주기 그 명령이 안전 노드
 규칙(path_hazard, 안전 노드 내다보는 시간)에 걸리지 않는지 본다.
 """
@@ -387,6 +388,65 @@ def test_new_unrelated_goal_after_handoff_is_not_cancelled():
     run(ladder, 5.0, lambda t: LadderInput(None), t0=46.1)                  # 목표 끝, 3 s 넘게 지남
     log2 = run(ladder, 5.0, lambda t: LadderInput('return', 9.0, (0.0, 0.0), 0.0), t0=51.2)
     assert ACT_CANCEL not in [a for _, a in actions(log2)]
+
+
+# ---------------------------------------------------------------------- 6. 가다 서기 (Gazebo 장면 stall1, 75ec422)
+def load_stall1_scene():
+    with open(os.path.join(DATA, 'stall1_scene_75ec422.json')) as f:
+        return json.load(f)['rows']
+
+
+def replay(rows, ladder):
+    """기록 그대로 0.1 s씩 (풀기 명령은 기록에 이미 들어 있어 바로 끝난 것으로). [(t, y, 이벤트, 설명)]"""
+    out = []
+    for t, x, y, yaw, remaining in rows:
+        step = ladder.update(t, LadderInput('g', remaining, (x, y), yaw))
+        if ACT_UNLOCK in step.actions:
+            ladder.unlock_finished(t)
+        out += [(t, y, e, detail) for e, detail in step.events]
+    return out
+
+
+def test_stall1_stop_and_go_reaches_detour_before_leaving_the_spot():
+    # 75ec422 Gazebo: 1.0 m 통로(키운 몸 0.737 m)에서 MPPI가 0.2~0.6 m 가다 "경로 계산 실패"로 서기를 되풀이, 90 s에 1.5 m.
+    # 옛 사다리는 작은 진행마다 처음으로 돌아가 지우기를 두 번 하고 막힌 자리 표시·넘기기는 한 번도 못 갔다(최장 정지 30 s).
+    # 단계 시계는 작은 진행 동안만 멈추므로 시작 자리 1 m 안에서 20 s 표시까지 간다
+    rows = load_stall1_scene()
+    assert rows[-1][0] == pytest.approx(89.8, abs=0.2)
+    assert max(r[2] for r in rows) - rows[0][2] == pytest.approx(1.55, abs=0.05)     # 90 s에 1.5 m
+    log = replay(rows, ProgressLadder())
+    when = {}
+    for t, y, e, _ in log:
+        when.setdefault(e, (t, y))
+    assert when[ACT_CLEAR][0] == pytest.approx(15.7, abs=0.5)
+    t_block, y_block = when[ACT_BLOCK]
+    assert t_block == pytest.approx(36.6, abs=0.5)
+    assert y_block - rows[0][2] < 1.0                                   # 아직 시작 자리 1 m 안
+    resets = [(t, y) for t, y, e, _ in log if e == 'progress']
+    assert resets and all(y - rows[0][2] >= 1.0 for _, y in resets)    # 처음으로는 1 m 벗어난 뒤에만
+    assert resets[0][0] > t_block
+
+
+def test_circling_within_one_metre_goes_all_the_way_to_handoff():
+    # 같은 자리에서 0.6 m 앞으로 갔다 돌아오기(남은 거리도 따라 흔들림)를 되풀이: 작은 진행은 많지만 제대로 된 진행은 없다
+    ladder = ProgressLadder()
+
+    def obs(t):
+        phase = (t % 8.0)
+        x = 0.3 * phase if phase < 2.0 else (0.6 if phase < 4.0 else max(0.6 - 0.3 * (phase - 4.0), 0.0))
+        return LadderInput('g', 6.0 - x, (x, 0.0), 0.0)
+    log = run(ladder, 120.0, obs, on_unlock=ladder.unlock_finished)
+    assert first(log, ACT_CLEAR) is not None and first(log, ACT_BLOCK) is not None
+    assert first(log, ACT_CANCEL) is not None and first(log, ACT_CANCEL) < 120.0
+    assert not [e for _, _, evs in log for e, _ in evs if e == 'progress']
+
+
+def test_slow_steady_progress_resets_the_stage_clock():
+    # 0.1 m/s로 꾸준히 (10 s에 1 m): 작은 진행이 1 s마다라 시계가 안 가고, 1 m마다 처음으로 - 아무 동작 없음
+    ladder = ProgressLadder()
+    log = run(ladder, 60.0, lambda t: LadderInput('g', 8.0 - 0.1 * t, (0.1 * t, 0.0), 0.0))
+    assert actions(log) == []
+    assert ladder.episode.stalled < 1.0
 
 
 # ---------------------------------------------------------------------- 그 밖의 정상 주행
