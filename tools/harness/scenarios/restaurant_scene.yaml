@@ -35,7 +35,7 @@ processes:
     # mppi_metrics가 읽는 토픽 + 손님 정답 위치. 짧아서 local costmap까지 남긴다 (장면 다시 보기)
     cmd: >-
       exec ros2 bag record -o {run_dir}/rosbag
-      -e '^(/clock|/fleet/robot_states|/fleet/task_status|/dynamic_obstacles/.*/ground_truth/odom|/amr_[0-9][0-9]/(scan|plan|cmd_vel|cmd_vel_controller|cmd_vel_nav|ground_truth/odom|safety/status|stop_reason|local_costmap/costmap))$'
+      -e '^(/clock|/fleet/robot_states|/fleet/task_status|/dynamic_obstacles/.*/ground_truth/odom|/amr_[0-9][0-9]/(scan|plan|cmd_vel|cmd_vel_controller|cmd_vel_nav|ground_truth/odom|safety/status|stop_reason|local_costmap/costmap|perception/obstacles|perception/tracked_obstacles))$'
     stop_first: true
     settle_s: 2
 driver:
