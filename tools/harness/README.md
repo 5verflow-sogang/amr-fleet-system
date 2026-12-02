@@ -139,6 +139,24 @@ python3 /repo/tools/harness/mppi_metrics.py <run_dir> --map /repo/src/localizati
 - 지도 좌표 = 월드 좌표로 본다(식당 `map_origin_in_world [0, 0, 0]`). 다르면 `--map-origin x,y`를 준다.
 - 분석이 실패하면 `postprocess` 실패로 취급되어 실행 outcome이 `error`가 된다.
 
+**문제 장면 재현** (`restaurant_scene`, `scene.py`·`scenes.py`·`scene_draft.py`, 12/3): 전체 측정(`restaurant_soak_mppi`, 맥 약 28분)에서 나온 사건 하나를 로봇 1~3대·손님 몇 명으로 짧게(시뮬 60~90 s) 다시 만들어, 고칠 때마다 "그 장면이 이제 풀리나"를 자동 판정한다. 확인 3층(단위 테스트 / 장면 재현 / 전체 측정 하루 1~2번)의 가운데 층이다.
+
+```bash
+tools/harness/scenes.py                                # 모든 장면 (tools/harness/scenes/*.yaml), 끝에 장면별 통과/실패 표
+tools/harness/scenes.py wait1_goal_angle               # 하나만
+tools/harness/scenes.py --skip-build stall4_pickup_align   # 코드를 안 바꿨으면 빌드를 건너뛴다
+
+# 측정 결과 폴더에서 장면 초안 뽑기 (컨테이너 안, 사건 시각 = mppi_metrics.md와 같은 시뮬 초)
+python3 tools/harness/scene_draft.py <run_dir> --robot amr_05 --t 133 --lead 14 --name <이름> --out tools/harness/scenes/<이름>.yaml
+```
+
+- 장면 파일 형식은 `scene.py` 머리말: 로봇 시작 자세·목표(Nav2 `NavigateToPose` 또는 관제 작업 하나), 손님(fixed·stand·path), 시간 상한, 판정(`judge`: 도착 시간, 못 움직인 최장 구간 = 갇힘, 정적·손님·로봇 최소 간격, 정적 안전 정지 시간, 진행 실패 수). `expect: fail`은 아직 못 고친 재현 장면이다 — 고쳐서 통과하면 `pass`로 바꾼다. 표의 `(!)`는 기대와 다른 장면이다.
+- 관제 작업이 없는 장면은 관제·BT를 띄우지 않는다(`fleet:=false bt:=false`). 스폰 간격 3 s. 판정의 안전 정지 원인·간격은 `mppi_metrics.py`를 그대로 쓴다.
+- 빌드: `scenes.py`는 `docker_run.sh`에 `HARNESS_WS_VOLUME`(빌드 결과를 남기는 docker 볼륨, worktree마다 하나)을 주어 다음 실행은 바뀐 패키지만 빌드한다. `--skip-build`(`HARNESS_SKIP_BUILD=1`)는 빌드를 아예 건너뛴다.
+- 다른 하네스 컨테이너가 돌고 있으면 멈춘다(맥에서 Gazebo는 한 번에 하나, `--force`로 무시).
+- 결과: 장면마다 `results/restaurant_scene-<장면>_<시각>_00/scene_result.md`(검사별 값·기준), `scene_drive.json`(정답 위치·손님·안전 상태·목표 기록), `mppi_metrics.md`, `rosbag/`. 전체 표 `results/scenes_<시각>.md`.
+- 한계: 측정 bag에는 손님 정답 위치가 없어 `scene_draft.py`는 scan에서 지도(`restaurant_loc`)에 없는 점 덩어리를 손님으로 추정한다. 그 자리에 오래 서 있던 덩어리만 fixed 손님으로 넣고 움직인 덩어리는 주석으로 남긴다(사람이 path로 옮긴다). 다른 로봇은 사건 시각의 자리에 서 있는 로봇으로 넣는다. 관제를 끈 장면은 다른 로봇을 LiDAR로만 본다(`fleet_peer_layer` 없음).
+
 **작업·로봇 장애 지표** (`fleet_fake`): `fleet.tasks_requested`·`tasks_completed`·`task_completion_rate`(`task_outcomes.csv`), 완료한 작업의 `fleet.task_time_s.mean`(요청~완료)·`distance_m.total`·`distance_m.mean`, `fleet.throughput_per_min`(완료 작업 수 / 첫 요청~마지막 완료 분), `fleet.duplicate_tasks`(같은 작업을 둘 이상의 로봇이 움직이며 한 수, `runners` 열. 하이브리드 중복 실행), 하이브리드 실행이면 `fleet.fallbacks`(분산 전환 횟수)·`fleet.decentral_s`(분산 모드 시간 합, `fleet_modes.csv`), 로봇 장애 실행이면 `fleet.reclaimed_tasks`·`recovery_s.mean`·`recovery_s.max`·`reclaimed_completed_rate`(`recovery.csv`). 실행 끝 무렵에 요청된 작업은 실행 안에 못 끝나므로 완료율은 같은 seed(같은 작업 일정)의 장애 있음·없음끼리 비교한다. `task_outcomes.csv`에 `error_code` 열이 있으면 실패한 작업을 원인별로 센다: `fleet.tasks_failed_<묶음>` (assign 101·102, canceled 103·104, localization 203, nav 201·202, traffic 3xx, comm 4xx, task_timeout 501, charge 502, docking 9xx, 그 밖의 코드는 other. 합 = 실패 수, `summary.py` `FAILURE_CAUSES`).
 
 **요약** (`summary_<시나리오>-<라벨>_<시각>.md`): 지표마다 실행별 값의 평균·표준편차·범위와 95% 신뢰구간. KPI가 있는 지표는 CI 상한까지 기준 안이면 PASS, 평균만 기준 안이면 MARGINAL, 아니면 FAIL이다. 완료한 실행 중 그 지표 값이 없는 실행이 있으면 PASS·MARGINAL 대신 "보류 (값 없는 실행 k회)"로 적는다 (잰 실행만 골라 통과시키지 않게. 잰 실행만으로 FAIL이면 FAIL). 추적 P1·P2는 장면마다 10회 미만이면 "보류 (n=…<10)"

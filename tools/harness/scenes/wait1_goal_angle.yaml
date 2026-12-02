@@ -1,0 +1,18 @@
+# (1) 대기 자리 앞 방향 맞추기 멈춤 — 회귀 확인 (e1c0739로 고침)
+# 12/2 integ1 (restaurant_soak_mppi-integ1_20261202-150251_00) amr_01: 복귀(return) 중 매장 앞 통로를 동쪽으로 와 wait_1에
+# 북쪽으로 들어오다 0.43 m에서 MPPI GoalAngleCritic이 켜져 제자리에서 남쪽으로 돌고, 0.31 m 앞 (7.03, 4.92)에서 시뮬 약 95 s 섰다
+# (t 135~230 s, backup 복구로 풀림). 출발 = t 126 s의 자리 (scene_draft.py --t 135 --lead 9).
+# 근처 다른 로봇(wait_3 쪽 amr_03)은 2 m 넘게 떨어져 있어 뺐다 (원인은 혼자서도 나는 목표 방향 비용)
+note: 'integ1 amr_01 t=135 s: wait_1 31 cm 앞에서 남쪽을 보고 95 s 섬 (GoalAngleCritic, e1c0739로 고침)'
+source: {run: restaurant_soak_mppi-integ1_20261202-150251_00, robot: amr_01, t_sim: 135.0}
+expect: pass
+time_limit_s: 60
+localization: amcl
+robots:
+  - pose: [3.92, 3.6, 0.0]
+    goal: [6.9, 5.2, -1.5708]   # wait_1
+    note: 주인공 (원래 amr_01)
+judge:
+  # 약 4 m + 마지막 180° 회전. 원래 실행은 출발 9 s 뒤 0.31 m 앞까지 왔다
+  arrive_s: 40
+  max_stuck_s: 15

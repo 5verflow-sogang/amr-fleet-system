@@ -1,0 +1,56 @@
+# 문제 장면 재현 (12/3): 전체 측정(restaurant_soak_mppi, 맥 28분)에서 나온 사건 하나를 로봇 1~3대·손님 몇 명으로 짧게 다시 만들어
+# "그 장면이 이제 풀리나"를 고칠 때마다 3~5분에 판정한다. 장면은 tools/harness/scenes/<이름>.yaml (형식: scene.py 머리말).
+# 관제 작업이 없는 장면은 관제·BT를 띄우지 않는다 (Nav2 목표만).
+#   tools/harness/scenes.py                       # 모든 장면, 끝에 장면별 통과/실패 표
+#   tools/harness/scenes.py wait1_goal_angle      # 하나만
+#   tools/harness/docker_run.sh restaurant_scene -n 1 --label wait1_goal_angle --set scene=wait1_goal_angle   # 직접
+# 결과: <run_dir>/scene_result.md·.json (판정), mppi_metrics.md (안전 정지 원인·간격), scene_drive.json, rosbag
+name: restaurant_scene
+packages: amr_bringup
+num_robots: 1
+use_sim_time: true
+seed_base: 1
+# 기동 3분 + 시뮬 60~120 s를 RTF 0.3까지 + 후처리
+timeout_s: 1500
+params:
+  scene: wait1_goal_angle
+  scenes_dir: /repo/tools/harness/scenes
+  # 로봇 스폰 시차 (실제 시간 s). 1~3대라 전체 측정(25 s)보다 짧게
+  spawn_interval_s: "3"
+processes:
+  - name: stack
+    # prepare가 장면에서 로봇·손님 파일과 launch 인자(launch_args.txt, 한 줄에 하나)를 만든 뒤 그 인자로 띄운다
+    cmd: >-
+      python3 /repo/tools/harness/scene.py prepare {scenes_dir}/{scene}.yaml --out {run_dir}/scene --seed {seed}
+      --spawn-interval-s {spawn_interval_s}
+      && mapfile -t A < {run_dir}/scene/launch_args.txt
+      && exec ros2 launch amr_bringup system.launch.py "${{A[@]}}"
+    ready_topic: /amr_01/odometry/filtered
+    ready_cmds:
+      - for i in $(seq -f %02g 1 $(cat {run_dir}/scene/num_robots)); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done
+      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
+    ready_timeout_s: 400
+    settle_s: 3
+  - name: rosbag
+    # mppi_metrics가 읽는 토픽 + 손님 정답 위치. 짧아서 local costmap까지 남긴다 (장면 다시 보기)
+    cmd: >-
+      exec ros2 bag record -o {run_dir}/rosbag
+      -e '^(/clock|/fleet/robot_states|/fleet/task_status|/dynamic_obstacles/.*/ground_truth/odom|/amr_[0-9][0-9]/(scan|plan|cmd_vel|cmd_vel_controller|cmd_vel_nav|ground_truth/odom|safety/status|local_costmap/costmap))$'
+    stop_first: true
+    settle_s: 2
+driver:
+  mode: command
+  use_sim_time: true
+  # 실제 시간 상한 (시나리오 timeout_s보다 짧게). 시뮬 상한은 장면 time_limit_s
+  timeout_s: 1100
+  cmd: python3 /repo/tools/harness/scene.py drive {run_dir}/scene/scene.yaml --out {run_dir}
+postprocess:
+  - name: mppi_metrics
+    cmd: >-
+      python3 /repo/tools/harness/mppi_metrics.py {run_dir}
+      --map $(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
+  - name: scene_judge
+    cmd: python3 /repo/tools/harness/scene.py judge {run_dir}
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
