@@ -63,7 +63,7 @@ ros2 run amr_mapping map_quality ~/maps/warehouse.yaml \
 
 ## 식당 정답 지도 (`maps/restaurant_gt.*`, 프로토타입)
 
-식당 월드(`amr_gazebo/worlds/restaurant.sdf`)용. 서빙 로봇(`body:=serving`, 키 1.29 m)보다 **낮은 물체를 전부 점유로 칠한다 - 테이블 상판 포함**. LiDAR(0.38 m)에는 테이블 다리만 보여 스캔 높이로 자른 지도나 SLAM 지도로는 테이블 밑이 빈 곳이 되고, 경로가 테이블 밑으로 잡혀 상판에 부딪힌다. 실제 서빙로봇이 지도에 가상 벽(금지 구역)을 그리는 것과 같은 효과를 Nav2 static layer로 낸다. AMCL은 스캔 점(다리)이 점유 칸 안에 떨어지므로 그대로 맞는다.
+식당 월드(`amr_gazebo/worlds/restaurant.sdf`)용. 서빙 로봇(`body:=serving`, 키 1.29 m)보다 **낮은 물체를 전부 점유로 칠한다 - 테이블 상판 포함**. LiDAR(0.38 m)에는 테이블 다리만 보여 스캔 높이로 자른 지도나 SLAM 지도로는 테이블 밑이 빈 곳이 되고, 경로가 테이블 밑으로 잡혀 상판에 부딪힌다. 실제 서빙로봇이 지도에 가상 벽(금지 구역)을 그리는 것과 같은 효과를 Nav2 static layer로 낸다. **AMCL은 이 지도를 쓰지 않는다** (아래 위치추정 지도, 12/2: 다리 점이 덩어리 어디에 떨어져도 맞다고 봐 10~20 cm 미끄러졌다).
 
 ```bash
 cd src/localization/amr_mapping
@@ -76,6 +76,17 @@ python3 tools/restaurant_map.py ../../simulation/amr_gazebo/worlds/restaurant.sd
 - 식당에서 띄우기: `system.launch.py body:=serving map:=<이 지도 yaml> map_origin_in_world:=[0, 0, 0]` (footprint 0.565 x 0.537 m는 body가 맞춘다). 식당 월드·로봇 스폰 목록을 고르는 인자는 아직 없다
 
 ![restaurant_gt](maps/restaurant_gt.png)
+
+### 식당 위치추정 지도 (`maps/restaurant_loc.*`, AMCL 전용)
+
+보이는 메시(Gazebo LiDAR가 보는 모양)를 LiDAR 높이 0.37·0.38·0.39 m에서 잘라 그린다. 테이블·의자는 다리만 남는다. 저장소에 없는 Fuel 메시(주방 카운터·키오스크·자판기·쓰레기통, 속이 찬 물체)는 충돌 상자로 대신한다. 0.025 m 칸, 원점·범위는 `restaurant_gt`와 같다.
+
+```bash
+cd src/localization/amr_mapping
+python3 tools/restaurant_loc_map.py ../../simulation/amr_gazebo/worlds/restaurant.sdf maps/restaurant_loc.yaml --png maps/restaurant_loc.png
+```
+
+`system.launch.py loc_map:=auto`(기본)면 `map:=…/restaurant_gt.yaml` 옆의 이 지도를 두 번째 map_server가 `/map_loc`으로 내고 AMCL만 그것을 본다. 경로·costmap은 `/map`(restaurant_gt) 그대로. 식당 AMCL 설정 덧씌움(빔 건너뛰기)과 실측은 `docs/algorithms/driving-budget.md` 2-1절.
 
 ## 정답 지도 (`maps/warehouse_gt.*`, 5주차, #183 후속)
 

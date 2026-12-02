@@ -2,7 +2,7 @@
 
 import pytest
 
-from amr_bringup.stack import LOCALIZATION_CHOICES, Options, localization_mode, robot_stack
+from amr_bringup.stack import LOCALIZATION_CHOICES, Options, localization_map, localization_mode, robot_stack
 
 POSE = (21.0, -19.0, 1.57)
 MAP_POSE = (21.0, -20.5, 1.57)
@@ -112,6 +112,42 @@ def test_body_picks_detection_profile(body, profile):
 def test_map_server_only_on_first_robot():
     assert args(stack(index=0), 'localization.launch.py')['start_map_server'] == 'true'
     assert args(stack(index=1), 'localization.launch.py')['start_map_server'] == 'false'
+
+
+def test_loc_map_auto_picks_sibling_loc_map(tmp_path):
+    # 식당: 경로 지도 restaurant_gt 옆에 restaurant_loc이 있으면 AMCL은 그것을 본다 (경로 지도는 그대로)
+    gt = tmp_path / 'restaurant_gt.yaml'
+    loc = tmp_path / 'restaurant_loc.yaml'
+    gt.write_text('image: x.pgm\n')
+    loc.write_text('image: y.pgm\n')
+    items = stack(map=str(gt), loc_map='auto')
+    assert args(items, 'localization.launch.py')['map'] == str(gt)
+    assert args(items, 'localization.launch.py')['loc_map'] == str(loc)
+
+
+def test_loc_map_auto_without_sibling_keeps_route_map(tmp_path):
+    # 물류센터 지도처럼 _loc 짝이 없으면 AMCL도 경로 지도를 그대로 본다 (지금 동작과 같다)
+    gt = tmp_path / 'warehouse_gt.yaml'
+    gt.write_text('image: x.pgm\n')
+    assert localization_map('auto', str(gt)) == ''
+    assert localization_map('auto', str(tmp_path / 'warehouse_v2_0025.yaml')) == ''
+    assert args(stack(map=str(gt), loc_map='auto'), 'localization.launch.py')['loc_map'] == ''
+
+
+@pytest.mark.parametrize('value', ['', 'none', 'off', 'None'])
+def test_loc_map_off_values(tmp_path, value):
+    (tmp_path / 'restaurant_loc.yaml').write_text('image: y.pgm\n')
+    assert localization_map(value, str(tmp_path / 'restaurant_gt.yaml')) == ''
+
+
+@pytest.mark.parametrize('body, profile', [('amr', 'warehouse'), ('serving', 'restaurant')])
+def test_body_picks_amcl_profile(body, profile):
+    # 식당(serving)은 AMCL에 빔 건너뛰기 덧씌움(amcl_restaurant.yaml)을 얹는다. 물류센터는 amcl.yaml 그대로
+    assert args(stack(body=body), 'localization.launch.py')['profile'] == profile
+
+
+def test_loc_map_explicit_path_is_used_as_is():
+    assert localization_map('/maps/custom.yaml', '/maps/restaurant_gt.yaml') == '/maps/custom.yaml'
 
 
 def test_localization_off_uses_diffdrive_tf():
