@@ -110,6 +110,7 @@ ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacle
   - 이미 대기 위치에 서 있는 로봇, 한 번도 일하지 않은 로봇은 보내지 않는다 (시연 1-1·1-2의 입구 옆·매장 앞 로봇).
   - 복귀 중 호출: 돌아가는 중에 큐의 작업이 놀고 있는 로봇보다 많으면 복귀를 취소하고(`ACTION_CANCEL`) 그 작업을 맡긴다. 불렀는데 작업을 못 받으면 같은 시간 뒤 다시 돌아간다. 충전 중인 로봇을 부르는 것은 수시 충전(`charging.policy: opportunity`)이 맡는다.
   - 갇힌 로봇: 복귀가 재시도까지 실패하면 그 로봇을 격리해(수시 충전의 취소 미확인 로봇과 같은 `quarantine`) 배정에서 뺀다 (로그 `갇힌 것으로 보고 …`). 0.5 m 넘게 움직이면 되돌린다. 테이블에 붙어 못 움직이는 로봇이 배달을 계속 받아 실패가 쌓이는 것을 막는다.
+  - 같은 자리(0.5 m 안)에서 작업이 연달아 3번(`assignment.stuck_after_failures`, 0이면 끔) 실패한 로봇도 갇힌 것으로 보고 격리한다. 취소는 세지 않고, 그 사이 완료가 있으면 다시 센다. 큐가 밀려 있으면 실패한 로봇이 10 s 안에 다음 배송을 받아 복귀가 나가지 않으므로 복귀 실패 판정으로는 못 잡는다 (11/30 `restaurant_soak` 4호: 76건을 받아 모두 실패).
   - 쉰 시간은 수시 충전과 같은 시계(마지막 일반 업무가 끝난 시각)로 잰다. 수시 충전이 켜져 있으면 5 s 쉰 남는 로봇(85 % 미만)은 충전기로 먼저 가고, 충전 대상이 아닌 로봇만 10 s 뒤 대기 위치로 간다.
 - 서 있는 로봇의 정차 자리 (`assignment.standing_radius_m`, 기본 0.5 m, 0이면 끔): 작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리 안에 있으면 그 작업은 그 로봇만 맡을 수 있다.
   - 스테이션 예약(`station_clearance_m`)은 맡겨진 작업의 자리만 잡는다. 배달을 끝내고 서 있는 로봇의 자리는 비어 있다고 봐서 다음 로봇을 보냈고, 뒤에서 온 로봇이 앞 로봇을 테이블로 밀었다 (11/30 `restaurant_soak`).
@@ -344,7 +345,7 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 | `charging.peak_max_charging` | `0` | 피크 중 동시 충전 상한 (0이면 최소 운영 대수 규칙만) |
 | `charging.peak_target_percent` | `100.0` | 피크 중 충전 목표. 닿으면 서버가 충전을 끝낸다 (100이면 끝까지) |
 | `charging.wait_pattern` | `wait_*` | 충전을 마친 로봇을 보낼 대기 위치 패턴. 비우면 충전기 위에 그대로 둔다 |
-| `assignment.station_clearance_m` | `1.0` | 스테이션 예약 (m). 맡겨진 작업의 픽업·하역 위치에서 이 거리 안을 쓰는 작업은 그 작업이 끝날 때까지 큐에서 기다린다. 픽업 자리는 로봇이 짐을 싣고(`move_to_dropoff` 보고) 이 거리보다 멀어지면 먼저 풀린다. 큐 안에서 겹치면 우선순위가 높은 하나만 맡긴다. 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 자리에서 막혔다 (11/2). 0이면 끄기 (`fleet_fake`는 연구 1 조건대로 0) |
+| `assignment.station_clearance_m` | `1.0` | 스테이션 예약 (m). 맡겨진 작업의 픽업·하역 위치에서 이 거리 안을 쓰는 작업은 그 작업이 끝날 때까지 큐에서 기다린다. 픽업 자리는 로봇이 짐을 싣고(`TaskEntry.loaded`, #396과 같은 표시) 이 거리보다 멀어지면 먼저 풀린다. 큐 안에서 겹치면 우선순위가 높은 하나만 맡긴다. 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 자리에서 막혔다 (11/2). 0이면 끄기 (`fleet_fake`는 연구 1 조건대로 0) |
 | `assignment.aging_rate` | `0.0` | 우선순위 aging: 큐에서 기다린 1초마다 우선순위에 더하는 값. 유효 우선순위 = priority + aging_rate × (노드 시계 − `Task.created_time`). 0이면 끄기(지금 순서와 같음). 식당 시연은 `config/fleet_manager_restaurant.yaml`(100/60 ≈ 1.667: 일반 작업 100이 60 s 기다리면 새 회수 호출 200과 같아짐)을 launch 인자 `extra_params_file`로 얹는다. 근거는 amr_fleet_core README '우선순위 aging' |
 | `robot_timeout_s` | `3.0` | 이 시간 동안 `RobotState`가 없으면 후보에서 뺀다 (s) |
 | `resend.interval_s` | `1.0` | Ack 없을 때 재전송 간격 (s) launch 인자 `resend_interval_s`(연구 1 재시도 간격 비교) |

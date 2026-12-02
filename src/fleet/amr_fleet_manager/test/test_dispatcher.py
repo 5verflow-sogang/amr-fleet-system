@@ -614,16 +614,28 @@ def test_pickup_stays_released_through_dropoff_docking_but_dropoff_stays_reserve
     assert d.tasks['t3'].assignee == ''
 
 
-def test_pickup_is_reserved_again_when_the_task_is_handed_out_again():
+def test_same_robot_retry_keeps_the_pickup_free_and_a_fresh_start_reserves_it_again():
+    # #396: 싣고 실패한 배송은 그 로봇이 하역부터 다시 한다 (loaded가 남는다). 픽업에 다시 가지 않으니 픽업은 풀린 채다
     d = _two_orders_from_one_stall()
     d.update_robot(robot('amr_01', (5.0, 0.0), mode=BUSY), 't1', 1.0)
     d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase='move_to_dropoff')
-    assert d.tasks['t1'].loaded
-    d.on_status('t1', 'amr_01', STATE_FAILED)                           # 재시도: 큐로 돌아가 다시 맡긴다
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0)
     d.update_robot(robot('amr_01', (5.0, 0.0)), '', 2.0)
+    d.update_robot(robot('amr_02', (10.0, 0.0)), '', 2.0)
     commands, _ = d.assign(2.0)
-    assert len(commands) == 1                                            # t1·t2 중 하나만 (같은 픽업)
-    assert not d.tasks[commands[0].task_id].loaded
+    assert sorted((c.robot_id, c.task_id) for c in commands) == [('amr_01', 't1'), ('amr_02', 't2')]
+    assert d.tasks['t1'].loaded
+
+
+def test_pickup_is_reserved_again_when_another_robot_restarts_the_task_from_the_pickup():
+    d = _two_orders_from_one_stall()
+    d.update_robot(robot('amr_01', (5.0, 0.0), mode=BUSY), 't1', 1.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase='move_to_dropoff')
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0)
+    d.update_robot(robot('amr_02', (10.0, 0.0)), '', 20.0)             # amr_01은 끊겼다: 재시도를 포기하고 큐로
+    commands, _ = d.assign(20.0)
+    assert len(commands) == 1 and commands[0].robot_id == 'amr_02'      # t1·t2 중 하나만 (같은 픽업)
+    assert not d.tasks['t1'].loaded
 
 
 def test_station_conflict_in_queue_keeps_higher_priority():
@@ -1901,6 +1913,87 @@ def test_robot_whose_return_failed_is_stuck_and_gets_no_tasks_until_it_moves():
     assert [c.task_id for c in d.assign(31.0)[0]] == ['t3']
 
 
+def _fail_delivery(d, robot_id, now):
+    """robot_id가 방금 받은 배송을 시작했다가 실패했다고 보고한다. 그 task_id."""
+    task_id = d.robots[robot_id].task_id
+    assert task_id, d.robots[robot_id]
+    d.on_status(task_id, robot_id, STATE_IN_PROGRESS, now=now)
+    d.on_status(task_id, robot_id, STATE_FAILED, now=now)
+    return task_id
+
+
+def test_robot_failing_deliveries_in_one_place_with_a_backlog_is_stuck_after_three():
+    # 11/30 restaurant_soak 4호: 큐가 밀려 있어 실패한 로봇이 10 s 안에 다음 배송을 받았다. 복귀가 나가지 않아 복귀 실패
+    # 판정에 안 걸리고 76건을 받아 모두 실패했다 (#394 리뷰)
+    d = _on(stuck_after_failures=3)
+    d.update_robot(robot('amr_01', (8.5, -4.2)), '', 0.0)
+    for i in range(6):
+        d.add_task(replace(task(f't{i}', (10.0 + i, 0.0), created=float(i)), dropoff_xy=(30.0 + 2 * i, 0.0)))
+    failed = []
+    for step in range(3):
+        now = 5.0 * step
+        d.update_robot(robot('amr_01', (8.5 + 0.05 * step, -4.2)), '', now)   # 조금씩 밀려도 같은 자리
+        assert d.plan_charging(now) == []                                      # 복귀는 나가지 않는다 (10 s 전에 또 받는다)
+        d.assign(now)
+        assert d.stuck_robots() == {}
+        failed.append(_fail_delivery(d, 'amr_01', now + 1.0))
+    assert d.stuck_robots() == {'amr_01': (8.6, -4.2)}
+    assert failed == ['t0', 't0', 't1']                                        # t0은 재시도 한 번 뒤 실패로 남는다
+    d.update_robot(robot('amr_01', (8.6, -4.2)), '', 20.0)
+    assert d.assign(20.0)[0] == [] and d.plan_charging(31.0) == []             # 배송도 복귀도 주지 않는다
+    # 다른 로봇은 밀린 작업을 받는다. 갇힌 로봇은 0.5 m 넘게 움직이면 다시 후보다
+    d.update_robot(robot('amr_02', (0.0, 0.0)), '', 32.0)
+    assert [c.robot_id for c in d.assign(32.0)[0]] == ['amr_02']
+    d.update_robot(robot('amr_01', (9.5, -4.2)), '', 33.0)
+    assert d.stuck_robots() == {}
+    assert [c.robot_id for c in d.assign(33.0)[0]] == ['amr_01']
+
+
+def _step(d, xy, now):
+    """amr_01이 xy에서 now에 살아 있고(robot_timeout_s), 큐에서 다음 배송을 받는다."""
+    d.update_robot(robot('amr_01', xy), '', now)
+    d.assign(now)
+
+
+def test_failure_streak_restarts_after_a_completion_or_a_move_and_ignores_cancels():
+    d = _on(stuck_after_failures=3)
+    here = (8.5, -4.2)
+    for i in range(8):
+        d.add_task(replace(task(f't{i}', (10.0 + i, 0.0), created=float(i)), dropoff_xy=(30.0 + 2 * i, 0.0)))
+    _step(d, here, 0.0)
+    _fail_delivery(d, 'amr_01', 1.0)
+    _step(d, here, 2.0)
+    _fail_delivery(d, 'amr_01', 3.0)                                           # 두 번 실패
+    _step(d, here, 4.0)
+    d.on_status(d.robots['amr_01'].task_id, 'amr_01', STATE_COMPLETED, now=5.0)    # 완료: 다시 센다
+    _step(d, here, 6.0)
+    _fail_delivery(d, 'amr_01', 7.0)
+    _step(d, here, 8.0)
+    _fail_delivery(d, 'amr_01', 9.0)                                           # 두 번 실패
+    _step(d, (20.0, 0.0), 10.0)                                                # 0.5 m 넘게 움직였다: 다시 센다
+    _fail_delivery(d, 'amr_01', 11.0)
+    _step(d, (20.0, 0.0), 12.0)
+    d.on_status(d.robots['amr_01'].task_id, 'amr_01', STATE_FAILED, ERROR_CANCELED, now=13.0)   # 취소는 세지 않는다
+    _step(d, (20.0, 0.0), 14.0)
+    _fail_delivery(d, 'amr_01', 15.0)                                          # 움직인 뒤 두 번째 실패
+    assert d.stuck_robots() == {}
+    _step(d, (20.0, 0.0), 16.0)
+    _fail_delivery(d, 'amr_01', 17.0)
+    assert d.stuck_robots() == {'amr_01': (20.0, 0.0)}
+
+
+def test_failure_streak_is_off_by_default():
+    d = _on()
+    for i in range(4):
+        d.add_task(replace(task(f't{i}', (10.0 + i, 0.0), created=float(i)), dropoff_xy=(30.0 + 2 * i, 0.0)))
+    for step in range(5):
+        _step(d, (8.5, -4.2), float(step))
+        _fail_delivery(d, 'amr_01', step + 0.5)
+    assert d.stuck_robots() == {}
+    with pytest.raises(ValueError):
+        make(stuck_after_failures=-1)
+
+
 # ---- 수시 충전(#377)과 같이 ----
 
 def test_idle_return_works_under_opportunity_policy_for_robots_not_sent_to_charge():
@@ -1953,3 +2046,96 @@ def test_stuck_robot_is_put_in_the_same_quarantine_as_unconfirmed_cancels():
     assert d.quarantine == {'amr_01'} and d.stuck_robots() == {'amr_01': (50.0, 50.2)}
     d.update_robot(robot('amr_01', (48.0, 50.0)), '', 31.0)
     assert d.quarantine == set() and d.stuck_robots() == {}
+
+
+# ---- 짐을 실은 뒤 실패한 작업의 재시도 (retry_loaded_on_same_robot) ----
+
+def _loaded_failure(d, phase='move_to_dropoff'):
+    """amr_01이 t1을 맡아 짐을 싣고 가다 실패했다. amr_02는 픽업 자리 바로 옆에 비어 있다."""
+    d.update_robot(robot('amr_01', (0.0, 0.0)), '', 0.0)
+    d.add_task(task('t1'))
+    assert [(c.robot_id, c.task_id) for c in d.assign(0.0)[0]] == [('amr_01', 't1')]
+    for p in ('move_to_pickup', 'docking', 'loading', phase):
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 2.0)          # 픽업 자리 (0, 0)에 더 가깝다
+    d.update_robot(robot('amr_01', (40.0, 40.0), mode=BUSY), 't1', 2.0)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=3.0, phase=phase)
+    d.update_robot(robot('amr_01', (40.0, 40.0)), '', 3.0)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 3.0)
+
+
+def test_retry_of_loaded_task_goes_back_to_the_robot_that_carries_it():
+    # 11/30 restaurant_soak: 다시 배정된 177건 중 27건이 다른 로봇에게 갔다. 그 로봇은 픽업부터 다시 하고 짐은 버려진다
+    d = make()
+    _loaded_failure(d)
+    commands, rows = d.assign(3.0)
+    assert [(c.robot_id, c.task_id) for c in commands] == [('amr_01', 't1')]
+    assert [(r.cost_fn, r.robot_id) for r in rows] == [('same_robot_retry', 'amr_01')]
+    # 두 번째도 실패하면 예전처럼 실패로 남는다 (재시도 1번)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=5.0)
+    assert d.tasks['t1'].state == STATE_FAILED and d.assign(5.0)[0] == []
+
+
+def test_retry_before_loading_still_goes_to_the_nearest_robot():
+    d = make()
+    d.update_robot(robot('amr_01', (0.0, 0.0)), '', 0.0)
+    d.add_task(task('t1'))
+    d.assign(0.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase='move_to_pickup')
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase='docking')
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 2.0)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=3.0, phase='docking')
+    d.update_robot(robot('amr_01', (40.0, 40.0)), '', 3.0)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 3.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == [('amr_02', 't1')]
+
+
+def test_loaded_retry_waits_for_its_robot_and_keeps_other_tasks_off_it():
+    d = make()
+    _loaded_failure(d)
+    d.add_task(task('t2', (39.0, 40.0)))                          # 실은 로봇 바로 옆에서 픽업
+    commands, _ = d.assign(3.0)
+    assert sorted((c.robot_id, c.task_id) for c in commands) == [('amr_01', 't1'), ('amr_02', 't2')]
+
+
+def test_robot_waiting_for_its_loaded_retry_is_not_sent_to_a_wait_station_first():
+    # #396 리뷰: 재시도보다 복귀·충전이 먼저 나가면 로봇이 그 작업을 받으며 실은 짐을 잊고, 재시도는 픽업부터 다시 한다
+    d = _on()
+    _loaded_failure(d)
+    assert 'amr_01' in d._reserved()
+    for rid, xy in (('amr_01', (40.0, 40.0)), ('amr_02', (0.5, 0.0))):
+        d.update_robot(robot(rid, xy), '', 14.0)
+    assert [o.robot_id for o in d.plan_charging(14.0)] == []           # 10 s 쉬었어도 복귀를 내지 않는다
+    assert [(c.robot_id, c.task_id) for c in d.assign(14.0)[0]] == [('amr_01', 't1')]
+    assert 'amr_01' not in d._reserved()
+
+
+def test_loaded_retry_falls_back_to_the_queue_when_its_robot_is_gone_or_rejects():
+    d = make(reclaim_timeout_s=5.0)
+    _loaded_failure(d)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 9.0)          # amr_01은 3.0 이후 소식이 없다
+    assert [(c.robot_id, c.task_id) for c in d.assign(9.0)[0]] == [('amr_02', 't1')]
+    assert not d.tasks['t1'].loaded
+    # 그 로봇이 거절하면 큐로
+    d = make()
+    _loaded_failure(d)
+    commands, _ = d.assign(3.0)
+    d.on_ack('amr_01', commands[0].assignment_id, accepted=False, now=3.5)
+    d.update_robot(robot('amr_01', (40.0, 40.0), battery=10.0), '', 4.0)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 4.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(4.0)[0]] == [('amr_02', 't1')]
+
+
+def test_loaded_retry_can_be_turned_off():
+    d = make(retry_loaded_on_same_robot=False)
+    _loaded_failure(d)
+    assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == [('amr_02', 't1')]
+
+
+def test_loaded_retry_is_given_up_when_its_robot_is_quarantined():
+    # 갇혀서 격리된 로봇에게는 다시 내지 않는다 (#394): 큐로 되돌려 다른 로봇이 픽업부터 한다
+    d = make()
+    _loaded_failure(d)
+    d.quarantine.add('amr_01')
+    assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == [('amr_02', 't1')]
+    assert not d.tasks['t1'].loaded and not d.tasks['t1'].retry_robot

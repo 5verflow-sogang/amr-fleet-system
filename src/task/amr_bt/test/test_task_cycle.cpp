@@ -600,6 +600,79 @@ TEST_F(TaskCycleTest, CarryingFromLoadingUntilTaskEnds)
   EXPECT_FALSE(ctx->carrying());
 }
 
+// 짐을 실은 뒤 목적지로 가다 실패한 배송을 같은 로봇이 다시 받으면 픽업을 건너뛰고 목적지부터 한다.
+// 전에는 처음부터 다시 해, 이미 실은 음식을 두고 매장에 또 갔다
+TEST_F(TaskCycleTest, RetryOfLoadedDeliverySkipsPickup)
+{
+  ctx->nav_retries = 2;
+  const auto abort = failed(ErrorInfo::NAV_NO_PATH, "navigate_to_pose aborted");
+  nav.outcomes = {ActionStatus{ActionStatus::kSucceeded, 0, ""}, abort, abort, abort};
+  ctx->assign(make_task("task_r", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  run(120.0);
+  ASSERT_EQ(events.back().state, TaskStatus::STATE_FAILED);
+  ASSERT_EQ(events.back().phase, "move_to_dropoff");
+  EXPECT_EQ(ctx->held_cargo, "task_r");
+  EXPECT_FALSE(ctx->carrying());        // 작업이 없는 동안은 취소할 것도 없다
+
+  events.clear();
+  const int nav_before = nav.starts;
+  const int dock_before = dock.starts;
+  ctx->assign(make_task("task_r", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  EXPECT_TRUE(ctx->carrying());         // 처음부터 실은 상태: 서버 취소를 거절한다
+  EXPECT_TRUE(ctx->held_cargo.empty());
+  run(120.0);
+  const std::vector<std::string> expected = {P + "move_to_dropoff", P + "docking", P + "unloading", DONE};
+  EXPECT_EQ(phases(), expected);
+  EXPECT_EQ(nav.starts - nav_before, 1);
+  EXPECT_EQ(dock.starts - dock_before, 1);
+  EXPECT_TRUE(ctx->held_cargo.empty());
+  // 끝낸 뒤 같은 번호가 또 오면 처음부터 한다
+  ctx->assign(make_task("task_r", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  EXPECT_FALSE(ctx->carrying());
+}
+
+// 싣기 전에 실패한 작업, 다른 작업은 픽업부터 한다
+TEST_F(TaskCycleTest, RetrySkipsPickupOnlyForTheSameLoadedTask)
+{
+  ctx->nav_retries = 0;
+  const auto abort = failed(ErrorInfo::NAV_NO_PATH, "navigate_to_pose aborted");
+  nav.outcomes = {abort};
+  ctx->assign(make_task("task_a", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  run(60.0);
+  ASSERT_EQ(events.back().phase, "move_to_pickup");
+  EXPECT_TRUE(ctx->held_cargo.empty());
+  ctx->assign(make_task("task_a", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  EXPECT_FALSE(ctx->carrying());
+  run(120.0);
+  ASSERT_EQ(events.back().state, TaskStatus::STATE_COMPLETED);
+
+  // 실은 뒤 실패 → 다른 작업을 받으면 실은 표시를 버리고 픽업부터
+  nav.outcomes.assign(static_cast<size_t>(nav.starts) + 1, ActionStatus{ActionStatus::kSucceeded, 0, ""});
+  nav.outcomes.push_back(abort);
+  ctx->assign(make_task("task_b", Task::TYPE_COLLECT, "t05", "return_1"));
+  run(120.0);
+  ASSERT_EQ(events.back().state, TaskStatus::STATE_FAILED);
+  ASSERT_EQ(ctx->held_cargo, "task_b");
+  events.clear();
+  ctx->assign(make_task("task_c", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  EXPECT_FALSE(ctx->carrying());
+  EXPECT_TRUE(ctx->held_cargo.empty());
+  run(120.0);
+  ASSERT_FALSE(events.empty());
+  EXPECT_EQ(events.front().phase, "move_to_pickup");
+}
+
+// 시간 초과로 끝나도 실은 짐은 남는다
+TEST_F(TaskCycleTest, TimedOutLoadedDeliveryKeepsCargo)
+{
+  ctx->task_timeout_s = 12.0;
+  nav.duration = 5.0;
+  ctx->assign(make_task("task_t", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  run(60.0);
+  ASSERT_EQ(events.back().code, ErrorInfo::TASK_TIMEOUT);
+  EXPECT_EQ(ctx->held_cargo, "task_t");
+}
+
 // 픽업이 없는 작업(충전·복귀)은 언제나 취소를 받는다
 TEST_F(TaskCycleTest, ChargeAndReturnNeverCarrying)
 {

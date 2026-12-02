@@ -54,6 +54,16 @@ BT::NodeStatus IsDelivery::tick()
   return ctx_->is_delivery() ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
 }
 
+NeedsPickup::NeedsPickup(
+  const std::string & name, const BT::NodeConfiguration & config,
+  std::shared_ptr<TaskContext> ctx)
+: BT::ConditionNode(name, config), ctx_(std::move(ctx)) {}
+
+BT::NodeStatus NeedsPickup::tick()
+{
+  return ctx_->needs_pickup() ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
+}
+
 IsCharge::IsCharge(
   const std::string & name, const BT::NodeConfiguration & config,
   std::shared_ptr<TaskContext> ctx)
@@ -374,7 +384,7 @@ FinishTask::FinishTask(
 BT::NodeStatus FinishTask::tick()
 {
   ctx_->report(TaskStatus::STATE_COMPLETED, "", ErrorInfo(), true);
-  ctx_->clear();
+  ctx_->clear(true);
   return BT::NodeStatus::SUCCESS;
 }
 
@@ -453,6 +463,7 @@ void register_nodes(BT::BehaviorTreeFactory & factory, std::shared_ptr<TaskConte
 {
   register_with_context<WaitForTask>(factory, "WaitForTask", ctx);
   register_with_context<IsDelivery>(factory, "IsDelivery", ctx);
+  register_with_context<NeedsPickup>(factory, "NeedsPickup", ctx);
   register_with_context<IsCharge>(factory, "IsCharge", ctx);
   register_with_context<HasStation>(factory, "HasStation", ctx);
   register_with_context<ReportPhase>(factory, "ReportPhase", ctx);

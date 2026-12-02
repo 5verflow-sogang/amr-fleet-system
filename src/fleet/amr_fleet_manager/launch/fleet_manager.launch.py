@@ -40,7 +40,8 @@ SERVER_ARGS = [
 OPTIONAL_NAMES = ['charging', 'charging_policy', 'charge_low_percent', 'min_in_service', 'stations_file',
                   'map_origin_in_world', 'peaks', 'pre_peak_s', 'peak_max_charging', 'peak_target_percent',
                   'energy_check', 'energy_move_per_m', 'energy_idle_per_s', 'energy_speed_mps', 'energy_path_factor',
-                  'battery_weight', 'interrupt', 'interrupt_reserve_percent', 'standing_radius_m', 'idle_return_s']
+                  'battery_weight', 'interrupt', 'interrupt_reserve_percent', 'standing_radius_m', 'idle_return_s',
+                  'stuck_after_failures']
 
 
 def _record(context, path, event):
@@ -215,6 +216,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'idle_return_s', default_value='',
             description='배송·회수를 끝내고 이 시간(s) 새 작업이 없으면 빈 대기 위치로 보낸다 (stations_file의 wait_*). 0이면 끔. 비우면 설정 파일 값 (10)'),
+        DeclareLaunchArgument(
+            'stuck_after_failures', default_value='',
+            description='같은 자리에서 작업이 이 횟수만큼 연달아 실패하면 그 로봇을 격리한다. 0이면 끔. 비우면 설정 파일 값 (3)'),
         DeclareLaunchArgument(
             'standoff', default_value='',
             description='구역 밖 대치 양보 켬/끔 (true/false). 비우면 설정 파일 값 (fleet_manager.yaml 켬, 식당 끔). 가짜 로봇 실험은 false'),
