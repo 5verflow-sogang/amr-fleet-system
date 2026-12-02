@@ -26,6 +26,8 @@ INCLUDED = [
     ('amr_bt', 'amr_bt.launch.py'),
     ('amr_fleet_manager', 'fleet_manager.launch.py'),
     ('amr_fleet_manager', 'congestion.launch.py'),
+    ('amr_gazebo', 'demo_cameras.launch.py'),
+    ('amr_cctv_perception', 'cctv.launch.py'),
     ('amr_bringup', 'nav2.launch.py'),
     ('amr_zone_client', 'zone_client.launch.py'),
     ('amr_tracking', 'tracking.launch.py'),
@@ -135,10 +137,13 @@ def test_docking_spawns_markers_once():
     assert sum(isinstance(a, TimerAction) for a in actions) == 3 + 1
 
 
-def include_args(context, actions, key):
+_MISSING = object()
+
+
+def include_args(context, actions, key, default=_MISSING):
     """actions(로봇 스택 TimerAction 제외) 중 인자 key를 받는 include의 인자 {이름: 값}.
 
-    include 경로는 Substitution으로만 들고 있어(launch Humble) 인자 이름으로 찾는다.
+    include 경로는 Substitution으로만 들고 있어(launch Humble) 인자 이름으로 찾는다. 없으면 default (주지 않으면 실패).
     """
     for action in actions:
         for sub in getattr(action, 'get_sub_entities', lambda: [])():
@@ -148,6 +153,8 @@ def include_args(context, actions, key):
                         for k, v in sub.launch_arguments}
                 if key in args:
                     return args
+    if default is not _MISSING:
+        return default
     raise AssertionError(f'{key} 인자를 받는 include 없음')
 
 
@@ -252,3 +259,31 @@ def test_foodcourt_fleet_profiles_and_stations_reach_fleet_manager():
     assert all(fleet[name] == '' for name in ('charging', 'charge_low_percent', 'min_in_service', 'energy_check',
                                               'energy_move_per_m', 'energy_idle_per_s', 'energy_speed_mps',
                                               'interrupt'))
+
+
+def test_cctv_congestion_starts_camera_and_perception_only_when_asked():
+    module = load_module()
+    context = context_with_defaults(module, num_robots=1, congestion='restaurant', congestion_source='cctv',
+                                    map_origin_in_world='[0, 0, 0]')
+    actions = module._system(context)
+    assert include_args(context, actions, 'site')['source'] == 'cctv'
+    cams = 'cctv_sw,cctv_s,cctv_se,cctv_nw,cctv_ne'
+    assert include_args(context, actions, 'camera_ids')['camera_ids'] == cams
+    # 카메라 스폰은 월드가 뜬 뒤 (TimerAction 안), 녹화 카메라와 다른 모델 이름·설정 파일
+    timers = [a for a in actions if isinstance(a, TimerAction) and include_args(context, a.actions, 'cameras', None)]
+    assert len(timers) == 1
+    spawn = include_args(context, timers[0].actions, 'cameras')
+    assert (spawn['cameras'], spawn['name']) == (cams, 'cctv_cameras')
+    assert spawn['config'].endswith('amr_gazebo/config/cctv_cameras_restaurant.yaml')
+    # 녹화 하네스가 카메라를 띄우면 스폰하지 않는다
+    context = context_with_defaults(module, num_robots=1, congestion='restaurant', congestion_source='cctv',
+                                    cctv_spawn_camera='false')
+    actions = module._system(context)
+    assert include_args(context, actions, 'camera_ids')['camera_ids'] == cams
+    assert not [a for a in actions if isinstance(a, TimerAction) and include_args(context, a.actions, 'cameras', None)]
+    # 기본(정답 위치)은 카메라·인식 노드를 띄우지 않는다
+    context = context_with_defaults(module, num_robots=1, congestion='restaurant')
+    actions = module._system(context)
+    assert include_args(context, actions, 'site')['source'] == 'ground_truth'
+    with pytest.raises(Exception):
+        include_args(context, actions, 'camera_ids')
