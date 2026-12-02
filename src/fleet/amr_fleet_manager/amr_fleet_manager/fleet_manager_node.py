@@ -156,6 +156,7 @@ class FleetManager(Node):
             failed_retries=self.declare_parameter('assignment.failed_retries', 1).value,
             reclaim_timeout_s=self.declare_parameter('assignment.reclaim_timeout_s', 5.0).value,
             station_clearance_m=self.declare_parameter('assignment.station_clearance_m', 1.0).value,
+            retry_loaded_on_same_robot=self.declare_parameter('assignment.retry_loaded_on_same_robot', True).value,
             standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
             idle_return_s=self.declare_parameter('assignment.idle_return_s', 10.0).value,
             stuck_after_failures=self.declare_parameter('assignment.stuck_after_failures', 3).value,
