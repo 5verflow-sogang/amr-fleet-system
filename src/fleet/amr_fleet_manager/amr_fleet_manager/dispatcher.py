@@ -89,6 +89,11 @@ class DispatcherConfig:
     idle_return_s: float = 0.0
     # 갇힌 로봇이 이 거리 [m] 넘게 움직이면 다시 배정 후보로 넣는다
     stuck_release_m: float = 0.5
+    # 같은 자리(stuck_release_m 안)에서 작업이 이 횟수만큼 연달아 실패하면(취소 제외, 작업 종류 무관) 그 로봇도 갇힌 것으로
+    # 보고 격리한다. 큐가 밀려 있으면 배송 실패 → 10 s 안에 다음 배송 → 또 실패로 돌아 복귀가 나가지 않으니, 복귀 실패만
+    # 보는 판정으로는 못 잡는다 (11/30 restaurant_soak 4호: 76건을 받아 모두 실패). 그 사이 완료가 하나라도 있으면 다시 센다.
+    # 0이면 끈다 (기본. 노드 설정은 3)
+    stuck_after_failures: int = 0
     # 비용 함수 (COST_FNS). congestion: 직선 거리 + congestion_weight × Σ(혼잡도 × 혼잡 구역 통과 길이).
     # 혼잡도는 set_congestion으로 넣는다(노드가 /fleet/congestion을 구독). 식당 시연 1-1 켬/끔 비교
     cost_fn: str = 'euclidean'
@@ -142,6 +147,8 @@ class DispatcherConfig:
             raise ValueError(f'max_resends는 0 이상이어야 한다: {self.max_resends}')
         if self.failed_retries < 0:
             raise ValueError(f'failed_retries는 0 이상이어야 한다: {self.failed_retries}')
+        if self.stuck_after_failures < 0:
+            raise ValueError(f'stuck_after_failures는 0 이상이어야 한다: {self.stuck_after_failures}')
         if not self.station_clearance_m >= 0:
             raise ValueError(f'station_clearance_m는 0 이상이어야 한다: {self.station_clearance_m}')
         if not self.standing_radius_m >= 0:
@@ -365,6 +372,8 @@ class Dispatcher:
         self._recalling: dict[str, tuple[int, float]] = {}
         # 복귀가 끝내 실패해 격리(quarantine)한 로봇 → 그때 위치. stuck_release_m 넘게 움직이면 격리를 푼다
         self._stuck_at: dict[str, tuple[float, float]] = {}
+        # 로봇 → (연달아 실패하기 시작한 위치, 그 자리에서 연달아 실패한 횟수). stuck_after_failures에 쓴다
+        self._fail_streak: dict[str, tuple[tuple[float, float], int]] = {}
 
     # ---- 입력 ----
 
@@ -411,6 +420,7 @@ class Dispatcher:
         stuck_at = self._stuck_at.get(info.robot_id)
         if stuck_at is not None and math.dist(info.xy, stuck_at) > self.config.stuck_release_m:
             del self._stuck_at[info.robot_id]
+            self._fail_streak.pop(info.robot_id, None)
             self.quarantine.discard(info.robot_id)
         # Ack가 유실돼도 로봇이 그 작업을 하고 있으면 받은 것이다 (TaskAssignmentAck 주석).
         # last_assignment_id 대신 작업 ID로 본다: 서버가 재시작하면 번호가 1부터 다시 시작해
@@ -495,6 +505,7 @@ class Dispatcher:
                 # 주인이 안 보이면(그 사이 놓았거나 죽음) 큐로 되돌려 다시 맡긴다
                 self._release(task_id, robot_id)
             return True
+        self._count_failure(robot_id, state, error_code)
         if state == STATE_FAILED and error_code != ERROR_CANCELED and task.failures < self.config.failed_retries:
             task.failures += 1
             task.state = STATE_PENDING
@@ -534,6 +545,26 @@ class Dispatcher:
             if task_id in self.sessions and task.state in FINISHED:
                 self._close_session(task_id, state, error_code, now)
         return True
+
+    def _count_failure(self, robot_id: str, state: int, error_code: int) -> None:
+        """같은 자리에서 연달아 실패한 횟수를 세고 stuck_after_failures에 닿으면 격리한다 (재시도로 되돌린 실패도 센다)."""
+        limit = self.config.stuck_after_failures
+        if limit <= 0 or state not in FINISHED:
+            return
+        if state == STATE_COMPLETED:
+            self._fail_streak.pop(robot_id, None)
+            return
+        robot = self.robots.get(robot_id)
+        if state != STATE_FAILED or error_code == ERROR_CANCELED or robot is None:
+            return
+        xy = robot.info.xy
+        at, count = self._fail_streak.get(robot_id, (xy, 0))
+        if math.dist(xy, at) > self.config.stuck_release_m:
+            at, count = xy, 0
+        self._fail_streak[robot_id] = (at, count + 1)
+        if count + 1 >= limit:
+            self._stuck_at[robot_id] = xy
+            self.quarantine.add(robot_id)
 
     # ---- 출력 ----
 
@@ -1378,7 +1409,8 @@ class Dispatcher:
         return out
 
     def stuck_robots(self) -> dict[str, tuple[float, float]]:
-        """복귀가 끝내 실패해 격리한 로봇 → 그때 위치. stuck_release_m 넘게 움직이면 빠진다."""
+        """갇힌 것으로 보고 격리한 로봇(복귀가 끝내 실패, 같은 자리에서 연달아 실패) → 그때 위치.
+        stuck_release_m 넘게 움직이면 빠진다."""
         return dict(self._stuck_at)
 
     def _not_standing_on(self, base: Optional[Callable[[RobotInfo, TaskInfo], bool]],

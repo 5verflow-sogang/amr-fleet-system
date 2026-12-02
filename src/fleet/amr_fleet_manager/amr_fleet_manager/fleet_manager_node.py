@@ -159,6 +159,7 @@ class FleetManager(Node):
             retry_loaded_on_same_robot=self.declare_parameter('assignment.retry_loaded_on_same_robot', True).value,
             standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
             idle_return_s=self.declare_parameter('assignment.idle_return_s', 10.0).value,
+            stuck_after_failures=self.declare_parameter('assignment.stuck_after_failures', 3).value,
             cost_fn=self.declare_parameter('assignment.cost_fn', 'euclidean').value,
             congestion_weight=self.declare_parameter('assignment.congestion_weight', 3.0).value,
             congestion_timeout_s=self.declare_parameter('assignment.congestion_timeout_s', 3.0).value,
@@ -564,7 +565,8 @@ class FleetManager(Node):
         for robot_id in sorted(set(stuck) - self._stuck):
             x, y = stuck[robot_id]
             self.get_logger().error(
-                f'{robot_id}: 대기 위치 복귀가 실패했다 ({x:.2f}, {y:.2f}). 갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
+                f'{robot_id}: 대기 위치 복귀가 실패했거나 같은 자리에서 작업이 연달아 실패했다 ({x:.2f}, {y:.2f}). '
+                '갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
         for robot_id in sorted(self._stuck - set(stuck)):
             self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
         self._stuck = set(stuck)

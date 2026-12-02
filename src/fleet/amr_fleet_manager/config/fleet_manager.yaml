@@ -32,6 +32,10 @@ fleet_manager:
       # 한 번도 일하지 않은 로봇은 보내지 않는다 (시연 1-1·1-2의 입구 옆·매장 앞 로봇은 그대로 기다린다).
       # 0이면 끈다 (충전 뒤에만 돌아간다, launch 인자 idle_return_s). 대기 위치가 없으면(stations_file 없음) 쓰지 않는다
       idle_return_s: 10.0
+      # 같은 자리(0.5 m 안)에서 작업이 이 횟수만큼 연달아 실패하면(취소 제외) 그 로봇을 갇힌 것으로 보고 격리한다. 0.5 m 넘게
+      # 움직이면 푼다. 큐가 밀려 있으면 실패한 로봇이 10 s 안에 다음 배송을 받아 복귀가 나가지 않으므로, 위의 복귀 실패
+      # 판정만으로는 못 잡는다 (11/30 restaurant_soak 4호: 76건을 받아 모두 실패). 0이면 끈다 (launch 인자 stuck_after_failures)
+      stuck_after_failures: 3
       # 비용 함수. euclidean: 로봇 → 작업 시작점 직선 거리 /
       # congestion: 직선 거리 + congestion_weight × Σ(혼잡도 × 그 직선이 혼잡 구역 안을 지나는 길이) (식당 시연 1-1).
       # congestion이면 /fleet/congestion(혼잡도 노드)을 구독한다. 아직 못 받았으면 euclidean과 같다.

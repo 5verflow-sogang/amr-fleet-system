@@ -1851,6 +1851,87 @@ def test_robot_whose_return_failed_is_stuck_and_gets_no_tasks_until_it_moves():
     assert [c.task_id for c in d.assign(31.0)[0]] == ['t3']
 
 
+def _fail_delivery(d, robot_id, now):
+    """robot_id가 방금 받은 배송을 시작했다가 실패했다고 보고한다. 그 task_id."""
+    task_id = d.robots[robot_id].task_id
+    assert task_id, d.robots[robot_id]
+    d.on_status(task_id, robot_id, STATE_IN_PROGRESS, now=now)
+    d.on_status(task_id, robot_id, STATE_FAILED, now=now)
+    return task_id
+
+
+def test_robot_failing_deliveries_in_one_place_with_a_backlog_is_stuck_after_three():
+    # 11/30 restaurant_soak 4호: 큐가 밀려 있어 실패한 로봇이 10 s 안에 다음 배송을 받았다. 복귀가 나가지 않아 복귀 실패
+    # 판정에 안 걸리고 76건을 받아 모두 실패했다 (#394 리뷰)
+    d = _on(stuck_after_failures=3)
+    d.update_robot(robot('amr_01', (8.5, -4.2)), '', 0.0)
+    for i in range(6):
+        d.add_task(replace(task(f't{i}', (10.0 + i, 0.0), created=float(i)), dropoff_xy=(30.0 + 2 * i, 0.0)))
+    failed = []
+    for step in range(3):
+        now = 5.0 * step
+        d.update_robot(robot('amr_01', (8.5 + 0.05 * step, -4.2)), '', now)   # 조금씩 밀려도 같은 자리
+        assert d.plan_charging(now) == []                                      # 복귀는 나가지 않는다 (10 s 전에 또 받는다)
+        d.assign(now)
+        assert d.stuck_robots() == {}
+        failed.append(_fail_delivery(d, 'amr_01', now + 1.0))
+    assert d.stuck_robots() == {'amr_01': (8.6, -4.2)}
+    assert failed == ['t0', 't0', 't1']                                        # t0은 재시도 한 번 뒤 실패로 남는다
+    d.update_robot(robot('amr_01', (8.6, -4.2)), '', 20.0)
+    assert d.assign(20.0)[0] == [] and d.plan_charging(31.0) == []             # 배송도 복귀도 주지 않는다
+    # 다른 로봇은 밀린 작업을 받는다. 갇힌 로봇은 0.5 m 넘게 움직이면 다시 후보다
+    d.update_robot(robot('amr_02', (0.0, 0.0)), '', 32.0)
+    assert [c.robot_id for c in d.assign(32.0)[0]] == ['amr_02']
+    d.update_robot(robot('amr_01', (9.5, -4.2)), '', 33.0)
+    assert d.stuck_robots() == {}
+    assert [c.robot_id for c in d.assign(33.0)[0]] == ['amr_01']
+
+
+def _step(d, xy, now):
+    """amr_01이 xy에서 now에 살아 있고(robot_timeout_s), 큐에서 다음 배송을 받는다."""
+    d.update_robot(robot('amr_01', xy), '', now)
+    d.assign(now)
+
+
+def test_failure_streak_restarts_after_a_completion_or_a_move_and_ignores_cancels():
+    d = _on(stuck_after_failures=3)
+    here = (8.5, -4.2)
+    for i in range(8):
+        d.add_task(replace(task(f't{i}', (10.0 + i, 0.0), created=float(i)), dropoff_xy=(30.0 + 2 * i, 0.0)))
+    _step(d, here, 0.0)
+    _fail_delivery(d, 'amr_01', 1.0)
+    _step(d, here, 2.0)
+    _fail_delivery(d, 'amr_01', 3.0)                                           # 두 번 실패
+    _step(d, here, 4.0)
+    d.on_status(d.robots['amr_01'].task_id, 'amr_01', STATE_COMPLETED, now=5.0)    # 완료: 다시 센다
+    _step(d, here, 6.0)
+    _fail_delivery(d, 'amr_01', 7.0)
+    _step(d, here, 8.0)
+    _fail_delivery(d, 'amr_01', 9.0)                                           # 두 번 실패
+    _step(d, (20.0, 0.0), 10.0)                                                # 0.5 m 넘게 움직였다: 다시 센다
+    _fail_delivery(d, 'amr_01', 11.0)
+    _step(d, (20.0, 0.0), 12.0)
+    d.on_status(d.robots['amr_01'].task_id, 'amr_01', STATE_FAILED, ERROR_CANCELED, now=13.0)   # 취소는 세지 않는다
+    _step(d, (20.0, 0.0), 14.0)
+    _fail_delivery(d, 'amr_01', 15.0)                                          # 움직인 뒤 두 번째 실패
+    assert d.stuck_robots() == {}
+    _step(d, (20.0, 0.0), 16.0)
+    _fail_delivery(d, 'amr_01', 17.0)
+    assert d.stuck_robots() == {'amr_01': (20.0, 0.0)}
+
+
+def test_failure_streak_is_off_by_default():
+    d = _on()
+    for i in range(4):
+        d.add_task(replace(task(f't{i}', (10.0 + i, 0.0), created=float(i)), dropoff_xy=(30.0 + 2 * i, 0.0)))
+    for step in range(5):
+        _step(d, (8.5, -4.2), float(step))
+        _fail_delivery(d, 'amr_01', step + 0.5)
+    assert d.stuck_robots() == {}
+    with pytest.raises(ValueError):
+        make(stuck_after_failures=-1)
+
+
 # ---- 수시 충전(#377)과 같이 ----
 
 def test_idle_return_works_under_opportunity_policy_for_robots_not_sent_to_charge():

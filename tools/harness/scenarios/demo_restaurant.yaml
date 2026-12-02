@@ -69,6 +69,10 @@ params:
   # 좁은 통로 구역 허가: 지도에서 찾은 구역(amr_fleet_manager config/zones_restaurant.yaml)에 한 대씩 들어간다.
   # 기본 끔 - 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 (포스터 수치는 끔으로 쟀다)
   permit_zones: "false"
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (#394)는 시연에서 끈다. 켜면 시작 작업을 마친 로봇이 북동쪽 대기 구역으로 가서
+  # 장면 배치가 달라진다 (1-1·1-2·2a·2b 수치는 이 둘 없이 쟀다). 4시간 운용(restaurant_soak)은 켠다
+  idle_return_s: "0"
+  standing_radius_m: "0"
 processes:
   - name: stack
     cmd: >-
@@ -83,6 +87,7 @@ processes:
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       zone_client:={permit_zones} zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml
       zone_stop_margin_m:=1.0
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:
