@@ -2036,6 +2036,18 @@ def test_loaded_retry_waits_for_its_robot_and_keeps_other_tasks_off_it():
     assert sorted((c.robot_id, c.task_id) for c in commands) == [('amr_01', 't1'), ('amr_02', 't2')]
 
 
+def test_robot_waiting_for_its_loaded_retry_is_not_sent_to_a_wait_station_first():
+    # #396 리뷰: 재시도보다 복귀·충전이 먼저 나가면 로봇이 그 작업을 받으며 실은 짐을 잊고, 재시도는 픽업부터 다시 한다
+    d = _on()
+    _loaded_failure(d)
+    assert 'amr_01' in d._reserved()
+    for rid, xy in (('amr_01', (40.0, 40.0)), ('amr_02', (0.5, 0.0))):
+        d.update_robot(robot(rid, xy), '', 14.0)
+    assert [o.robot_id for o in d.plan_charging(14.0)] == []           # 10 s 쉬었어도 복귀를 내지 않는다
+    assert [(c.robot_id, c.task_id) for c in d.assign(14.0)[0]] == [('amr_01', 't1')]
+    assert 'amr_01' not in d._reserved()
+
+
 def test_loaded_retry_falls_back_to_the_queue_when_its_robot_is_gone_or_rejects():
     d = make(reclaim_timeout_s=5.0)
     _loaded_failure(d)

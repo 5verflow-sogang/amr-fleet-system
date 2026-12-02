@@ -1438,7 +1438,16 @@ class Dispatcher:
         return not robot.task_id and not robot.decentral and now - robot.last_seen <= self.config.robot_timeout_s
 
     def _reserved(self) -> set[str]:
-        """아직 보내지 않은 충전 작업이 기다리는 로봇, 인터럽트로 충전하러 갈 로봇 (다른 작업을 주지 않는다).
+        """다른 작업을 주지 않는 로봇: 서버가 낸 충전이 기다리는 로봇(_charge_reserved), 짐을 실은 채 재시도를 기다리는 로봇.
+
+        재시도를 기다리는 로봇(retry_robot)에게 충전·복귀를 먼저 내면 그 작업을 받는 순간 로봇이 실은 짐을 잊어
+        (amr_bt held_cargo) 픽업부터 다시 한다 (#396 리뷰).
+        """
+        return self._charge_reserved() | {t.retry_robot for t in self.tasks.values()
+                                          if t.retry_robot and not t.assignee and t.state == STATE_PENDING}
+
+    def _charge_reserved(self) -> set[str]:
+        """아직 보내지 않은 충전 작업이 기다리는 로봇, 인터럽트로 충전하러 갈 로봇.
 
         수시 충전의 기회 충전 예약은 넣지 않는다: 그 로봇이 일반 업무를 맡으면 예약을 지운다 (plan_opportunity).
         """
@@ -1545,7 +1554,7 @@ class Dispatcher:
         (다른 로봇이 픽업부터 한다). 서버가 낸 충전이 기다리는 로봇은 그 충전 뒤에 본다.
         """
         commands, rows = [], []
-        reserved = self._reserved()
+        reserved = self._charge_reserved()
         for t in self.tasks.values():
             if not t.retry_robot or t.assignee or t.state != STATE_PENDING:
                 continue
