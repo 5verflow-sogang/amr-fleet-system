@@ -231,6 +231,56 @@ struct DwaConfig
   double escape_time = 2.0;
 };
 
+// 같은 자리에서 탈출을 되풀이하지 않게 세는 장부 (DwaController가 쓴다). 물러난 뒤 평소 주행이 같은 자리로 다시
+// 들어가면 "섬 → 탈출 → 섬"이 이어진다 (12/2 restaurant_soak 스모크: 탈출 20번 중 9번이 같은 로봇이 1 m 안에서
+// 120 s 안에 다시 한 것, 마주 선 로봇들 사이). 첫 탈출 자리에서 radius (m) 안, 마지막 탈출 뒤 reset_s (s) 안에 시작한
+// 탈출을 한 묶음으로 세고, 묶음이 max_repeats번이면 더 시작하지 않는다. 자리를 벗어나거나 reset_s가 지나면 새 묶음이다.
+// max_repeats 0 이하면 세지 않는다 (늘 허용).
+class EscapeRepeatLimit
+{
+public:
+  EscapeRepeatLimit() = default;
+  EscapeRepeatLimit(int max_repeats, double radius, double reset_s)
+  : max_repeats_(max_repeats), radius_(radius), reset_s_(reset_s) {}
+
+  // (x, y)에서 now (s)에 탈출을 시작해도 되는지
+  bool allowed(double x, double y, double now) const
+  {
+    return max_repeats_ <= 0 || !sameSeries(x, y, now) || count_ < max_repeats_;
+  }
+
+  // 탈출을 시작했다
+  void started(double x, double y, double now)
+  {
+    if (sameSeries(x, y, now)) {
+      ++count_;
+    } else {
+      x_ = x;
+      y_ = y;
+      count_ = 1;
+    }
+    last_ = now;
+  }
+
+  int count() const {return count_;}
+
+private:
+  bool sameSeries(double x, double y, double now) const
+  {
+    const double dx = x - x_;
+    const double dy = y - y_;
+    return count_ > 0 && dx * dx + dy * dy <= radius_ * radius_ && now - last_ <= reset_s_;
+  }
+
+  int max_repeats_ = 0;
+  double radius_ = 0.0;
+  double reset_s_ = 0.0;
+  double x_ = 0.0;
+  double y_ = 0.0;
+  double last_ = 0.0;
+  int count_ = 0;
+};
+
 // 경로 위에서 로봇에 가장 가까운 점부터 누적 거리가 distance 이상이 되는 첫 점
 // (amr_nav2_plugins selectLookaheadWaypoint와 같은 규칙). 경로가 그보다 짧으면 마지막 점.
 struct PathTarget

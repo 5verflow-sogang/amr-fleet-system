@@ -5,7 +5,7 @@
 # 결과: Nav2 결과(logs/driver.log), logs/system.log의 "DWA 탈출 시작/끝"·"유효한 궤적을 못 찾아"·"Collision Ahead" 줄, rosbag
 #
 #   tools/harness/docker_run.sh restaurant_escape -n 3
-#   tools/harness/docker_run.sh restaurant_escape -n 3 --set escape_after_s=0.0 --label off    # 탈출 끔 비교
+#   tools/harness/docker_run.sh restaurant_escape -n 3 --set escape_speed=0.0 --label off    # 탈출 끔 비교
 name: restaurant_escape
 packages: amr_bringup
 num_robots: 1
@@ -18,8 +18,8 @@ params:
   goal_x: "8.0"
   goal_y: "4.2"
   goal_qz: "0.7071068"
-  # 유효 궤적이 이 시간 [s] 넘게 없으면 탈출 (0이면 끔)
-  escape_after_s: "3.0"
+  # 탈출 속도 [m/s] (0이면 끔). 켜는 시간(escape_after_s 3 s)은 식당 프로필이 정해서 여기서는 속도로 끈다
+  escape_speed: "0.05"
   tracking: "true"
   safety: "true"
   after_goal_s: 3
@@ -47,7 +47,7 @@ processes:
     stop_first: true
 config_patch:
   amr_bringup/config/nav2_params.yaml:
-    controller_server.ros__parameters.DWA.escape_after_s: "{escape_after_s}"
+    controller_server.ros__parameters.DWA.escape_speed: "{escape_speed}"
 driver:
   mode: command
   use_sim_time: true

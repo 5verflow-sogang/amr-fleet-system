@@ -2190,6 +2190,34 @@ TEST(DwaPlannerTest, EscapeDisabledByZeroSpeed)
     DwaStatus::kNoValidTrajectory);
 }
 
+// 같은 자리에서 세 번까지만 탈출하고, 자리를 벗어나거나 시간이 지나면 다시 센다
+TEST(EscapeRepeatLimitTest, StopsAfterMaxRepeatsInOnePlaceAndStartsOverElsewhereOrLater)
+{
+  amr_planning_core::EscapeRepeatLimit limit(3, 1.0, 60.0);
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(limit.allowed(2.0, 2.0, 10.0 * i));
+    limit.started(2.0 + 0.1 * i, 2.0, 10.0 * i);    // 물러난 만큼 조금씩 다른 자리
+  }
+  EXPECT_EQ(limit.count(), 3);
+  EXPECT_FALSE(limit.allowed(2.3, 2.0, 30.0));      // 같은 자리 네 번째
+  EXPECT_FALSE(limit.allowed(2.9, 2.0, 79.0));      // 첫 자리에서 1 m 안, 마지막 탈출 뒤 60 s 안
+  EXPECT_TRUE(limit.allowed(3.2, 2.0, 30.0));       // 1 m 넘게 벗어났다
+  EXPECT_TRUE(limit.allowed(2.3, 2.0, 81.0));       // 마지막 탈출(20 s) 뒤 60 s가 지났다
+  limit.started(2.3, 2.0, 81.0);
+  EXPECT_EQ(limit.count(), 1);
+}
+
+// max_repeats 0이면 세지 않는다
+TEST(EscapeRepeatLimitTest, ZeroMaxRepeatsNeverBlocks)
+{
+  amr_planning_core::EscapeRepeatLimit limit(0, 1.0, 60.0);
+  for (int i = 0; i < 10; ++i) {
+    EXPECT_TRUE(limit.allowed(2.0, 2.0, 1.0 * i));
+    limit.started(2.0, 2.0, 1.0 * i);
+  }
+  EXPECT_TRUE(amr_planning_core::EscapeRepeatLimit().allowed(0.0, 0.0, 0.0));
+}
+
 // 탈출 명령을 따라가면 풋프린트가 장애물에서 떨어지고, 그 뒤에는 평소 탐색이 궤적을 찾는다
 TEST(DwaPlannerTest, EscapeClosedLoopFreesTheFootprintAndNormalSearchResumes)
 {

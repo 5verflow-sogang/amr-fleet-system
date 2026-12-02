@@ -25,6 +25,9 @@ _RESTAURANT_MAX_V = 0.8
 # 폭 1.0 m 빈틈(aisle_5, 풋프린트 옆이 늘 내접 팽창 안) 입구 앞에 서 있던 로봇이 빠른 샘플만 손해를 봐 1.25 cm/s로 20~40 s
 # 기어갔다 (11/29 restaurant_aisle 북쪽행 3회 모두, navigation.md 4-13)
 _RESTAURANT_CLEARANCE_COMMON_LENGTH = True
+# DWA 탈출(장애물 0.20 m 안에서 이 시간 [s] 못 움직이면 느리게 물러난다, nav2_params.yaml DWA.escape_after_s)은 식당만 켠다.
+# 의자·테이블에 2~8 cm로 붙은 로봇이 몇 시간 섰다 (11/30 restaurant_soak). 물류센터 Nav KPI는 이 동작 없이 쟀다
+_RESTAURANT_ESCAPE_AFTER_S = 3.0
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
@@ -59,6 +62,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'footprint_half_width': _RESTAURANT_HALF_WIDTH,
             'max_v': _RESTAURANT_MAX_V,
             'clearance_common_length': _RESTAURANT_CLEARANCE_COMMON_LENGTH,
+            'escape_after_s': _RESTAURANT_ESCAPE_AFTER_S,
         },
     }
 

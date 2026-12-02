@@ -86,6 +86,14 @@ void DwaController::configure(
   declareAndGet(node, prefix + "escape_after_s", escape_after_s_);
   declareAndGet(node, prefix + "escape_clear_margin", escape_clear_margin_);
   declareAndGet(node, prefix + "escape_max_s", escape_max_s_);
+  int escape_max_repeats = 3;
+  double escape_repeat_radius = 1.0;
+  double escape_repeat_reset_s = 60.0;
+  declareAndGet(node, prefix + "escape_max_repeats", escape_max_repeats);
+  declareAndGet(node, prefix + "escape_repeat_radius", escape_repeat_radius);
+  declareAndGet(node, prefix + "escape_repeat_reset_s", escape_repeat_reset_s);
+  escape_repeats_ = amr_planning_core::EscapeRepeatLimit(
+    escape_max_repeats, escape_repeat_radius, escape_repeat_reset_s);
   AvoidModeParams avoid;
   avoid.enabled = config.avoid_mode_enabled;
   declareAndGet(node, prefix + "avoid_ttc_enter_s", avoid.enter_ttc_s);
@@ -394,7 +402,7 @@ geometry_msgs::msg::TwistStamped DwaController::computeVelocityCommands(
       planner_->avoidFallbackCount());
   }
 
-  if (escapeCommand(state, grid, velocity, command.status, command.v, command.w, cmd_vel)) {
+  if (escapeCommand(state, grid, velocity, command.status, cmd_vel)) {
     return cmd_vel;
   }
 
@@ -422,15 +430,15 @@ geometry_msgs::msg::TwistStamped DwaController::computeVelocityCommands(
 
 bool DwaController::escapeCommand(
   const amr_planning_core::RobotState & state, const amr_planning_core::Grid & grid,
-  const geometry_msgs::msg::Twist & velocity, amr_planning_core::DwaStatus status, double v,
-  double w, geometry_msgs::msg::TwistStamped & cmd_vel)
+  const geometry_msgs::msg::Twist & velocity, amr_planning_core::DwaStatus status,
+  geometry_msgs::msg::TwistStamped & cmd_vel)
 {
   // 풋프린트가 이미 장애물 칸에 닿아 있으면 DWA는 멀어지는 궤적도 첫 점부터 충돌로 버리고(kNoValidTrajectory),
   // 닿지 않고 몇 cm 앞이면 제자리 회전을 고르지만 안전 노드가 그 회전을 막는다. Nav2 후진·회전 복구도 "Collision
   // Ahead"로 시작하지 않는다. 둘 다 "움직이려는데 서 있다"로 보인다. 속도 제한(speed_limit)은 걸지 않는다 - 탈출
   // 속도가 그보다 느리다. 사람은 뒤의 안전 노드가 그대로 막는다
   const rclcpp::Time none(0, 0, RCL_ROS_TIME);
-  if (escape_after_s_ <= 0.0) {
+  if (escape_after_s_ <= 0.0 || planner_->config().escape_speed <= 0.0) {
     return false;
   }
   const rclcpp::Time now = node_.lock()->now();
@@ -458,8 +466,6 @@ bool DwaController::escapeCommand(
   // 후보가 다 걸러지고 "서 있기"만 유효 궤적으로 남아 DWA가 0을 낸다 (12/2 restaurant_escape: 테이블 7 cm 앞, 4분 내내
   // 0 명령, "유효한 궤적을 못 찾아" 로그는 한 번도 없었다)
   const bool trying = status != amr_planning_core::DwaStatus::kGoalReached;
-  (void)v;
-  (void)w;
   const bool moving = std::abs(velocity.linear.x) > 0.01 || std::abs(velocity.angular.z) > 0.03;
   if (!trying || moving) {
     stalled_since_ = none;
@@ -471,13 +477,28 @@ bool DwaController::escapeCommand(
   if (!near || (now - stalled_since_).seconds() < escape_after_s_) {
     return false;
   }
-  const amr_planning_core::DwaCommand escape = planner_->computeEscapeCommand(state, grid);
-  if (escape.status != amr_planning_core::DwaStatus::kOk) {
+  // 아래 두 경우는 탈출이 꺼진 것과 로그로 구분되게 남긴다 (#395 리뷰: 옆면이 벤치에 1.4 cm로 붙은 로봇은 후보 여섯
+  // 개가 모두 버려져 시작하지 못했고 로그가 없었다)
+  const double stalled = (now - stalled_since_).seconds();
+  if (!escape_repeats_.allowed(state.x, state.y, now.seconds())) {
+    RCLCPP_INFO_THROTTLE(
+      logger_, *node_.lock()->get_clock(), 5000,
+      "DWA 탈출 안 함: 같은 자리에서 %d번 했다 (장애물 %.2f m 안에서 %.1f s 못 움직임)",
+      escape_repeats_.count(), escape_clear_margin_, stalled);
     return false;
   }
+  const amr_planning_core::DwaCommand escape = planner_->computeEscapeCommand(state, grid);
+  if (escape.status != amr_planning_core::DwaStatus::kOk) {
+    RCLCPP_INFO_THROTTLE(
+      logger_, *node_.lock()->get_clock(), 5000,
+      "DWA 탈출 못 함: 더 멀어질 후보 없음 (장애물 %.2f m 안에서 %.1f s 못 움직임)",
+      escape_clear_margin_, stalled);
+    return false;
+  }
+  escape_repeats_.started(state.x, state.y, now.seconds());
   RCLCPP_WARN(
     logger_, "DWA 탈출 시작: 장애물 %.2f m 안에서 %.1f s 못 움직였다 (%s, v %.2f m/s, w %.2f rad/s)",
-    escape_clear_margin_, (now - stalled_since_).seconds(),
+    escape_clear_margin_, stalled,
     status == amr_planning_core::DwaStatus::kNoValidTrajectory ? "유효 궤적 없음" : "서 있기만 유효하거나 명령이 막힘",
     escape.v, escape.w);
   escape_started_ = now;
