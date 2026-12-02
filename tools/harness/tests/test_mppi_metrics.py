@@ -228,3 +228,20 @@ def test_stop_breakdown_splits_critical_time_by_cause_and_counts_recoveries():
     assert r3['by_cause']['other']['time'] == pytest.approx(2.5)
     assert out['by_cause']['static']['count'] == 1
     assert out['top_spots'][0]['cause'] == 'other'
+
+
+def test_stop_breakdown_drops_stops_before_measurement_window():
+    # 띄우는 중 scan이 오기 전 정지(scan 끊김)는 측정 구간 밖: 다 앞이면 빼고, 걸치면 구간 시작부터 센다
+    log = mm.parse_stop_log([
+        '[safety_node-1] [WARN] [90.0] [amr_01.safety]: CRITICAL (limit 0.0): scan 끊김',
+        '[safety_node-1] [INFO] [94.0] [amr_01.safety]: NORMAL (limit inf): ',
+        '[safety_node-2] [WARN] [96.0] [amr_02.safety]: CRITICAL (limit 0.0): scan 끊김',
+        '[safety_node-2] [INFO] [104.0] [amr_02.safety]: NORMAL (limit inf): ',
+    ])
+    gt = {'amr_01': [(10.0, 0.0, 0.0, 0.0), (20.0, 0.0, 0.0, 0.0)],
+          'amr_02': [(10.0, 9.0, 0.0, 0.0), (20.0, 9.0, 0.0, 0.0)]}
+    to_sim = mm.ClockMap([(80.0, 5.0), (120.0, 15.0)])      # 벽시계 4 s에 시뮬 1 s, 벽 100 = 시뮬 10
+    out = mm.stop_breakdown(log, gt, to_sim, None, window_start=10.0)
+    assert out['robots']['amr_01']['by_cause'] == {}
+    assert out['robots']['amr_02']['by_cause']['other']['time'] == pytest.approx(1.0)
+    assert 'unknown' not in out['by_cause']

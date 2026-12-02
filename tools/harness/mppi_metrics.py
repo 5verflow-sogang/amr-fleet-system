@@ -479,13 +479,19 @@ def classify_stop(rid, t, gt, occupied):
     return 'other', x, y
 
 
-def stop_breakdown(log, gt, to_sim, occupied=None):
-    """(e) 로봇별 안전 정지(CRITICAL) 시간을 원인별로, 진행 실패·복구 횟수, 정지가 몰린 자리. 시간은 시뮬레이션 초."""
+def stop_breakdown(log, gt, to_sim, occupied=None, window_start=None):
+    """(e) 로봇별 안전 정지(CRITICAL) 시간을 원인별로, 진행 실패·복구 횟수, 정지가 몰린 자리. 시간은 시뮬레이션 초.
+    window_start(시뮬 s)보다 앞은 자른다: 띄우는 중 scan이 오기 전 정지(scan 끊김)는 측정 구간 밖이다
+    (12/3 integ1: 시작 전 3·4호 29 s가 '위치 모름'으로 잡혔다)."""
     robots, spots = {}, {}
     for rid in sorted(set(log['safety']) | set(log['progress_fail']) | set(log['recovery'])):
         by_cause = {}
         for start, end, detail in critical_episodes(log['safety'].get(rid, []), log['end']):
             t0, t1 = to_sim(start), to_sim(end)
+            if window_start is not None:
+                if t1 <= window_start:
+                    continue
+                t0 = max(t0, window_start)
             cause, x, y = classify_stop(rid, t0, gt, occupied)
             c = by_cause.setdefault(cause, {'count': 0, 'time': 0.0})
             c['count'] += 1
@@ -687,7 +693,9 @@ def main(argv=None):
         with log.open(encoding='utf-8', errors='replace') as f:
             lines = f.readlines()
         missed = count_missed_rate(lines)
-        summary['stops'] = stop_breakdown(parse_stop_log(lines), data['gt'], ClockMap(data.get('clock', [])), occupied)
+        starts = [series[0][0] for series in data['gt'].values() if series]
+        summary['stops'] = stop_breakdown(parse_stop_log(lines), data['gt'], ClockMap(data.get('clock', [])), occupied,
+                                          window_start=min(starts) if starts else None)
     else:
         print(f'로그 없음: {log} (제어 주기 놓침은 세지 않음)', file=sys.stderr)
         missed = {'total': None, 'by_robot': {}}
