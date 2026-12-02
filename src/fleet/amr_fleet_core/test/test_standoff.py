@@ -153,3 +153,38 @@ def test_no_order_when_everyone_boxed_in():
     feed(det, 'amr_03', -0.9, 0.0, active=False)
     feed(det, 'amr_04', 1.55, 0.0, active=False)
     assert det.check(30.0, no_priority) == []
+
+
+def feed_waiting(det, robot, x, y, yaw, waiting_for, t1=30.0):
+    t = 0.0
+    while t <= t1 + 1e-9:
+        det.update(robot, t, x, y, yaw, True, True, waiting_for=waiting_for)
+        t += 0.5
+
+
+def test_permit_waiter_blocking_the_holders_exit_yields_first():
+    """허가를 기다리는 amr_02가 좁은 통로에서 나오는 점유 로봇 amr_01의 길을 막고 섰다: 원(허가 ↔ 몸)이라 대기 로봇이
+    물러난다. 우선순위가 낮은 쪽(amr_01, 작업 우선순위 0)보다 대기 로봇이 먼저다."""
+    det = StandoffDetector(CFG)
+    feed(det, 'amr_01', 0.0, 0.0, yaw=0.0)                               # 통로 안, 동쪽 출구를 본다
+    feed_waiting(det, 'amr_02', 0.7, 0.0, math.pi, waiting_for=('amr_01',))  # 출구 앞, 통로를 본다
+    prio = {'amr_01': 0, 'amr_02': 5}
+    [o] = det.check(30.0, prio.get)
+    assert (o.robot_id, o.yield_to, o.direction) == ('amr_02', 'amr_01', BACK)
+
+
+def test_permit_waiters_in_line_are_not_a_standoff():
+    """같은 입구 앞에 줄 선 대기 로봇끼리는 묶지 않는다 (줄 서기는 정상)."""
+    det = StandoffDetector(CFG)
+    feed(det, 'amr_01', 5.0, 0.0)                                         # 통로 안 점유 로봇, 멀리
+    feed_waiting(det, 'amr_02', 0.0, 0.0, 0.0, waiting_for=('amr_01',))
+    feed_waiting(det, 'amr_03', -0.7, 0.0, 0.0, waiting_for=('amr_01',))
+    assert det.check(30.0, no_priority) == []
+
+
+def test_permit_waiter_near_an_unrelated_robot_is_not_grouped():
+    det = StandoffDetector(CFG)
+    feed(det, 'amr_01', 5.0, 0.0)
+    feed_waiting(det, 'amr_02', 0.0, 0.0, 0.0, waiting_for=('amr_01',))
+    feed(det, 'amr_03', 0.7, 0.0, yaw=math.pi)                            # 점유 로봇이 아닌 이웃
+    assert det.check(30.0, no_priority) == []

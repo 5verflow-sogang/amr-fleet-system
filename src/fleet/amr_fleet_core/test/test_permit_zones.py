@@ -99,8 +99,26 @@ def test_committed_restaurant_zones_match_the_map(restaurant):
     """지도나 정차 자리를 바꾸면 zones_restaurant.yaml을 다시 만든다 (모듈 설명의 명령)."""
     _, _, zones = restaurant
     header = pz.HEADER.format(map=RESTAURANT_MAP.name, stations='stations_restaurant.yaml', max_width=pz.MAX_WIDTH_M,
-                              min_length=pz.MIN_LENGTH_M, end_margin=pz.END_MARGIN_M)
+                              min_length=pz.MIN_LENGTH_M, end_margin=pz.END_MARGIN_M, capacity=pz.ONE_WAY_CAPACITY)
     assert (FLEET_CONFIG / 'zones_restaurant.yaml').read_text(encoding='utf-8') == pz.to_yaml(zones, header)
+
+
+def test_two_way_width_comes_from_the_body():
+    """두 대가 마주 지나갈 최소 폭 = 2 x (몸 폭 + 양옆 위치 오차) + 안전선 세 틈 (12/2 공통 약속)."""
+    assert pz.MAX_WIDTH_M == pytest.approx(2 * (0.537 + 2 * 0.05) + 3 * 0.05, abs=0.01)
+
+
+def test_restaurant_has_one_one_way_cross_with_four_entries(restaurant):
+    """식당 좁은 통로는 6인석 네 개 사이 + 자 통로 하나다 (남북 폭 1.0 m, 동서 1.0~1.05 m, 교차점 1.36 m).
+    동쪽 팔은 정차 자리 사이 최단 경로에 없지만 교차점이 좁은 칸이라 동서 통로가 한 덩어리로 이어져 덮인다.
+    그 밖의 통로(서쪽 1.5 m, 동쪽 1.85 m, 4인석 사이 1.8 m)는 허가 없다."""
+    from amr_fleet_core.traffic import openings
+    _, _, zones = restaurant
+    (zone,) = zones
+    assert sorted(side for _, side, _ in openings(zone.rects)) == ['E', 'N', 'S', 'W']
+    assert zone.bbox[0] > 5.0 and zone.bbox[1] < 10.7        # 서쪽(x 4.3~5.8)·동쪽(10.2~12.05) 넓은 통로 가운데는 밖
+    text = (FLEET_CONFIG / 'zones_restaurant.yaml').read_text(encoding='utf-8')
+    assert 'one_way: true' in text
 
 
 def test_restaurant_zone_covers_the_hand_drawn_central_aisle(restaurant):

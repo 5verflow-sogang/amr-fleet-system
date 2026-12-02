@@ -5,12 +5,13 @@ from __future__ import annotations
 import csv
 import time
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 import yaml
 from amr_fleet_core.traffic import ZoneSpec
 
 from .dispatcher import AssignmentRow
+from .task_gen import world_to_map
 
 ASSIGNMENTS_HEADER = ['timestamp', 'call_id', 'algorithm', 'cost_fn', 'task_id', 'robot_id', 'cost']
 FAULT_EVENTS_HEADER = ['time', 'event']
@@ -58,12 +59,29 @@ class AssignmentLog:
         self._file.close()
 
 
-def load_zones(path: str) -> list[ZoneSpec]:
-    """config/zones.yaml 형식의 구역 목록. 경로가 비면 빈 목록 (모든 구역 요청을 REJECTED)."""
+def load_zones(path: str, map_origin_in_world: Sequence[float] | None = None) -> list[ZoneSpec]:
+    """config/zones.yaml 형식의 구역 목록. 경로가 비면 빈 목록 (모든 구역 요청을 REJECTED).
+
+    one_way 구역은 입구를 로봇 위치(RobotState, map 좌표)로 정하므로 모양(area_world·areas_world, world 좌표)도 읽어
+    map 좌표로 옮긴다 (map_origin_in_world, 회전하면 네 모서리를 감싸는 사각형). 없으면 world = map으로 본다.
+    """
     if not path:
         return []
     data = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
-    return [ZoneSpec(str(z['id']), int(z.get('capacity', 1))) for z in data.get('zones') or []]
+    origin = list(map_origin_in_world) if map_origin_in_world is not None else [0.0, 0.0, 0.0]
+
+    def to_map(rect):
+        corners = [world_to_map((x, y, 0.0), origin) for x in rect[:2] for y in rect[2:]]
+        xs, ys = [p[0] for p in corners], [p[1] for p in corners]
+        return (min(xs), max(xs), min(ys), max(ys))
+
+    zones = []
+    for z in data.get('zones') or []:
+        rects = z.get('areas_world') or ([z['area_world']] if 'area_world' in z else [])
+        zones.append(ZoneSpec(str(z['id']), int(z.get('capacity', 1)),
+                              rects=tuple(to_map([float(v) for v in r]) for r in rects),
+                              one_way=bool(z.get('one_way', False))))
+    return zones
 
 
 def append_fault_event(path: str, event: str, now: float | None = None) -> float:

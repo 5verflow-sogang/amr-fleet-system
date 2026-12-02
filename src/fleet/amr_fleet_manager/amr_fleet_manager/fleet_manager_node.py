@@ -221,7 +221,8 @@ class FleetManager(Node):
         tick_s = self.declare_parameter('tick_s', 0.05).value
         self._epoch = next_epoch(self.declare_parameter('epoch_file', '').value)
         self._zones = ZoneManager(
-            load_zones(self.declare_parameter('traffic.zones_file', '').value),
+            # 구역 모양은 world 좌표라 스테이션과 같은 map 원점으로 옮긴다 (한 방향 구역의 입구를 RobotState로 본다)
+            load_zones(self.declare_parameter('traffic.zones_file', '').value, origin),
             lease_s=self.declare_parameter('traffic.lease_s', 5.0).value,
             release_timeout_s=self.declare_parameter('traffic.release_timeout_s', 30.0).value,
             deadlock_strategy=self.declare_parameter('traffic.deadlock_strategy', 'revoke').value)
@@ -334,16 +335,24 @@ class FleetManager(Node):
         else:
             self._dispatcher.zone_waiting.discard(msg.robot_id)
         self._dispatcher.update_robot(info, msg.current_task_id, self._now_sec())
+        # 한 방향 구역: 들어가기 전까지 입구를 위치로 다시 본다 (amr_fleet_core traffic/zones.py observe)
+        self._publish_grants(self._zones.observe(msg.robot_id, *info.xy, self._now_sec()))
         if self._standoff is not None:
             busy = msg.mode == RobotState.MODE_BUSY
-            # 묶음에 넣는 로봇: 대기 중이거나 이동 단계(move_*)인 로봇. 도킹·적재·충전 중, 오류·E-Stop, 구역 대기열에
-            # 선 로봇은 멈춰 있는 게 정상이다 (비킬 쪽 장애물로는 본다)
+            # 묶음에 넣는 로봇: 대기 중이거나 이동 단계(move_*)인 로봇. 도킹·적재·충전 중, 오류·E-Stop은 멈춰 있는 게
+            # 정상이다 (비킬 쪽 장애물로는 본다). 구역 대기열에 선 로봇은 자기가 기다리는 점유 로봇과만 묶는다:
+            # 그 점유 로봇이 나올 길을 막고 서 있으면 허가 기다림과 몸 막힘이 원을 이룬다 (standoff.py 모듈 설명)
             moving = not busy or self._phase.get(msg.robot_id, '').startswith('move_')
+            waiting_for = tuple(sorted({h for z in self._zones.zone_ids if msg.robot_id in self._zones.queue(z)
+                                        for h in self._zones.holders(z)}))
             queued = any(msg.robot_id in self._zones.queue(z) for z in self._zones.zone_ids)
             self._standoff.update(
                 msg.robot_id, self._now_sec(), msg.pose.position.x, msg.pose.position.y, yaw_of(msg.pose.orientation),
                 busy=busy,
-                active=msg.mode in (RobotState.MODE_IDLE, RobotState.MODE_BUSY) and moving and not queued)
+                # 대기열에 섰는데 기다릴 점유 로봇이 없으면(방향이 바뀌기를 기다림) 예전처럼 뺀다
+                active=msg.mode in (RobotState.MODE_IDLE, RobotState.MODE_BUSY) and moving
+                and (not queued or bool(waiting_for)),
+                waiting_for=waiting_for)
         self._assign()
 
     def _on_ack(self, msg: TaskAssignmentAck):
@@ -413,7 +422,10 @@ class FleetManager(Node):
         else:
             # ZoneRequest에는 우선순위가 없어 그 로봇이 맡은 작업의 priority를 쓴다 (교차로 우선순위)
             priority = self._dispatcher.robot_priority(msg.robot_id)
-            self._publish_grants(self._zones.request(msg.robot_id, msg.zone_id, msg.request_id, now, priority))
+            # 위치도 ZoneRequest에 없어 마지막 RobotState를 쓴다 (한 방향 구역의 입구)
+            robot = self._dispatcher.robots.get(msg.robot_id)
+            pose = robot.info.xy if robot is not None else None
+            self._publish_grants(self._zones.request(msg.robot_id, msg.zone_id, msg.request_id, now, priority, pose))
 
     # ---- 발행 ----
 

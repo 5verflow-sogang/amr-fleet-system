@@ -1,4 +1,4 @@
-"""지도에서 좁은 통로를 찾아 구역 허가(정원 1) 구역을 만든다. ROS 비의존.
+"""지도에서 좁은 통로를 찾아 구역 허가(한 방향) 구역을 만든다. ROS 비의존.
 
     PYTHONPATH=src/fleet/amr_fleet_core python3 -m amr_fleet_core.traffic.permit_zones \\
         src/localization/amr_mapping/maps/restaurant_gt.yaml \\
@@ -9,7 +9,8 @@
 상용 서빙·물류 로봇은 설치 기사가 지도에 "한 대만 들어가는 구역"을 손으로 그린다. 여기서는 후보를 지도에서 뽑고
 사람은 그림(--png)으로 확인만 한다. 결과 파일은 config/zones.yaml 형식이다(사각형 여러 개면 areas_world).
 
-1. 좁은 칸: 지름 max_width_m 원이 들어가지 못하는 빈 칸 (통로 폭 < max_width_m. 서빙 로봇 두 대가 엇갈리려면 1.07 m + 여유)
+1. 좁은 칸: 지름 max_width_m 원이 들어가지 못하는 빈 칸 (통로 폭 < max_width_m: 서빙 로봇 두 대가 마주 지나갈 최소 폭,
+   MAX_WIDTH_M 근거). 구역은 한 방향 허가(one_way)로 낸다 - 같은 방향으로 따라가는 로봇은 같이 들어간다
 2. 남북 통로와 동서 통로로 나눈다(칸마다 동서·남북 연속 빈 칸 줄 중 짧은 쪽이 폭 방향). 테이블 사이 '#'자 통로망을
    한 덩어리로 두면 감싸는 사각형이 테이블과 정차 자리까지 덮는다(11/28, 51 m²)
 3. 로봇이 다니는 곳만: 정차 자리 모든 쌍의 최단 경로(로봇 반폭만큼 벽에서 떨어진 칸, 8방향)가 min_length_m 이상
@@ -41,8 +42,17 @@ from scipy.sparse.csgraph import dijkstra
 
 Rect = Tuple[float, float, float, float]   # x_min, x_max, y_min, y_max (m)
 
-MAX_WIDTH_M = 1.3
 ROBOT_HALF_WIDTH_M = 0.2685     # 서빙 로봇 반폭 (amr_bringup nav2_profile, body:=serving)
+POSE_ERROR_M = 0.05             # 위치 오차 (식당 amcl p95 3~5 cm, 12/2 공통 약속)
+SAFETY_GAP_M = 0.05             # 안전선 (안전 노드 side_margin, 12/2 공통 약속)
+# 두 대가 마주 지나갈 수 있는 최소 폭: 로봇마다 몸 폭 + 양옆 위치 오차, 벽-로봇·로봇-로봇·로봇-벽 세 틈에 안전선
+#   2 x (0.537 + 2 x 0.05) + 3 x 0.05 = 1.424 m. 이보다 좁으면 한 번에 한 방향만 지나간다 (12/2, 전에는 1.3 m:
+#   BellaBot 두 대 1.07 m + 여유). 식당 교차점(1.36 m)이 이 기준에서 좁은 칸이 되어 동서 통로가 한 덩어리로 이어진다
+MAX_WIDTH_M = round(2 * (2 * ROBOT_HALF_WIDTH_M + 2 * POSE_ERROR_M) + 3 * SAFETY_GAP_M, 2)
+# 한 방향 구역의 같은 방향 정원. 몸 길이 0.565 m + 따라가는 간격이면 식당 남북 통로(구역 5.65 m)에 4대까지 줄 서지만,
+# 정원이 크면 반대쪽은 그만큼 오래 비기를 기다린다(줄이 다 나가는 시간). 5대 중 같은 방향 2대가 겹치는 경우(매장에서
+# 연달아 남쪽으로)를 받는 2로 둔다
+ONE_WAY_CAPACITY = 2
 MIN_LENGTH_M = 1.0
 END_MARGIN_M = 0.6
 SNAP_MAX_M = 0.5                # 정차 자리에서 이보다 멀리 있는 칸으로만 갈 수 있으면 지도·정차 자리가 어긋난 것
@@ -269,14 +279,15 @@ def permit_zones(grid: Grid, stations: Dict[str, Tuple[float, float]], *, max_wi
     return zones
 
 
-def to_yaml(zones: List[Zone], header: str) -> str:
+def to_yaml(zones: List[Zone], header: str, capacity: int = ONE_WAY_CAPACITY) -> str:
+    """구역마다 one_way: true (같은 입구로 들어온 로봇끼리 capacity대까지, amr_fleet_core traffic/zones.py)."""
     lines = [f'# {line}' if line else '#' for line in header.splitlines()] + ['zones:']
     if not zones:
         lines[-1] = 'zones: []'
     fmt = lambda r: f'[{r[0]:g}, {r[1]:g}, {r[2]:g}, {r[3]:g}]'     # noqa: E731
     for i, z in enumerate(zones, 1):
         where = ', '.join(z.stations) if z.stations else '없음'
-        lines += [f'  - id: narrow_{i:02d}', '    capacity: 1']
+        lines += [f'  - id: narrow_{i:02d}', '    one_way: true', f'    capacity: {capacity}']
         if len(z.rects) == 1:
             lines.append(f'    area_world: {fmt(z.rects[0])}')
         else:
@@ -324,6 +335,7 @@ def main(argv=None) -> int:
     p.add_argument('--max-width', type=float, default=MAX_WIDTH_M)
     p.add_argument('--min-length', type=float, default=MIN_LENGTH_M)
     p.add_argument('--end-margin', type=float, default=END_MARGIN_M)
+    p.add_argument('--capacity', type=int, default=ONE_WAY_CAPACITY, help='한 방향 구역의 같은 방향 정원')
     a = p.parse_args(argv)
 
     grid, stations = read_map(a.map_yaml), read_stations(a.stations_yaml)
@@ -331,8 +343,8 @@ def main(argv=None) -> int:
     zones = permit_zones(grid, stations, max_width_m=a.max_width, min_length_m=a.min_length,
                          end_margin_m=a.end_margin, debug=debug)
     header = HEADER.format(map=a.map_yaml.name, stations=a.stations_yaml.name, max_width=a.max_width,
-                           min_length=a.min_length, end_margin=a.end_margin)
-    a.out.write_text(to_yaml(zones, header), encoding='utf-8')
+                           min_length=a.min_length, end_margin=a.end_margin, capacity=a.capacity)
+    a.out.write_text(to_yaml(zones, header, a.capacity), encoding='utf-8')
     if a.png:
         draw_png(a.png, grid, zones, stations, debug)
     for i, z in enumerate(zones, 1):
@@ -340,9 +352,11 @@ def main(argv=None) -> int:
     return 0
 
 
-HEADER = """구역 허가(ZoneRequest/ZoneGrant) 대상 구역, 식당. 한 번에 한 대만 들어간다.
+HEADER = """구역 허가(ZoneRequest/ZoneGrant) 대상 구역, 식당. 한 방향 구역: 같은 입구로 들어온 로봇끼리 {capacity}대까지 같이
+들어가고, 다른 입구로 온 로봇은 구역이 빌 때까지 기다린다 (amr_fleet_core traffic/zones.py 'one_way'). 넓은 통로는 허가 없음.
 자동 생성: amr_fleet_core.traffic.permit_zones ({map}, {stations}). 손으로 고치지 말고 다시 만든다.
-기준: 통로 폭 < {max_width:g} m, 정차 자리 사이 최단 경로가 {min_length:g} m 이상 지나는 곳, 긴 방향 양 끝 여유 {end_margin:g} m,
+기준: 통로 폭 < {max_width:g} m (두 대가 마주 지나갈 최소 폭: 2 x (몸 폭 0.537 + 위치 오차 2 x 0.05) + 안전선 3 x 0.05),
+정차 자리 사이 최단 경로가 {min_length:g} m 이상 지나는 곳, 긴 방향 양 끝 여유 {end_margin:g} m,
 남북·동서 통로 구간마다 사각형 하나, 겹치는 구간은 한 구역으로, 정차 자리는 뺀다. 검토 그림: 같은 이름의 .png (--png로 다시 그린다)
 
 area_world: [x_min, x_max, y_min, y_max] (m, Gazebo world 좌표 = 식당 map 좌표). 로봇 측 규칙은 zones.yaml과 같다.

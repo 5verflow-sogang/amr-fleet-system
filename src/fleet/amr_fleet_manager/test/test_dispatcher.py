@@ -296,6 +296,18 @@ def test_load_zones(tmp_path):
     assert load_zones('') == []
 
 
+def test_load_restaurant_one_way_zone_in_map_frame(tmp_path):
+    """한 방향 구역은 모양도 읽는다 (입구를 RobotState 위치로 본다). world → map은 스테이션과 같은 원점."""
+    shipped = Path(__file__).resolve().parents[1] / 'config' / 'zones_restaurant.yaml'
+    (zone,) = load_zones(str(shipped), [0.0, 0.0, 0.0])
+    assert zone.one_way and zone.capacity == 2 and len(zone.rects) == 3
+
+    path = tmp_path / 'zones.yaml'
+    path.write_text('zones:\n  - id: a\n    one_way: true\n    area_world: [1.0, 3.0, 0.0, 0.5]\n')
+    (zone,) = load_zones(str(path), [1.0, -1.0, 0.0])
+    assert zone.rects == ((0.0, 2.0, 1.0, 1.5),)
+
+
 def test_append_fault_event(tmp_path):
     path = tmp_path / 'run' / 'fault_events.csv'
     assert append_fault_event('', 'kill', now=1.0) == 1.0
