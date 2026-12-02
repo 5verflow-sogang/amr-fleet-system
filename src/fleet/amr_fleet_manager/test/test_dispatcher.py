@@ -576,6 +576,68 @@ def test_station_reserved_until_task_finishes():
     assert cmd.task_id == 't2'
 
 
+def _two_orders_from_one_stall():
+    # 같은 매장(픽업 (1, 0))에서 다른 테이블로 가는 주문 둘. amr_01이 t1을 맡고 t2는 예약에 걸려 기다린다
+    d = make(station_clearance_m=1.0)
+    d.update_robot(robot('amr_01', (0.0, 0.0)), '', 0.0)
+    d.update_robot(robot('amr_02', (10.0, 0.0)), '', 0.0)
+    d.add_task(replace(task('t1', (1.0, 0.0)), dropoff_xy=(20.0, 0.0)))
+    d.add_task(replace(task('t2', (1.0, 0.0), created=1.0), dropoff_xy=(30.0, 0.0)))
+    [cmd], _ = d.assign(0.0)
+    assert (cmd.task_id, cmd.robot_id, d.tasks['t2'].assignee) == ('t1', 'amr_01', '')
+    return d
+
+
+def test_pickup_station_is_released_once_the_robot_loaded_and_left():
+    d = _two_orders_from_one_stall()
+    for phase, xy in (('move_to_pickup', (0.5, 0.0)), ('docking', (1.0, 0.0)), ('loading', (1.0, 0.0))):
+        d.update_robot(robot('amr_01', xy, mode=BUSY), 't1', 1.0)
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase=phase)
+        assert d.assign(1.0) == ([], []), phase
+    # 싣고 출발했지만 아직 픽업 1 m 안: 계속 잡는다 (나오다 막힌 로봇 뒤로 다음 로봇을 보내지 않는다)
+    d.update_robot(robot('amr_01', (1.8, 0.0), mode=BUSY), 't1', 2.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase='move_to_dropoff')
+    assert d.assign(2.0) == ([], [])
+    d.update_robot(robot('amr_01', (2.5, 0.0), mode=BUSY), 't1', 3.0)
+    [cmd], _ = d.assign(3.0)
+    assert (cmd.task_id, cmd.robot_id) == ('t2', 'amr_02')
+
+
+def test_pickup_stays_released_through_dropoff_docking_but_dropoff_stays_reserved():
+    d = _two_orders_from_one_stall()
+    d.add_task(replace(task('t3', (5.0, 5.0), created=2.0), dropoff_xy=(20.0, 0.5)))    # t1과 같은 하역 자리
+    d.update_robot(robot('amr_01', (19.0, 0.0), mode=BUSY), 't1', 1.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase='move_to_dropoff')
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase='docking')     # 하역 도킹: phase 이름은 픽업 도킹과 같다
+    commands, _ = d.assign(1.0)
+    assert [(c.task_id, c.robot_id) for c in commands] == [('t2', 'amr_02')]
+    assert d.tasks['t3'].assignee == ''
+
+
+def test_same_robot_retry_keeps_the_pickup_free_and_a_fresh_start_reserves_it_again():
+    # #396: 싣고 실패한 배송은 그 로봇이 하역부터 다시 한다 (loaded가 남는다). 픽업에 다시 가지 않으니 픽업은 풀린 채다
+    d = _two_orders_from_one_stall()
+    d.update_robot(robot('amr_01', (5.0, 0.0), mode=BUSY), 't1', 1.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase='move_to_dropoff')
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0)
+    d.update_robot(robot('amr_01', (5.0, 0.0)), '', 2.0)
+    d.update_robot(robot('amr_02', (10.0, 0.0)), '', 2.0)
+    commands, _ = d.assign(2.0)
+    assert sorted((c.robot_id, c.task_id) for c in commands) == [('amr_01', 't1'), ('amr_02', 't2')]
+    assert d.tasks['t1'].loaded
+
+
+def test_pickup_is_reserved_again_when_another_robot_restarts_the_task_from_the_pickup():
+    d = _two_orders_from_one_stall()
+    d.update_robot(robot('amr_01', (5.0, 0.0), mode=BUSY), 't1', 1.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, phase='move_to_dropoff')
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0)
+    d.update_robot(robot('amr_02', (10.0, 0.0)), '', 20.0)             # amr_01은 끊겼다: 재시도를 포기하고 큐로
+    commands, _ = d.assign(20.0)
+    assert len(commands) == 1 and commands[0].robot_id == 'amr_02'      # t1·t2 중 하나만 (같은 픽업)
+    assert not d.tasks['t1'].loaded
+
+
 def test_station_conflict_in_queue_keeps_higher_priority():
     d = make(station_clearance_m=1.0)
     d.update_robot(robot('amr_01'), '', 0.0)

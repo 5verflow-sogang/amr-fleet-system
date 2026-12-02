@@ -65,6 +65,9 @@ class DispatcherConfig:
     # 스테이션 예약: 맡겨진 작업의 픽업·하역 위치에서 이 거리 [m] 안을 쓰는 작업은 그 작업이 끝날 때까지 맡기지 않는다.
     # 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 정차 자세로 들어가 막혔다 (11/2 fleet_stack-release_build,
     # dock_a). 0이면 끈다 (기본. 노드 설정은 1.0, 연구 1 가짜 로봇 실험은 지난 조건대로 끈다)
+    # 픽업 자리는 짐을 싣고 떠나면 먼저 푼다 (TaskEntry.loaded이고 로봇이 픽업에서 이 거리보다 멀다). 하역이 끝날
+    # 때까지 잡으면 매장 6곳인 식당에서 같은 매장 주문이 줄줄이 기다렸다 (12/2 restaurant_soak 스모크: 주문이 대기 중인데
+    # 로봇이 쉬거나 대기 자리로 돌아가던 1,301 s 중 1,266 s가 대기 주문 전부 예약에 걸린 때)
     station_clearance_m: float = 0.0
     # 짐을 실은 뒤(loading부터) 실패한 배송·회수의 재시도는 그 로봇에게만 다시 낸다. 큐로 되돌리면 픽업 자리에 가까운
     # 다른 로봇이 받아 픽업부터 다시 하고, 실은 로봇은 짐을 든 채 남는다 (11/30 restaurant_soak: 다시 배정된 177건 중
@@ -1585,14 +1588,15 @@ class Dispatcher:
     def _station_free(self, queued: list[TaskInfo], aging: Optional[Aging] = None) -> list[TaskInfo]:
         """스테이션 예약(DispatcherConfig.station_clearance_m)에 걸리지 않는 작업만 남긴다 (순서는 그대로).
 
-        맡겨진 작업의 스테이션은 끝날 때까지 잡혀 있다. 큐 안에서 같은 스테이션을 쓰는 작업끼리는 우선순위가 높은
-        하나만 이번에 남기고, 나머지는 큐에서 기다렸다가 다음 assign()에서 다시 본다.
+        맡겨진 작업의 스테이션은 끝날 때까지 잡혀 있다 (픽업 자리는 싣고 떠나면 먼저 풀린다, _held_stations). 큐 안에서
+        같은 스테이션을 쓰는 작업끼리는 우선순위가 높은 하나만 이번에 남기고, 나머지는 큐에서 기다렸다가 다음 assign()에서
+        다시 본다.
         """
         clearance = self.config.station_clearance_m
         if clearance <= 0:
             return queued
         taken = [xy for t in self.tasks.values() if t.assignee and t.state not in FINISHED
-                 for xy in _stations(t.info)]
+                 for xy in self._held_stations(t)]
         allowed = set()
         for info in sort_by_priority(queued, aging):
             mine = _stations(info)
@@ -1601,6 +1605,21 @@ class Dispatcher:
             allowed.add(info.task_id)
             taken += mine
         return [info for info in queued if info.task_id in allowed]
+
+    def _held_stations(self, task: TaskEntry) -> list:
+        """맡겨진 작업이 지금 잡고 있는 스테이션 위치. 짐을 싣고 픽업에서 station_clearance_m보다 멀어진 배송은 하역만.
+
+        "실었다"는 TaskEntry.loaded(#396: 로봇이 loading 이후 단계를 보고했다)를 그대로 읽는다. 싣는 중에는 로봇이
+        픽업 앞에 있어 거리 조건에 걸린다. 싣고도 픽업 앞에 서 있으면(나오다 막힘) 계속 잡는다: 풀면 다음 로봇이 그
+        자리로 와 앞 로봇을 민다. 로봇 위치를 모르면(보고 없음) 풀지 않는다.
+        같은 로봇이 하역부터 다시 하는 재시도(retry_robot)는 loaded가 남아 있어 픽업을 다시 잡지 않는다.
+        """
+        info = task.info
+        if task.loaded and info.pickup_xy is not None and info.dropoff_xy is not None:
+            robot = self.robots.get(task.assignee)
+            if robot is not None and math.dist(robot.info.xy, info.pickup_xy) > self.config.station_clearance_m:
+                return [info.dropoff_xy]
+        return _stations(info)
 
     def _confirm(self, robot_id: str, task_id: str) -> None:
         for assignment_id, pending in list(self._pending.items()):
