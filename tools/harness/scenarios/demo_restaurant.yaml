@@ -44,6 +44,9 @@ params:
   # 매장 직원: dynamic_obstacles_restaurant_staff.yaml
   staff: none
   cost_fn: euclidean                             # 1-1 켬: congestion
+  # 혼잡도 사람 입력 (system.launch congestion_source): ground_truth(기본, 지금 시연) / cctv(천장 CCTV 인식).
+  # cctv면 스택이 천장 CCTV 다섯 대를 녹화 카메라와 다른 모델(cctv_cameras)로 띄운다 (카메라마다 RTF가 더 떨어진다)
+  congestion_source: ground_truth
   congestion_weight: "3.0"
   congestion_filter: none                        # 1-2 켬: keepout
   # 탑뷰만 (11/12): west·stalls는 카메라 앞 손님·기둥이 화면 1/3을 가려 못 썼고, 카메라 하나가 RTF를 0.13 → 0.08로 떨어뜨린다.
@@ -87,6 +90,7 @@ processes:
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/{robots}
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:=true dynamic_obstacles_file:={guests} staff_file:={staff} congestion:=restaurant
+      congestion_source:={congestion_source}
       cost_fn:={cost_fn} congestion_weight:={congestion_weight} congestion_filter:={congestion_filter} nav2_composition:=true
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
       enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true

@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>amr_cctv_perception</name>
+  <version>0.0.0</version>
+  <description>고정 카메라(CCTV) 사람 인식 → map 좌표 (혼잡도 입력)</description>
+  <maintainer email="TODO@example.com">연우</maintainer>
+  <license>TODO: License declaration</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>amr_msgs</exec_depend>
+  <!-- 검출기(YoloDetector)와 추적기(MultiTargetTracker)를 그대로 쓴다 -->
+  <exec_depend>amr_detection</exec_depend>
+  <exec_depend>amr_perception_core</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <!-- ultralytics(YOLO)·torch는 rosdep 키가 없어 docker/Dockerfile에서 pip로 설치한다 (amr_detection과 같음) -->
+
+  <test_depend>python3-pytest</test_depend>
+  <!-- 인식 한 주기 시험이 혼잡도 합치기(amr_fleet_core.cctv_fusion)로 사람 수를 센다 -->
+  <test_depend>amr_fleet_core</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

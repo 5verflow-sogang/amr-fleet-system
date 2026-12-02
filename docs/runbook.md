@@ -58,21 +58,30 @@ docker compose exec fleet bash -c 'source /ros2_ws/install/setup.bash && ros2 to
 - 로봇은 장애 주입기를 거친 `/amr_0N/fleet/*`(네임스페이스 안 상대 이름 `fleet/*`)를 구독한다. 자세한 동작은 [amr_fleet_manager README](../src/fleet/amr_fleet_manager/README.md).
 - 서버를 강제종료하는 실험 조건은 `fleet_manager.launch.py`의 `kill_at_s`·`restart_after_s` 인자로 건다(하네스가 쓴다).
 
-### 푸드코트: 수시 충전 (11/29)
+### 푸드코트: 수시 충전 + CCTV 혼잡도 (11/29)
 
 ```bash
-# Gazebo 식당 5대 + Nav2 + 수시 충전 (컨테이너 안)
+# Gazebo 식당 5대 + Nav2 + 천장 CCTV 다섯 대 인식 혼잡도 + 수시 충전 (컨테이너 안)
 ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
     robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml \
     map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' \
+    dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_peak.yaml \
+    congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
     fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
 
 # 확인
 ros2 param get /fleet_manager charging.policy          # opportunity
+ros2 topic hz /fleet/cctv_people                       # 카메라 5대 × 1 Hz
+ros2 topic echo /fleet/congestion_health --once        # 구역 valid/unknown, 카메라 ok/stale
+ros2 topic echo /fleet/cctv_status --once              # 카메라별 프레임 나이·추론 시간·사람 수
 
 # 가짜 로봇 비교 (Gazebo 없이, 약 20분): legacy L / 수시 O
 tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set load=rush --label o_rush
 ```
+
+- 천장 CCTV는 녹화 카메라(`demo_cameras`)와 다른 모델(`cctv_cameras`)로 스폰해 녹화 하네스와 같이 써도 겹치지 않는다. 카메라마다 RTF가 떨어진다.
+- 카메라·인식이 끊기면 혼잡도는 그 구역을 unknown(보수 값 0.7)으로 계속 낸다. `congestion_source:=ground_truth`(기본)로 돌리면 예전 시연과 같다.
+- 탑뷰 카메라로는 사람이 거의 안 잡힌다 (amr_cctv_perception README 측정).
 
 ### GPU 사용 (NVIDIA)
 
