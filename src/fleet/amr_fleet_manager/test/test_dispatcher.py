@@ -2102,21 +2102,25 @@ def test_quarantined_robot_whose_retry_return_fails_is_quarantined_again_and_tri
 
 
 def test_robot_quarantined_by_a_failed_charge_stays_quarantined():
-    # #394 리뷰: 세 번째 실패가 충전 작업이면 충전 장부를 닫으며 격리까지 풀어, 기록은 격리인데 작업은 계속 받았다
-    d = charging(stuck_after_failures=3)
+    # #394 리뷰: 세 번째 실패가 충전 작업이면 충전 장부(수시 충전의 ChargeSession)를 닫으며 격리까지 풀어, 기록은
+    # 격리인데 작업은 계속 받았다
+    d = make(charging_enabled=True, energy_check=True, energy=OPP_ENERGY, min_battery_percent=20.0,
+             charge=ChargeConfig(policy='opportunity', low_percent=30.0, min_in_service=0), chargers=OPP_CHARGERS,
+             wait_stations=OPP_WAITS, stuck_after_failures=3)
     here = (8.5, -4.2)
-    d.add_task(replace(task('t0', (10.0, 0.0)), dropoff_xy=(30.0, 0.0)))
-    d.update_robot(robot('amr_01', here, battery=25.0), '', 0.0)
+    d.add_task(job('t0'))
+    d.update_robot(robot('amr_01', here, battery=90.0), '', 0.0)
     d.assign(0.0)
     _fail_delivery(d, 'amr_01', 1.0)                                    # 첫 번째 실패 (배송)
     d.update_robot(robot('amr_01', here, battery=25.0), '', 2.0)
-    [order] = d.plan_charging(2.0)
-    assert (order.robot_id, order.task_type) == ('amr_01', TYPE_CHARGE)
+    [order] = d.plan_charging(2.0, 2.0)
+    assert (order.robot_id, order.task_type) == ('amr_01', TYPE_CHARGE) and order.task_id in d.sessions
     for now in (2.0, 4.0):                                              # 충전이 재시도까지 실패: 두 번째·세 번째
         d.update_robot(robot('amr_01', here, battery=25.0), '', now)
-        assert order.task_id in [c.task_id for c in d.assign(now)[0]]
+        assert order.task_id in [c.task_id for c in tick(d, now)[0]]
         d.on_status(order.task_id, 'amr_01', STATE_IN_PROGRESS, now=now + 0.5)
         d.on_status(order.task_id, 'amr_01', STATE_FAILED, now=now + 1.0)
+    assert order.task_id not in d.sessions                              # 장부는 닫혔다
     assert d.stuck_robots() == {'amr_01': here} and 'amr_01' in d.quarantine
     d.update_robot(robot('amr_01', here, battery=25.0), '', 6.0)
     assert d.assign(6.0)[0] == []
