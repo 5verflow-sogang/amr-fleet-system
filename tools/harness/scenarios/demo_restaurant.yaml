@@ -67,8 +67,11 @@ params:
   # 장면 2 2막 켬: fleet_manager_restaurant.yaml (aging 1.667)
   fleet_params: ""
   # 좁은 통로 구역 허가: 지도에서 찾은 구역(amr_fleet_manager config/zones_restaurant.yaml)에 한 대씩 들어간다.
-  # 기본 끔 - 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 (포스터 수치는 끔으로 쟀다)
-  permit_zones: "false"
+  # 구역 클라이언트를 켠다: 서버의 대치 양보(traffic.standoff, #352)도 구역 클라이언트가 받아 움직여서, 끄면 마주 선
+  # 로봇에게 "비켜라"가 닿지 않는다 (12/2 restaurant_soak 스모크: 서버가 8번 냈고 비킨 로봇 없음).
+  # 기본 켬 (12/2, 전에는 끔). 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 - 포스터 수치는 끔으로 쟀으니, 그 조건을
+  # 다시 재려면 permit_zones=false를 준다
+  permit_zones: "true"
 processes:
   - name: stack
     cmd: >-
