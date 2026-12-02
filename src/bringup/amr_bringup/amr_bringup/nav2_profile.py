@@ -55,6 +55,32 @@ RESTAURANT_GLOBAL_INFLATION_RADIUS = 0.85
 RESTAURANT_BAND_MINIMUM = 0.05
 RESTAURANT_PATH_HORIZON_MIN = 0.5
 RESTAURANT_BAND_HYSTERESIS = 0.03
+# --- 진행 감시 사다리와 Nav2 기본 복구 (amr_safety progress_ladder, escape.yaml ladder) ---
+# 식당은 "목표가 남았는데 진행이 없음"을 탈출 노드 안 사다리가 푼다: 3 s 풀기 움직임 → 8 s costmap 지우기 → 20 s 막힌 자리 표시
+# → 45 s Nav2 목표 취소(관제에 넘김). Nav2 progress checker(기본 0.5 m/10 s)가 그 사이 진행 실패를 내면 BT 복구(회전·후진)가
+# 사다리 움직임과 같은 시각에 명령을 내고(둘 다 탈출 노드를 지난다), 복구 차례가 고정이라 integ3peak 5호처럼 맞는 후진이 약 60 s
+# 뒤에 온다. 그래서 식당만 사다리 넘기기(45 s) + amr_bt 재시도 취소(재시도마다 최대 handoff_retry_s 3 s × 2 = 6 s)보다 뒤로
+# 미룬다 - 사다리가 안 돌 때(탈출 노드 꺼짐·멈춤)의 마지막 받침. 관제 갇힘(stall_s 60 s)보다는 먼저.
+# 사다리는 정상 대기(손님·구역·다른 로봇, 30 s까지)를 빼고 세지만 이 시계는 빼지 않아, 대기가 길었던 자리에서는 이쪽이 먼저 올 수 있다
+RESTAURANT_PROGRESS_TIME_ALLOWANCE = 55.0
+# 사다리 막힌 자리 표시를 받는 전역 costmap 장애물 층 관측원 (escape_node가 map 좌표 PointCloud2로 0.5 s마다 낸다).
+# 표시만 하고 지우지 않는다(clearing false): 스캔 지우기가 먼저, 표시가 나중이라 다시 낼 때마다 남는다. 관측 유지 1.0 s라
+# 사다리가 그만 내면 1 s 뒤 관측이 빠지고, 남은 칸은 사다리가 전역 costmap 지우기로 없앤다. 원점이 map 원점이라 거리 제한은 넉넉히
+RESTAURANT_LADDER_BLOCK_SOURCE = 'progress_ladder'
+_LADDER_BLOCK_OBSERVATION = {
+    'topic': 'progress_ladder/blocked',
+    'sensor_frame': '',
+    'data_type': 'PointCloud2',
+    'marking': True,
+    'clearing': False,
+    'expected_update_rate': 0.0,
+    'observation_persistence': 1.0,
+    'min_obstacle_height': 0.0,
+    'max_obstacle_height': 2.0,
+    'obstacle_max_range': 100.0,
+    'obstacle_min_range': 0.0,
+    'inf_is_valid': False,
+}
 
 
 def _rect_footprint(half_length: float, half_width: float) -> list:
@@ -230,7 +256,7 @@ def safety_band_critic(model_dt: float) -> dict:
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
-    """{'global_costmap': {...}, 'local_costmap': {...}, 'MPPI': {...}, 'velocity_smoother': {...}}에 덮어쓸 키만.
+    """{'global_costmap', 'local_costmap', 'MPPI', 'progress_checker', 'velocity_smoother'}에 덮어쓸 키만.
 
     warehouse면 빈 dict. 식당 값 중 창·장애물 거리·prune_distance는 restaurant_mppi_window()가 원본에서 계산한다.
     """
@@ -253,6 +279,12 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     local['inflation_layer'] = {'inflation_radius': restaurant_local_inflation_radius(base_local['resolution'])}
     global_costmap = _restaurant_costmap({})
     global_costmap['inflation_layer'] = {'inflation_radius': RESTAURANT_GLOBAL_INFLATION_RADIUS}
+    # 진행 감시 사다리 막힌 자리 (전역만: NavFn이 돌아가는 길을 찾게. 로컬은 MPPI가 그 새 경로를 따른다)
+    base_sources = nav2_params['global_costmap']['global_costmap']['ros__parameters']['obstacle_layer'][
+        'observation_sources'].split()
+    global_costmap['obstacle_layer']['observation_sources'] = ' '.join(
+        [s for s in base_sources if s != RESTAURANT_LADDER_BLOCK_SOURCE] + [RESTAURANT_LADDER_BLOCK_SOURCE])
+    global_costmap['obstacle_layer'][RESTAURANT_LADDER_BLOCK_SOURCE] = dict(_LADDER_BLOCK_OBSERVATION)
     # critic 팽창 값은 실제로 뜨는 local_costmap 값(원본 yaml + 이 프로필 오버레이를 합친 것)에서 읽는다.
     # 원본만 읽으면 프로필이 inflation_layer를 바꿀 때 critic이 옛 값으로 비용을 거리로 되돌린다
     local_inflation = _deep_update(base_local['inflation_layer'], local.get('inflation_layer', {}))
@@ -295,6 +327,8 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
                 'cost_scaling_factor': local_inflation['cost_scaling_factor'],
             }),
         },
+        # 진행 실패는 진행 감시 사다리 뒤 (RESTAURANT_PROGRESS_TIME_ALLOWANCE). 반경 0.5 m는 원본 그대로
+        'progress_checker': {'movement_time_allowance': RESTAURANT_PROGRESS_TIME_ALLOWANCE},
         # 평활기 속도 한계 = MPPI 한계 (평활기가 MPPI보다 빠듯하면 MPPI가 낸 궤적과 실제 움직임이 어긋난다), 가속 = 원본 a·회전 가속
         'velocity_smoother': {
             'max_velocity': [RESTAURANT_MAX_V, 0.0, float(mppi['wz_max'])],
@@ -398,12 +432,15 @@ def build_overrides(
     global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic))
     local_over = dict(profile_over.get('local_costmap', {}))
 
+    controller_over = {
+        'controller_plugins': ['FollowPath'],
+        'FollowPath': controller_config,
+        'odom_topic': odom_topic,
+    }
+    if 'progress_checker' in profile_over:
+        controller_over['progress_checker'] = profile_over['progress_checker']
     overrides = {
-        'controller_server': {'ros__parameters': {
-            'controller_plugins': ['FollowPath'],
-            'FollowPath': controller_config,
-            'odom_topic': odom_topic,
-        }},
+        'controller_server': {'ros__parameters': controller_over},
         'global_costmap': {'global_costmap': {'ros__parameters': global_over}},
         'local_costmap': {'local_costmap': {'ros__parameters': local_over}},
     }

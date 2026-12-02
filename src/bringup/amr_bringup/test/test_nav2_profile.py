@@ -570,3 +570,44 @@ def test_safety_band_weight_between_soft_critics_and_collision(nav2_params):
             and name != 'SafetyBandCritic']
     assert critic['cost_weight'] > 5 * max(soft)
     assert critic['cost_weight'] / follow['temperature'] > 100
+
+
+# ---------------------------------------------------------------------- 진행 감시 사다리 (amr_safety progress_ladder)
+FLEET_TRAFFIC = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'fleet', 'amr_fleet_manager', 'config',
+                             'fleet_manager_restaurant_traffic.yaml')
+
+
+def _ladder_params():
+    with open(os.path.join(SAFETY_CONFIG, 'escape.yaml')) as f:
+        return yaml.safe_load(f)['/**/escape']['ros__parameters']['ladder']
+
+
+def test_restaurant_progress_checker_waits_for_ladder_and_beats_fleet_stall(nav2_params):
+    # Nav2 진행 실패(→ BT 회전·후진 복구)는 사다리 넘기기(45 s + amr_bt 재시도 취소 handoff_retry_s × 2) 뒤, 관제 갇힘 60 s 앞
+    ladder = _ladder_params()
+    allowance = build_overrides(nav2_params, 'restaurant', 'none', 'odom')['controller_server']['ros__parameters'][
+        'progress_checker']['movement_time_allowance']
+    assert allowance == nav2_profile.RESTAURANT_PROGRESS_TIME_ALLOWANCE
+    assert ladder['handoff_s'] + (ladder['handoff_cancels'] - 1) * ladder['handoff_retry_s'] <= allowance
+    with open(FLEET_TRAFFIC) as f:
+        stall_s = yaml.safe_load(f)['fleet_manager']['ros__parameters']['assignment']['stall_s']
+    assert allowance < stall_s
+    # 물류센터는 그대로 (DWA 탈출·Nav2 복구 10 s)
+    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odom')['controller_server']['ros__parameters']
+    assert 'progress_checker' not in warehouse
+    assert nav2_params['controller_server']['ros__parameters']['progress_checker']['movement_time_allowance'] == 10.0
+
+
+def test_restaurant_global_costmap_takes_ladder_block_marks(nav2_params):
+    obstacle = profile_overrides(nav2_params, 'restaurant')['global_costmap']['obstacle_layer']
+    assert obstacle['observation_sources'].split() == ['scan', nav2_profile.RESTAURANT_LADDER_BLOCK_SOURCE]
+    source = obstacle[nav2_profile.RESTAURANT_LADDER_BLOCK_SOURCE]
+    assert source['data_type'] == 'PointCloud2' and source['marking'] and not source['clearing']
+    # 탈출 노드가 내는 토픽(escape_node ladder.blocked_topic 기본값)과 같다
+    with open(os.path.join(SAFETY_CONFIG, '..', 'amr_safety', 'escape_node.py')) as f:
+        assert f"'ladder.blocked_topic', '{source['topic']}'" in f.read()
+    # 관측 유지 > 내는 주기 (escape_node ladder.block_publish_period 0.5 s): 사다리가 내는 동안 칸이 남는다
+    assert source['observation_persistence'] > 0.5
+    # 로컬 costmap은 그대로 (MPPI는 새 경로를 따른다)
+    local = profile_overrides(nav2_params, 'restaurant')['local_costmap']['obstacle_layer']
+    assert 'observation_sources' not in local

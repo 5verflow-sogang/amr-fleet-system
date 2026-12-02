@@ -110,6 +110,28 @@ ros2 launch amr_safety safety.launch.py profile:=restaurant escape:=false # 끔 
 ros2 topic echo /amr_01/escape/status
 ```
 
+### 진행 감시 사다리 (탈출 노드 안, 식당)
+
+원인과 상관없이 "Nav2 목표가 남았는데 진행이 없음"을 단계적으로 푼다. 규칙·근거(integ3peak 5호·integ1 1호)는
+[`amr_safety/progress_ladder.py`](amr_safety/progress_ladder.py) 머리말, 값은 `config/escape.yaml`의 `ladder`.
+새 프로세스·DDS 참가자는 없다 (탈출 노드에 구독만 더한다): `navigate_to_pose/_action/status`, `plan`, `zone_client/state`,
+`/fleet/robot_states`.
+
+- 진행 = 남은 경로가 0.10 m 줄고 몸도 0.10 m 움직임, 또는 Nav2가 낸 제자리 회전 0.3 rad(목표당 2π까지)
+- 정상 대기는 시계를 멈춘다 (30 s까지): 안전 노드 TTC·움직이는 물체(트랙), 구역 클라이언트 `waiting`·`backing`·`blocked`·`failed`,
+  경로 앞 2 m 안 다른 로봇(관제 대치 양보 몫). 정적 근접 경고는 대기가 아니다
+
+| 진행 없음 | 하는 일 |
+| --- | --- |
+| 3 s | 풀기 움직임: 탈출 후보·안전 규칙 그대로, 경로 0.3 m 앞 자세(목표 0.5 m 안이면 목표 자세)에 가까워지는 것. 안전 노드가 진행 경로를 막고 있으면 탈출과 같은 여유 기준. 4 s 상한, 2 s 쉬고 최대 3번 |
+| 8 s | 로컬·전역 costmap 지우기 → 1 s 재계획 |
+| 20 s | 경로 0.6 m 앞에 직각 가상 점(±0.8 m)을 `progress_ladder/blocked`(PointCloud2, map)로 → 전역 costmap 관측원 `progress_ladder` → 돌아가는 길. 1 m 벗어나거나 목표가 바뀌거나 60 s면 거둠(빈 점 + 전역 costmap 지우기) |
+| 45 s | Nav2 목표 취소, amr_bt 재시도(3 s 안에 다시 온 목표)도 취소해 모두 3번 → amr_bt FAILED → 관제가 다시 맡김 |
+
+식당 Nav2 progress checker는 55 s(amr_bringup `nav2_profile.RESTAURANT_PROGRESS_TIME_ALLOWANCE`)라 그 사이 Nav2 회전·후진 복구가
+끼어들지 않는다. `escape/status`에 `ladder stall`·`ladder unlock`·`ladder unlock_end`·`ladder clear_costmaps`·`ladder block`·
+`ladder unblock`·`ladder cancel_goal`·`ladder progress`·`ladder wait_cap`·`ladder handoff_done`이 나온다. 끄려면 `ladder.enabled:=false`.
+
 ## E-Stop 버튼 (RViz2)
 
 원 명세 7장 "비상 정지(E-Stop) 버튼을 누르면 로봇이 즉시 물리적으로 정지해야 한다"의 버튼이다. `estop_button` 노드가 로봇 차체(`<ns>/base_footprint`) 위 0.8 m(파라미터 `height`)에 interactive marker 상자를 띄우고, 클릭하면 `safety/estop`을 부른다. 판단 규칙은 [`estop_button.py`](amr_safety/estop_button.py)(ROS 비의존)에 있다.
