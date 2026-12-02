@@ -156,6 +156,10 @@ class FleetManager(Node):
             failed_retries=self.declare_parameter('assignment.failed_retries', 1).value,
             reclaim_timeout_s=self.declare_parameter('assignment.reclaim_timeout_s', 5.0).value,
             station_clearance_m=self.declare_parameter('assignment.station_clearance_m', 1.0).value,
+            retry_loaded_on_same_robot=self.declare_parameter('assignment.retry_loaded_on_same_robot', True).value,
+            standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
+            idle_return_s=self.declare_parameter('assignment.idle_return_s', 10.0).value,
+            stuck_after_failures=self.declare_parameter('assignment.stuck_after_failures', 3).value,
             cost_fn=self.declare_parameter('assignment.cost_fn', 'euclidean').value,
             congestion_weight=self.declare_parameter('assignment.congestion_weight', 3.0).value,
             congestion_timeout_s=self.declare_parameter('assignment.congestion_timeout_s', 3.0).value,
@@ -203,6 +207,7 @@ class FleetManager(Node):
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
         ))
         self._charge_waiting: list[str] = []
+        self._stuck: set[str] = set()
         # 수시 충전 로그: 같은 경고(unreachable·shortage)는 로봇마다 30 s에 한 번, 수요 요약은 바뀔 때만
         self._event_logged: dict[tuple[str, str], float] = {}
         self._demand_logged = None
@@ -470,14 +475,14 @@ class FleetManager(Node):
         """서버가 만든 충전·복귀 작업에 Task 메시지를 붙인다. 수시 충전의 충전 예약은 ChargeEvent로 따로 남긴다."""
         self._dispatcher.tasks[order.task_id].payload = self._charge_task(order)
         if order.task_type != TYPE_CHARGE or not self._dispatcher.opportunity:
-            kind = '충전' if order.task_type == TYPE_CHARGE else '충전 뒤 복귀'
+            kind = '충전' if order.task_type == TYPE_CHARGE else '대기 위치 복귀'
             self.get_logger().info(f'{kind}: {order.robot_id} → {order.station} ({order.task_id})')
 
-    def _send_cancel(self, command: Outgoing, interrupt: bool = False):
+    def _send_cancel(self, command: Outgoing, interrupt: bool = False, recall: bool = False):
         """작업 취소 (TaskAssignment ACTION_CANCEL, 재전송은 같은 번호).
 
-        피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 또는 배터리 부족 인터럽트(3단계)로 놓게 할
-        픽업 전 배송 작업. 로봇은 FAILED + ASSIGN_CANCELED를 보고한다.
+        피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 배터리 부족 인터럽트(3단계)로 놓게 할
+        픽업 전 배송 작업, 또는 큐의 작업을 맡기려고 끊는 대기 위치 복귀(recall). 로봇은 FAILED + ASSIGN_CANCELED를 보고한다.
         """
         msg = TaskAssignment()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -491,6 +496,8 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'배터리 부족 인터럽트: {command.robot_id} {robot.info.battery_percent:.1f} % < 필요 '
                 f'{need:.1f} %, 픽업 전 {command.task_id} 취소')
+        elif command.first and recall:
+            self.get_logger().info(f'복귀 중 호출: {command.robot_id} 복귀 취소 ({command.task_id}), 큐의 작업을 맡긴다')
         elif command.first and not self._dispatcher.opportunity:
             self.get_logger().info(f'피크 중 짧은 충전: {command.robot_id} 충전 끝냄 ({command.task_id})')
         self._assignment_pub.publish(msg)
@@ -552,6 +559,17 @@ class FleetManager(Node):
             for command in self._dispatcher.charge_cancels(now):
                 self._send_cancel(command)
             self._log_charge_events()
+        for command in self._dispatcher.recall_returns(now):
+            self._send_cancel(command, recall=True)
+        stuck = self._dispatcher.stuck_robots()
+        for robot_id in sorted(set(stuck) - self._stuck):
+            x, y = stuck[robot_id]
+            self.get_logger().error(
+                f'{robot_id}: 대기 위치 복귀가 실패했거나 같은 자리에서 작업이 연달아 실패했다 ({x:.2f}, {y:.2f}). '
+                '갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
+        for robot_id in sorted(self._stuck - set(stuck)):
+            self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
+        self._stuck = set(stuck)
 
     def _resend(self):
         now = self._now_sec()

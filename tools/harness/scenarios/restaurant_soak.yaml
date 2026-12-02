@@ -28,6 +28,10 @@ params:
   charging: "true"
   charge_low_percent: "30.0"
   min_in_service: "3"
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (Fleet 서버 기본값 그대로, 끄려면 0). 11/30 실행은 이 둘이 없어, 배달 뒤 테이블 앞에
+  # 선 로봇을 같은 테이블로 온 로봇이 밀어 넣어 5시간 넘게 못 나왔다 (완료 94 / 주행 실패 183)
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
   # 구역 클라이언트 켬 (12/2). 서버의 대치 양보(traffic.standoff, #352)는 구역 클라이언트가 받아 움직이는데 꺼져 있어서,
   # 12/2 스모크에서 서버가 "대치 해소"를 8번 냈지만 비킨 로봇이 없었다.
   zone_client: "true"
@@ -50,6 +54,7 @@ processes:
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:
