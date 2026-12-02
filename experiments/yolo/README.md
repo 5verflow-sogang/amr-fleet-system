@@ -52,10 +52,13 @@ uv pip install --python ~/yolo-venv ultralytics==8.4.164 "numpy<2" "opencv-pytho
 | 10/11 | 본 수집 2,500장 (seed 3, `raw/20261011-144602`) | 시도 16,031번 중 2,500장 저장. 학습 1,975 / 검증 525 (장소로 분할). 상자 사람 563·화물 2,929·표지판 1,169 |
 | 10/14 | **v1 학습** (`yolov8n_amr_v1.pt`) | COCO `yolov8n`에서 시작, 위 학습 명령 그대로 100 epoch, Mac M5 MPS 1.8시간. 검증 mAP50 **0.931** / mAP50-95 0.870 (사람 0.972·화물 0.912·표지판 0.908). 클래스끼리 헷갈린 경우는 없고, 틀린 것은 대부분 놓침(사람 5%, 화물·표지판 11%). [Release `yolov8n-amr-v1`](https://github.com/ye0n-w0/yolov8n-fine-tuning/releases/tag/yolov8n-amr-v1), SHA-256 `b623606a…53a0` |
 | 10/15 | v1 속도 (컨테이너 CPU, 640 입력, 스레드 4) | Gazebo 없이 약 35 ms. Mac Docker에서 Gazebo가 카메라를 CPU로 렌더링하는 중에는 120~150 ms(약 7 FPS): Gazebo가 CPU를 3코어 넘게 쓴다. 같은 조건에서 스레드를 2개보다 늘려도 빨라지지 않고(1개 205·2개 132·4개 139 ms), 320 입력은 약 82 ms |
+| 11/17 | FPS KPI 첫 측정 (`yolo_fps`, GCP c1 `n2-standard-16`, Gazebo와 같은 VM, 3회) | **FAIL** 처리 FPS 9.07, 추론 99 ms. 인식 노드의 다중 스레드 실행기에서 영상·TF 받기가 추론과 GIL을 다퉜다 → #359에서 단일 스레드 + TF 미뤄 발행으로 고침 |
+| 11/17 | FPS KPI 재측정 (기준 v2: 가장 느린 5 s 구간의 1000 ÷ 추론 ms, 같은 c1, [run 44108693522](https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/44108693522)) | **PASS** 가장 느린 구간 18.9·18.9·18.5 FPS, 추론 평균 51.6 ms, 처리 FPS 14.0, RTF 0.64. 측정 코드는 rebase 전 커밋(dev `9c2154a` + #359 `68184d2` + `f6e3d4a`) |
 
 ## 남은 일
 
 - [x] 본 수집 (2,500장 안팎) → 클래스별 상자 수 확인
 - [x] 학습, 검증 mAP (v1)
 - [x] `detection.yaml` 교체 (`/opt/models/yolov8n_amr_v1.pt`)
-- [ ] 탐지율·FPS KPI 측정 (Gazebo와 함께). Mac Docker는 카메라를 CPU로 렌더링해 추론이 느려지므로, 측정 환경과 추론 시간·RTF를 같이 남긴다
+- [x] FPS KPI 측정 (Gazebo와 함께, 하네스 `yolo_fps`): 원 명세 CPU 10 FPS **PASS**. 가장 느린 5 s 구간의 추론 속도가 3회 18.9·18.9·18.5 FPS (#357·#359)
+- [ ] 탐지율 KPI 측정 (Gazebo와 함께). Mac Docker는 카메라를 CPU로 렌더링해 추론이 느려지므로, 측정 환경과 추론 시간·RTF를 같이 남긴다
