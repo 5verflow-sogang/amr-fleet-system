@@ -50,7 +50,7 @@ TaskCycle (Sequence)
 ├── WaitForTask                         수락한 작업이 생길 때까지 RUNNING
 └── Fallback
     ├── Sequence
-    │   ├── IfThenElse(IsDelivery) → VisitStation(pickup: move_to_pickup → CheckBattery → MoveTo → DockWithRetry → loading → Dwell)
+    │   ├── IfThenElse(NeedsPickup) → VisitStation(pickup: move_to_pickup → CheckBattery → MoveTo → DockWithRetry → loading → Dwell)
     │   ├── IfThenElse(IsDelivery)
     │   │   ├── VisitStation(dropoff: move_to_dropoff → CheckBattery → MoveTo → DockWithRetry → unloading → Dwell)
     │   │   └── move_to_dropoff → MoveTo → IfThenElse(IsCharge) → DockWithRetry(dropoff) → charging → Charge
@@ -62,6 +62,7 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 
 - 배송(`TYPE_DELIVERY`): `move_to_pickup` → `docking` → `loading` → `move_to_dropoff` → `docking` → `unloading` → COMPLETED
 - 빈 그릇 회수(`TYPE_COLLECT`, 테이블 → 반납 카트): 배송과 같은 단계 (`IsDelivery`가 둘 다 참)
+- 실은 채 실패한 작업의 재시도: 짐을 실은 뒤(`loading`부터) 실패하면 그 작업 번호를 기억한다(`TaskContext::held_cargo`). 같은 작업을 다시 받으면 `NeedsPickup`이 거짓이라 픽업을 건너뛰고 `move_to_dropoff`부터 한다. 처음부터 실은 상태라 서버 취소도 거절한다. 다른 작업을 받거나 그 작업을 끝내면 잊는다. 가짜 로봇도 같다.
 - 충전(`TYPE_CHARGE`): `move_to_dropoff` → `docking` → `charging`(배터리가 `charge_target_percent`까지) → COMPLETED
 - 복귀(`TYPE_RETURN`): `move_to_dropoff` → COMPLETED
 - 스테이션 이름(`pickup_station_id`·`dropoff_station_id`)이 비면 도킹을 건너뛴다

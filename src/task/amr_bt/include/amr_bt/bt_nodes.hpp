@@ -28,6 +28,20 @@ private:
   std::shared_ptr<TaskContext> ctx_;
 };
 
+// 픽업하러 가야 하는지: 픽업이 있는 작업이고 아직 싣지 않았다. 짐을 실은 채 실패했던 작업을 다시 받으면 FAILURE라
+// 픽업을 건너뛴다 (TaskContext::needs_pickup)
+class NeedsPickup : public BT::ConditionNode
+{
+public:
+  NeedsPickup(const std::string & name, const BT::NodeConfiguration & config,
+    std::shared_ptr<TaskContext> ctx);
+  static BT::PortsList providedPorts() {return {};}
+  BT::NodeStatus tick() override;
+
+private:
+  std::shared_ptr<TaskContext> ctx_;
+};
+
 // 픽업이 있는 작업인지 (배송 DELIVERY, 빈 그릇 회수 COLLECT). CHARGE·RETURN은 목적지만 있다
 class IsDelivery : public BT::ConditionNode
 {

@@ -141,11 +141,14 @@ class TaskRun:
     단계 이름은 architecture.md 5-1절의 TaskStatus.phase를 쓴다.
     """
 
-    def __init__(self, xy: Point, pickup: Optional[Point], dropoff: Point, speed: float, dwell_s: float):
+    def __init__(self, xy: Point, pickup: Optional[Point], dropoff: Point, speed: float, dwell_s: float,
+                 loaded: bool = False):
+        """loaded: 짐을 실은 채 실패했던 작업을 다시 받았다. 픽업을 건너뛰고 목적지부터 간다 (amr_bt NeedsPickup과 같다)."""
         if speed <= 0:
             raise ValueError(f'speed는 0보다 커야 한다: {speed}')
         legs = []
-        if pickup is not None:
+        self._loaded = loaded and pickup is not None
+        if pickup is not None and not self._loaded:
             legs += [_Leg('move_to_pickup', pickup), _Leg('loading', None, dwell_s)]
         legs.append(_Leg('move_to_dropoff', dropoff))
         if pickup is not None:
@@ -171,6 +174,8 @@ class TaskRun:
     @property
     def carrying(self) -> bool:
         """짐을 싣기 시작한 뒤인지 (픽업이 있는 작업의 loading부터). 이때는 서버 취소를 거절한다 (amr_bt와 같다)."""
+        if self._loaded:
+            return not self.done
         phases = [leg.phase for leg in self._legs]
         return 'loading' in phases and not self.done and self._index >= phases.index('loading')
 

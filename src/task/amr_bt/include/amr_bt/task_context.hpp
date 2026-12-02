@@ -97,6 +97,10 @@ struct TaskContext
   amr_msgs::msg::ErrorInfo failure;          // FAILED로 끝낼 때 보낼 원인 (코드 + 설명)
   std::string phase;                         // 지금 단계 (TaskStatus.phase)
   bool loaded = false;                       // 이 작업에서 짐 싣기(phase loading)를 시작했는지 (ReportPhase가 켠다)
+  // 짐을 실은 뒤 실패한 배송의 task_id: 짐이 아직 로봇에 있다. 같은 작업이 다시 오면 픽업을 건너뛰고 목적지부터 간다
+  // (needs_pickup). 전에는 재시도가 픽업부터 다시 해, 이미 실은 음식을 두고 매장에 또 갔다. 다른 작업을 받거나
+  // 그 작업을 끝내면 지운다
+  std::string held_cargo;
 
   bool busy() const {return task.has_value();}
 
@@ -112,10 +116,16 @@ struct TaskContext
   // 인터럽트(픽업 전에만 끊는다)가 실은 짐을 버리지 않게 한다 (#336 리뷰). 픽업 도킹까지는 취소를 받는다
   bool carrying() const {return is_delivery() && loaded;}
 
+  // 픽업하러 가야 하는지. 짐을 실은 채 실패했던 작업을 다시 받았으면(assign이 loaded를 켠다) 건너뛴다.
+  // 트리의 NeedsPickup이 쓴다
+  bool needs_pickup() const {return is_delivery() && !loaded;}
+
   void assign(const amr_msgs::msg::Task & t)
   {
     task = t;
-    loaded = false;
+    // 실은 채 실패했던 그 작업이면 실은 상태로 시작한다 (취소도 처음부터 거절한다, carrying)
+    loaded = !held_cargo.empty() && held_cargo == t.task_id && is_delivery();
+    held_cargo.clear();
     task_since = now ? now() : 0.0;
     failure = amr_msgs::msg::ErrorInfo();
     phase.clear();
@@ -129,8 +139,10 @@ struct TaskContext
     failure.message = message;
   }
 
-  void clear()
+  // completed: 작업을 끝까지 했는지 (내리기까지). 아니면(실패·시간 초과·취소) 실은 짐은 그대로 로봇에 있다
+  void clear(bool completed = false)
   {
+    held_cargo = (!completed && carrying()) ? task->task_id : std::string();
     task.reset();
     phase.clear();
     loaded = false;
