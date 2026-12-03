@@ -39,6 +39,10 @@ from .exception_manager import (CALL, HOLD, REQUEUE, RESEND, STAFF_CALL, Action,
 from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
 
+# 로봇 BT의 기다림 시간 초과 (구역 허가 pause_timeout 60 s, 이동 nav_timeout 300 s): 막힌 게 아니라 아직 기다리는 중이라
+# 짐 실은 작업을 붙잡지 않고 같은 로봇이 이어 가게 한다 (예외 관리 on_failure wait_timeout)
+WAIT_TIMEOUT_CODES = (ErrorInfo.TRAFFIC_LEASE_TIMEOUT, ErrorInfo.NAV_TIMEOUT)
+
 
 def stamp_to_sec(stamp) -> float:
     return stamp.sec + stamp.nanosec * 1e-9
@@ -479,7 +483,8 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'{msg.robot_id}가 {msg.task_id} 실패 보고 (code={msg.error.code} {msg.error.message}) → 예외 관리')
             self._run_exceptions(self._exceptions.on_failure(
-                self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, loaded=task.held))
+                self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, loaded=task.held,
+                wait_timeout=msg.error.code in WAIT_TIMEOUT_CODES))
         elif msg.state == TaskStatus.STATE_FAILED:
             if task.state == TaskStatus.STATE_PENDING:
                 self.get_logger().warn(

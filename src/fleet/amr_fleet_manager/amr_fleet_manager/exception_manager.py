@@ -10,8 +10,9 @@ ROS 없이 도는 순수 모듈이다. 노드가 1 s마다 (지금 시각, 로�
 - 끝: 에피소드 시작점에서 release_m(1 m) 넘게 나아갈 때. 정지 이유가 바뀌어도(WAIT_GUEST ↔ RECOVERING) 시계는 그대로다.
   막힌 작업이 풀린 경우도 끝으로 본다: 도킹·싣기·내리기 단계에 들어감(자리에 닿음), 또는 다른 일반 작업을 받음.
   넘기기 뒤 서버가 낸 복귀·충전으로 바뀌는 것은 같은 에피소드다 (60 s 시계를 되돌리지 않는다).
-- decide_s(20 s): 한 번 판단한다.
-    WAIT_ROBOT·WAIT_ZONE → 대치 양보·구역 교통에 맡김 (행동 없음, 기록만)
+- decide_s(20 s)부터 판단한다. 행동이 정해지면(넘기기·기다림) 그 에피소드에서 끝이다.
+    WAIT_ROBOT·WAIT_ZONE → 대치 양보·구역 교통에 맡김 (행동 없음, 기록 한 번). 판단을 닫지 않는다: 상대가 떠났는데도
+      서 있으면(정지 이유가 교통이 아니게 되면) 그때 아래대로 다시 판단한다
     서버가 낸 충전·복귀 작업 → 넘길 수 없음, 기다림
     짐을 안 실은 로봇 → 작업 취소·큐로 되돌림(넘기기), 로봇은 대기 자리로
     짐을 실은 로봇 → 다른 길이 아직 없다(Task에 경유점 없음) → 그 자리에서 기다림 (no_alt_route)
@@ -25,6 +26,9 @@ ROS 없이 도는 순수 모듈이다. 노드가 1 s마다 (지금 시각, 로�
     로봇이 에피소드 시작점에서 나아감 → 에피소드 끝 (노드가 붙잡기를 푼다)
 - 손님·알 수 없는 원인은 관제가 풀림을 못 보므로 직원 확인만 기다린다 (60 s 직원 호출은 그대로 나간다).
 - 다시 낸 뒤 또 실패하면 새 원인을 적고 새로 풀림을 기다린다 (같은 원인 그대로 덮어놓고 다시 보내지 않는다).
+- 기다림 시간 초과(로봇 BT의 구역 허가 60 s·이동 300 s 초과)는 막힘이 아니라 아직 기다리는 중이다: 붙잡지 않고
+  같은 로봇에게 새 번호로 바로 이어 가게 한다(RESEND wait_timeout). 에피소드·직원 호출 시계는 그대로 (호출은 한 번).
+  붙잡으면 구역이 비어도·손님이 떠나도 직원 확인 전까지 다시 가지 않는다 (12/3 새 눈 검토).
 """
 
 from __future__ import annotations
@@ -138,6 +142,8 @@ class _Episode:
     xy: tuple[float, float]
     decided: bool = False
     called: bool = False
+    # 판단 시각에 교통(대치 양보·구역)에 맡겼다고 적었나 (기록은 한 번, 판단은 열어 둔다)
+    left_to_traffic: bool = False
     # 에피소드를 연 일반 작업 (서버 작업이면 빈 값)
     task_id: str = ''
 
@@ -229,7 +235,8 @@ class ExceptionManager:
             return self._resend(now, snap, self._episodes.get(snap.robot_id), hold, 'peer_left')
         return []
 
-    def on_failure(self, now: float, snap: RobotSnapshot, task_id: str, loaded: bool) -> list[Action]:
+    def on_failure(self, now: float, snap: RobotSnapshot, task_id: str, loaded: bool,
+                   wait_timeout: bool = False) -> list[Action]:
         """작업 실패 보고 (TaskStatus FAILED, 취소 아님). 실패는 판단 한 번으로 친다.
 
         짐을 안 실었으면 큐로 되돌린다(로봇은 대기 자리로). 짐을 실었으면 같은 목표를 다시 보내지 않고 그 자리에서
@@ -247,6 +254,12 @@ class ExceptionManager:
             ep = self._episodes[snap.robot_id] = _Episode(now, snap.xy, task_id=task_id)
             out.append(self._action(snap, ep, now, EPISODE_START, NONE, detail='failure'))
         ep.decided = True
+        if loaded and wait_timeout:
+            # 기다림 시간 초과: 아직 기다리는 중 → 같은 로봇이 새 번호로 이어 간다 (에피소드·호출 시계 그대로)
+            self._cause.pop(snap.robot_id, None)
+            out.append(self._action(snap, ep, now, FAILURE, RESEND, task_id=task_id, detail='wait_timeout'))
+            out += self._maybe_call(now, snap, ep, task_id=task_id)
+            return out
         if loaded:
             reason, peer = self._cause.pop(snap.robot_id, ('', ''))
             self._holds[snap.robot_id] = _Hold(task_id, reason, peer if reason == 'WAIT_ROBOT' else '',
@@ -298,8 +311,13 @@ class ExceptionManager:
                                                 task_id='' if snap.server_task else snap.task_id)
             out.append(self._action(snap, ep, now, EPISODE_START, NONE))
         if not ep.decided and snap.task_id and now - ep.start >= cfg.decide_s:
-            ep.decided = True
-            out.append(self._decide(now, snap, ep))
+            act = self._decide(now, snap, ep)
+            if act.action != LEAVE_TO_TRAFFIC:
+                ep.decided = True
+                out.append(act)
+            elif not ep.left_to_traffic:
+                ep.left_to_traffic = True
+                out.append(act)
         out += self._maybe_call(now, snap, ep)
         return out
 
