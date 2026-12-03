@@ -16,6 +16,15 @@ ROS 없이 도는 순수 모듈이다. 노드가 1 s마다 (지금 시각, 로�
     짐을 안 실은 로봇 → 작업 취소·큐로 되돌림(넘기기), 로봇은 대기 자리로
     짐을 실은 로봇 → 다른 길이 아직 없다(Task에 경유점 없음) → 그 자리에서 기다림 (no_alt_route)
 - call_s(60 s, 판단과 상관없이 에피소드 시작부터) 또는 막힘 + 배터리 low_battery_percent 이하: 직원 호출 1회 (KPI).
+
+짐 실은 채 실패한 작업 (붙잡기, 12/3 연우 결정: 막은 원인이 풀렸을 때만 새 명령 번호로 한 번 다시)
+- 목표가 없는 로봇의 정지 이유는 IDLE이라 "대기가 끝났나"를 로봇 쪽에서 볼 수 없다. 그래서 실패 직전 마지막 막힘
+  원인(정지 이유·막던 로봇)을 적어 두고, 아래 중 하나일 때만 다시 낸다 (HOLD_CLEARED/RESEND):
+    막던 로봇(WAIT_ROBOT peer)이 실패 때 자리에서 release_m 넘게 떠남 → peer_left
+    직원 확인(staff_ack) → staff_ack
+    로봇이 에피소드 시작점에서 나아감 → 에피소드 끝 (노드가 붙잡기를 푼다)
+- 손님·알 수 없는 원인은 관제가 풀림을 못 보므로 직원 확인만 기다린다 (60 s 직원 호출은 그대로 나간다).
+- 다시 낸 뒤 또 실패하면 새 원인을 적고 새로 풀림을 기다린다 (같은 원인 그대로 덮어놓고 다시 보내지 않는다).
 """
 
 from __future__ import annotations
@@ -44,6 +53,14 @@ REQUEUE = 'requeue'                      # 작업 취소·큐로, 로봇은 대�
 WAIT = 'wait'                            # 그 자리에서 기다림
 HOLD = 'hold'                            # 짐 실은 작업 실패: 같은 목표를 다시 보내지 않고 그 자리에서 기다림
 CALL = 'call'                            # 직원 호출
+RESEND = 'resend'                        # 붙잡은 실은 작업을 같은 로봇에게 새 명령 번호로 다시
+
+# Action.event (붙잡기)
+HOLD_CLEARED = 'hold_cleared'
+STAFF_ACK = 'staff_ack'
+
+# 실패 직전 원인으로 적는 정지 이유 (그 밖은 원인을 모름 → 직원 확인만)
+CAUSE_REASONS = ('WAIT_ROBOT', 'WAIT_GUEST', 'SAFETY_STOP', 'RECOVERING', 'BLOCKED')
 
 
 @dataclass(frozen=True)
@@ -90,6 +107,8 @@ class RobotSnapshot:
     stop_reason: str = ''
     # 구역 허가 대기열에 서 있나
     zone_waiting: bool = False
+    # WAIT_ROBOT의 막던 로봇 (StopReason.peer_id). 없으면 빈 문자열
+    peer_id: str = ''
 
 
 @dataclass(frozen=True)
@@ -123,6 +142,15 @@ class _Episode:
     task_id: str = ''
 
 
+@dataclass
+class _Hold:
+    """짐 실은 채 실패해 붙잡은 작업과, 실패 직전 막은 원인."""
+    task_id: str
+    reason: str                       # 실패 직전 막힘 정지 이유 (모르면 빈 값)
+    peer: str = ''                    # WAIT_ROBOT이면 막던 로봇
+    peer_xy: Optional[tuple[float, float]] = None   # 실패 때 그 로봇 위치
+
+
 class ExceptionManager:
     """로봇별 에피소드 시계. update()·on_failure()가 행동 목록을 돌려준다 (실행은 노드)."""
 
@@ -132,6 +160,10 @@ class ExceptionManager:
         self._anchor: dict[str, tuple[tuple[float, float], float]] = {}
         self._episodes: dict[str, _Episode] = {}
         self.staff_calls = 0
+        # 붙잡기 원인 판단용: 로봇별 마지막 위치, 마지막 막힘 원인 (정지 이유, 막던 로봇), 붙잡은 작업
+        self._xy: dict[str, tuple[float, float]] = {}
+        self._cause: dict[str, tuple[str, str]] = {}
+        self._holds: dict[str, _Hold] = {}
 
     def episode(self, robot_id: str) -> Optional[_Episode]:
         return self._episodes.get(robot_id)
@@ -141,8 +173,41 @@ class ExceptionManager:
             return []
         out: list[Action] = []
         for snap in robots:
+            self._xy[snap.robot_id] = snap.xy
+            if snap.stop_reason in CAUSE_REASONS:
+                self._cause[snap.robot_id] = (snap.stop_reason, snap.peer_id)
+            elif snap.stop_reason == 'MOVING':
+                self._cause.pop(snap.robot_id, None)     # 다시 가기 시작했다: 옛 원인은 끝
+        for snap in robots:
             out += self._update_one(now, snap)
+            out += self._check_hold(now, snap)
         return out
+
+    def staff_ack(self, now: float, snap: RobotSnapshot) -> list[Action]:
+        """직원 확인 (관제 화면·버튼). 붙잡은 실은 작업이 있으면 새 번호로 한 번 다시 낸다."""
+        if not self.config.enabled:
+            return []
+        ep = self._episodes.get(snap.robot_id) or _Episode(now, snap.xy)
+        out = [self._action(snap, ep, now, STAFF_ACK, NONE)]
+        hold = self._holds.pop(snap.robot_id, None)
+        if hold is not None:
+            out.append(self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail='staff_ack'))
+        return out
+
+    def _check_hold(self, now: float, snap: RobotSnapshot) -> list[Action]:
+        hold = self._holds.get(snap.robot_id)
+        if hold is None:
+            return []
+        if not snap.held:
+            # 장부에서 붙잡기가 풀렸다 (로봇이 나아감·로봇 죽음 등): 따라 지운다
+            del self._holds[snap.robot_id]
+            return []
+        if hold.peer and hold.peer_xy is not None and hold.peer in self._xy \
+                and math.dist(self._xy[hold.peer], hold.peer_xy) > self.config.release_m:
+            del self._holds[snap.robot_id]
+            ep = self._episodes.get(snap.robot_id) or _Episode(now, snap.xy)
+            return [self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail='peer_left')]
+        return []
 
     def on_failure(self, now: float, snap: RobotSnapshot, task_id: str, loaded: bool) -> list[Action]:
         """작업 실패 보고 (TaskStatus FAILED, 취소 아님). 실패는 판단 한 번으로 친다.
@@ -162,6 +227,10 @@ class ExceptionManager:
             ep = self._episodes[snap.robot_id] = _Episode(now, snap.xy, task_id=task_id)
             out.append(self._action(snap, ep, now, EPISODE_START, NONE, detail='failure'))
         ep.decided = True
+        if loaded:
+            reason, peer = self._cause.pop(snap.robot_id, ('', ''))
+            self._holds[snap.robot_id] = _Hold(task_id, reason, peer if reason == 'WAIT_ROBOT' else '',
+                                               self._xy.get(peer) if reason == 'WAIT_ROBOT' and peer else None)
         out.append(self._action(snap, ep, now, FAILURE, HOLD if loaded else REQUEUE, task_id=task_id,
                                 detail='no_alt_route' if loaded else 'unloaded'))
         out += self._maybe_call(now, snap, ep, task_id=task_id)

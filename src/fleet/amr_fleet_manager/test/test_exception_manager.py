@@ -9,8 +9,8 @@ from amr_fleet_core.charging import Station
 from amr_fleet_manager.dispatcher import (ERROR_CANCELED, STATE_FAILED, STATE_IN_PROGRESS, STATE_PENDING, TYPE_RETURN,
                                           Dispatcher, DispatcherConfig)
 from amr_fleet_manager.exception_manager import (CALL, DECIDE, EPISODE_END, EPISODE_START, FAILURE, HOLD,
-                                                 LEAVE_TO_TRAFFIC, REQUEUE, STAFF_CALL, WAIT, ExceptionConfig,
-                                                 ExceptionManager, RobotSnapshot)
+                                                 HOLD_CLEARED, LEAVE_TO_TRAFFIC, REQUEUE, RESEND, STAFF_ACK,
+                                                 STAFF_CALL, WAIT, ExceptionConfig, ExceptionManager, RobotSnapshot)
 
 ON = ExceptionConfig(enabled=True)
 
@@ -340,3 +340,87 @@ def test_held_task_goes_to_the_queue_if_its_robot_dies():
     d.update_robot(robot('amr_02', (0.5, 0.0)), '', 20.0)
     assert [(c.robot_id, c.task_id) for c in d.assign(20.0)[0]] == [('amr_02', 't1')]
     assert d.tasks['t1'].held is False
+
+
+# ---- 짐 실은 채 실패: 막은 원인이 풀렸을 때만 새 번호로 한 번 다시 (12/3 연우 결정) ----
+# 목표가 없는 로봇의 정지 이유는 IDLE이라 "대기가 끝났나"를 볼 수 없다. 그래서 실패 직전 막은 원인을 적어 두고
+# (1) 막던 로봇이 그 자리에서 1 m 넘게 떠남 (2) 직원 확인 (3) 로봇이 나아감(에피소드 끝) 중 하나일 때만 다시 낸다
+
+def two(m, now, a_xy=(0.0, 0.0), b_xy=(1.0, 0.0), **a_kwargs):
+    """amr_01(실패한 로봇)과 amr_02(막던 로봇)를 같이 넣는다."""
+    a = RobotSnapshot(robot_id='amr_01', xy=a_xy, task_id=a_kwargs.pop('task_id', 't1'), **a_kwargs)
+    b = RobotSnapshot(robot_id='amr_02', xy=b_xy, task_id='t2', moving_phase=False)
+    return m.update(now, [a, b])
+
+
+def _fail_behind(m, reason, peer=''):
+    for i in range(0, 10):
+        two(m, float(i), loaded=True, stop_reason=reason, peer_id=peer)
+    a = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='', stop_reason='IDLE')
+    return m.on_failure(10.0, a, 't1', loaded=True)
+
+
+HELD = dict(loaded=True, moving_phase=False, held=True, stop_reason='IDLE')
+
+
+def test_loaded_failure_behind_a_robot_resends_once_after_that_robot_leaves():
+    m = ExceptionManager(ON)
+    _fail_behind(m, 'WAIT_ROBOT', 'amr_02')
+    out = []
+    for i in range(11, 200):
+        out += two(m, float(i), **HELD)                                  # 막던 로봇이 그대로: 다시 안 보낸다
+    assert [a for a in out if a.action == RESEND] == []
+    out = two(m, 200.0, b_xy=(1.4, 0.0), **HELD)                         # 0.4 m만 비킴: 아직
+    assert [a for a in out if a.action == RESEND] == []
+    out = two(m, 201.0, b_xy=(2.2, 0.0), **HELD)                         # 1.2 m 떠남
+    [resend] = [a for a in out if a.action == RESEND]
+    assert (resend.event, resend.detail, resend.task_id) == (HOLD_CLEARED, 'peer_left', 't1')
+    out = []
+    for i in range(202, 260):
+        out += two(m, float(i), b_xy=(5.0, 0.0), **HELD)                 # 한 번만
+    assert [a for a in out if a.action == RESEND] == []
+
+
+def test_loaded_failure_behind_a_guest_waits_for_staff_and_resends_on_confirmation():
+    m = ExceptionManager(ON)
+    _fail_behind(m, 'WAIT_GUEST')
+    out = []
+    for i in range(11, 300):
+        out += two(m, float(i), **HELD)
+    assert [a for a in out if a.action == RESEND] == []                  # 손님은 관제가 못 본다: 스스로 다시 보내지 않음
+    assert [a.event for a in out].count(STAFF_CALL) == 1                 # 60 s 직원 호출은 한 번
+    a = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), **HELD)
+    [ack, resend] = m.staff_ack(300.0, a)
+    assert ack.event == STAFF_ACK
+    assert (resend.event, resend.action, resend.detail) == (HOLD_CLEARED, RESEND, 'staff_ack')
+
+
+def test_unknown_cause_is_resent_only_after_staff_confirmation():
+    m = ExceptionManager(ON)
+    _fail_behind(m, 'MOVING')                                             # 경로 계산 실패 등: 원인을 모른다
+    out = []
+    for i in range(11, 120):
+        out += two(m, float(i), b_xy=(9.0, 9.0), **HELD)                  # 다른 로봇이 움직여도 상관없다
+    assert [a for a in out if a.action == RESEND] == []
+
+
+def test_staff_ack_on_a_robot_that_holds_nothing_resends_nothing():
+    m = ExceptionManager(ON)
+    acts = m.staff_ack(5.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='t1'))
+    assert [a.action for a in acts] == ['none'] and acts[0].event == STAFF_ACK
+
+
+def test_a_second_failure_after_the_resend_needs_a_new_clearing():
+    m = ExceptionManager(ON)
+    _fail_behind(m, 'WAIT_ROBOT', 'amr_02')
+    assert [a.action for a in two(m, 20.0, b_xy=(3.0, 0.0), **HELD)].count(RESEND) == 1
+    for i in range(21, 30):                                               # 다시 받아 가다 같은 로봇 뒤에서 또 섬
+        two(m, float(i), b_xy=(3.0, 0.0), a_xy=(1.0, 0.0), loaded=True, stop_reason='WAIT_ROBOT', peer_id='amr_02')
+    a = RobotSnapshot(robot_id='amr_01', xy=(1.0, 0.0), task_id='', stop_reason='IDLE')
+    m.on_failure(30.0, a, 't1', loaded=True)
+    out = []
+    for i in range(31, 100):
+        out += two(m, float(i), a_xy=(1.0, 0.0), b_xy=(3.0, 0.0), **HELD)
+    assert [a for a in out if a.action == RESEND] == []
+    assert [a.detail for a in two(m, 100.0, a_xy=(1.0, 0.0), b_xy=(4.5, 0.0), **HELD) if a.action == RESEND] \
+        == ['peer_left']
