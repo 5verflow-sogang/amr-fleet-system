@@ -152,9 +152,10 @@ class DynamicObstacles(Node):
     def _on_announce(self, name: str):
         """로봇 name이 \"비켜 주세요\"를 냈다: HEAR_M 안의 yield_on announce 손님이 듣는다."""
         robot = self._robots.get(name)
-        if robot is None:
+        now_ns = self.get_clock().now().nanoseconds
+        if robot is None or now_ns - robot[4] >= ROBOT_TIMEOUT_NS:
             return
-        now = self.get_clock().now().nanoseconds * 1e-9
+        now = now_ns * 1e-9
         for oid, motion in self._motions.items():
             pose = self._pose.get(oid)
             if motion.yield_on != 'announce' or pose is None or math.dist(pose[:2], robot[:2]) > HEAR_M:

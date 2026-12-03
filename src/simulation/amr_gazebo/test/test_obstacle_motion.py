@@ -1223,3 +1223,39 @@ def test_parse_yield_overrides():
     for bad in ('routine_03', 'routine_03=maybe', '=never'):
         with pytest.raises(ValueError):
             parse_yield_overrides(bad)
+
+
+def test_yield_on_announce_guest_stops_on_the_way_home_when_a_robot_comes_back():
+    # 알림 듣고 비켰다가 제자리로 돌아가는 길, 들은 지 오래라 다시 안 비키는 때에도 로봇 쪽으로 걷지 않고 선다 (12/3 새 눈 검토)
+    steps = [{'name': 'seat', 'path': [[0.0, 0.0]], 'wait_s': [100.0, 100.0], 'evade_dirs': [[0, 1], [0, -1]]}]
+    m = ObstacleMotion(_routine(steps=steps, loop_from=0, yield_on='announce'), random.Random(0))
+    xy = (0.0, 0.0)
+    m.step(xy, {}, 0.0)
+    m.hear(1.0)
+    m.step(xy, {'amr_01': (-1.0, 0.0, 0.0, 0.5)}, 1.0)
+    assert m.evading
+    away = m.claimed
+    m.step(away, {'amr_01': (-9.0, 0.0, 0.0, 0.5)}, 2.0)
+    assert m.returning
+    assert m.step(away, {'amr_01': (-1.0, 0.0, 0.0, 0.5)}, 30.0) == (0.0, 0.0)
+
+
+def test_yield_on_never_stand_guest_stops_instead_of_walking_on():
+    spec = {'id': 's', 'type': 'customer', 'pattern': 'stand', 'speed_range_mps': [0.5, 0.5],
+            'spawn': {'x': 0.0, 'y': 0.0}, 'waypoints': [{'x': 0.0, 'y': 0.0}, {'x': 0.5, 'y': 0.0}],
+            'yield_on': 'never'}
+    m = ObstacleMotion(spec, random.Random(0))
+    assert m.step((0.0, 0.0), {'amr_01': (0.8, 0.0, math.pi, 0.0)}, 0.0) == (0.0, 0.0)
+    assert m.evades == 0
+
+
+def test_yield_on_stubborn_clock_survives_a_short_blink():
+    steps = [{'name': 'seat', 'path': [[0.0, 0.0]], 'wait_s': [100.0, 100.0], 'evade_dirs': [[0, 1], [0, -1]]}]
+    m = ObstacleMotion(_routine(steps=steps, loop_from=0, yield_on='never', stubborn_s=10.0), random.Random(0))
+    xy, coming, gone = (0.0, 0.0), {'amr_01': (-1.0, 0.0, 0.0, 0.0)}, {'amr_01': (-9.0, 0.0, 0.0, 0.0)}
+    m.step(xy, {}, 0.0)
+    for k in range(1, 60):
+        m.step(xy, gone if 50 <= k < 60 else coming, 0.1 * k)     # 5~6 s에 1 s 안 보임
+    assert not m.evading
+    m.step(xy, coming, 10.2)
+    assert m.evading                                                # 처음 본 0.1 s부터 10 s
