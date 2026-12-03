@@ -25,7 +25,16 @@ tools/harness/gcp_run.sh loc_basic -n 10
 tools/harness/gcp_run.sh fleet_fake -n 10 --set delay_ms=200 --ref dev --slot b1   # 슬롯 b1 (c2d-standard-8)
 
 # 여러 조건을 슬롯에 줄 세워 (GitHub는 같은 슬롯에 대기 실행을 1개만 남긴다. GCP README "슬롯")
+# 다른 사람 실행이 쓰거나 기다리는 슬롯은 비었어도 넣지 않는다 (넣으면 그 사람의 대기 실행이 취소된다)
 caffeinate -i python3 tools/harness/gcp_batch.py conditions.txt --slots b1,b2,b3,b4 --ref dev
+
+# 켬·끔 짝 측정: 같은 seed 묶음으로 조건 목록을 만들어 16코어 c1·c2에 (같은 seed의 켬·끔이 같은 때 돈다)
+python3 tools/harness/pair_conditions.py demo_s11 --seeds 101-120 --batch 3 \
+  --mode on cost_fn=congestion --mode off cost_fn=euclidean \
+  --set duration_s=360 --set stop_at_order_phase=loading --set record_video=false --fresh > s11.txt
+caffeinate -i python3 tools/harness/gcp_batch.py s11.txt --slots c1,c2 --ref $(git rev-parse upstream/dev)
+# 끝나면 그 기록(s11.txt.log.csv)의 실행만 받는다 (같은 라벨의 다른 날 결과가 섞이지 않는다, 영상 빼고)
+python3 tools/harness/gcp_fetch.py s11.txt.log.csv --out runs_s11
 
 # 실행 목록(index.csv)에 한 줄 더하기 (fleet-test.yml이 버킷에 올리며 쓴다, ROS 불필요)
 python3 tools/harness/index_run.py tools/harness/results/<out 폴더> --index index.csv --path <결과 위치>

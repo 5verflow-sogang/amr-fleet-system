@@ -6,7 +6,8 @@
 #
 # 돌릴 코드: 지금 브랜치의 열린 PR을 찾아 그 PR 코드로 돌린다 (push한 데까지). 없으면 --pr <번호> 또는 --ref dev
 # HARNESS_FRESH=1, HARNESS_PACKAGES는 docker_run.sh처럼 환경 변수로 준다 (--fresh, --packages a,b도 된다)
-# --slot a|b1~b4: 러너 슬롯 (기본 a = n2d-standard-16, b = c2d-standard-8). 여러 조건은 gcp_batch.py로
+# --slot a|b1~b4|c1|c2|s1: 러너 슬롯 (기본 a = n2d-standard-16, b = c2d-standard-8, c = n2-standard-16,
+#   s1 = n2-standard-32 일반 VM 최대 20시간). 여러 조건은 gcp_batch.py로
 # --seed-base N: 첫 seed (기본 시나리오 seed_base = 1). 튜닝·개발용 녹화는 1001 (README "seed 규칙"), --label 필수
 # --watch: 끝날 때까지 진행 상황을 보여 준다. 안 주면 실행 링크만 찍고 바로 끝난다
 # 필요: gh (gh auth login)
@@ -66,8 +67,8 @@ done
 
 case "$slot" in
   a) ;;
-  b1|b2|b3|b4) params+=("slot=$slot") ;;
-  *) echo "--slot은 a, b1~b4: $slot" >&2; exit 1 ;;
+  b1|b2|b3|b4|c1|c2|s1) params+=("slot=$slot") ;;
+  *) echo "--slot은 a, b1~b4, c1·c2, s1: $slot" >&2; exit 1 ;;
 esac
 
 if [ -n "$packages" ]; then
