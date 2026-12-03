@@ -83,6 +83,20 @@ def test_stations_off_the_walkable_area_snap_within_range():
     assert math.isinf(p.travel_s((2.0, 2.0), (10.0, 0.5)))
 
 
+def test_bad_robot_position_is_unreachable_not_a_crash():
+    # 위치 보고가 NaN·inf·아주 큰 값으로 와도 예외 없이 "붙을 칸 없음" → 그 로봇은 후보에서 빠진다 (#379 리뷰)
+    p = planner(corridor())
+    task = TaskInfo(task_id='t', task_type=0, dropoff_xy=(10.0, 2.0), pickup_xy=None, priority=0, created=0.0)
+    cost, feasible = make_route_time_cost(p)
+    for xy in [(math.nan, 2.0), (2.0, math.inf), (-math.inf, 2.0), (1e308, 2.0), (2.0, -1e308)]:
+        assert p.attach(xy) == (None, math.inf)
+        assert math.isinf(p.travel_s(xy, (10.0, 2.0)))
+        assert not feasible(robot('A', xy), task)
+    # 지도 바로 밖(snap_m 안)은 전처럼 붙는다
+    assert p.attach((-0.4, 2.0))[0] is not None and p.attach((20.2, 2.0))[0] is not None
+    assert p.attach((-1.5, 2.0)) == (None, math.inf)
+
+
 def test_disconnected_pairs_stay_unreachable_even_when_budget_is_used_up():
     # 벽으로 나뉜 두 덩어리: 덩어리 비교라 시간 지도 없이 안다. 계산 한도를 다 써도 직선 시간으로 살리지 않는다
     p = planner(corridor(walls=[(9.8, 10.2, 0.0, 4.0)]))

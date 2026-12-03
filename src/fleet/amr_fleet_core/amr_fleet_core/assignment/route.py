@@ -118,10 +118,15 @@ class RoutePlanner:
 
     def attach(self, xy: Point) -> tuple[Optional[int], float]:
         """xy에 가장 가까운 통행 칸과 그 칸 중심까지 거리 [m] (snap_m 안). 없으면 (None, inf)."""
-        c = int(math.floor((xy[0] - self.origin[0]) / self.cell))
-        r = int(math.floor((xy[1] - self.origin[1]) / self.cell))
-        best, best_d = None, math.inf
+        fc = (xy[0] - self.origin[0]) / self.cell
+        fr = (xy[1] - self.origin[1]) / self.cell
         k = self._snap_cells
+        # 격자에서 k칸보다 먼 점(NaN·inf·아주 큰 값 포함)은 붙을 칸이 없다. 위치 보고 하나가 잘못 와도
+        # int(floor) 예외로 배정 타이머가 죽지 않게 먼저 거른다 (#379 리뷰). NaN은 비교가 모두 거짓이라 여기서 걸린다
+        if not (-k <= fc < self.shape[1] + k and -k <= fr < self.shape[0] + k):
+            return None, math.inf
+        c, r = int(math.floor(fc)), int(math.floor(fr))
+        best, best_d = None, math.inf
         for rr in range(max(0, r - k), min(self.shape[0], r + k + 1)):
             for cc in range(max(0, c - k), min(self.shape[1], c + k + 1)):
                 n = self._index[rr, cc]
