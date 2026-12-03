@@ -76,6 +76,7 @@ ros2 launch amr_fleet_manager congestion.launch.py                              
 ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant guests:=peak    # 식당: 구역 13개, 일과 손님 20명(기본 10 + 몰림 10), map = world
 ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacles_file:=<손님 yaml> map_origin_in_world:='[x, y, yaw]'
 ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant source:=cctv    # 식당: 천장 CCTV 인식 입력
+ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant metric:=walkable # 식당: 통행 영역 혼잡도 (system.launch congestion_metric:=walkable)
 ```
 
 **CCTV 입력 (`source:=cctv`, 푸드코트 명세 B)**: 카메라별 마지막 정상 묶음(`cctv.stale_timeout_s` 안)만 쓰고, 그 카메라들의 시야
@@ -84,6 +85,10 @@ cctv.unknown_congestion)`을 평활 없이 바로 쓴다 (0명으로 세지 않�
 수는 `/fleet/congestion_health`의 `seen_count`). 다시 보이면 첫 새 값으로 시작한다. 여러 카메라가 같은 사람을
 보면 일대일로 합친다(`amr_fleet_core.cctv_fusion`, 같은 카메라끼리·먼 시각끼리는 안 합친다). 식당 값은
 `config/congestion_cctv_restaurant.yaml`. 정의는 [api.md 4-7절](../../../docs/api.md#4-7-푸드코트-수시-충전과-cctv-혼잡도-1129).
+
+**통행 영역 혼잡도 (`metric:=walkable`, 명세 C.1)**: 정적 지도의 통행 칸(막힌 칸에서 0.32 m 넘게)만 구역과 겹치고, 사람은 반경 0.3 m 원으로
+본다. `raw = 0.7 × 통로에 닿는 사람 수 / capacity + 0.3 × 사람이 덮는 통로 비율` (`amr_fleet_core.walkable`). 좌석 안 손님보다 통로를 막은
+손님이 더 높게 잡힌다. 통행 칸이 없는 구역은 시작할 때 설정 오류다.
 
 전체 API 명세는 [docs/api.md](../../../docs/api.md)에 반영한다.
 
@@ -222,6 +227,26 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 - 작업을 회수(`reclaim_timeout_s`)하거나 다른 로봇에게 넘기면 보내던 인터럽트 취소는 버린다.
 - 횟수는 로그 "인터럽트 취소 완료 (이 작업 N번째, 전체 M건)"에 남는다.
 - launch 인자는 `interrupt:=true`, `interrupt_reserve_percent`다. 충전기(`charging.stations_file`)가 있어야 한다.
+
+### 경로 시간 비용 (`assignment.cost_fn: route_time`, 푸드코트 명세 C.2)
+
+비용 [s] = 정적 지도 경로 시간(로봇 → 시작점) + 경로 시간(픽업 → 배달지) + `assignment.route.service_s` (+ 출차 중이면 `charging.exit_s`). 칸 속도는 `speed_mps × (1 − slowdown × 혼잡도)`라 `/fleet/congestion`을 반영한다. Nav2를 부르지 않고 `amr_fleet_core.assignment.route`가 scipy 최단 경로로 목표점 시간 지도를 구해 캐시한다(구역 혼잡도를 0.1 단위로 반올림한 값이 바뀌면 다시 구한다). 경로가 없는 짝은 후보에서 빼고, 계산 한도(`route.budget_s`)를 넘으면 직선 시간으로 대신한다.
+
+설정은 `config/fleet_manager_route.yaml` 하나에 모았다 (지도 `assignment.route.map_file` = `package://amr_mapping/maps/restaurant_gt.yaml`, 정차 자리 점검용 식당 스테이션). 충전·에너지 설정은 바꾸지 않아 수시 충전(`fleet_manager_foodcourt.yaml`)과 따로 켜고 끈다. `cost_fn`은 launch 인자(기본 euclidean)라 프로필에 적지 않는다.
+
+```bash
+# 식당 + 경로 시간 비용 (충전은 예전대로)
+ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true cost_fn:=route_time \
+    extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml
+# 푸드코트 전체 (수시 충전 + 경로 시간)
+ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true cost_fn:=route_time \
+    extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_route.yaml
+```
+
+- 경로가 닿는 후보 로봇이 없는 대기 작업은 "경로 없음 → 배정 보류: <작업> - <까닭>"으로 경고한다 (작업마다 30 s에 한 번. 까닭: 시작점·배달지가 통행 칸 밖, 픽업 → 배달지 끊김, 후보 로봇 모두 다른 덩어리·통행 칸 밖). 로봇이 모자라 남은 작업은 경고하지 않는다
+- 계산 한도를 넘어 직선 시간으로 대신한 구간 수는 30 s에 한 번 경고한다
+- 시작할 때 통행 칸이 0개면 멈추고, 스테이션 파일(`charging.stations_file`)의 정차 자리가 경로 그래프 본 덩어리에 `snap_m` 안으로 안 붙으면 경고한다
+- `assignment.battery_weight > 0`과 같이 켜지 않는다. route_time 비용은 초 [s]인데 배터리 항(`make_battery_cost`)은 m 단위로 더한다 (켜면 시작 경고)
 
 ### 확인과 재전송
 

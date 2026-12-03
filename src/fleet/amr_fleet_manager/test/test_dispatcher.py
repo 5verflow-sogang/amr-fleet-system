@@ -1598,6 +1598,135 @@ def test_no_predicted_recall_for_a_task_only_busy_robots_can_take():
     assert (d.last_demand.queued, d.last_demand.servable, d.last_demand.required) == (1, 0, 3)
 
 
+# ---- 경로 시간 비용 route_time (명세 C.2) ----
+
+import numpy as np  # noqa: E402
+from amr_fleet_core.assignment.route import RoutePlanner  # noqa: E402
+from amr_fleet_core.walkable import OccupancyMap  # noqa: E402
+
+
+def corridor_planner(walls=()):
+    free = np.ones((80, 400), dtype=bool)          # 20 x 4 m, 0.05 m
+    for x0, x1, y0, y1 in walls:
+        free[int(y0 / 0.05):int(y1 / 0.05), int(x0 / 0.05):int(x1 / 0.05)] = False
+    return RoutePlanner(OccupancyMap(0.05, (0.0, 0.0), free), clearance_m=0.3, speed_mps=0.5)
+
+
+def route_dispatcher(walls=()):
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner(walls))
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.update_robot(robot('B', (19.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=0, dropoff_xy=(10.0, 0.5), pickup_xy=(10.0, 2.0), priority=0,
+                        created=0.0))
+    return d
+
+
+def test_route_time_follows_congestion_and_logs_cost_in_seconds():
+    d = route_dispatcher()
+    commands, rows = d.assign(0.0)
+    assert [(c.robot_id, r.cost_fn) for c, r in zip(commands, rows)] == [('A', 'route_time')]
+    assert rows[0].cost == pytest.approx(16.0 + 3.0, abs=1.5)        # 8 m + 1.5 m / 0.5 m/s
+    d = route_dispatcher()
+    d.set_congestion([((3.0, 9.0, 0.0, 4.0), 1.0)], 0.0)
+    commands, _ = d.assign(0.0)
+    assert [c.robot_id for c in commands] == ['B']                      # 짧지만 혼잡한 A 대신 B
+    # 혼잡도가 오래되면(3 s) 혼잡 없이 경로 시간만 본다
+    d = route_dispatcher()
+    d.set_congestion([((3.0, 9.0, 0.0, 4.0), 1.0)], 0.0)
+    d.update_robot(robot('A', (2.0, 2.0)), '', 10.0)
+    d.update_robot(robot('B', (19.0, 2.0)), '', 10.0)
+    commands, _ = d.assign(10.0)
+    assert [c.robot_id for c in commands] == ['A']
+
+
+def test_route_time_excludes_unreachable_and_adds_exit_time():
+    # A 쪽이 벽으로 막혔다: A는 후보에서 빠지고 B가 맡는다
+    d = route_dispatcher(walls=[(4.0, 4.4, 0.0, 4.0)])
+    commands, _ = d.assign(0.0)
+    assert [c.robot_id for c in commands] == ['B']
+    # 출차 중인 로봇은 충전기에서 빠져나오는 시간(charge.exit_s)을 더한다
+    d = route_dispatcher()
+    d.exiting['A'] = 'charger_c1'
+    name, cost = d._current_cost_fn(0.0)
+    task = d.tasks['t'].info
+    plain = route_dispatcher()._current_cost_fn(0.0)[1]
+    assert name == 'route_time' and cost(d.robots['A'].info, task) == pytest.approx(
+        plain(d.robots['A'].info, task) + d.config.charge.exit_s)
+
+
+def test_route_time_without_map_falls_back_to_euclidean():
+    d = make(cost_fn='route_time')
+    d.update_robot(robot('A', (0.0, 0.0)), '', 0.0)
+    d.add_task(task('t1', (3.0, 0.0)))
+    _, rows = d.assign(0.0)
+    assert rows[0].cost_fn == 'euclidean'
+
+
+def test_route_time_warns_when_no_candidate_can_reach_a_task_rate_limited():
+    # 벽으로 A만 막혔다 (#379 리뷰 1: 경로 없음은 조용히 큐에 남았다)
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner(walls=[(4.0, 4.4, 0.0, 4.0)]))
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=0, dropoff_xy=(10.0, 0.5), pickup_xy=(10.0, 2.0), priority=0,
+                        created=0.0))
+    commands, _ = d.assign(0.0)
+    assert commands == [] and d.tasks['t'].assignee == ''
+    assert [(e.kind, e.task_id) for e in d.route_events] == [('unreachable', 't')]
+    assert '후보 1대 모두' in d.route_events[0].detail
+    # 같은 작업은 30 s에 한 번
+    d.route_events.clear()
+    d.update_robot(robot('A', (2.0, 2.0)), '', 10.0)
+    d.assign(10.0)
+    assert d.route_events == []
+    d.update_robot(robot('A', (2.0, 2.0)), '', 31.0)
+    d.assign(31.0)
+    assert [(e.kind, e.task_id) for e in d.route_events] == [('unreachable', 't')]
+    # 통행 칸에서 snap_m 넘게 떨어진 로봇은 이름을 적는다
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner())
+    d.update_robot(robot('C', (10.0, 30.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=2, dropoff_xy=(10.0, 2.0), priority=0, created=0.0))
+    d.assign(0.0)
+    assert len(d.route_events) == 1 and d.route_events[0].detail.endswith('떨어진 로봇: C)')
+    # 작업 자체의 구간이 끊겼으면 그 까닭 (픽업 → 배달지)
+    d = make(cost_fn='route_time')
+    d.set_route_planner(corridor_planner(walls=[(9.8, 10.2, 0.0, 4.0)]))
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=0, dropoff_xy=(15.0, 2.0), pickup_xy=(5.0, 2.0), priority=0,
+                        created=0.0))
+    d.assign(0.0)
+    assert '픽업 (5.00, 2.00) → 배달지 (15.00, 2.00) 경로가 없다' in d.route_events[0].detail
+
+
+def test_route_time_does_not_warn_when_robots_are_just_busy():
+    # 로봇이 모자라 남은 작업은 경로가 있으니 경고하지 않는다
+    d = route_dispatcher()
+    d.add_task(TaskInfo(task_id='u', task_type=2, dropoff_xy=(12.0, 2.0), priority=0, created=0.0))
+    d.add_task(TaskInfo(task_id='v', task_type=2, dropoff_xy=(14.0, 2.0), priority=0, created=0.0))
+    commands, _ = d.assign(0.0)
+    assert len(commands) == 2 and d.route_events == []
+
+
+def test_route_time_reports_straight_line_fallbacks_rate_limited():
+    # 계산 한도 0: 모든 구간을 직선 시간으로 대신한다. 배정은 되고 경고 한 줄 (누적 수)
+    d = make(cost_fn='route_time', route_budget_s=0.0)
+    d.set_route_planner(corridor_planner())
+    d.update_robot(robot('A', (2.0, 2.0)), '', 0.0)
+    d.add_task(TaskInfo(task_id='t', task_type=2, dropoff_xy=(12.0, 2.0), priority=0, created=0.0))
+    commands, rows = d.assign(0.0)
+    assert [c.robot_id for c in commands] == ['A'] and rows[0].cost == pytest.approx(10.0 / 0.5)
+    assert [e.kind for e in d.route_events] == ['fallback'] and d.route_events[0].detail.startswith('1구간')
+    d.route_events.clear()
+    for k, now in enumerate((5.0, 40.0)):
+        d.update_robot(robot('A', (2.0, 2.0)), '', now)
+        d.update_robot(robot(f'B{k}', (3.0, 2.0)), '', now)
+        d.add_task(TaskInfo(task_id=f't{k}', task_type=2, dropoff_xy=(12.0, 2.0), priority=0, created=now))
+        d.assign(now)
+    # 5 s 것은 30 s 안이라 묶였다가 40 s에 같이 센다
+    assert [e.kind for e in d.route_events] == ['fallback'] and d.route_events[0].detail.startswith('2구간')
+
+
 # ---- 바쁠 때 필수 충전 끝내기 (busy_target_percent) ----
 
 def _three_required_charging(d, now=7.0):
@@ -1876,6 +2005,25 @@ def test_recalled_robot_without_a_task_goes_back_after_the_delay():
     assert d.plan_charging(22.0) == []
     d.update_robot(robot('amr_01', (40.0, 40.0)), '', 22.5)
     assert [(o.robot_id, o.task_type) for o in d.plan_charging(22.5)] == [('amr_01', TYPE_RETURN)]
+
+
+def test_route_time_does_not_recall_or_count_a_robot_that_has_no_path_to_the_task():
+    # route_time: 경로가 없는 작업 때문에 복귀 중인 로봇을 부르면 그 작업을 못 맡고 다시 복귀 → 부름을 되풀이한다.
+    # 회수·수시 충전 수요의 "맡을 수 있나"도 assign()과 같이 경로를 본다 (#379 rebase 뒤 새 눈 검토)
+    d = _on(cost_fn='route_time')
+    ret = _returning(d)
+    d.set_route_planner(corridor_planner(walls=[(9.8, 10.2, 0.0, 4.0)]))     # x 10에서 끊긴 두 방
+    d.update_robot(robot('amr_01', (2.0, 2.0), mode=BUSY), ret, 11.0)        # 서쪽 방에서 돌아가는 중
+    east = TaskInfo(task_id='east', task_type=0, dropoff_xy=(15.0, 1.0), pickup_xy=(15.0, 2.0), priority=0,
+                    created=0.0)
+    west = TaskInfo(task_id='west', task_type=0, dropoff_xy=(5.0, 1.0), pickup_xy=(5.0, 2.0), priority=0,
+                    created=0.0)
+    d.add_task(east)
+    assert d.recall_returns(11.0) == []
+    feasible = d._feasible_fn(11.0)
+    assert not feasible(d.robots['amr_01'].info, east) and feasible(d.robots['amr_01'].info, west)
+    d.add_task(west)
+    assert [(c.robot_id, c.task_id) for c in d.recall_returns(11.5)] == [('amr_01', ret)]
 
 
 def test_robot_on_its_way_to_charge_is_never_recalled():

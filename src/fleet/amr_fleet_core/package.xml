@@ -10,6 +10,9 @@
   <!-- ROS 비의존 라이브러리라 rclpy, amr_msgs는 넣지 않는다 -->
   <!-- Hungarian 할당. 테스트에서도 import하므로 CI(rosdep -t build)가 설치하도록 depend로 둔다 -->
   <depend>python3-scipy</depend>
+  <!-- 통행 영역 혼잡도·경로 시간 비용 (walkable, assignment/route): 지도 yaml·격자 -->
+  <depend>python3-numpy</depend>
+  <depend>python3-yaml</depend>
 
   <test_depend>python3-pytest</test_depend>
   <!-- amr_fleet_core.viz (그림 함수) 확인. 라이브러리 본체는 matplotlib에 의존하지 않는다 -->

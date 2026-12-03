@@ -91,13 +91,18 @@ def count_people(zones: Sequence[CongestionZone], people: Iterable[Point]) -> li
 
 
 class CongestionTracker:
-    """구역별 혼잡도를 평활하며 갱신한다."""
+    """구역별 혼잡도를 평활하며 갱신한다.
 
-    def __init__(self, zones: Sequence[CongestionZone], alpha: float = 0.5):
+    rater를 주면 원시 값을 그것으로 잰다 (rater.rate(people) → (구역별 사람 수, 구역별 raw), 예: walkable.WalkableCongestion).
+    없으면 min(1, 구역 안 사람 수 / capacity) (기본, 지금과 같음).
+    """
+
+    def __init__(self, zones: Sequence[CongestionZone], alpha: float = 0.5, rater=None):
         if not 0.0 < alpha <= 1.0:
             raise ValueError(f'alpha는 (0, 1] 범위여야 한다: {alpha}')
         self.zones = list(zones)
         self.alpha = alpha
+        self.rater = rater
         self._values: Optional[list[float]] = None
         # 구역별 마지막 정상(관측된) 평활 값. 아직 관측한 적 없으면 None (observed를 줄 때만 쓴다)
         self._valid: list[Optional[float]] = [None] * len(self.zones)
@@ -107,8 +112,11 @@ class CongestionTracker:
     def update(self, people: Iterable[Point], observed: Optional[Sequence[bool]] = None,
                unknown_value: float = 0.7) -> list[ZoneValue]:
         """사람 위치로 구역별 혼잡도를 갱신한다. observed(구역별 관측 여부)를 주면 관측 못 한 구역은 unknown."""
-        counts = count_people(self.zones, people)
-        raw = [min(1.0, n / z.capacity) for n, z in zip(counts, self.zones)]
+        if self.rater is not None:
+            counts, raw = self.rater.rate(people)
+        else:
+            counts = count_people(self.zones, people)
+            raw = [min(1.0, n / z.capacity) for n, z in zip(counts, self.zones)]
         if observed is None:
             if self._values is None:
                 self._values = raw

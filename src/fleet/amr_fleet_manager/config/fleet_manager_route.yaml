@@ -1,0 +1,29 @@
+# 식당 경로 시간 비용 프로필 (cost_fn:=route_time, 기능 개선 명세 C.2). 충전·에너지 설정은 바꾸지 않는다 - 수시 충전
+# (fleet_manager_foodcourt.yaml)과 따로 켜고 끈다. fleet_manager.yaml 위에 식당 설정과 같이 얹는다:
+#   ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true cost_fn:=route_time \
+#       extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml
+#   # 푸드코트 전체 (수시 충전 + 경로 시간): ...,fleet_manager_foodcourt.yaml,fleet_manager_route.yaml
+#   ros2 launch amr_bringup system.launch.py ... cost_fn:=route_time \
+#       fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml
+# cost_fn은 launch 인자(기본 euclidean)가 늘 넘어가 이 파일에 적어도 덮이므로 적지 않는다. cost_fn이 route_time이 아니면
+# 아래 값은 쓰지 않는다 (euclidean·congestion 배정은 그대로).
+fleet_manager:
+  ros__parameters:
+    assignment:
+      # 비용 = 정적 지도 경로 시간 [s] (혼잡도로 감속). 같이 켜지 않는다: battery_weight > 0 (배터리 항이 m 단위)
+      route:
+        map_file: package://amr_mapping/maps/restaurant_gt.yaml
+        # 로봇 중심이 설 수 있는 곳: 서빙 로봇 반폭 0.27 m + 여유 0.05 m
+        clearance_m: 0.32
+        cell_m: 0.2
+        # 평균 주행 속도 (식당 순항 최대 0.8 m/s, amr_bringup nav2_profile. 회전·감속·정차를 넣은 평균은 더 낮다)
+        speed_mps: 0.5
+        # 혼잡도 1 → 속도 55 % (속도 필터 base 100, multiplier -0.5, 마스크 90과 같다)
+        slowdown: 0.45
+        min_speed_mps: 0.1
+        budget_s: 0.2
+    charging:
+      # 정차 자리 점검용 (시작할 때 스테이션이 경로 지도 본 덩어리에 붙는지 본다). 충전은 켜지 않는다 (charging.enabled 그대로).
+      # 수시 충전 프로필과 같은 식당 스테이션·원점 (map = world)
+      stations_file: stations_restaurant.yaml
+      map_origin_in_world: [0.0, 0.0, 0.0]

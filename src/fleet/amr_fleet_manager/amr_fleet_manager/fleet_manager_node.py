@@ -19,10 +19,12 @@ import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, has_pickup
+from amr_fleet_core.assignment.route import RoutePlanner
 from amr_fleet_core.charging import ChargeConfig, Station
 from amr_fleet_core.energy import EnergyModel
 from amr_fleet_core.deadlock import BACK, StandoffConfig, StandoffDetector
 from amr_fleet_core.traffic import Decision, ZoneManager
+from amr_fleet_core.walkable import OccupancyMap
 from amr_msgs.msg import (ErrorInfo, FleetHeartbeat, FleetTaskTable, RobotFleetMode, RobotState, Task,
                           TaskAssignment, TaskAssignmentAck, TaskRecord, TaskStatus, ZoneCongestionArray, ZoneGrant,
                           ZoneRequest)
@@ -31,7 +33,8 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 
-from .dispatcher import TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing
+from .dispatcher import (ROUTE_WARN_INTERVAL_S, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig,
+                         Outgoing, RouteEvent)
 from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
 
@@ -88,6 +91,15 @@ def resolve_config_path(path: str, config_dir: str) -> str:
     return os.path.join(config_dir, path)
 
 
+def resolve_package_path(path: str) -> str:
+    """package://<패키지>/<경로>면 그 패키지 share 아래 파일. 그 밖은 그대로."""
+    prefix = 'package://'
+    if not path.startswith(prefix):
+        return path
+    package, _, rest = path[len(prefix):].partition('/')
+    return os.path.join(get_package_share_directory(package), rest)
+
+
 def format_charge_event(e: ChargeEvent) -> str:
     """수시 충전 결정 1건의 로그 문장 (명세 D.4: 로봇, 이유, 배터리, 충전기, 예약·해제, 취소 이유)."""
     who = f'{e.robot_id} ({e.battery:.1f} %)' if e.robot_id else ''
@@ -106,6 +118,16 @@ def format_charge_event(e: ChargeEvent) -> str:
         'clamp': f'최소 운영 대수 조정: {e.detail}',
     }
     return text.get(e.kind, f'{e.kind}: {who} {e.station} {e.detail}')
+
+
+def format_route_event(e: RouteEvent) -> str:
+    """경로 시간 비용(route_time) 경고 1건의 로그 문장."""
+    if e.kind == 'unreachable':
+        return (f'경로 없음 → 배정 보류: {e.task_id} - {e.detail} '
+                f'(같은 작업은 {ROUTE_WARN_INTERVAL_S:g} s에 한 번)')
+    if e.kind == 'fallback':
+        return f'경로 계산 한도 초과 → 직선 시간으로 대신: {e.detail}'
+    return f'{e.kind}: {e.task_id} {e.detail}'
 
 
 class FleetManager(Node):
@@ -207,7 +229,49 @@ class FleetManager(Node):
             aging_rate=self.declare_parameter('assignment.aging_rate', 0.0).value,
             interrupt_enabled=interrupt,
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
+            route_service_s=self.declare_parameter('assignment.route.service_s', 0.0).value,
+            route_budget_s=self.declare_parameter('assignment.route.budget_s', 0.2).value,
         ))
+        # 경로 시간 비용 (cost_fn route_time, 명세 C.2): 정적 지도를 읽어 경로 계획기를 넣는다
+        if self._dispatcher.config.cost_fn == 'route_time':
+            map_file = self.declare_parameter('assignment.route.map_file', '').value
+            if not map_file:
+                raise ValueError('cost_fn route_time에는 assignment.route.map_file(정적 지도 yaml)이 필요하다 '
+                                 '(식당: extra_params_file에 fleet_manager_route.yaml을 더한다)')
+            map_file = resolve_package_path(map_file)
+            try:
+                planner = RoutePlanner(
+                    OccupancyMap.from_yaml(map_file),
+                    clearance_m=self.declare_parameter('assignment.route.clearance_m', 0.32).value,
+                    cell_m=self.declare_parameter('assignment.route.cell_m', 0.2).value,
+                    speed_mps=self.declare_parameter('assignment.route.speed_mps', 0.5).value,
+                    min_speed_mps=self.declare_parameter('assignment.route.min_speed_mps', 0.1).value,
+                    slowdown=self.declare_parameter('assignment.route.slowdown', 0.45).value,
+                    snap_m=self.declare_parameter('assignment.route.snap_m', 1.0).value)
+            except ValueError as e:
+                # 통행 칸 0개면 어떤 작업도 배정되지 않으므로 시작하지 않는다
+                raise ValueError(f'경로 시간 비용 지도 {map_file}: {e}') from e
+            self._dispatcher.set_route_planner(planner)
+            self.get_logger().info(
+                f'경로 시간 비용: 지도 {map_file}, 통행 칸 {planner.nodes}개 ({planner.cell:g} m, 덩어리 '
+                f'{planner.components}개, 본 덩어리 {planner.main_nodes}칸), 속도 '
+                f'{planner.speed:g} m/s × (1 − {planner.slowdown:g} × 혼잡도), 계산 한도 '
+                f'{self._dispatcher.config.route_budget_s:g} s (넘으면 직선 시간)')
+            # 정차 자리(스테이션 파일)가 본 덩어리에 붙는지. 지도·clearance_m이 바뀌어 통로가 끊겨도 알 수 있게
+            stops = {name: pose[:2] for name, pose in stations.items()}
+            problems = planner.check_stops(stops)
+            if problems:
+                self.get_logger().warn(
+                    f'경로 지도 본 덩어리에 안 붙는 정차 자리 {len(problems)}곳 ({stations_file}, 그 자리로 가는 작업은 '
+                    '배정되지 않는다): ' + '; '.join(problems))
+            elif stops:
+                far = max(planner.attach(xy)[1] for xy in stops.values())
+                self.get_logger().info(
+                    f'정차 자리 {len(stops)}곳 모두 본 덩어리에 붙음 (가장 먼 것 {far:.2f} m, {stations_file})')
+            if self._dispatcher.config.battery_weight > 0:
+                self.get_logger().warn(
+                    f'assignment.battery_weight {self._dispatcher.config.battery_weight:g}: route_time 비용은 초 [s]인데 '
+                    '배터리 항은 m 단위로 더한다. 단위가 달라 같이 켜지 않는다')
         self._charge_waiting: list[str] = []
         self._stuck: set[str] = set()
         self._stalled_loaded: set[str] = set()
@@ -255,7 +319,7 @@ class FleetManager(Node):
         # 하이브리드: 서버와 끊겨 분산 모드로 도는 로봇 (amr_fleet_decentralized, architecture.md 5-2절)
         self.create_subscription(RobotFleetMode, '/fleet/robot_modes', self._on_robot_mode, qos)
         # 혼잡도 반영 할당 (식당 시연 1-1, api.md 4-5절). 끈 쪽은 구독하지 않아 켬/끔 조건이 섞이지 않는다
-        if self._dispatcher.config.cost_fn == 'congestion':
+        if self._dispatcher.config.cost_fn in ('congestion', 'route_time'):
             self.create_subscription(ZoneCongestionArray, '/fleet/congestion', self._on_congestion, qos)
 
         # 재전송·heartbeat 주기는 네트워크 쪽 시간이라 use_sim_time과 상관없이 실제 시간으로 잰다
@@ -572,6 +636,11 @@ class FleetManager(Node):
         commands, rows = self._dispatcher.assign(now, aging_now=now)
         if rows and self._log is not None:
             self._log.write(stamp_to_sec(self.get_clock().now().to_msg()), rows)
+        if self._dispatcher.route_events:
+            # route_time 경고 (경로 없음·직선 시간 대체). 간격은 dispatcher가 둔다
+            events, self._dispatcher.route_events = self._dispatcher.route_events, []
+            for e in events:
+                self.get_logger().warn(format_route_event(e))
         if self._dispatcher.opportunity:
             # 수시 충전: 일반 업무를 맡긴 뒤 수요를 보고 회수·기회 충전을 정한다 (dispatcher 순서 주석)
             for order in self._dispatcher.plan_opportunity(now):
