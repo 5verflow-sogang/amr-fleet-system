@@ -107,6 +107,18 @@ target_include_directories(fleet_peer_layer PUBLIC
 )
 ament_target_dependencies(fleet_peer_layer ${dependencies})
 
+# Nav2 nav2_mppi_controller 1.1.20 CMakeLists와 같은 SIMD 옵션 - x86은 AVX2(정렬 32)·FMA, AVX-512는 끔.
+# arm은 이 옵션이 없고 NEON이 이미 정렬 32. 안 붙이면 x86(CI)은 SSE 정렬 16이라 텐서 타입이 Nav2 바이너리와 달라진다
+include(CheckCXXCompilerFlag)
+set(MPPI_SIMD_OPTIONS "")
+foreach(_flag -mno-avx512f -msse4.2 -mavx2 -mfma)
+  string(MAKE_C_IDENTIFIER "HAS${_flag}" _var)
+  check_cxx_compiler_flag("${_flag}" ${_var})
+  if(${_var})
+    list(APPEND MPPI_SIMD_OPTIONS ${_flag})
+  endif()
+endforeach()
+
 # MPPI critic: Humble ObstaclesCritic과 같은 비용, 몸 모양(consider_footprint) 검사만 할당 없이 (식당 critics 목록)
 add_library(footprint_obstacles_critic SHARED
   src/footprint_obstacles_critic.cpp
@@ -118,7 +130,7 @@ target_include_directories(footprint_obstacles_critic PUBLIC
 )
 # 텐서 할당자 타입을 libmppi_critics.so에 맞추고, 빌드 종류와 상관없이 최적화
 target_link_libraries(footprint_obstacles_critic xtensor xtensor::use_xsimd)
-target_compile_options(footprint_obstacles_critic PRIVATE -O2)
+target_compile_options(footprint_obstacles_critic PRIVATE -O2 ${MPPI_SIMD_OPTIONS})
 # 비용 계산(score)은 Nav2 nav2_mppi_controller 1.1.20 CMakeLists와 같은 옵션 - 같은 식이 같은 반올림을 내게
 # (몸 둘레 칸 footprint_cost.cpp는 nav2_costmap_2d처럼 빠른 수학 없이 -O2 그대로)
 set_source_files_properties(src/footprint_obstacles_critic.cpp PROPERTIES
@@ -180,7 +192,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_footprint_obstacles_critic test/test_footprint_obstacles_critic.cpp TIMEOUT 300)
   target_include_directories(test_footprint_obstacles_critic PRIVATE include)
   target_link_libraries(test_footprint_obstacles_critic footprint_obstacles_critic xtensor xtensor::use_xsimd)
-  target_compile_options(test_footprint_obstacles_critic PRIVATE -O2)
+  target_compile_options(test_footprint_obstacles_critic PRIVATE -O2 ${MPPI_SIMD_OPTIONS})
   target_compile_definitions(test_footprint_obstacles_critic PRIVATE
     RESTAURANT_MAP_PGM="${CMAKE_CURRENT_SOURCE_DIR}/../../localization/amr_mapping/maps/restaurant_gt.pgm")
   ament_target_dependencies(test_footprint_obstacles_critic
