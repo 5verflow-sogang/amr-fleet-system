@@ -662,8 +662,10 @@ def test_people_layer_numbers_match_tracking_and_safety(nav2_params):
     assert layer['predict_time'] == pytest.approx(safety['ttc_critical'])
     assert layer['moving_min_speed'] == pytest.approx(safety['moving_min_speed'])
     assert layer['track_timeout'] == pytest.approx(safety['tracks_timeout'])
-    # 층이 바깥부터 포개진다: 경사 끝(몸 표면에서) < 안전 경고 원, 벽 + 키운 몸 여유 > 0.3 m/s 정지 띠
-    assert layer['personal_space'] + layer['ramp_width'] < safety['dynamic_warning_distance']
+    # 두 겹 (12/3 v3): 성능 층(사람 층 경사 끝, 몸 표면에서)이 보호 층(안전 노드 경고·근접 저속 원)보다 바깥이라
+    # 평소엔 MPPI가 먼저 줄이고 안전 노드는 안 걸린다. 벽 + 키운 몸 여유 > 0.3 m/s 정지 띠
+    assert layer['personal_space'] + layer['ramp_width'] > safety['dynamic_warning_distance']
+    assert safety['dynamic_warning_distance'] >= safety['dynamic_slow_distance']
     v = safety['dynamic_slow_speed_limit']
     band = v * safety['front_band_reaction_time'] + v * v / (2 * safety['front_band_decel']) + safety['front_band_stop_margin']
     assert layer['personal_space'] + RESTAURANT_BODY_CLEARANCE > band
