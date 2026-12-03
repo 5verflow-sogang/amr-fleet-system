@@ -1,13 +1,14 @@
-"""탈출 노드: 안전 노드 바로 앞에서 속도 명령을 넘기다가, 진행 경로 정지가 2 s 이어지면 멀어지는 짧은 움직임을 낸다.
-같은 노드가 진행 감시 사다리(amr_safety.progress_ladder)도 돈다: Nav2 목표가 남았는데 진행이 없으면
-3 s 풀기 움직임 → 8 s costmap 지우기 → 45 s Nav2 목표 취소(관제에 넘김).
+"""탈출 노드: 안전 노드 바로 앞에서 속도 명령을 넘기고, 갇힘 풀기를 한 곳에서 맡는다 = 진행 감시 사다리
+(amr_safety.progress_ladder): Nav2 목표가 남았는데 진행이 없으면 3 s 풀기 움직임 → 8 s costmap 지우기 → 45 s Nav2 목표
+취소(관제에 넘김). 12/3 구조 정리: 예전 2 s 탈출 밀기(EscapeSupervisor)는 사다리 풀기·Nav2 BT 복구와 같은 일을 겹쳐 해 서로
+끼어들어서 뺐다. 이제 멈추는 판단은 MPPI(사람 층), 비상 브레이크는 안전 노드, 갇힘 풀기는 이 사다리 하나.
 손님 앞(WAIT_GUEST)에서는 풀기·지우기·취소·탈출 없이 기다리고, 60 s 넘으면 정지 이유 detail 앞에 '직원 호출'을 붙인다.
 
 사슬 (safety.launch.py escape:=true, 식당 기본):
     ... → (구역 클라이언트) → cmd_vel_zone_limited → [탈출 노드] → cmd_vel_escape → [안전 노드] → cmd_vel(바퀴)
 - 평소에는 입력 명령을 받는 즉시 그대로 넘긴다 (안전 노드가 보던 명령과 같다)
-- 탈출 중에는 입력을 버리고 탈출 명령을 rate [Hz]로 낸다. 탈출 명령도 안전 노드를 거친다 (우회 없음).
-  후보는 안전 노드와 같은 규칙으로 미리 걸러서 안전 노드가 막지 않는 것만 고른다 (amr_safety.escape)
+- 풀기 중에는 입력을 버리고 풀기 명령을 rate [Hz]로 낸다. 풀기 명령도 안전 노드를 거친다 (우회 없음).
+  후보는 안전 노드와 같은 규칙으로 미리 걸러서 안전 노드가 막지 않는 것만 고른다 (amr_safety.escape 후보·규칙)
 - 탈출 노드가 죽으면 안전 노드 입력이 끊겨 cmd_timeout 뒤 정지 명령 → 로봇이 선다 (안전 쪽으로 실패)
 
 같은 노드가 정지 이유 판정(amr_safety.stop_reason)의 유일한 작성자다: "지금 왜 서 있나"를 한 번만 정해 stop_reason으로 내고,
@@ -42,20 +43,16 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Header, String
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from amr_msgs.msg import RobotState, SafetyStatus, StopReason, TrackedObstacleArray
 from amr_perception_core.safety import SafetyConfig
 
 from .escape import (
-    EV_CLEAR_COSTMAPS,
-    EV_FAIL,
-    EV_GIVE_UP,
     SAFETY_CONFIG_KEYS,
     BodyRule,
     EscapeParams,
-    EscapeSupervisor,
     smooth_scan_ranges,
 )
 from .gate import scan_body_points
@@ -110,7 +107,6 @@ class EscapeNode(Node):
         self.params = EscapeParams(**{
             name: type(getattr(d, name))(p(f'escape.{name}', getattr(d, name)).value)
             for name in EscapeParams.__dataclass_fields__})
-        self.supervisor = EscapeSupervisor(self.rule, self.params)
         base_frame = p('base_frame', '').value
         ns = self.get_namespace().strip('/')
         self.base_frame = base_frame or (f'{ns}/base_footprint' if ns else 'base_footprint')
@@ -150,8 +146,8 @@ class EscapeNode(Node):
         self.create_timer(1.0 / rate, self.tick)
         e = self.params
         self.get_logger().info(
-            f'escape: {cmd_in} → {cmd_out}, 정지 {e.trigger_s} s 뒤 후보 {e.linear} m/s·{e.angular} rad/s·'
-            f'{e.step_s} s, 목표 여유 {e.target_clearance} m, 상한 {e.attempt_s} s')
+            f'escape: {cmd_in} → {cmd_out}, 갇힘 풀기 = 사다리 하나 (후보 {e.linear} m/s·{e.angular} rad/s·'
+            f'{e.step_s} s, 상한 {e.attempt_s} s)')
 
     def _init_ladder(self):
         p = self.declare_parameter
@@ -242,7 +238,7 @@ class EscapeNode(Node):
     def on_cmd(self, msg: Twist):
         self.t_cmd = self.now()
         self.last_cmd = (msg.linear.x, msg.angular.z)
-        if not self.supervisor.escaping and not self.unlocker.active:
+        if not self.unlocker.active:
             self.cmd_pub.publish(msg)          # 평소: 받은 즉시 그대로 (지연을 더하지 않는다)
 
     def on_status(self, msg: SafetyStatus):
@@ -352,12 +348,10 @@ class EscapeNode(Node):
 
     def tick(self):
         now = self.now()
-        moving = (self._fresh(self.t_cmd, self.cmd_timeout, now)
-                  and (abs(self.last_cmd[0]) > 1e-3 or abs(self.last_cmd[1]) > 1e-3))
         status = self.status if self._fresh(self.t_status, self.status_timeout, now) else None
         path_stopped = status is not None and (status.level, status.reason) == (
             SafetyStatus.LEVEL_CRITICAL, SafetyStatus.REASON_OBSTACLE_PROXIMITY)
-        # E-Stop·센서 고장·안전 상태 끊김이면 탈출하지 않는다
+        # E-Stop·센서 고장·안전 상태 끊김이면 풀지 않는다
         blocked = status is None or status.level == SafetyStatus.LEVEL_ESTOP or (
             status.reason in (SafetyStatus.REASON_SENSOR_FAULT, SafetyStatus.REASON_ESTOP_REQUEST))
         fresh = self._fresh(self.t_scan, self.scan_timeout, now)
@@ -371,20 +365,7 @@ class EscapeNode(Node):
                 + (f' ({hold.peer_id})' if hold.peer_id else ''))
             self._ladder_tick(now, path_stopped, blocked, points, measure, wait)
         self._publish_stop_reason(now, stop_in)
-        if self.unlocker.active:
-            return                            # 풀기 움직임이 명령을 낸다 (_ladder_tick)
-        # 손님 앞에서는 탈출(손님 쪽으로 미는 짧은 움직임·costmap 지우기)도 하지 않는다 (12/3 단순화: 서서 기다리기만)
-        guest_wait = hold is not None and hold.reason == WAIT_GUEST
-        decision = self.supervisor.update(now, moving, path_stopped, blocked or guest_wait, points, self.position,
-                                          measure)
-        for event, detail in decision.events:
-            self._report(event, detail)
-            if event == EV_CLEAR_COSTMAPS:
-                self._clear_costmaps()
-        if decision.command is not None:      # 탈출 명령, 또는 탈출을 끝내며 한 번 0
-            msg = Twist()
-            msg.linear.x, msg.angular.z = (float(v) for v in decision.command)
-            self.cmd_pub.publish(msg)
+        # 갇힘 풀기는 사다리 하나만 한다 (12/3 구조 정리: 2 s 탈출 밀기를 뺐다). 풀기 움직임 명령은 _ladder_tick이 낸다
 
     # ------------------------------------------------------------------ 진행 감시 사다리
     def _map_pose(self):
@@ -428,16 +409,14 @@ class EscapeNode(Node):
     def _publish_stop_reason(self, now, stop_in: StopInput):
         if not self.stop_reason_enabled:
             return
-        if self.supervisor.escaping:
-            stage = 'escape'
-        elif self.unlocker.active:
+        if self.unlocker.active:
             stage = 'unlock'
         else:
             stage = self.ladder.recovery_stage() if self.ladder_enabled else None
         handed_off = (self.ladder_enabled and self.ladder.handed_off
                       and now - self.ladder.last_cancel_t <= self.stop_params.blocked_hold_s)
         verdict = decide(dataclasses.replace(
-            stop_in, stage=stage, acting=self.unlocker.active or self.supervisor.escaping, handed_off=handed_off),
+            stop_in, stage=stage, acting=self.unlocker.active, handed_off=handed_off),
             self.stop_params)
         if self.ladder_enabled and self.ladder.staff_call and verdict.reason == WAIT_GUEST:
             # 손님 대기 guest_call_s 넘음: 관제 화면·장면 판정이 같은 값에서 읽게 설명 앞에 붙인다 (메시지 형식은 그대로)
@@ -461,7 +440,7 @@ class EscapeNode(Node):
         step = self.ladder.update(now, LadderInput(
             goal_id=goal_id, remaining=None if plan is None else path_length(plan[1]),
             position=self.position, yaw=self.yaw, wait=wait,
-            acting=self.unlocker.active or self.supervisor.escaping))
+            acting=self.unlocker.active))
         for event, detail in step.events:
             self._report(f'ladder {event}', detail)
         for action in step.actions:
@@ -504,7 +483,7 @@ class EscapeNode(Node):
 
     def _report(self, event: str, detail: str):
         text = f'{event}: {detail}'
-        if event in (EV_FAIL, EV_GIVE_UP) or event.startswith('ladder ') and event[7:] in (
+        if event.startswith('ladder ') and event[7:] in (
                 ACT_CANCEL, 'stall', EV_STAFF_CALL):
             self.get_logger().warn(f'탈출 {text}')
         else:

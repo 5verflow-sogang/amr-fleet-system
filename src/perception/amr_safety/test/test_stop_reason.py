@@ -89,7 +89,7 @@ RULES = [
                                            has_goal=True), WAIT_GUEST, 521, ''),
     ('움직이는 물체 근접 감속', StopInput((SAFETY_LEVEL_WARNING, 1, 77), has_goal=True), WAIT_GUEST, 77, ''),
     ('정적 근접 정지', StopInput(STATIC_STOP, has_goal=True), SAFETY_STOP, -1, ''),
-    ('정적 정지가 복구보다 먼저', StopInput(STATIC_STOP, has_goal=True, stage='escape', acting=True),
+    ('정적 정지가 복구보다 먼저', StopInput(STATIC_STOP, has_goal=True, stage='unlock', acting=True),
      SAFETY_STOP, -1, ''),
     ('사다리 단계', StopInput(NORMAL, has_goal=True, stage='clear'), RECOVERING, -1, ''),
     ('풀기 움직임은 움직여도 복구', StopInput(NORMAL, has_goal=True, stage='unlock', acting=True, speed=0.05),
@@ -329,10 +329,10 @@ def test_yaml_stop_reason_keys_are_params():
 
 
 def test_time_chain_invariant():
-    # 2 < 3 < 8 < 20 < 30(대기 상한) < 45 < 55(Nav2 진행 검사) < 60(관제 갇힘). 순서가 뒤집혀 사고가 두 번 났다
+    # 3 < 8 < 30(대기 상한) < 45 < 55(Nav2 진행 검사) < 60(관제 갇힘). 순서가 뒤집혀 사고가 두 번 났다
     esc = _params('escape.yaml', 'escape')
     lad = esc['ladder']
-    chain = [esc['escape']['trigger_s'], lad['unlock_s'], lad['clear_s'], lad['wait_cap_s'],
+    chain = [lad['unlock_s'], lad['clear_s'], lad['wait_cap_s'],
              lad['handoff_s']]
     nav = _nav2_profile()
     chain.append(nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE)

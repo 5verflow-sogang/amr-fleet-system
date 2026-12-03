@@ -3,9 +3,9 @@
     cmd_vel_zone_limited(이 테스트, 전진 0.2 m/s) → escape → cmd_vel_escape → safety(식당 설정) → cmd_vel
 
 카운터 면이 몸 앞 4 cm인 스캔을 계속 낸다 (로봇은 움직이지 않는다). 확인:
-1. 안전 노드가 진행 경로 정지(CRITICAL·장애물 근접)를 낸다 → 최종 cmd_vel 0
-2. 약 2 s 뒤 escape/status에 start가 오고, 최종 cmd_vel(안전 노드 출력)로 후진이 나온다 = 탈출 명령이 안전 노드를 거쳐 통과
-3. 스캔이 그대로라 여유가 안 늘어 상한 4 s 뒤 fail
+1. 안전 노드가 진행 경로 정지(CRITICAL·장애물 근접)를 낸다 → 최종 cmd_vel 0, 전진은 하나도 통과하지 않는다
+2. 12/3 구조 정리: 갇힘 풀기는 진행 감시 사다리 하나뿐이라, Nav2 목표가 없으면 탈출 노드가 혼자 움직이지 않는다
+   (예전 2 s 탈출 밀기를 뺐다. 사다리 풀기 배선은 test_escape_ladder_node)
 """
 
 import math
@@ -139,24 +139,22 @@ class TestEscapeChain(unittest.TestCase):
             rclpy.spin_once(self.node, timeout_sec=0.05)
         return condition()
 
-    def test_1_path_stop_then_escape_reverses_through_safety(self):
+    def test_1_path_stop_blocks_forward_through_chain(self):
         stopped = self.spin_until(lambda: any(
             (s.level, s.reason) == (SafetyStatus.LEVEL_CRITICAL, SafetyStatus.REASON_OBSTACLE_PROXIMITY)
             for s in self.statuses), 15.0)
         self.assertTrue(stopped, '진행 경로 정지가 오지 않았다')
-        t_stop = time.monotonic()
-        started = self.spin_until(lambda: any(e.data.startswith('start') for e in self.events), 10.0)
-        self.assertTrue(started, f'탈출이 시작되지 않았다: {[e.data for e in self.events]}')
-        self.assertGreater(time.monotonic() - t_stop, 1.5)        # 2 s 기다림 (메시지 지연 여유)
         self.cmds.clear()
-        backed = self.spin_until(lambda: any(c.linear.x < -0.01 for c in self.cmds), 3.0)
-        self.assertTrue(backed, '안전 노드 출력(cmd_vel)에 후진이 없다')
-        # 전진은 하나도 통과하지 않는다
+        self.spin_until(lambda: False, 4.0)
+        self.assertTrue(self.cmds, '최종 cmd_vel이 오지 않았다 (사슬이 끊김)')
         self.assertFalse(any(c.linear.x > 1e-6 for c in self.cmds))
 
-    def test_2_static_scan_ends_in_fail(self):
-        ended = self.spin_until(lambda: any(e.data.startswith('fail') for e in self.events), 8.0)
-        self.assertTrue(ended, f'탈출이 끝나지 않았다: {[e.data for e in self.events]}')
+    def test_2_no_goal_no_escape_motion(self):
+        # 목표가 없으니 사다리도 안 돈다: 혼자 미는 움직임(예전 2 s 탈출)이 없다
+        self.cmds.clear()
+        self.spin_until(lambda: False, 3.0)
+        self.assertFalse(any(abs(c.linear.x) > 1e-6 or abs(c.angular.z) > 1e-6 for c in self.cmds))
+        self.assertFalse([e.data for e in self.events if not e.data.startswith('ladder')])
 
 
 @launch_testing.post_shutdown_test()

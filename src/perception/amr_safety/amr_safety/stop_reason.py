@@ -59,7 +59,7 @@ LOCALIZATION_OK = 'tracking'
 GUEST_CLASSES = ('', 'unknown', 'person')
 
 # 사다리 단계 → RECOVERING detail
-STAGE_NAMES = {'stall': '멈춤', 'unlock': '풀기', 'clear': '지우기', 'escape': '탈출'}
+STAGE_NAMES = {'stall': '멈춤', 'unlock': '풀기', 'clear': '지우기'}
 
 
 @dataclass(frozen=True)
@@ -237,7 +237,7 @@ class StopInput:
     turn: float = 0.0                                  # 몸 각속도 [rad/s]
     peer: Optional[Tuple[str, float]] = None           # peer_on_path 결과
     guest: Optional[Tuple[GuestTrack, float, float]] = None   # guest_on_path 결과
-    stage: Optional[str] = None                        # 사다리·탈출 단계 (STAGE_NAMES 키) 또는 None
+    stage: Optional[str] = None                        # 사다리 단계 (STAGE_NAMES 키) 또는 None
     acting: bool = False                               # 사다리 풀기·탈출이 명령을 내는 중
     handed_off: bool = False                           # 사다리가 넘긴 뒤 (blocked_hold_s 안)
 
