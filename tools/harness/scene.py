@@ -71,6 +71,7 @@ GUEST_RADIUS = 0.25
 # 장면에서 뜻이 정해진 판정 기본값. 장면 파일 judge:가 덮어쓴다
 DEFAULT_JUDGE = {
     'arrive_s': 60.0,           # 목표를 보낸 뒤 도착까지 [시뮬 s]
+    'must_arrive': True,        # false면 도착은 기록만 (끝까지 막히는 장면: 대신 직원 호출·넘기기·간격으로 판정)
     'max_stuck_s': 15.0,        # 못 움직인 가장 긴 구간 [시뮬 s] (정지 이유 기록이 없는 옛 실행만 판정)
     'max_blocked_s': 15.0,      # 정지 이유 갇힘(RECOVERING·BLOCKED) 시간 합 [시뮬 s] (K1, 대기는 뺀다)
     'max_handoffs': 0,          # 사다리 넘기기 횟수 (정지 이유 BLOCKED로 들어간 수)
@@ -371,8 +372,9 @@ def judge(scene: dict, drive: dict, metrics: dict | None, escapes=None) -> dict:
                 at = next(((x, y) for t, x, y in moving if t >= longest[0]), None)
                 info['stuck_at'] = [round(at[0], 2), round(at[1], 2)] if at else None
                 info['stuck_from_t'] = round(longest[0], 1)
-            check(f'{rid} 도착', info['arrive_s'], j['arrive_s'],
-                  info['arrive_s'] is not None and info['arrive_s'] <= j['arrive_s'])
+            if j['must_arrive']:
+                check(f'{rid} 도착', info['arrive_s'], j['arrive_s'],
+                      info['arrive_s'] is not None and info['arrive_s'] <= j['arrive_s'])
             k = stop_reasons.k1(drive.get('stop_reason', {}).get(rid), end, sent)
             info['k1'] = k
             if k is not None:

@@ -47,8 +47,9 @@ def test_scenes_and_expectations():
                            'guest1_announce', 'seated1_aisle', 'seated2_turn_standup'}
     assert expect['wait1_goal_angle'] == 'pass' and expect['stall1_bench_gap_stuck'] == 'pass'
     # 끝까지 안 비키는 손님은 도착 못 함이 기대 (사람 손 = 관제 직원 호출), 나머지 v3 장면은 통과
-    assert expect['guest1_stay'] == 'fail' and expect['guest1_stay_task'] == 'fail'
-    assert all(expect[n] == 'pass' for n in ('guest1_block40', 'guest1_announce', 'seated1_aisle',
+    # guest1_stay_task는 도착 대신 행동(직원 호출 1·넘기기 0)으로 판정한다 (must_arrive false)
+    assert expect['guest1_stay'] == 'fail'
+    assert all(expect[n] == 'pass' for n in ('guest1_block40', 'guest1_announce', 'guest1_stay_task', 'seated1_aisle',
                                               'seated2_turn_standup'))
 
 
@@ -394,3 +395,13 @@ def test_judge_fleet_events_and_announces():
     # 관제 기록이 없는데 호출 수를 보라면 통과로 치지 않는다
     del d['fleet_events']
     assert '관제 사건 기록 있음' in {c['name'] for c in scene.judge(s, d, _metrics())['checks'] if not c['ok']}
+
+
+def test_must_arrive_false_judges_behaviour_not_arrival():
+    s = scene.load_scene(base_scene(fleet=True, judge={'must_arrive': False, 'staff_calls': 1, 'max_stuck_s': 30}))
+    d = _drive(arrived=False)
+    d['fleet_events'] = [{'t': 70.0, 'robot': 'amr_01', 'event': 'staff_call', 'action': 'call', 'detail': 'timeout'}]
+    res = scene.judge(s, d, _metrics())
+    assert res['passed'] and 'amr_01 도착' not in {c['name'] for c in res['checks']}
+    d['fleet_events'] = []
+    assert not scene.judge(s, d, _metrics())['passed']      # 호출이 안 나가면 실패
