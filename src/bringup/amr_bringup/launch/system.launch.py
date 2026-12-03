@@ -124,7 +124,8 @@ def _system(context):
     if flag('dynamic_obstacles'):
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
                                config=obstacles, keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
-                               avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map')))
+                               avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map'),
+                               yield_overrides=arg('guest_yield')))
     if arg('staff_file') not in ('', 'none'):
         # 직원은 손님 파일과 따로 띄워 혼잡도 노드가 세지 않게 한다. 이동 노드·브리지 이름이 겹치지 않게 name을 바꾼다
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
@@ -235,6 +236,9 @@ def generate_launch_description():
         ('guest_map', '',
          '손님·직원이 움직이는 로봇에 길을 비킬 때 비킬 쪽이 비었는지 볼 지도 yaml (map = world인 지도만, 식당 restaurant_gt). '
          '막혔으면 비키지 않고 선다. 비우면 안 본다'),
+        ('guest_yield', '',
+         '손님 몇 명을 안 비키는 손님으로: id=patience|announce|never[:stubborn_s], 쉼표로 구분. announce는 로봇 알림을 '
+         '들어야 비킨다. 운용 판에서 v3 직원 호출 수를 잴 때 (12/3). 비우면 손님 파일 그대로'),
         ('staff_file', '', '혼잡도에 세지 않는 사람의 동적 장애물 yaml (같은 형식). 비우거나 none이면 띄우지 않는다. '
          '식당 직원: dynamic_obstacles_restaurant_staff.yaml'),
         ('spawn_interval_s', '3.0', '로봇 스폰 시차 (실제 시간, s)'),
