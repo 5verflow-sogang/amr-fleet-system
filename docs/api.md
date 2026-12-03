@@ -257,6 +257,14 @@ zones:
 | `/fleet/congestion_keepout_info` | 0 (keepout) | 0 | 1 | 마스크 0~100이 비용 0~254로 바뀐다. 90 → 229라 치명(253 이상)은 아니어서 **돌아갈 길이 있으면 돌아가고, 없으면 지나간다**. 100을 쓰면 막혀 버려서 상한을 90으로 둔다 |
 | `/fleet/congestion_speed_info` | 1 (속도 %) | 100 | -0.5 | 제한 % = `100 − 0.5 × 마스크`. 혼잡도 1.0(마스크 90) → 55%. 마스크 0은 제한 없음(Nav2가 `speed_limit` 0.0 = `NO_SPEED_LIMIT`을 보낸다. 컨트롤러가 0.0을 "제한 없음"으로 받아야 한다) |
 
+**로봇별 keepout** (`robots` 파라미터, `amr_fleet_core.release_zones`)
+
+로봇마다 `/<로봇>/congestion_mask`와 `/<로봇>/congestion_keepout_info`를 따로 낸다. 공용 마스크와 같은데, 그 로봇이 지금
+들어가 있는 구역(`/fleet/robot_states` 위치, 계획 경로 첫 점)과 목적지 구역(계획 경로 끝 점)은 0이다. 위치·계획이
+`release_stale_s`(5 s) 넘게 안 오면 풀지 않는다. 금지 구역 안에서 출발하면 keepout이 가장 가까운 경계를 따라 빠져나가려 해
+테이블에 붙어 갇혔다(11/30 1-2 켬: 가득 찬 `south_west` 안 출발, 216 s 정지). system.launch는 `congestion_filter:=keepout`이면
+로봇마다 이 토픽을 쓴다. 속도 필터는 공용 그대로다.
+
 **할당 반영** (`amr_fleet_core.make_congestion_cost`)
 
 `congestion_cost = 직선거리 + λ × Σ_z (value_z × 로봇 → 작업 시작점 선분이 구역 z 안을 지나는 길이)` (m). `fleet_manager`의 `assignment.cost_fn: congestion`(launch 인자 `cost_fn:=congestion`)으로 켜고 `euclidean`(기본)으로 끈다. λ는 `assignment.congestion_weight`(기본 3.0). 시간으로 보면 λ = 평소 속도 / 혼잡 구역 속도 − 1이라(속도 필터 55%만이면 0.8), 켬/끔 측정에서 혼잡 구역 실제 속도로 다시 정한다. 켠 쪽만 `/fleet/congestion`을 구독하고, `assignment.congestion_timeout_s`(3 s) 넘게 못 받으면 직선 거리로 돌아간다(`assignments.csv`에 실제로 쓴 쪽이 남는다).
@@ -467,6 +475,8 @@ CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 6
 | Publish | `/fleet/congestion` | `amr_msgs/msg/ZoneCongestionArray` | 2 Hz |
 | Publish | `/fleet/congestion_mask` | `nav_msgs/msg/OccupancyGrid` | 2 Hz, transient local |
 | Publish | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | `nav2_msgs/msg/CostmapFilterInfo` | 시작할 때 한 번, transient local |
+| Subscribe | `/fleet/robot_states`, `/<로봇>/plan` | `amr_msgs/msg/RobotState`, `nav_msgs/msg/Path` | `robots`를 줄 때만. 로봇 위치·계획 경로 첫 점(지금 있는 구역)과 끝 점(목적지 구역) |
+| Publish | `/<로봇>/congestion_mask`, `/<로봇>/congestion_keepout_info` | `nav_msgs/msg/OccupancyGrid`, `nav2_msgs/msg/CostmapFilterInfo` | `robots`를 줄 때만. 그 로봇이 있는 구역·목적지 구역을 0으로 푼 keepout 마스크와 그 필터 정보 (transient local) |
 
 가짜 로봇(`fake_robot`)과 동작 규칙은 [amr_fleet_manager README](../src/fleet/amr_fleet_manager/README.md)에 있다.
 

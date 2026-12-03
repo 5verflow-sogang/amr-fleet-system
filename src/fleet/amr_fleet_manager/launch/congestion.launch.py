@@ -77,6 +77,8 @@ def _node(context):
         'map_origin_in_world': origin,
         'use_sim_time': arg('use_sim_time').lower() == 'true',
         'source': source,
+        # 빈 목록은 ROS 파라미터 타입을 못 정하므로 비면 ['']를 준다 (노드가 빈 이름을 뺀다)
+        'robots': [r.strip() for r in arg('robots').split(',') if r.strip()] or [''],
     }
     if source == 'cctv':
         params['cctv.coverage_file'] = coverage
@@ -104,6 +106,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'map_origin_in_world', default_value='',
             description="world에서 본 map 원점 '[x, y, yaw]'. 비우면 site 기본 (물류센터 지도 v2, 식당 [0, 0, 0])"),
+        DeclareLaunchArgument(
+            'robots', default_value='',
+            description='로봇별 keepout 마스크를 낼 로봇 (쉼표, 예: amr_01,amr_02). 그 로봇이 있는 구역·목적지 구역은 '
+                        '그 로봇에게만 푼다. nav2.launch.py keepout_info_topic을 /<로봇>/congestion_keepout_info로 맞춘다'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument(
             'source', default_value='ground_truth',

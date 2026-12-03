@@ -74,7 +74,8 @@ def _nav2(context):
     # 안 맞추면 SpeedFilter publisher count 0, DWA가 평생 제한을 못 받는다)
     overrides = {ns: build_overrides(
         nav2_params, arg('nav2_profile'), arg('congestion_filter'), odom_topic,
-        speed_limit_topic=f'/{ns}/speed_limit', planner=arg('planner'))}
+        speed_limit_topic=f'/{ns}/speed_limit', planner=arg('planner'),
+        keepout_info_topic=arg('keepout_info_topic'))}
     # local_costmap 기준 프레임. 따로 뜰 때는 controller_params 재작성과 같은 값이고, 컴포지션(한 프로세스에 지도 기준
     # 파일 하나)일 때는 이것만 local_costmap을 <ns>/odom으로 맞춘다
     overrides[ns]['local_costmap']['local_costmap']['ros__parameters']['global_frame'] = odom_frame
@@ -170,6 +171,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'congestion_filter', default_value='none', choices=list(CONGESTION_FILTERS),
             description='전역 costmap에 붙일 혼잡도 필터(#296). keepout(돌아가기)·speed(느려짐)'),
+        DeclareLaunchArgument(
+            'keepout_info_topic', default_value='',
+            description='keepout 필터 정보 토픽. 비우면 공용 /fleet/congestion_keepout_info. 혼잡도 노드에 robots를 주면 '
+                        '/<로봇>/congestion_keepout_info (그 로봇이 있는 구역·목적지 구역을 푼 마스크)'),
         DeclareLaunchArgument(
             'use_composition', default_value='false',
             description='Nav2 서버 5개를 컨테이너 프로세스 하나로 (DDS 참가자를 줄인다, 식당 시연 녹화)'),

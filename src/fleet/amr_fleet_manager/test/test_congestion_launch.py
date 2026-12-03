@@ -10,7 +10,7 @@ import launch_testing
 import launch_testing.actions
 import pytest
 import rclpy
-from amr_msgs.msg import ZoneCongestionArray
+from amr_msgs.msg import RobotState, ZoneCongestionArray
 from ament_index_python.packages import get_package_share_directory
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from nav2_msgs.msg import CostmapFilterInfo
@@ -41,7 +41,7 @@ def generate_test_description():
         PythonLaunchDescriptionSource(os.path.join(
             get_package_share_directory('amr_fleet_manager'), 'launch', 'congestion.launch.py')),
         launch_arguments={'zones_file': zones, 'obstacles_file': obstacles, 'map_origin_in_world': ORIGIN,
-                          'use_sim_time': 'false'}.items(),
+                          'robots': 'amr_01', 'use_sim_time': 'false'}.items(),
     )
     return launch.LaunchDescription([node, launch_testing.actions.ReadyToTest()])
 
@@ -117,3 +117,44 @@ class TestCongestion(unittest.TestCase):
         self.assertEqual((keepout.type, keepout.base, keepout.multiplier), (0, 0.0, 1.0))
         self.assertEqual((speed.type, speed.base, speed.multiplier), (1, 100.0, -0.5))
         self.assertEqual(speed.filter_mask_topic, '/fleet/congestion_mask')
+
+    def test_robot_mask_frees_the_zone_the_robot_is_in(self):
+        # robots:=amr_01: amr_01이 line 구역 안이면 /amr_01/congestion_mask에서만 line이 0, 공용 마스크는 그대로
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        got = {'mask': [], 'mine': [], 'info': []}
+        self.node.create_subscription(OccupancyGrid, '/fleet/congestion_mask', lambda m: got['mask'].append(m), latched)
+        self.node.create_subscription(OccupancyGrid, '/amr_01/congestion_mask',
+                                      lambda m: got['mine'].append(m), latched)
+        self.node.create_subscription(CostmapFilterInfo, '/amr_01/congestion_keepout_info',
+                                      lambda m: got['info'].append(m), latched)
+        guests = {oid: self.node.create_publisher(Odometry, f'/dynamic_obstacles/{oid}/ground_truth/odom', 10)
+                  for oid in ('guest_a', 'guest_b')}
+        states = self.node.create_publisher(RobotState, '/fleet/robot_states', 10)
+
+        def odom(x, y):
+            m = Odometry()
+            m.header.frame_id = 'world'
+            m.pose.pose.position.x, m.pose.pose.position.y = x, y
+            return m
+
+        state = RobotState()
+        state.header.frame_id = 'map'
+        state.robot_id = 'amr_01'
+        state.pose.position.x, state.pose.position.y = 2.0, 0.5      # map 기준 line 구역 안
+        w = 80
+        end = time.time() + 15.0
+        while time.time() < end:
+            guests['guest_a'].publish(odom(1.0, 2.0))
+            guests['guest_b'].publish(odom(3.0, 2.0))
+            states.publish(state)
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+            if got['mask'] and got['mine'] and got['info'] and min(got['mask'][-1].data[15 * w + 10:15 * w + 50]) > 80 \
+                    and max(got['mine'][-1].data[15 * w + 10:15 * w + 50]) == 0:
+                break
+        self.assertTrue(got['info'], '/amr_01/congestion_keepout_info를 받지 못했다')
+        info = got['info'][-1]
+        self.assertEqual((info.type, info.filter_mask_topic), (0, '/amr_01/congestion_mask'))
+        self.assertTrue(got['mine'], '/amr_01/congestion_mask를 받지 못했다')
+        self.assertGreater(min(got['mask'][-1].data[15 * w + 10:15 * w + 50]), 80)   # 공용: line 금지
+        self.assertEqual(max(got['mine'][-1].data[15 * w + 10:15 * w + 50]), 0)      # amr_01: line 풀림

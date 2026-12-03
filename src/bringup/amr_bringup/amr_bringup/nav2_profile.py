@@ -28,6 +28,11 @@ _RESTAURANT_CLEARANCE_COMMON_LENGTH = True
 # DWA 탈출(장애물 0.20 m 안에서 이 시간 [s] 못 움직이면 느리게 물러난다, nav2_params.yaml DWA.escape_after_s)은 식당만 켠다.
 # 의자·테이블에 2~8 cm로 붙은 로봇이 몇 시간 섰다 (11/30 restaurant_soak). 물류센터 Nav KPI는 이 동작 없이 쟀다
 _RESTAURANT_ESCAPE_AFTER_S = 3.0
+# 전역 costmap 팽창 반경 [m]. 공통값 0.55는 식당 넓은 통로(테이블 열 사이 의자~의자 1.65 m)에서 가운데 ±0.27 m가 전부
+# 비용 0이라 planner가 그 띠의 아무 끝(가장 짧은 쪽)으로 경로를 붙였다. 11/30 1-2 켬: 우회 통로 x -7.275 대신 -7.52를
+# 따라가다 t01 동쪽 의자 몇 cm 옆에서 DWA가 궤적을 못 찾아 105 s 섰다. 0.85면 통로 반폭(0.825)까지 비용이 남아
+# 가운데가 가장 싸다 (가운데 47, 0.24 m 옆 98). 폭 1.0 m 통로 가운데 비용은 그대로 126이다 (반폭 0.5 m가 0.55 안)
+_RESTAURANT_INFLATION_RADIUS = 0.85
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
@@ -49,6 +54,8 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'obstacle_layer': {'scan': {'max_obstacle_height': 2.0}},
             # 서빙 로봇(1.16 m)은 LiDAR로 서로 보여 위치 공유 레이어가 필요 없다
             'fleet_peer_layer': {'enabled': False},
+            # 넓은 통로에서 경로가 가운데로 가게 (위 _RESTAURANT_INFLATION_RADIUS)
+            'inflation_layer': {'inflation_radius': _RESTAURANT_INFLATION_RADIUS},
         },
         'local_costmap': {
             'footprint': _RESTAURANT_FOOTPRINT,
@@ -78,7 +85,8 @@ _SPEED_INFO_TOPIC = '/fleet/congestion_speed_info'
 _BASE_GLOBAL_PLUGINS = ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer']
 
 
-def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '') -> dict:
+def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '',
+                                keepout_info_topic: str = '') -> dict:
     """global_costmap에 덧붙일 costmap_filters 플러그인(plugins 리스트 전체 + 플러그인 블록).
 
     plugins는 리스트라 항목만 더하는 병합이 안 되므로(YAML 오버레이는 키 단위) 전체 목록을
@@ -89,6 +97,9 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '')
     쓰는데, controller_server가 구독하는 기본 토픽은 <ns>/speed_limit라 서로 안 만난다(실측
     확인 - SpeedFilter 쪽 publisher count 0). nav2.launch.py가 로봇 네임스페이스로 절대 경로를
     만들어 넘겨준다.
+
+    keepout_info_topic: KeepoutFilter가 읽을 필터 정보 토픽. 비우면 공용(/fleet/congestion_keepout_info).
+    혼잡도 노드에 robots를 주면 /<로봇>/congestion_keepout_info가 그 로봇이 있는 구역·목적지 구역을 푼 마스크를 알려 준다.
     """
     if filter_choice not in CONGESTION_FILTERS:
         raise ValueError(f'congestion_filter는 {", ".join(CONGESTION_FILTERS)} 중 하나: {filter_choice!r}')
@@ -100,7 +111,7 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '')
             'keepout_filter': {
                 'plugin': 'nav2_costmap_2d::KeepoutFilter',
                 'enabled': True,
-                'filter_info_topic': _KEEPOUT_INFO_TOPIC,
+                'filter_info_topic': keepout_info_topic or _KEEPOUT_INFO_TOPIC,
             },
         }
     speed_filter = {
@@ -134,6 +145,7 @@ def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'n
 def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
     planner: str = 'navfn',
+    keepout_info_topic: str = '',
 ) -> dict:
     """로봇 하나의 controller_server(FollowPath=DWA)·planner_server·global_costmap·local_costmap에 덧붙일 오버레이 전체.
 
@@ -146,7 +158,7 @@ def build_overrides(
     dwa_config.update(profile_over.get('DWA', {}))
 
     global_over = dict(profile_over.get('global_costmap', {}))
-    global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic))
+    global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic, keepout_info_topic))
     local_over = dict(profile_over.get('local_costmap', {}))
 
     return {

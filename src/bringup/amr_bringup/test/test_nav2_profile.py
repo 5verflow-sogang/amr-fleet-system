@@ -94,6 +94,15 @@ def test_keepout_filter_appends_to_base_plugins_and_uses_congestion_node_topic()
     assert overrides['keepout_filter']['filter_info_topic'] == '/fleet/congestion_keepout_info'
 
 
+def test_keepout_filter_can_use_a_per_robot_info_topic():
+    # 혼잡도 노드에 robots를 주면 로봇별 정보 토픽 (그 로봇이 있는 구역·목적지 구역을 푼 마스크)
+    overrides = congestion_filter_overrides('keepout', keepout_info_topic='/amr_01/congestion_keepout_info')
+    assert overrides['keepout_filter']['filter_info_topic'] == '/amr_01/congestion_keepout_info'
+    # 속도 필터는 공용 그대로
+    assert congestion_filter_overrides('speed', keepout_info_topic='/amr_01/x')['speed_filter']['filter_info_topic'] \
+        == '/fleet/congestion_speed_info'
+
+
 def test_speed_filter_appends_to_base_plugins_and_uses_congestion_node_topic():
     overrides = congestion_filter_overrides('speed')
     assert overrides['plugins'] == ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer', 'speed_filter']
@@ -187,3 +196,19 @@ def test_fleet_peer_layer_off_only_in_restaurant(nav2_params):
     for costmap in ('global_costmap', 'local_costmap'):
         assert restaurant[costmap][costmap]['ros__parameters']['fleet_peer_layer'] == {'enabled': False}
         assert 'fleet_peer_layer' not in warehouse[costmap][costmap]['ros__parameters']
+
+
+def test_restaurant_global_inflation_centers_paths_in_wide_aisles(nav2_params):
+    # 식당만 전역 팽창 반경을 넓힌다: 의자~의자 1.65 m 통로의 반폭(0.825 m)까지 비용이 남아야 가운데가 가장 싸다
+    import math
+    base = nav2_params['global_costmap']['global_costmap']['ros__parameters']['inflation_layer']
+    radius = profile_overrides(nav2_params, 'restaurant')['global_costmap']['inflation_layer']['inflation_radius']
+    assert radius >= 1.65 / 2 and base['inflation_radius'] == 0.55
+    inscribed = 0.537 / 2
+
+    def cost(d):
+        return 0 if d > radius else 252 * math.exp(-base['cost_scaling_factor'] * (d - inscribed))
+    assert cost(0.825) < cost(0.825 - 0.1) < cost(0.825 - 0.24)
+    # 물류센터는 그대로, 지역 costmap도 그대로
+    assert 'inflation_layer' not in profile_overrides(nav2_params, 'warehouse').get('global_costmap', {})
+    assert 'inflation_layer' not in profile_overrides(nav2_params, 'restaurant')['local_costmap']

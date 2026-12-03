@@ -132,7 +132,7 @@ def _system(context):
         # zones_file은 비워 site 기본 혼잡도 구역을 쓰게 한다. 넘기지 않으면 이 launch의 zones_file(구역 클라이언트용
         # 좁은 통로 구역)이 하위 launch로 보여 혼잡도 노드가 그 파일을 읽고 죽는다 (KeyError 'area', 11/6 녹화 스모크)
         actions.append(_launch('amr_fleet_manager', 'congestion.launch.py', site=arg('congestion'),
-                               zones_file='', obstacles_file=obstacles,
+                               zones_file='', obstacles_file=obstacles, robots=robot_names,
                                map_origin_in_world=arg('map_origin_in_world'), use_sim_time='true',
                                source=arg('congestion_source')))
         if arg('congestion_source') == 'cctv':
