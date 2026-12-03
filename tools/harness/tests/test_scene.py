@@ -35,7 +35,7 @@ def test_scene_files_load(path):
     raw = yaml.safe_load(path.read_text(encoding='utf-8'))
     s = scene.load_scene(raw, path.stem)
     assert s['name'] == path.stem
-    assert s['robots'][0]['name'] == 'amr_01' and 'goal' in s['robots'][0]
+    assert s['robots'][0]['name'] == 'amr_01' and ('goal' in s['robots'][0] or 'task' in s['robots'][0])
     assert s['source'].get('run'), '장면은 어느 측정 사건인지 적는다'
     assert 30 <= s['time_limit_s'] <= 180, '장면은 짧게 (3~5분 판정)'
 
@@ -43,8 +43,13 @@ def test_scene_files_load(path):
 def test_scenes_and_expectations():
     expect = {p.stem: yaml.safe_load(p.read_text(encoding='utf-8'))['expect'] for p in SCENE_FILES}
     assert set(expect) == {'wait1_goal_angle', 'stall4_pickup_align', 'stall1_bench_gap_stuck',
-                           'aisle1_headon', 'aisle2_zone_queue', 'guest1_block40'}
+                           'aisle1_headon', 'aisle2_zone_queue', 'guest1_block40', 'guest1_stay', 'guest1_stay_task',
+                           'guest1_announce', 'seated1_aisle', 'seated2_turn_standup'}
     assert expect['wait1_goal_angle'] == 'pass' and expect['stall1_bench_gap_stuck'] == 'pass'
+    # 끝까지 안 비키는 손님은 도착 못 함이 기대 (사람 손 = 관제 직원 호출), 나머지 v3 장면은 통과
+    assert expect['guest1_stay'] == 'fail' and expect['guest1_stay_task'] == 'fail'
+    assert all(expect[n] == 'pass' for n in ('guest1_block40', 'guest1_announce', 'seated1_aisle',
+                                              'seated2_turn_standup'))
 
 
 def test_design_scenes_use_fleet_zones_and_leaving_guest():
@@ -80,6 +85,9 @@ def test_load_scene_defaults_and_names():
     (base_scene(fleet=False, zones='z.yaml'), 'fleet: false'),
     (base_scene(guests=[{'pose': [0, 0], 'mode': 'stand', 'leave': {'after_s': 1, 'to': [1, 1]}}]), 'fixed 손님만'),
     (base_scene(guests=[{'pose': [0, 0], 'leave': {'to': [1, 1]}}]), 'after_s'),
+    (base_scene(guests=[{'pose': [0, 0], 'leave': {'after_s': 1, 'to': [1, 1], 'on_announce': 1,
+                                                   'trigger_within_m': 2}}]), '하나만'),
+    (base_scene(guests=[{'pose': [0, 0], 'leave': {'after_s': 1, 'to': [1, 1], 'on_announce': -1}}]), '0 이상'),
 ])
 def test_load_scene_rejects(bad, msg):
     with pytest.raises(ValueError, match=msg):
@@ -163,7 +171,8 @@ def test_leaving_guest_is_fixed_until_driver_moves_it():
                                             {'pose': [2, 2], 'leave': {'after_s': 5, 'to': [[2, 3], [4, 3]],
                                                                        'trigger_within_m': 2.0, 'speed': 0.5}}]))
     a, b = s['guests']
-    assert a['leave'] == {'after_s': 40.0, 'to': [[3.0, 1.0]], 'speed': 0.6, 'robot': 'amr_01'}
+    assert a['leave'] == {'after_s': 40.0, 'to': [[3.0, 1.0]], 'speed': 0.6, 'robot': 'amr_01',
+                          'on_announce': 0, 'hear_m': 3.0}
     assert b['leave']['to'] == [[2.0, 3.0], [4.0, 3.0]] and b['leave']['trigger_within_m'] == 2.0
     obs = scene.guests_yaml(s)['obstacles']
     motion = ObstacleMotion(obs[0], random.Random(1))
@@ -357,3 +366,31 @@ def test_scene_clip_helpers(tmp_path):
     assert scene_clip.at(s, 0.5) is None and scene_clip.at(s, 2.5)[1] == 1 and scene_clip.at(s, 9)[1] == 2
     c = scene_clip.body_corners(1.0, 2.0, math.pi / 2, 0.6, 0.4)
     assert [(round(x, 6), round(y, 6)) for x, y in c] == [(0.8, 2.3), (1.2, 2.3), (1.2, 1.7), (0.8, 1.7)]
+
+
+def test_leave_on_announce_parsed():
+    s = scene.load_scene(base_scene(guests=[{'pose': [1, 1], 'leave': {'after_s': 1.5, 'to': [3, 1], 'on_announce': 2,
+                                                                       'hear_m': 2.5}}]))
+    lv = s['guests'][0]['leave']
+    assert (lv['on_announce'], lv['hear_m'], lv['after_s']) == (2, 2.5, 1.5) and 'trigger_within_m' not in lv
+
+
+def test_judge_fleet_events_and_announces():
+    s = scene.load_scene(base_scene(fleet=True, judge={'arrive_s': 10, 'max_stuck_s': 6, 'staff_calls': 1,
+                                                        'max_fleet_requeues': 0, 'min_announces': 1}))
+    d = _drive()
+    d['fleet_events'] = [{'t': 30.0, 'robot': 'amr_01', 'event': 'decide', 'action': 'wait', 'detail': 'no_alt_route'},
+                         {'t': 70.0, 'robot': 'amr_01', 'event': 'staff_call', 'action': 'call', 'detail': 'timeout'}]
+    d['announce'] = {'amr_01': [(12.0, 1), (20.0, 2)]}
+    res = scene.judge(s, d, _metrics())
+    assert res['passed'] and res['fleet']['staff_calls'] == 1 and res['fleet']['requeues'] == 0
+    assert res['announces'] == {'amr_01': 2}
+    md = scene.result_md(res)
+    assert '직원 호출 1, 넘기기 0' in md and '손님 알림 수: amr_01 2' in md
+    d['fleet_events'].append({'t': 31.0, 'robot': 'amr_01', 'event': 'decide', 'action': 'requeue', 'detail': ''})
+    d['announce'] = {'amr_01': []}
+    bad = scene.judge(s, d, _metrics())
+    assert {c['name'] for c in bad['checks'] if not c['ok']} == {'관제 넘기기', '손님 알림'}
+    # 관제 기록이 없는데 호출 수를 보라면 통과로 치지 않는다
+    del d['fleet_events']
+    assert '관제 사건 기록 있음' in {c['name'] for c in scene.judge(s, d, _metrics())['checks'] if not c['ok']}

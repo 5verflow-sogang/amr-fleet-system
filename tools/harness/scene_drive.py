@@ -6,10 +6,13 @@ Nav2가 목표를 포기(ABORTED)하면 retry_on_abort면 1 s 뒤 같은 목표�
 관제를 켠 장면은 로봇마다 구역 클라이언트 상태(zone_client/state)도 기록한다 (구역 허가를 기다린 시간).
 모든 장면에서 로봇마다 정지 이유(stop_reason: since·이유·트랙·로봇·설명)를 바뀔 때만 기록한다 (갇힘 판정 K1).
 leave가 있는 고정 손님은 정한 때가 되면 Gazebo set_pose로 조금씩 옮겨 걸어 비키게 한다 (이동 노드는 그 손님에 (0, 0)만 낸다).
+leave.on_announce 손님은 hear_m 안 로봇의 손님 알림(<로봇>/announce)을 N번 들어야 비킨다. 알림은 로봇마다 기록한다.
+관제를 켠 장면은 관제 예외 관리 사건(/fleet/events JSON)도 기록한다 (직원 호출·넘기기 판정).
 """
 
 from __future__ import annotations
 
+import json
 import math
 import shutil
 import subprocess
@@ -55,7 +58,7 @@ class SceneDriver(Node):
         self.stop_reason = {r['name']: [] for r in scene['robots']}
         self.guest_events = []
         self._leave = {g['id']: {'spec': g['leave'], 'hold_t': None, 'start_t': None, 'done': False,
-                                 'last_wall': 0.0, 'proc': None}
+                                 'last_wall': 0.0, 'proc': None, 'heard': 0}
                        for g in scene['guests'] if g.get('leave')}
         self._gz = shutil.which('ign') or shutil.which('gz')
         for r in scene['robots']:
@@ -86,6 +89,15 @@ class SceneDriver(Node):
                 self.zone[r['name']] = []
                 self.create_subscription(String, f"/{r['name']}/zone_client/state",
                                          lambda m, n=r['name']: self._on_zone(n, m), 20)
+        # 손님 알림 (amr_safety escape 노드 announce, std_msgs/String JSON)
+        from std_msgs.msg import String as _String
+        self.announce = {r['name']: [] for r in scene['robots']}
+        for r in scene['robots']:
+            self.create_subscription(_String, f"/{r['name']}/announce",
+                                     lambda m, n=r['name']: self._on_announce(n, m), 20)
+        if scene.get('fleet'):
+            self.fleet_events = []
+            self.create_subscription(_String, '/fleet/events', self._on_fleet_event, 50)
         self.nav_clients = {}
         self.task_pub = None
         for r in scene['robots']:
@@ -128,6 +140,37 @@ class SceneDriver(Node):
             return
         ev.append((round(self.now(), 2), m.data))
 
+    def _on_fleet_event(self, m):
+        try:
+            e = json.loads(m.data)
+        except ValueError:
+            return
+        self.fleet_events.append({k: e.get(k) for k in ('t', 'robot', 'event', 'action', 'task_id', 'detail',
+                                                        'reason')})
+
+    def _on_announce(self, name, m):
+        try:
+            n = int(json.loads(m.data).get('n', 0))
+        except (ValueError, AttributeError):
+            n = 0
+        now = self.now()
+        self.announce[name].append((round(now, 2), n))
+        track = self.gt.get(name) or []
+        if not track:
+            return
+        rx, ry = track[-1][1], track[-1][2]
+        for g in self.scene['guests']:
+            st = self._leave.get(g['id'])
+            if st is None or st['hold_t'] is not None or not g['leave'].get('on_announce'):
+                continue
+            spec = g['leave']
+            if math.hypot(rx - g['pose'][0], ry - g['pose'][1]) > spec['hear_m']:
+                continue
+            st['heard'] += 1
+            self._event(g['id'], f'heard_{st["heard"]}')
+            if st['heard'] >= spec['on_announce']:
+                st['hold_t'] = now
+
     # ---- 손님 비키기 ----
     def _event(self, gid, event):
         self.guest_events.append({'guest': gid, 'event': event, 't': round(self.now(), 2)})
@@ -141,6 +184,8 @@ class SceneDriver(Node):
                 continue
             spec = g['leave']
             if st['hold_t'] is None:
+                if spec.get('on_announce'):
+                    continue            # 알림을 들어야 시계가 선다 (_on_announce)
                 near = spec.get('trigger_within_m')
                 track = self.gt.get(spec['robot']) or []
                 if near is None:
@@ -294,7 +339,10 @@ def drive(scene: dict) -> dict:
     rec = {'start_t': round(t0, 2), 'end_t': round(node.now(), 2), 'sim_s': node.now() - t0,
            'wall_s': round(time.monotonic() - wall0, 1), 'ended_by': ended_by,
            'gt': node.gt, 'guests': node.guests, 'safety': node.safety, 'goals': node.goals,
-           'zone': node.zone, 'stop_reason': node.stop_reason, 'guest_events': node.guest_events}
+           'zone': node.zone, 'stop_reason': node.stop_reason, 'guest_events': node.guest_events,
+           'announce': node.announce}
+    if scene.get('fleet'):
+        rec['fleet_events'] = node.fleet_events
     rec['rtf'] = round(rec['sim_s'] / rec['wall_s'], 3) if rec['wall_s'] > 0 else None
     node.destroy_node()
     rclpy.try_shutdown()

@@ -29,6 +29,9 @@ restaurant_scene.yaml이 아래 세 단계를 부른다 (실행은 scenes.py, RE
         speed: 0.6                         # path만 [m/s]
         trigger_within_m: 3.0              # path만: amr_01이 처음 자리에서 이 안에 오면 출발 (없으면 바로)
         leave: {after_s: 40, to: [[7.2, -1.0], [6.0, -1.0]], speed: 0.6, trigger_within_m: 2.5}
+        # 알림에만 비키는 손님 (v3 3단계): on_announce: N이면 로봇 접근이 아니라 hear_m(기본 3 m) 안 로봇의 손님 알림
+        # (<로봇>/announce)을 N번 들은 뒤 after_s(반응 시간) 지나 비킨다. 알림이 없으면 끝까지 안 비킨다
+        # leave: {on_announce: 1, hear_m: 3.0, after_s: 1.5, to: [7.2, -1.0], speed: 0.6}
                                 # fixed만: amr_01이 손님 trigger_within_m 안에 처음 온 뒤(없으면 시작부터) after_s 지나
                                 # to(점 하나 또는 꺾은선)를 따라 걸어 비킨다. 이동 노드는 손대지 않고 장면 드라이버가 Gazebo set_pose로 옮긴다
     judge:                      # 빠진 키는 DEFAULT_JUDGE
@@ -78,6 +81,9 @@ DEFAULT_JUDGE = {
     'max_static_stop_s': 0.0,   # 정적 장애물 때문에 안전 정지(CRITICAL)한 시간 [시뮬 s]
     'max_progress_fail': None,  # Nav2 "Failed to make progress" 횟수 상한 (None이면 안 봄)
     'max_zone_wait_s': None,    # 구역 허가 기다림 합 상한 [시뮬 s] (None이면 기록만)
+    'staff_calls': None,        # 관제 직원 호출 수가 정확히 이만큼 (/fleet/events staff_call). None이면 기록만
+    'max_fleet_requeues': None, # 관제 넘기기(20 s 판단 requeue) 수 상한. None이면 기록만
+    'min_announces': None,      # 로봇이 낸 손님 알림 수 하한 (모든 로봇 합). None이면 기록만
 }
 # 구역 클라이언트 상태 중 "허가를 기다리며 선" 것 (amr_zone_client zone_client/state)
 ZONE_WAIT_STATES = ('waiting', 'blocked')
@@ -166,9 +172,14 @@ def load_scene(scene: dict, name: str = '') -> dict:
                 raise ValueError(f'guests[{i}].leave는 {{after_s, to}} 사전: {lv!r}')
             to = lv['to'] if lv['to'] and isinstance(lv['to'][0], (list, tuple)) else [lv['to']]
             gg['leave'] = {'after_s': float(lv['after_s']),
+                           'on_announce': int(lv.get('on_announce', 0)), 'hear_m': float(lv.get('hear_m', 3.0)),
                            'to': [_pose(q, 2, f'guests[{i}].leave.to')[:2] for q in to],
                            'speed': float(lv.get('speed', 0.6)), 'robot': lv.get('robot', 'amr_01')}
+            if gg['leave']['on_announce'] < 0:
+                raise ValueError(f'guests[{i}].leave.on_announce는 0 이상 (들어야 하는 알림 수, 0 = 안 씀)')
             if 'trigger_within_m' in lv:
+                if gg['leave']['on_announce']:
+                    raise ValueError(f'guests[{i}].leave: on_announce와 trigger_within_m 중 하나만')
                 gg['leave']['trigger_within_m'] = float(lv['trigger_within_m'])
         out['guests'].append(gg)
     judge = dict(DEFAULT_JUDGE)
@@ -399,6 +410,24 @@ def judge(scene: dict, drive: dict, metrics: dict | None, escapes=None) -> dict:
                 check(f'{rid} 구역 기다림', info['zone_wait_s'], j['max_zone_wait_s'],
                       info['zone_wait_s'] <= j['max_zone_wait_s'])
         robots[rid] = info
+    # 관제 예외 관리 (/fleet/events)와 손님 알림 (<로봇>/announce)
+    fev = drive.get('fleet_events') or []
+    fleet = {'staff_calls': sum(1 for e in fev if e.get('event') == 'staff_call' and e.get('action') == 'call'),
+             'requeues': sum(1 for e in fev if e.get('event') == 'decide' and e.get('action') == 'requeue'),
+             'events': [f"{e.get('t', 0):g} {e.get('robot')} {e.get('event')}/{e.get('action')} {e.get('detail', '')}"
+                        for e in fev]} if 'fleet_events' in drive else None
+    announces = {rid: len(v) for rid, v in (drive.get('announce') or {}).items()}
+    if fleet is not None:
+        if j['staff_calls'] is not None:
+            check('관제 직원 호출', fleet['staff_calls'], j['staff_calls'], fleet['staff_calls'] == j['staff_calls'])
+        if j['max_fleet_requeues'] is not None:
+            check('관제 넘기기', fleet['requeues'], j['max_fleet_requeues'],
+                  fleet['requeues'] <= j['max_fleet_requeues'])
+    elif j['staff_calls'] is not None or j['max_fleet_requeues'] is not None:
+        check('관제 사건 기록 있음', None, None, False)
+    if j['min_announces'] is not None:
+        total = sum(announces.values())
+        check('손님 알림', total, j['min_announces'], total >= j['min_announces'])
     gaps = (metrics or {}).get('robot_gaps') or {}
     robot_gap = None
     if gaps:
@@ -411,7 +440,8 @@ def judge(scene: dict, drive: dict, metrics: dict | None, escapes=None) -> dict:
     return {'scene': scene['name'], 'passed': passed, 'expect': scene['expect'],
             'as_expected': passed == (scene['expect'] == 'pass'), 'checks': checks, 'robots': robots,
             'sim_s': drive.get('sim_s'), 'ended_by': drive.get('ended_by'), 'escape': list(escapes or []),
-            'robot_gap': robot_gap, 'guest_events': drive.get('guest_events', [])}
+            'robot_gap': robot_gap, 'guest_events': drive.get('guest_events', []), 'fleet': fleet,
+            'announces': announces}
 
 
 def result_md(res: dict) -> str:
@@ -445,6 +475,12 @@ def result_md(res: dict) -> str:
     if res.get('guest_events'):
         moves = ', '.join(f"{e['guest']} {e['event']} {e['t']:g}" for e in res['guest_events'])
         lines += ['', f'손님 움직임 (시뮬 s): {moves}']
+    if res.get('announces'):
+        lines += ['', '손님 알림 수: ' + ', '.join(f'{r} {n}' for r, n in res['announces'].items())]
+    if res.get('fleet'):
+        fl = res['fleet']
+        lines += ['', f"관제 예외 관리: 직원 호출 {fl['staff_calls']}, 넘기기 {fl['requeues']}"]
+        lines += [f'  {e}' for e in fl['events']]
     if res.get('escape'):
         t0 = res['escape'][0]['t_wall']
         lines += ['', '탈출 노드 (진행 감시 사다리) 줄, 첫 줄부터 벽시계 s:']
