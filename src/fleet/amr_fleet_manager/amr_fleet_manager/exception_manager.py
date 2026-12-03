@@ -59,8 +59,8 @@ RESEND = 'resend'                        # 붙잡은 실은 작업을 같은 로
 HOLD_CLEARED = 'hold_cleared'
 STAFF_ACK = 'staff_ack'
 
-# 실패 직전 원인으로 적는 정지 이유 (그 밖은 원인을 모름 → 직원 확인만)
-CAUSE_REASONS = ('WAIT_ROBOT', 'WAIT_GUEST', 'SAFETY_STOP', 'RECOVERING', 'BLOCKED')
+# 막힘의 결과로 뒤따르는 정지 이유: 이미 적힌 원인(예: 막던 로봇)을 덮지 않는다 (사다리 취소 → BLOCKED, 목표 없음 → IDLE)
+CONSEQUENCE_REASONS = ('BLOCKED', 'RECOVERING', 'IDLE')
 
 
 @dataclass(frozen=True)
@@ -174,24 +174,45 @@ class ExceptionManager:
         out: list[Action] = []
         for snap in robots:
             self._xy[snap.robot_id] = snap.xy
-            if snap.stop_reason in CAUSE_REASONS:
-                self._cause[snap.robot_id] = (snap.stop_reason, snap.peer_id)
-            elif snap.stop_reason == 'MOVING':
-                self._cause.pop(snap.robot_id, None)     # 다시 가기 시작했다: 옛 원인은 끝
+            self._note_cause(snap)
         for snap in robots:
             out += self._update_one(now, snap)
             out += self._check_hold(now, snap)
+        return out
+
+    def has_hold(self, robot_id: str) -> bool:
+        return robot_id in self._holds
+
+    def _note_cause(self, snap: RobotSnapshot) -> None:
+        """막힘 원인 기록: 마지막 원인 정지 이유(WAIT_ROBOT이면 막던 로봇까지). 붙잡힌 뒤에는 바꾸지 않는다."""
+        rid, reason = snap.robot_id, snap.stop_reason
+        if snap.held or not reason:
+            return                                        # 붙잡힌 로봇(IDLE)·오래된 정지 이유는 원인이 아니다
+        if reason == 'MOVING':
+            self._cause.pop(rid, None)                    # 다시 가기 시작했다: 옛 원인은 끝
+        elif reason in CONSEQUENCE_REASONS:
+            self._cause.setdefault(rid, (reason, ''))     # 앞선 원인이 있으면 그대로
+        else:
+            self._cause[rid] = (reason, snap.peer_id if reason == 'WAIT_ROBOT' else '')
+
+    def _resend(self, now: float, snap: RobotSnapshot, ep: Optional[_Episode], hold: _Hold, detail: str):
+        """붙잡기 풀림 → 새 번호로 한 번 다시. 에피소드도 끝낸다: 또 실패하면 새 시계로 다시 직원 호출이 나간다."""
+        ep = ep or _Episode(now, snap.xy)
+        out = [self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail=detail),
+               self._action(snap, ep, now, EPISODE_END, NONE, detail='resent')]
+        self._episodes.pop(snap.robot_id, None)
+        self._anchor.pop(snap.robot_id, None)
         return out
 
     def staff_ack(self, now: float, snap: RobotSnapshot) -> list[Action]:
         """직원 확인 (관제 화면·버튼). 붙잡은 실은 작업이 있으면 새 번호로 한 번 다시 낸다."""
         if not self.config.enabled:
             return []
-        ep = self._episodes.get(snap.robot_id) or _Episode(now, snap.xy)
-        out = [self._action(snap, ep, now, STAFF_ACK, NONE)]
+        ep = self._episodes.get(snap.robot_id)
+        out = [self._action(snap, ep or _Episode(now, snap.xy), now, STAFF_ACK, NONE)]
         hold = self._holds.pop(snap.robot_id, None)
         if hold is not None:
-            out.append(self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail='staff_ack'))
+            out += self._resend(now, snap, ep, hold, 'staff_ack')
         return out
 
     def _check_hold(self, now: float, snap: RobotSnapshot) -> list[Action]:
@@ -205,8 +226,7 @@ class ExceptionManager:
         if hold.peer and hold.peer_xy is not None and hold.peer in self._xy \
                 and math.dist(self._xy[hold.peer], hold.peer_xy) > self.config.release_m:
             del self._holds[snap.robot_id]
-            ep = self._episodes.get(snap.robot_id) or _Episode(now, snap.xy)
-            return [self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail='peer_left')]
+            return self._resend(now, snap, self._episodes.get(snap.robot_id), hold, 'peer_left')
         return []
 
     def on_failure(self, now: float, snap: RobotSnapshot, task_id: str, loaded: bool) -> list[Action]:
@@ -251,6 +271,11 @@ class ExceptionManager:
                 end = 'station'            # 도킹·싣기·내리기: 자리에 닿았다
             elif snap.task_id and not snap.server_task and not snap.held and snap.task_id != ep.task_id:
                 end = 'new_task'           # 다른 일을 받았다 (막힌 일은 끝났다)
+        if end == 'advanced' and rid in self._holds and snap.held:
+            # 붙잡힌 로봇이 1 m 넘게 옮겨졌다(직원·대치 양보): 자리가 바뀌었으니 새 번호로 한 번 다시
+            out += self._resend(now, snap, ep, self._holds.pop(rid), 'advanced')
+            self._anchor[rid] = (snap.xy, now)
+            return out
         if end:
             out.append(self._action(snap, ep, now, EPISODE_END, NONE, detail=end))
             del self._episodes[rid]

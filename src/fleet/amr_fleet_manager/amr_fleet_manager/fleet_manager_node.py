@@ -571,13 +571,23 @@ class FleetManager(Node):
         if robot_id not in self._dispatcher.robots:
             self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
             return
+        self._adopt_hold(robot_id)
         self._run_exceptions(self._exceptions.staff_ack(self._now_sec(), self._snapshot(robot_id)))
 
     def _check_exceptions(self):
         now = self._now_sec()
         alive = [rid for rid, r in self._dispatcher.robots.items()
                  if now - r.last_seen <= self._dispatcher.config.robot_timeout_s]
+        for rid in alive:
+            self._adopt_hold(rid)
         self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid) for rid in alive]))
+
+    def _adopt_hold(self, robot_id: str):
+        """장부만 붙잡고 예외 관리에 기록이 없는 실은 작업(실패 보고 없이 넘겨받은 작업 등)을 맞춘다: 원인 모름 → 직원 확인."""
+        held = self._dispatcher.held_task(robot_id)
+        if held is not None and not self._exceptions.has_hold(robot_id):
+            self._run_exceptions(self._exceptions.on_failure(
+                self._now_sec(), self._snapshot(robot_id), held.info.task_id, loaded=True))
 
     def _run_exceptions(self, actions: list[Action]):
         """예외 관리 행동 실행: 넘기기(취소 → 큐), 직원 호출(KPI), 붙잡은 작업 풀기. 모두 /fleet/events에 남긴다."""
@@ -597,11 +607,8 @@ class FleetManager(Node):
                     self._send_cancel(command, requeue=True)
             elif a.action == RESEND and self._dispatcher.release_hold(a.robot_id):
                 # 막은 원인이 풀렸다 (막던 로봇 떠남·직원 확인): 실은 작업을 같은 로봇에게 새 명령 번호로 한 번 다시
+                # (로봇이 1 m 넘게 옮겨짐 = advanced도 여기로. 에피소드 끝만으로는 풀지 않는다: 실패 순간 바로 다시 내지 않게)
                 self.get_logger().info(f'{a.robot_id}: 막은 원인 풀림({a.detail}) → 붙잡아 둔 실은 작업을 다시 낸다')
-                self._assign()
-            elif a.event == 'episode_end' and self._dispatcher.release_hold(a.robot_id):
-                # 로봇이 붙잡힌 자리에서 나아갔다: 조건이 바뀌었으니 실은 작업을 새 명령 번호로 다시 낸다
-                self.get_logger().info(f'{a.robot_id}: 붙잡아 둔 실은 작업을 다시 낸다 (자리 바뀜)')
                 self._assign()
 
     def _publish_grants(self, decisions: list[Decision]):
