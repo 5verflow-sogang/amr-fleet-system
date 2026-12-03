@@ -40,8 +40,8 @@ from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
 
 # 로봇 BT의 기다림 시간 초과 (구역 허가 pause_timeout 60 s, 이동 nav_timeout 300 s): 막힌 게 아니라 아직 기다리는 중이라
-# 짐 실은 작업을 붙잡지 않고 같은 로봇이 이어 가게 한다 (예외 관리 on_failure wait_timeout)
-WAIT_TIMEOUT_CODES = (ErrorInfo.TRAFFIC_LEASE_TIMEOUT, ErrorInfo.NAV_TIMEOUT)
+# 짐 실은 작업 실패 중 다시 내도 소용없는 것 (진짜 못 함): 붙잡아 직원 확인을 기다린다. 나머지는 간격을 두고 다시 낸다
+NO_RETRY_CODES = (ErrorInfo.LOCALIZATION_LOST, ErrorInfo.TRAFFIC_BACKING_FAILED)
 
 
 def stamp_to_sec(stamp) -> float:
@@ -246,7 +246,10 @@ class FleetManager(Node):
                 release_m=self.declare_parameter('exception_manager.release_m', 1.0).value,
                 decide_s=self.declare_parameter('exception_manager.decide_s', 20.0).value,
                 call_s=self.declare_parameter('exception_manager.call_s', 60.0).value,
-                low_battery_percent=self.declare_parameter('exception_manager.low_battery_percent', 30.0).value))
+                low_battery_percent=self.declare_parameter('exception_manager.low_battery_percent', 30.0).value,
+                retry_first_s=self.declare_parameter('exception_manager.retry_first_s', 10.0).value,
+                retry_max_s=self.declare_parameter('exception_manager.retry_max_s', 60.0).value,
+                done_grace_s=self.declare_parameter('exception_manager.done_grace_s', 5.0).value))
         self._charge_waiting: list[str] = []
         self._stuck: set[str] = set()
         self._stalled_loaded: set[str] = set()
@@ -261,8 +264,6 @@ class FleetManager(Node):
         self._stop_reason_stale_s = self.declare_parameter('stop_reason.stale_s', 3.0).value
         self._stop_reason_wait_cap_s = self.declare_parameter('stop_reason.wait_cap_s', 120.0).value
         self._stop_reasons: dict[str, tuple[str, float, float]] = {}
-        # WAIT_ROBOT의 막던 로봇 (예외 관리 붙잡기 원인)
-        self._stop_peers: dict[str, str] = {}
         self._stop_reason_subs: dict[str, object] = {}
         heartbeat_period_s = self.declare_parameter('heartbeat_period_s', 0.2).value
         task_table_period_s = self.declare_parameter('task_table_period_s', 1.0).value
@@ -396,7 +397,6 @@ class FleetManager(Node):
         waiting = is_wait_reason(msg.reason)
         since = old[2] if old is not None and waiting and is_wait_reason(old[0]) else now
         self._stop_reasons[robot_id] = (msg.reason, now, since)
-        self._stop_peers[robot_id] = msg.peer_id
 
     def _stop_waiting(self, robot_id: str, now: float) -> bool:
         entry = self._stop_reasons.get(robot_id)
@@ -484,7 +484,7 @@ class FleetManager(Node):
                 f'{msg.robot_id}가 {msg.task_id} 실패 보고 (code={msg.error.code} {msg.error.message}) → 예외 관리')
             self._run_exceptions(self._exceptions.on_failure(
                 self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, loaded=task.held,
-                wait_timeout=msg.error.code in WAIT_TIMEOUT_CODES))
+                retry=msg.error.code not in NO_RETRY_CODES))
         elif msg.state == TaskStatus.STATE_FAILED:
             if task.state == TaskStatus.STATE_PENDING:
                 self.get_logger().warn(
@@ -494,6 +494,9 @@ class FleetManager(Node):
                 self.get_logger().info(f'{msg.robot_id}가 {msg.task_id} 취소 완료 보고, 다시 할당하지 않음')
             else:
                 self.get_logger().warn(f'{msg.task_id} 실패로 남김 (재할당 {task.failures}회 뒤)')
+        if self._exceptions is not None and (msg.state == TaskStatus.STATE_COMPLETED
+                                             or task.state == TaskStatus.STATE_FAILED):
+            self._exceptions.task_done(msg.task_id)         # 작업이 끝났다: 작업 장부(막힌 시간·호출)를 지운다
         if handed_over or msg.state in (TaskStatus.STATE_COMPLETED, TaskStatus.STATE_FAILED):
             self._assign()
 
@@ -568,8 +571,7 @@ class FleetManager(Node):
             held=bool(held),
             battery_percent=robot.info.battery_percent,
             stop_reason=reason,
-            zone_waiting=robot_id in self._dispatcher.zone_waiting,
-            peer_id=self._stop_peers.get(robot_id, '') if reason else '')
+            zone_waiting=robot_id in self._dispatcher.zone_waiting)
 
     def _on_staff_ack(self, msg: String):
         robot_id = msg.data.strip()
@@ -611,9 +613,8 @@ class FleetManager(Node):
                 if command is not None:
                     self._send_cancel(command, requeue=True)
             elif a.action == RESEND and self._dispatcher.release_hold(a.robot_id):
-                # 막은 원인이 풀렸다 (막던 로봇 떠남·직원 확인): 실은 작업을 같은 로봇에게 새 명령 번호로 한 번 다시
-                # (로봇이 1 m 넘게 옮겨짐 = advanced도 여기로. 에피소드 끝만으로는 풀지 않는다: 실패 순간 바로 다시 내지 않게)
-                self.get_logger().info(f'{a.robot_id}: 막은 원인 풀림({a.detail}) → 붙잡아 둔 실은 작업을 다시 낸다')
+                # 다시 내기 간격이 됨(retry)·직원 확인·로봇이 1 m 넘게 옮겨짐: 실은 작업을 같은 로봇에게 새 명령 번호로
+                self.get_logger().info(f'{a.robot_id}: 붙잡아 둔 실은 작업을 다시 낸다 ({a.detail})')
                 self._assign()
 
     def _publish_grants(self, decisions: list[Decision]):

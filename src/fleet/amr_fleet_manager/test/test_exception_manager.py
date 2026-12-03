@@ -147,10 +147,10 @@ def test_failure_opens_an_episode_counts_as_the_decision_and_keeps_the_sixty_sec
     m = ExceptionManager(ON)
     acts = m.on_failure(5.0, snap(task_id=''), 't1', loaded=True)
     assert [(a.event, a.action, a.detail) for a in acts] == [
-        (EPISODE_START, 'none', 'failure'), (FAILURE, HOLD, 'no_alt_route')]
-    # 붙잡힌 작업을 든 채 서 있다: 20 s 판단은 다시 하지 않고, 실패 시각부터 60 s에 직원 호출
+        (EPISODE_START, 'none', 'failure'), (FAILURE, HOLD, 'retry_in_10s')]
+    # 붙잡힌 작업을 든 채 서 있다: 20 s 판단은 다시 하지 않고, 10 s 뒤 다시 내고, 실패 시각부터 60 s에 직원 호출
     out = run(m, 6.0, 80.0, loaded=True, moving_phase=False, held=True)
-    assert [(e, t) for e, _, t in out] == [(STAFF_CALL, 65.0)]
+    assert [(e, a, t) for e, a, t in out] == [(HOLD_CLEARED, RESEND, 15.0), (STAFF_CALL, CALL, 65.0)]
 
 
 def test_failure_after_leaving_the_old_episode_opens_a_new_one_here():
@@ -160,7 +160,7 @@ def test_failure_after_leaving_the_old_episode_opens_a_new_one_here():
     acts = m.on_failure(6.0, snap(xy=(3.0, 0.0), task_id=''), 't1', loaded=True)
     assert [(a.event, a.detail) for a in acts][:2] == [(EPISODE_END, 'advanced'), (EPISODE_START, 'failure')]
     assert m.episode('amr_01').xy == (3.0, 0.0)
-    assert run(m, 7.0, 10.0, xy=(3.0, 0.0), held=True, moving_phase=False) == []
+    assert run(m, 7.0, 10.0, xy=(3.0, 0.0), held=True, moving_phase=False) == []      # 다시 내기는 10 s 뒤
 
 
 def test_reaching_the_station_or_a_new_task_ends_the_episode():
@@ -196,7 +196,7 @@ def test_events_are_json_lines_with_numbers():
     d = json.loads(start.to_json())
     assert (d['robot'], d['event'], d['episode_start'], d['t'], d['reason']) == \
         ('amr_01', EPISODE_START, 0.0, 3.0, 'WAIT_GUEST')
-    assert set(d['numbers']) == {'elapsed_s', 'moved_m', 'battery_percent', 'loaded', 'staff_calls'}
+    assert set(d['numbers']) == {'elapsed_s', 'moved_m', 'blocked_s', 'battery_percent', 'loaded', 'staff_calls'}
 
 
 def test_disabled_manager_does_nothing():
@@ -352,67 +352,58 @@ def test_held_task_goes_to_the_queue_if_its_robot_dies():
     assert d.tasks['t1'].held is False
 
 
-# ---- 짐 실은 채 실패: 막은 원인이 풀렸을 때만 새 번호로 한 번 다시 (12/3 연우 결정) ----
-# 목표가 없는 로봇의 정지 이유는 IDLE이라 "대기가 끝났나"를 볼 수 없다. 그래서 실패 직전 막은 원인을 적어 두고
-# (1) 막던 로봇이 그 자리에서 1 m 넘게 떠남 (2) 직원 확인 (3) 로봇이 나아감(에피소드 끝) 중 하나일 때만 다시 낸다
-
-def two(m, now, a_xy=(0.0, 0.0), b_xy=(1.0, 0.0), **a_kwargs):
-    """amr_01(실패한 로봇)과 amr_02(막던 로봇)를 같이 넣는다."""
-    a = RobotSnapshot(robot_id='amr_01', xy=a_xy, task_id=a_kwargs.pop('task_id', 't1'), **a_kwargs)
-    b = RobotSnapshot(robot_id='amr_02', xy=b_xy, task_id='t2', moving_phase=False)
-    return m.update(now, [a, b])
-
-
-def _fail_behind(m, reason, peer=''):
-    for i in range(0, 10):
-        two(m, float(i), loaded=True, stop_reason=reason, peer_id=peer)
-    a = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='', stop_reason='IDLE')
-    return m.on_failure(10.0, a, 't1', loaded=True)
-
+# ---- 짐 실은 채 실패: 기다리며 간격을 늘려 다시 내기 (12/3 연우 결정, 기다림은 실패가 아니다) ----
 
 HELD = dict(loaded=True, moving_phase=False, held=True, stop_reason='IDLE')
+IDLE = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='', stop_reason='IDLE')
 
 
-def test_loaded_failure_behind_a_robot_resends_once_after_that_robot_leaves():
+def _held_run(m, start, stop, **kwargs):
+    out, now = [], start
+    while now <= stop + 1e-9:
+        out += m.update(now, [RobotSnapshot(robot_id='amr_01', xy=kwargs.get('xy', (0.0, 0.0)), task_id='t1',
+                                            **{**HELD, **{k: v for k, v in kwargs.items() if k != 'xy'}})])
+        now += 1.0
+    return out
+
+
+def test_loaded_failure_is_resent_after_a_growing_gap_whatever_the_cause():
+    # 손님·모르는 원인·로봇 무엇이든: 원인을 따지지 않고 10 → 20 → 40 → 60 → 60 s 간격으로 같은 로봇에게 다시
     m = ExceptionManager(ON)
-    _fail_behind(m, 'WAIT_ROBOT', 'amr_02')
-    out = []
-    for i in range(11, 200):
-        out += two(m, float(i), **HELD)                                  # 막던 로봇이 그대로: 다시 안 보낸다
-    assert [a for a in out if a.action == RESEND] == []
-    out = two(m, 200.0, b_xy=(1.4, 0.0), **HELD)                         # 0.4 m만 비킴: 아직
-    assert [a for a in out if a.action == RESEND] == []
-    out = two(m, 201.0, b_xy=(2.2, 0.0), **HELD)                         # 1.2 m 떠남
-    [resend] = [a for a in out if a.action == RESEND]
-    assert (resend.event, resend.detail, resend.task_id) == (HOLD_CLEARED, 'peer_left', 't1')
-    out = []
-    for i in range(202, 260):
-        out += two(m, float(i), b_xy=(5.0, 0.0), **HELD)                 # 한 번만
-    assert [a for a in out if a.action == RESEND] == []
+    run(m, 0.0, 9.0, loaded=True, stop_reason='WAIT_GUEST')
+    t, gaps = 10.0, []
+    for _ in range(5):
+        [fail] = [a for a in m.on_failure(t, IDLE, 't1', loaded=True) if a.event == FAILURE]
+        [resend] = [a for a in _held_run(m, t + 1, t + 70) if a.action == RESEND]
+        assert (resend.event, resend.detail, resend.task_id) == (HOLD_CLEARED, 'retry', 't1')
+        gaps.append(resend.t - t)
+        t = resend.t + 1.0
+    assert gaps == [10.0, 20.0, 40.0, 60.0, 60.0]
+    assert m.staff_calls == 1                                            # 그동안 직원 호출은 한 번
 
 
-def test_loaded_failure_behind_a_guest_waits_for_staff_and_resends_on_confirmation():
+def test_resend_keeps_the_episode_and_its_single_staff_call():
     m = ExceptionManager(ON)
-    _fail_behind(m, 'WAIT_GUEST')
-    out = []
-    for i in range(11, 300):
-        out += two(m, float(i), **HELD)
-    assert [a for a in out if a.action == RESEND] == []                  # 손님은 관제가 못 본다: 스스로 다시 보내지 않음
-    assert [a.event for a in out].count(STAFF_CALL) == 1                 # 60 s 직원 호출은 한 번
-    a = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), **HELD)
-    [ack, resend, end] = m.staff_ack(300.0, a)
+    run(m, 0.0, 49.0, loaded=True, stop_reason='WAIT_GUEST')
+    m.on_failure(50.0, IDLE, 't1', loaded=True)
+    out = _held_run(m, 51.0, 60.0)
+    assert [(a.action, a.t) for a in out] == [(CALL, 60.0), (RESEND, 60.0)]   # 60 s 호출(멈춘 때부터), 10 s 뒤 다시
+    assert m.episode('amr_01').start == 0.0                              # 같은 에피소드, 시계 그대로
+    out = run(m, 61.0, 200.0, loaded=True, stop_reason='WAIT_GUEST')     # 다시 받아 계속 기다림
+    assert [e for e, _, _ in out if e in (STAFF_CALL, EPISODE_END)] == []   # 호출은 한 번뿐
+
+
+def test_localization_lost_is_held_for_staff_and_never_resent_by_itself():
+    m = ExceptionManager(ON)
+    acts = m.on_failure(10.0, IDLE, 't1', loaded=True, retry=False)
+    assert [(a.action, a.detail) for a in acts if a.event == FAILURE] == [(HOLD, 'needs_staff')]
+    out = _held_run(m, 11.0, 400.0)
+    assert [a for a in out if a.action == RESEND] == []
+    assert [a.t for a in out if a.event == STAFF_CALL] == [70.0]
+    [ack, resend, end] = m.staff_ack(400.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='t1', **HELD))
     assert ack.event == STAFF_ACK
     assert (resend.event, resend.action, resend.detail) == (HOLD_CLEARED, RESEND, 'staff_ack')
-    assert (end.event, end.detail) == (EPISODE_END, 'resent')          # 또 실패하면 새 시계로 다시 호출
-
-
-def test_unknown_cause_is_resent_only_after_staff_confirmation():
-    m = ExceptionManager(ON)
-    _fail_behind(m, 'MOVING')                                             # 경로 계산 실패 등: 원인을 모른다
-    out = []
-    for i in range(11, 120):
-        out += two(m, float(i), b_xy=(9.0, 9.0), **HELD)                  # 다른 로봇이 움직여도 상관없다
-    assert [a for a in out if a.action == RESEND] == []
+    assert (end.event, end.detail) == (EPISODE_END, 'resent')
 
 
 def test_staff_ack_on_a_robot_that_holds_nothing_resends_nothing():
@@ -421,102 +412,80 @@ def test_staff_ack_on_a_robot_that_holds_nothing_resends_nothing():
     assert [a.action for a in acts] == ['none'] and acts[0].event == STAFF_ACK
 
 
-def test_a_second_failure_after_the_resend_needs_a_new_clearing():
+def test_held_robot_moved_more_than_a_metre_is_resent_at_once():
     m = ExceptionManager(ON)
-    _fail_behind(m, 'WAIT_ROBOT', 'amr_02')
-    assert [a.action for a in two(m, 20.0, b_xy=(3.0, 0.0), **HELD)].count(RESEND) == 1
-    for i in range(21, 30):                                               # 다시 받아 가다 같은 로봇 뒤에서 또 섬
-        two(m, float(i), b_xy=(3.0, 0.0), a_xy=(1.0, 0.0), loaded=True, stop_reason='WAIT_ROBOT', peer_id='amr_02')
-    a = RobotSnapshot(robot_id='amr_01', xy=(1.0, 0.0), task_id='', stop_reason='IDLE')
-    m.on_failure(30.0, a, 't1', loaded=True)
-    out = []
-    for i in range(31, 100):
-        out += two(m, float(i), a_xy=(1.0, 0.0), b_xy=(3.0, 0.0), **HELD)
-    assert [a for a in out if a.action == RESEND] == []
-    assert [a.detail for a in two(m, 100.0, a_xy=(1.0, 0.0), b_xy=(4.5, 0.0), **HELD) if a.action == RESEND] \
-        == ['peer_left']
-
-
-# ---- 12/3 새 눈 검토 반영 ----
-
-def test_blocked_and_idle_after_waiting_for_a_robot_keep_that_robot_as_the_cause():
-    # 사다리 취소·Nav2 실패 뒤 정지 이유는 BLOCKED·IDLE(peer 없음)로 바뀐다: 그 결과가 막던 로봇 기록을 덮으면 안 된다
-    m = ExceptionManager(ON)
-    for i in range(0, 8):
-        two(m, float(i), loaded=True, stop_reason='WAIT_ROBOT', peer_id='amr_02')
-    two(m, 8.0, loaded=True, stop_reason='BLOCKED')
-    two(m, 9.0, loaded=True, stop_reason='IDLE')
-    m.on_failure(10.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id=''), 't1', loaded=True)
-    assert [a.detail for a in two(m, 11.0, b_xy=(2.5, 0.0), **HELD) if a.action == RESEND] == ['peer_left']
-
-
-def test_a_later_cause_replaces_the_old_robot_cause():
-    # 로봇 뒤에서 기다리다 구역 대기로 바뀐 뒤 실패: 원인은 구역. 옛 막던 로봇이 움직여도 다시 보내지 않는다
-    m = ExceptionManager(ON)
-    for i in range(0, 5):
-        two(m, float(i), loaded=True, stop_reason='WAIT_ROBOT', peer_id='amr_02')
-    for i in range(5, 10):
-        two(m, float(i), loaded=True, stop_reason='WAIT_ZONE')
-    m.on_failure(10.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id=''), 't1', loaded=True)
-    assert [a for a in two(m, 11.0, b_xy=(5.0, 0.0), **HELD) if a.action == RESEND] == []
-
-
-def test_failure_again_after_a_staff_resend_calls_staff_again():
-    m = ExceptionManager(ON)
-    _fail_behind(m, 'WAIT_GUEST')
-    for i in range(11, 80):
-        two(m, float(i), **HELD)
-    m.staff_ack(80.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), **HELD))
-    for i in range(81, 90):                                              # 다시 받아 같은 손님 앞에 또 섬
-        two(m, float(i), loaded=True, stop_reason='WAIT_GUEST')
-    m.on_failure(90.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id=''), 't1', loaded=True)
-    out = []
-    for i in range(91, 200):
-        out += two(m, float(i), **HELD)
-    calls = [a.t for a in out if a.event == STAFF_CALL]
-    assert len(calls) == 1 and 140.0 <= calls[0] <= 151.0                 # 새 에피소드 시계로 다시 한 번
-
-
-def test_failure_after_advancing_does_not_resend_at_once():
-    # 마지막 판단 뒤 1 m 넘게 나아가서 실패: 옛 에피소드는 끝나지만 붙잡은 작업을 바로 다시 내지 않는다
-    m = ExceptionManager(ON)
-    for i in range(0, 8):
-        two(m, float(i), loaded=True, stop_reason='WAIT_GUEST')
-    acts = m.on_failure(9.0, RobotSnapshot(robot_id='amr_01', xy=(1.5, 0.0), task_id=''), 't1', loaded=True)
-    assert [a for a in acts if a.action == RESEND] == []
-    assert [a for a in two(m, 10.0, a_xy=(1.5, 0.0), b_xy=(1.0, 3.0), **HELD) if a.action == RESEND] == []
-
-
-def test_held_robot_moved_more_than_a_metre_is_resent_once():
-    m = ExceptionManager(ON)
-    _fail_behind(m, 'WAIT_GUEST')
-    out = two(m, 30.0, a_xy=(1.2, 0.0), b_xy=(5.0, 5.0), **HELD)          # 직원이 밀어 옮김
+    m.on_failure(10.0, IDLE, 't1', loaded=True, retry=False)
+    out = _held_run(m, 30.0, 30.0, xy=(1.2, 0.0))                       # 직원이 밀어 옮김
     assert [(a.action, a.detail) for a in out if a.action == RESEND] == [(RESEND, 'advanced')]
-    assert [a for a in two(m, 31.0, a_xy=(1.2, 0.0), b_xy=(5.0, 5.0), **HELD) if a.action == RESEND] == []
+    assert [a for a in _held_run(m, 31.0, 31.0, xy=(1.2, 0.0)) if a.action == RESEND] == []
 
 
-def test_adopting_a_ledger_hold_without_a_failure_report():
-    # 장부만 붙잡고(넘겨받은 작업 등) 예외 관리에 기록이 없으면 노드가 맞춘다: 직원 확인으로 풀린다
+def test_retry_gap_starts_over_after_the_robot_gets_through():
+    m = ExceptionManager(ON)
+    m.on_failure(0.0, IDLE, 't1', loaded=True)
+    _held_run(m, 1.0, 10.0)                                              # 10 s에 다시
+    m.on_failure(12.0, IDLE, 't1', loaded=True)                          # 또 실패: 20 s
+    _held_run(m, 13.0, 32.0)
+    run(m, 33.0, 33.0, xy=(3.0, 0.0), loaded=True)                       # 이번엔 나아갔다: 막힘 풀림
+    run(m, 34.0, 40.0, xy=(3.0, 0.0), loaded=True)
+    acts = m.on_failure(41.0, RobotSnapshot(robot_id='amr_01', xy=(3.0, 0.0), task_id=''), 't1', loaded=True)
+    assert [a.detail for a in acts if a.event == FAILURE] == ['retry_in_10s']
+
+
+def test_adopting_a_ledger_hold_without_a_failure_report_retries():
     m = ExceptionManager(ON)
     assert not m.has_hold('amr_01')
-    m.on_failure(5.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id=''), 't1', loaded=True)
+    m.on_failure(5.0, IDLE, 't1', loaded=True)
     assert m.has_hold('amr_01')
-    assert [a.detail for a in m.staff_ack(6.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), **HELD))
-            if a.action == RESEND] == ['staff_ack']
+    assert [a.detail for a in _held_run(m, 6.0, 15.0) if a.action == RESEND] == ['retry']
 
 
-def test_loaded_wait_timeout_is_not_held_but_continues_on_the_same_robot_with_one_staff_call():
-    # 로봇 BT의 구역 허가 60 s·이동 300 s 초과는 막힘이 아니라 기다리는 중: 붙잡지 않고 바로 이어 간다
+def test_bad_retry_config_rejected():
+    with pytest.raises(ValueError):
+        ExceptionConfig(retry_first_s=0.0)
+    with pytest.raises(ValueError):
+        ExceptionConfig(retry_first_s=70.0, retry_max_s=60.0)
+
+
+# ---- 작업 장부: 시계는 작업에 붙는다 (넘기기에도 호출은 작업당 한 번) ----
+
+def robot_snap(rid, xy, **kwargs):
+    return RobotSnapshot(robot_id=rid, xy=xy, task_id=kwargs.pop('task_id', 't1'), **kwargs)
+
+
+def test_requeued_task_blocked_again_by_the_next_robot_calls_staff_once_at_sixty_seconds_in_total():
+    # 빈 로봇이 같은 손님 앞에서 막힌다 → 20 s 넘기기 → 다음 로봇이 받아 같은 자리에서 또 막힌다 → 또 넘기기 ...
+    # 로봇마다 시계가 0부터면 호출이 영영 안 나간다. 작업 장부로 막힌 시간이 쌓여 합 60 s에 한 번
     m = ExceptionManager(ON)
-    for i in range(0, 50):
-        two(m, float(i), loaded=True, stop_reason='WAIT_GUEST')
-    a = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='', stop_reason='IDLE')
-    acts = m.on_failure(50.0, a, 't1', loaded=True, wait_timeout=True)
-    assert [(x.event, x.action, x.detail) for x in acts] == [(FAILURE, RESEND, 'wait_timeout')]
-    assert not m.has_hold('amr_01')
-    assert m.episode('amr_01').start == 0.0                              # 같은 에피소드, 시계 그대로
-    out = []
-    for i in range(51, 200):
-        out += two(m, float(i), loaded=True, stop_reason='WAIT_GUEST')  # 다시 받아 계속 기다림
-    assert [(x.event, x.t) for x in out if x.event == STAFF_CALL] == [(STAFF_CALL, 60.0)]
-    assert [x for x in out if x.event == EPISODE_END] == []
+    out, now = [], 0.0
+    for rid in ('amr_01', 'amr_02', 'amr_03', 'amr_04'):
+        for _ in range(23):                                              # 0~2 s 멈춤 → 3 s 시작 → 20 s 넘기기
+            out += m.update(now, [robot_snap(rid, (0.0, 0.0), stop_reason='WAIT_GUEST')])
+            now += 1.0
+        out += m.update(now, [robot_snap(rid, (0.0, 0.0), task_id='t9')])   # 다른 일을 받아 떠남 (new_task)
+        out += m.update(now + 1.0, [robot_snap(rid, (5.0, 0.0), task_id='t9')])
+        now += 10.0                                                      # 다음 로봇이 오는 동안
+    decides = [a for a in out if a.event == DECIDE]
+    calls = [a for a in out if a.event == STAFF_CALL]
+    assert len(decides) == 4 and all(a.action == REQUEUE for a in decides)
+    assert len(calls) == 1 and calls[0].robot_id == 'amr_03'             # 22 + 22 + 16 = 60 s
+    assert calls[0].numbers['blocked_s'] == pytest.approx(60.0)
+
+
+def test_task_done_clears_its_ledger():
+    m = ExceptionManager(ON)
+    run(m, 0.0, 22.0, stop_reason='WAIT_GUEST')
+    run(m, 23.0, 23.0, task_id='t9')
+    assert m.blocked_s('t1') > 0
+    m.task_done('t1')
+    assert m.blocked_s('t1') == 0.0
+
+
+def test_robot_with_no_task_left_closes_its_episode_after_a_grace():
+    # 대기 자리로 돌아가다 거의 닿아 일화가 열린 뒤 복귀가 끝남: 다음 일을 받을 때까지 막힘으로 남기지 않는다 (12/3 140 s)
+    m = ExceptionManager(ON)
+    run(m, 0.0, 4.0, task_id='return_amr_01_0004', server_task=True)
+    assert m.episode('amr_01') is not None
+    out = run(m, 5.0, 12.0, task_id='')
+    assert [(e, t) for e, _, t in out] == [(EPISODE_END, 10.0)]
+    assert m.episode('amr_01') is None
