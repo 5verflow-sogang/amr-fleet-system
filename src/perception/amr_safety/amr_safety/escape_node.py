@@ -20,6 +20,8 @@
 발행: <cmd_vel_out_topic>, escape/status (std_msgs/String: "이벤트: 설명", 로그·rosbag 확인용; 사다리는 "ladder " 앞붙임)
      stop_reason (amr_msgs/StopReason: 바뀌면 바로 + 1 Hz, reliable·transient_local 깊이 1.
                   손님 대기가 사다리 guest_call_s를 넘으면 WAIT_GUEST 설명 앞에 "직원 호출")
+     announce (std_msgs/String JSON: 손님 대기 시작에 바로 + 8 s마다 "비켜 주세요" 알림, amr_safety.announce. 말풍선·소리·
+               장면 손님이 듣는다)
 서비스 호출(올려 보내기): local_costmap/clear_entirely_local_costmap, global_costmap/clear_entirely_global_costmap,
      navigate_to_pose/_action/cancel_goal (사다리 넘기기)
 
@@ -70,6 +72,7 @@ from .progress_ladder import (
     path_length,
     unlock_target,
 )
+from .announce import AnnounceParams, GuestAnnouncer
 from .safety_node import yaw_from_quaternion
 from .stop_reason import (
     LADDER_HOLD_REASONS,
@@ -216,6 +219,14 @@ class EscapeNode(Node):
         self._warned_frame = False
         if not self.stop_reason_enabled:
             return
+        # 손님 알림 (v3 3단계): 정지 이유 WAIT_GUEST에서 낸다 (정지 이유를 끄면 알림도 없다)
+        self.announcer = None
+        if p('announce.enabled', True).value:
+            da = AnnounceParams()
+            self.announcer = GuestAnnouncer(self.robot_id, AnnounceParams(
+                repeat_s=float(p('announce.repeat_s', da.repeat_s).value),
+                gap_s=float(p('announce.gap_s', da.gap_s).value)))
+            self.announce_pub = self.create_publisher(String, p('announce.topic', 'announce').value, 10)
         self.stop_pub = self.create_publisher(StopReason, p('stop_reason.topic', 'stop_reason').value,
                                               _latched_qos())
         self.create_subscription(TrackedObstacleArray, p('stop_reason.obstacles_topic', 'perception/obstacles').value,
@@ -423,6 +434,11 @@ class EscapeNode(Node):
         if self.ladder_enabled and self.ladder.staff_call and verdict.reason == WAIT_GUEST:
             # 손님 대기 guest_call_s 넘음: 관제 화면·장면 판정이 같은 값에서 읽게 설명 앞에 붙인다 (메시지 형식은 그대로)
             verdict = dataclasses.replace(verdict, detail=f'직원 호출 · {verdict.detail}')
+        if self.announcer is not None:
+            note = self.announcer.update(now, verdict.reason, verdict.track_id)
+            if note is not None:
+                self.announce_pub.publish(String(data=note.to_json()))
+                self.get_logger().info(f'손님 알림 {note.n}번째 (트랙 {note.track_id}, 대기 {now - note.wait_start:.0f} s)')
         if not self.stop_tracker.update(now, verdict):
             return
         msg = StopReason()

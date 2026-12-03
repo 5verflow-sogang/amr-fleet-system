@@ -59,6 +59,13 @@
     # 정지 이유 판정 (amr_safety/stop_reason.py 머리말). 이 노드가 로봇마다 유일한 작성자 → stop_reason (amr_msgs/StopReason)
     # 몸 크기는 여기 적지 않는다: 안전 노드와 같은 robot_length·robot_width (식당 0.565 × 0.537 = amr_bringup nav2_profile 식당 몸,
     # test_stop_reason이 값 일치를 본다)
+    announce:
+      # 손님 알림 (v3 3단계, amr_safety.announce): 정지 이유 WAIT_GUEST 시작에 바로 + repeat_s마다 "비켜 주세요"
+      # (std_msgs/String JSON, 말풍선·소리·장면 손님 leave.on_announce). 대기가 gap_s 넘게 끊겨야 새 대기
+      enabled: true
+      topic: announce
+      repeat_s: 8.0
+      gap_s: 3.0                # 사다리 guest_gap_s와 같은 뜻
     stop_reason:
       enabled: true
       publish_period: 1.0       # s. 바뀌면 바로, 아니면 이 주기로
