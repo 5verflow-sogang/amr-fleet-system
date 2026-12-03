@@ -8,7 +8,7 @@
 # 배터리는 압축하지 않은 실제 소모율(amr_bt 기본: 이동 1 m당 0.05 %, 정지 0.002 %/s)이라 계속 움직이면 1~2시간에
 # 한 번 충전한다. 시작 배터리는 100·85·70·55·40 %로 흩어 첫 충전이 겹치지 않게 한다(amr_bt_battery_soak.yaml).
 # 충전기·대기 자리는 식당 정차 자리 파일(stations_file)에서 고른다 (#336)
-name: restaurant_soak
+name: restaurant_soak_ab
 packages: amr_bringup
 num_robots: 5
 use_sim_time: true
