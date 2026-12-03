@@ -20,7 +20,8 @@
       </inertial>
       <collision name="collision">
         <geometry><sphere><radius>0.25</radius></sphere></geometry>
-        <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction></surface>
+        <!-- collide_bitmask 0x02: 의자(0x01)와는 안 부딪혀 의자 위에 앉는다 (일과 seat, 12/3 v3). 로봇·테이블·다른 손님(0xffff·0x02)과는 부딪힌다 -->
+        <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction><contact><collide_bitmask>0x02</collide_bitmask></contact></surface>
       </collision>
       <!-- OpenRobotics "FemaleVisitor" (Gazebo Fuel, CC-BY 4.0), 키 1.64 m. 메시 원점이 발바닥.
            메시 정면은 -y다 (어깨 폭이 메시 x축). 동적 장애물 노드는 몸체 +x를 진행 방향으로 돌리므로 +90° 돌려 +x를 보게 한다.
