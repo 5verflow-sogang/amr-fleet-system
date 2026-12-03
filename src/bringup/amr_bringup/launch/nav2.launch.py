@@ -74,7 +74,7 @@ def _nav2(context):
     # 안 맞추면 SpeedFilter publisher count 0, DWA가 평생 제한을 못 받는다)
     overrides = {ns: build_overrides(
         nav2_params, arg('nav2_profile'), arg('congestion_filter'), odom_topic,
-        speed_limit_topic=f'/{ns}/speed_limit')}
+        speed_limit_topic=f'/{ns}/speed_limit', planner=arg('planner'))}
     # local_costmap 기준 프레임. 따로 뜰 때는 controller_params 재작성과 같은 값이고, 컴포지션(한 프로세스에 지도 기준
     # 파일 하나)일 때는 이것만 local_costmap을 <ns>/odom으로 맞춘다
     overrides[ns]['local_costmap']['local_costmap']['ros__parameters']['global_frame'] = odom_frame

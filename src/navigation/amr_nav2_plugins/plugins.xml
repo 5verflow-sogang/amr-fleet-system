@@ -14,3 +14,11 @@
     </description>
   </class>
 </library>
+<library path="escape_planner">
+  <class type="amr_nav2_plugins::EscapeGlobalPlanner" base_class_type="nav2_core::GlobalPlanner">
+    <description>
+      다른 전역 planner(inner_plugin, 기본 NavFn)를 감싸, 출발이 팽창 안이면 가장 가까운 빈 셀까지 빠져나가는
+      짧은 길을 앞에 붙이는 Nav2 Global Planner 플러그인 (amr_planning_core::findEscapePath).
+    </description>
+  </class>
+</library>

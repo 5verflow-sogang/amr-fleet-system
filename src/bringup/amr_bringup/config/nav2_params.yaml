@@ -178,6 +178,16 @@ planner_server:
       tolerance: 0.5
       use_astar: false     # NavFn 내장 A* 모드는 끈다. 우리 A*는 별도 플러그인(2주차)으로 비교
       allow_unknown: true
+    # 출발 탈출 (amr_nav2_plugins::EscapeGlobalPlanner, docs/algorithms/navigation.md 3-8절). planner_plugins에는 넣지 않는다 -
+    # 식당 프로필(amr_bringup nav2_profile.py)만 이 블록을 GridBased 자리에 얹고, 원래 GridBased(NavFn)는 inner_plugin으로
+    # 감싼다. 출발 칸이 내접 팽창(escape_blocked_cost) 이상이면 escape_max_distance(m) 안의 가장 가까운 지나갈 수 있는 칸에서
+    # NavFn으로 계획하고, 지금 위치 → 그 칸 직선을 앞에 붙인다. 없으면 NavFn 그대로(실패). 그 밖에는 NavFn 결과 그대로.
+    # 11/30 식당 4시간 운용에서 추정 위치가 테이블·벤치 팽창 안에 들어간 amr_04·amr_05가 끝까지 경로를 못 받았다(13,657번)
+    EscapePlanner:
+      plugin: "amr_nav2_plugins::EscapeGlobalPlanner"
+      inner_plugin: "nav2_navfn_planner/NavfnPlanner"
+      escape_max_distance: 0.5
+      escape_blocked_cost: 253
     # 우리 A* (amr_nav2_plugins::AStarGlobalPlanner, docs/algorithms/navigation.md 3절). planner_plugins에는 넣지
     # 않는다 - 기본 planner는 GridBased(NavFn) 그대로이고, nav2.launch.py planner:=astar로 고를 때만 이 블록이
     # GridBased 자리에 들어간다(DWA를 FollowPath 이름으로 등록하는 것과 같은 방식, BT의 planner_id는 그대로)

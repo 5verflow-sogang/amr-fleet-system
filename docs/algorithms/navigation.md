@@ -214,6 +214,29 @@ python3 experiments/planner_compare/compare.py --out /tmp/planner_compare   # pa
 **한계:** 1회·노트북 측정이라 계획 시간은 절대값보다 순서로 본다. 정적 지도 기준이다(장애물 레이어 없음). 경로를 실제로
 따라간 주행 시간·CTE는 이 비교에 없다 - 필요하면 nav_kpi를 `planner:=astar`로 돌린다(시나리오에 인자를 넘기는 변경 필요).
 
+### 3-8. 팽창 안에서 출발 - 탈출 planner (`EscapeGlobalPlanner`, 식당 프로필)
+
+**현상 (11/30 `restaurant_soak` 4시간, run 46371117377):** 서빙 로봇 두 대가 가구 옆에서 끝까지 못 움직였다. amr_04는 c02
+테이블 앞 정차 자리에서 테이블 쪽으로 밀려 (8.3, -4.2)에서 시뮬레이션 0.06시간부터, amr_05는 aisle_5에서 세 대가 마주친 뒤
+L03 벤치 쪽 (5.55, -1.8)에서 0.91시간부터 그 자리였다. 그동안 경로 계획 실패 13,657번, 회전·후진 복구는 "Collision Ahead"로
+매번 거부됐고, 막힌 amr_05 뒤에서 amr_01·03도 aisle_5에 2.6·2.8시간 서 있었다. 로봇 20시간 중 약 12시간을 잃었다.
+
+**원인:** NavFn(`COST_OBS_ROS` 253)과 우리 A*(`lethal_cost_threshold` 253)는 내접 팽창(253) 이상을 벽으로 보고 출발 셀 하나만
+비운다. 로봇 중심이 가구에서 내접 반경(식당 0.2685 + `footprint_padding` 0.01 = 0.2785 m) 안이면 출발 주변이 모두 벽이라 어느
+목표로도 경로가 없다. 벤치에 나란히 1 cm 붙어 서기만 해도 된다 - LiDAR가 칠한 벤치 앞면 셀 중심이 로봇 셀 중심에서 0.25 m다.
+DWA는 254(실제 장애물)만 충돌로 봐서 갈 수 있는데, 경로가 없으니 컨트롤러가 불리지도 않는다.
+
+**대응:** `amr_nav2_plugins::EscapeGlobalPlanner`가 원래 planner(`inner_plugin`, NavFn)를 감싼다. 출발 칸 비용이
+`escape_blocked_cost`(253) 이상일 때만 `amr_planning_core::findEscapeCell`로 가장 가까운 지나갈 수 있는 칸(253 미만)을 찾는다
+(8방향으로 가까운 순, 254·미지 칸은 건너지 않음, `escape_max_distance` 0.5 m 안). 그 칸에서 NavFn으로 계획하고, 지금 위치 →
+그 칸 직선을 경로 앞에 붙인다. 0.5 m 안에 없으면 NavFn을 그대로 불러 지금처럼 실패한다. 출발이 팽창 밖이면 NavFn 결과 그대로다.
+
+- DWA는 254(실제 장애물)만 충돌로 봐서 그 직선을 따라 나온다
+- 식당 프로필만 켠다: `nav2_params.yaml` `planner_server.EscapePlanner` 블록(planner_plugins에는 없음)을 `nav2_profile`이
+  식당일 때 `GridBased` 자리에 얹는다. `planner:=astar`면 우리 A*가 inner다. 물류센터 스택은 그대로다
+- inner는 같은 `GridBased` 이름으로 configure해 자기 파라미터(`tolerance` 등)를 그대로 읽는다
+- 단위 시험 `test_escape`: 출발이 팽창 밖이면 손대지 않음, 팽창 안이면 테이블 반대쪽 가장 가까운 빈 칸, 0.5 m 안에 없으면 못 찾음
+
 ## 4. DWA (Dynamic Window Approach)
 
 > 담당: 이진. `amr_planning_core::DwaPlanner` (`dwa.hpp`/`dwa.cpp`). **이번 주 범위는

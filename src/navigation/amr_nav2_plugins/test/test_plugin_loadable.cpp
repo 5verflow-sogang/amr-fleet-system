@@ -32,6 +32,20 @@ TEST(AStarGlobalPlannerPluginTest, LoadableAsNav2CoreGlobalPlanner)
   EXPECT_NE(planner, nullptr);
 }
 
+TEST(EscapeGlobalPlannerPluginTest, LoadableAsNav2CoreGlobalPlanner)
+{
+  pluginlib::ClassLoader<nav2_core::GlobalPlanner> loader(
+    "nav2_core", "nav2_core::GlobalPlanner");
+
+  ASSERT_TRUE(loader.isClassAvailable("amr_nav2_plugins::EscapeGlobalPlanner"));
+  // 감쌀 기본 inner(NavFn)도 같은 로더로 찾을 수 있어야 한다
+  ASSERT_TRUE(loader.isClassAvailable("nav2_navfn_planner/NavfnPlanner"));
+
+  std::shared_ptr<nav2_core::GlobalPlanner> planner;
+  ASSERT_NO_THROW(planner = loader.createSharedInstance("amr_nav2_plugins::EscapeGlobalPlanner"));
+  EXPECT_NE(planner, nullptr);
+}
+
 TEST(FleetPeerLayerPluginTest, LoadableAsCostmapLayer)
 {
   pluginlib::ClassLoader<nav2_costmap_2d::Layer> loader(

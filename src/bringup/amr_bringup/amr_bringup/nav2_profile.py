@@ -113,14 +113,33 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '')
     return {'plugins': _BASE_GLOBAL_PLUGINS + ['speed_filter'], 'speed_filter': speed_filter}
 
 
+def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'navfn') -> dict:
+    """planner_server에 덮어쓸 키 (GridBased 블록). warehouse면 빈 dict.
+
+    식당은 nav2_params.yaml planner_server.EscapePlanner 블록(출발 탈출, navigation.md 3-8)을 GridBased 자리에 얹는다.
+    11/30 4시간 운용에서 추정 위치가 테이블·벤치 팽창 안에 들어간 로봇이 NavFn 경로를 끝까지 못 받았다(13,657번).
+    planner:=astar면 우리 A*(AStar 블록의 plugin)를 inner로 감싼다 - nav2.launch.py가 AStar 블록을 GridBased.*로 이미 얹는다.
+    """
+    if profile not in PROFILES:
+        raise ValueError(f'nav2_profile은 {", ".join(PROFILES)} 중 하나: {profile!r}')
+    if profile == 'warehouse':
+        return {}
+    blocks = nav2_params['planner_server']['ros__parameters']
+    escape = dict(blocks['EscapePlanner'])
+    if planner == 'astar':
+        escape['inner_plugin'] = blocks['AStar']['plugin']
+    return {'GridBased': escape}
+
+
 def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
+    planner: str = 'navfn',
 ) -> dict:
-    """로봇 하나의 controller_server(FollowPath=DWA)·global_costmap·local_costmap에 덧붙일 오버레이 전체.
+    """로봇 하나의 controller_server(FollowPath=DWA)·planner_server·global_costmap·local_costmap에 덧붙일 오버레이 전체.
 
     nav2.launch.py가 {ns: 이 dict}로 감싸 임시 yaml에 써서, 로봇별 RewrittenYaml 뒤에 추가
     parameters 소스로 얹는다. 기본(warehouse, none)은 지금 controller_server override와 똑같고
-    global_costmap·local_costmap 쪽은 빈 dict(변경 없음)다.
+    planner_server·global_costmap·local_costmap 쪽은 빈 dict(변경 없음)다.
     """
     dwa_config = dict(nav2_params['controller_server']['ros__parameters']['DWA'])
     profile_over = profile_overrides(nav2_params, profile)
@@ -136,6 +155,7 @@ def build_overrides(
             'FollowPath': dwa_config,
             'odom_topic': odom_topic,
         }},
+        'planner_server': {'ros__parameters': planner_profile_overrides(nav2_params, profile, planner)},
         'global_costmap': {'global_costmap': {'ros__parameters': global_over}},
         'local_costmap': {'local_costmap': {'ros__parameters': local_over}},
     }
