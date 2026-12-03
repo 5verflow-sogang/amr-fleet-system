@@ -217,26 +217,6 @@ def test_restaurant_wraps_the_chosen_planner_with_escape_warehouse_keeps_it(nav2
         assert warehouse['planner_server']['ros__parameters'] == {}
 
 
-def test_restaurant_wraps_the_chosen_planner_with_escape_warehouse_keeps_it(nav2_params):
-    # 식당만 GridBased 자리에 출발 탈출 planner를 얹고 원래 planner를 inner로 감싼다 (navigation.md 3-8). 물류센터는 그대로
-    blocks = nav2_params['planner_server']['ros__parameters']
-    assert blocks['planner_plugins'] == ['GridBased']
-    assert blocks['GridBased']['plugin'] == 'nav2_navfn_planner/NavfnPlanner'
-    navfn = planner_profile_overrides(nav2_params, 'restaurant', 'navfn')['GridBased']
-    assert navfn['plugin'] == 'amr_nav2_plugins::EscapeGlobalPlanner'
-    assert navfn['inner_plugin'] == blocks['GridBased']['plugin']
-    assert navfn['escape_max_distance'] == pytest.approx(0.5)
-    astar = planner_profile_overrides(nav2_params, 'restaurant', 'astar')['GridBased']
-    assert astar['inner_plugin'] == blocks['AStar']['plugin']
-    assert blocks['EscapePlanner']['inner_plugin'] == blocks['GridBased']['plugin']  # astar가 yaml 블록을 바꾸지 않는다
-    assert planner_profile_overrides(nav2_params, 'warehouse', 'navfn') == {}
-    restaurant = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
-    assert restaurant['planner_server']['ros__parameters']['GridBased']['plugin'] == navfn['plugin']
-    for planner in ('navfn', 'astar'):
-        warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local', planner=planner)
-        assert warehouse['planner_server']['ros__parameters'] == {}
-
-
 def test_unknown_profile_is_rejected(nav2_params):
     with pytest.raises(ValueError):
         profile_overrides(nav2_params, 'cafeteria')

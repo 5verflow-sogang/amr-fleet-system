@@ -514,24 +514,6 @@ def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'n
     return {'GridBased': escape}
 
 
-def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'navfn') -> dict:
-    """planner_server에 덮어쓸 키 (GridBased 블록). warehouse면 빈 dict.
-
-    식당은 nav2_params.yaml planner_server.EscapePlanner 블록(출발 탈출, navigation.md 3-8)을 GridBased 자리에 얹는다.
-    11/30 4시간 운용에서 추정 위치가 테이블·벤치 팽창 안에 들어간 로봇이 NavFn 경로를 끝까지 못 받았다(13,657번).
-    planner:=astar면 우리 A*(AStar 블록의 plugin)를 inner로 감싼다 - nav2.launch.py가 AStar 블록을 GridBased.*로 이미 얹는다.
-    """
-    if profile not in PROFILES:
-        raise ValueError(f'nav2_profile은 {", ".join(PROFILES)} 중 하나: {profile!r}')
-    if profile == 'warehouse':
-        return {}
-    blocks = nav2_params['planner_server']['ros__parameters']
-    escape = dict(blocks['EscapePlanner'])
-    if planner == 'astar':
-        escape['inner_plugin'] = blocks['AStar']['plugin']
-    return {'GridBased': escape}
-
-
 def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
     planner: str = 'navfn',
