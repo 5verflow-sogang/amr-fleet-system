@@ -1,7 +1,9 @@
 """손님 알림 시계 (v3 3단계, 시스템구조_v3_설계.md '손님에게 알림'): 정지 이유 WAIT_GUEST → 말풍선·소리 알림.
 
 ROS 없이 돈다. 탈출 노드가 정지 이유를 정할 때마다 (지금 시각, 이유, 트랙)을 넣고, 낼 알림이 있으면 받는다.
-- 손님 대기가 시작되면 바로 1번째 알림, 계속 기다리면 repeat_s(8 s)마다 다시 (2번째, 3번째 …).
+- 손님 대기가 first_s(2 s) 이어지면 1번째 알림, 계속 기다리면 repeat_s(8 s)마다 다시 (2번째, 3번째 …).
+  바로 내지 않는 까닭: WAIT_GUEST에는 길을 가로질러 지나가는 손님도 들어간다. 지나갈 때마다 "비켜 주세요"면 부자연스럽다
+  (12/3 허점 점검). 2 s면 걸어 지나가는 손님(0.6~1.2 m/s, 띠 약 1.4 m)은 이미 비켰다.
 - 대기가 gap_s(3 s) 넘게 끊겨야 끝으로 본다 (트랙 깜빡임에 알림을 처음부터 다시 내지 않게, 사다리 guest_gap_s와 같은 뜻).
   끝난 뒤 다시 손님 대기면 1번째부터.
 알림은 비켜 달라는 부탁이다: 비키는지는 손님이 정한다 (장면 손님 leave.on_announce, 운용 손님 섞기).
@@ -22,10 +24,13 @@ TEXT = '지나가겠습니다. 잠시 길을 비켜 주시겠어요?'
 
 @dataclass(frozen=True)
 class AnnounceParams:
+    first_s: float = 2.0
     repeat_s: float = 8.0
     gap_s: float = 3.0
 
     def __post_init__(self):
+        if self.first_s < 0.0:
+            raise ValueError(f'first_s는 0 이상: {self.first_s}')
         if not self.repeat_s > 0.0:
             raise ValueError(f'repeat_s는 0보다 커야 한다: {self.repeat_s}')
         if self.gap_s < 0.0:
@@ -70,6 +75,9 @@ class GuestAnnouncer:
         self.last_seen = now
         if self.wait_start is None:
             self.wait_start = now
+        if self.n == 0:
+            if now - self.wait_start < p.first_s - 1e-9:
+                return None                                 # 지나가는 손님일 수 있다
         elif now - self.last_sent < p.repeat_s - 1e-9:
             return None
         self.n += 1
