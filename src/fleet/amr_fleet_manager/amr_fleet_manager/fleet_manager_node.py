@@ -30,8 +30,12 @@ from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 
-from .dispatcher import TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing
+from .dispatcher import (STALL_PHASES, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing,
+                         TaskEntry)
+from .exception_manager import (CALL, HOLD, REQUEUE, RESEND, STAFF_CALL, Action, ExceptionConfig, ExceptionManager,
+                                RobotSnapshot)
 from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
 
@@ -161,6 +165,9 @@ class FleetManager(Node):
                                    '(수요 기반 충전 대수와 고정 피크 상한이 겹치지 않게)')
             peaks = ()
         self._t0 = self._now_sec()
+        # 관제 예외 관리 (exception_manager.py): 막힌 뒤 행동을 에피소드 시계 하나로. 끄면(기본) 예전 그대로
+        # (stall_s·failed_retries·retry_loaded_on_same_robot). 켜면 그 셋은 예외 관리 밑으로 들어간다 (README '예외 관리')
+        exc_enabled = self.declare_parameter('exception_manager.enabled', False).value
         self._dispatcher = Dispatcher(DispatcherConfig(
             algorithm=self.declare_parameter('assignment.algorithm', 'nearest').value,
             min_battery_percent=self.declare_parameter('assignment.min_battery_percent', 20.0).value,
@@ -224,7 +231,18 @@ class FleetManager(Node):
             aging_rate=self.declare_parameter('assignment.aging_rate', 0.0).value,
             interrupt_enabled=interrupt,
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
+            exception_manager=exc_enabled,
         ))
+        self._exceptions = None
+        if exc_enabled:
+            self._exceptions = ExceptionManager(ExceptionConfig(
+                enabled=True,
+                still_m=self.declare_parameter('exception_manager.still_m', 0.5).value,
+                still_s=self.declare_parameter('exception_manager.still_s', 3.0).value,
+                release_m=self.declare_parameter('exception_manager.release_m', 1.0).value,
+                decide_s=self.declare_parameter('exception_manager.decide_s', 20.0).value,
+                call_s=self.declare_parameter('exception_manager.call_s', 60.0).value,
+                low_battery_percent=self.declare_parameter('exception_manager.low_battery_percent', 30.0).value))
         self._charge_waiting: list[str] = []
         self._stuck: set[str] = set()
         self._stalled_loaded: set[str] = set()
@@ -239,6 +257,8 @@ class FleetManager(Node):
         self._stop_reason_stale_s = self.declare_parameter('stop_reason.stale_s', 3.0).value
         self._stop_reason_wait_cap_s = self.declare_parameter('stop_reason.wait_cap_s', 120.0).value
         self._stop_reasons: dict[str, tuple[str, float, float]] = {}
+        # WAIT_ROBOT의 막던 로봇 (예외 관리 붙잡기 원인)
+        self._stop_peers: dict[str, str] = {}
         self._stop_reason_subs: dict[str, object] = {}
         heartbeat_period_s = self.declare_parameter('heartbeat_period_s', 0.2).value
         task_table_period_s = self.declare_parameter('task_table_period_s', 1.0).value
@@ -292,6 +312,17 @@ class FleetManager(Node):
         if self._standoff is not None:
             # still_s(20 s)를 노드 시계로 재므로 타이머도 노드 시계 (use_sim_time이면 시뮬레이션 시간)
             self.create_timer(1.0, self._check_standoffs)
+        if self._exceptions is not None:
+            # 예외 관리 판단 하나하나를 JSON 한 줄로 (새 메시지 형식·새 프로세스 없이). 시계는 노드 시계
+            self._events_pub = self.create_publisher(String, '/fleet/events', qos)
+            self.create_timer(1.0, self._check_exceptions)
+            # 직원 확인 (data = 로봇 이름): 붙잡아 둔 실은 작업을 새 번호로 한 번 다시 낸다
+            self.create_subscription(String, '/fleet/staff_ack', self._on_staff_ack, 10)
+            c = self._exceptions.config
+            self.get_logger().info(
+                f'예외 관리 켬: {c.still_m:g} m 안 {c.still_s:g} s → 막힘, {c.decide_s:g} s 판단(빈 로봇 넘기기·짐 실은 로봇 '
+                f'기다림), {c.call_s:g} s 또는 배터리 {c.low_battery_percent:g} % 이하 직원 호출, {c.release_m:g} m 나아가면 끝. '
+                'stall_s·실패 재시도(같은 로봇 같은 목표)는 쓰지 않는다')
         if self._dispatcher.opportunity:
             # 수시 충전: 이벤트(작업·상태)가 없어도 min_idle_s·cooldown이 지나면 다시 본다 (노드 시계)
             self.create_timer(self._dispatcher.config.charge.plan_period_s, self._assign)
@@ -361,6 +392,7 @@ class FleetManager(Node):
         waiting = is_wait_reason(msg.reason)
         since = old[2] if old is not None and waiting and is_wait_reason(old[0]) else now
         self._stop_reasons[robot_id] = (msg.reason, now, since)
+        self._stop_peers[robot_id] = msg.peer_id
 
     def _stop_waiting(self, robot_id: str, now: float) -> bool:
         entry = self._stop_reasons.get(robot_id)
@@ -440,6 +472,14 @@ class FleetManager(Node):
             # 먼저 수락한 쪽이 주인 (architecture.md 5-2절)
             self.get_logger().warn(
                 f'{msg.task_id}: {task.assignee}가 먼저 맡아 장부를 넘김 (원래 {before or "없음"})')
+        elif (msg.state == TaskStatus.STATE_FAILED and self._exceptions is not None
+              and msg.error.code not in (ErrorInfo.ASSIGN_CANCELED, ErrorInfo.ASSIGN_TASK_TAKEN)
+              and not task.for_robot):
+            # 모든 실패는 예외 관리 한 곳으로 (dispatcher._fail_to_manager가 장부를 이미 바꿨다)
+            self.get_logger().warn(
+                f'{msg.robot_id}가 {msg.task_id} 실패 보고 (code={msg.error.code} {msg.error.message}) → 예외 관리')
+            self._run_exceptions(self._exceptions.on_failure(
+                self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, loaded=task.held))
         elif msg.state == TaskStatus.STATE_FAILED:
             if task.state == TaskStatus.STATE_PENDING:
                 self.get_logger().warn(
@@ -504,6 +544,73 @@ class FleetManager(Node):
                 f'대치 해소: {list(order.group)}가 멈춰 있음 → {order.robot_id}가 '
                 f'{"뒤로" if order.direction == BACK else "앞으로"} 비켜 {order.yield_to}에게 양보')
 
+    def _snapshot(self, robot_id: str) -> RobotSnapshot:
+        """예외 관리에 넣을 로봇 한 대의 모습 (장부·정지 이유·구역 대기열)."""
+        robot = self._dispatcher.robots[robot_id]
+        task: TaskEntry | None = self._dispatcher.tasks.get(robot.task_id) if robot.task_id else None
+        held = task is None and self._dispatcher.held_task(robot_id)
+        if held:
+            task = held
+        entry = self._stop_reasons.get(robot_id)
+        now = self._now_sec()
+        reason = entry[0] if entry is not None and now - entry[1] <= self._stop_reason_stale_s else ''
+        return RobotSnapshot(
+            robot_id=robot_id, xy=robot.info.xy,
+            task_id=task.info.task_id if task is not None else '',
+            moving_phase=task is not None and not held and task.phase in STALL_PHASES,
+            loaded=task is not None and (task.loaded or task.phase not in self._dispatcher.config.interruptible_phases),
+            server_task=task is not None and bool(task.for_robot),
+            held=bool(held),
+            battery_percent=robot.info.battery_percent,
+            stop_reason=reason,
+            zone_waiting=robot_id in self._dispatcher.zone_waiting,
+            peer_id=self._stop_peers.get(robot_id, '') if reason else '')
+
+    def _on_staff_ack(self, msg: String):
+        robot_id = msg.data.strip()
+        if robot_id not in self._dispatcher.robots:
+            self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
+            return
+        self._adopt_hold(robot_id)
+        self._run_exceptions(self._exceptions.staff_ack(self._now_sec(), self._snapshot(robot_id)))
+
+    def _check_exceptions(self):
+        now = self._now_sec()
+        alive = [rid for rid, r in self._dispatcher.robots.items()
+                 if now - r.last_seen <= self._dispatcher.config.robot_timeout_s]
+        for rid in alive:
+            self._adopt_hold(rid)
+        self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid) for rid in alive]))
+
+    def _adopt_hold(self, robot_id: str):
+        """장부만 붙잡고 예외 관리에 기록이 없는 실은 작업(실패 보고 없이 넘겨받은 작업 등)을 맞춘다: 원인 모름 → 직원 확인."""
+        held = self._dispatcher.held_task(robot_id)
+        if held is not None and not self._exceptions.has_hold(robot_id):
+            self._run_exceptions(self._exceptions.on_failure(
+                self._now_sec(), self._snapshot(robot_id), held.info.task_id, loaded=True))
+
+    def _run_exceptions(self, actions: list[Action]):
+        """예외 관리 행동 실행: 넘기기(취소 → 큐), 직원 호출(KPI), 붙잡은 작업 풀기. 모두 /fleet/events에 남긴다."""
+        for a in actions:
+            self._events_pub.publish(String(data=a.to_json()))
+            line = (f'예외 관리 [{a.event}/{a.action}] {a.robot_id} {a.task_id} 이유={a.reason or "-"} '
+                    f'{a.detail} (에피소드 {a.numbers["elapsed_s"]:.0f} s, {a.numbers["moved_m"]:.2f} m)')
+            if a.event == STAFF_CALL and a.action == CALL:
+                self.get_logger().error(f'{line} - 직원 호출 {self._exceptions.staff_calls}건째')
+            elif a.action in (REQUEUE, HOLD):
+                self.get_logger().warn(line)
+            else:
+                self.get_logger().info(line)
+            if a.event == 'decide' and a.action == REQUEUE:
+                command = self._dispatcher.request_requeue(a.robot_id, self._now_sec())
+                if command is not None:
+                    self._send_cancel(command, requeue=True)
+            elif a.action == RESEND and self._dispatcher.release_hold(a.robot_id):
+                # 막은 원인이 풀렸다 (막던 로봇 떠남·직원 확인): 실은 작업을 같은 로봇에게 새 명령 번호로 한 번 다시
+                # (로봇이 1 m 넘게 옮겨짐 = advanced도 여기로. 에피소드 끝만으로는 풀지 않는다: 실패 순간 바로 다시 내지 않게)
+                self.get_logger().info(f'{a.robot_id}: 막은 원인 풀림({a.detail}) → 붙잡아 둔 실은 작업을 다시 낸다')
+                self._assign()
+
     def _publish_grants(self, decisions: list[Decision]):
         for d in decisions:
             msg = ZoneGrant()
@@ -560,7 +667,7 @@ class FleetManager(Node):
             self.get_logger().info(f'{kind}: {order.robot_id} → {order.station} ({order.task_id})')
 
     def _send_cancel(self, command: Outgoing, interrupt: bool = False, recall: bool = False,
-                     stalled: bool = False):
+                     stalled: bool = False, requeue: bool = False):
         """작업 취소 (TaskAssignment ACTION_CANCEL, 재전송은 같은 번호).
 
         피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 배터리 부족 인터럽트(3단계)로 놓게 할
@@ -578,6 +685,9 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'배터리 부족 인터럽트: {command.robot_id} {robot.info.battery_percent:.1f} % < 필요 '
                 f'{need:.1f} %, 픽업 전 {command.task_id} 취소')
+        elif command.first and requeue:
+            self.get_logger().warn(
+                f'예외 관리 넘기기: {command.robot_id}의 픽업 전 {command.task_id} 취소 → 큐로 되돌리고 대기 자리로 보낸다')
         elif command.first and stalled:
             self.get_logger().warn(
                 f'안 움직이는 로봇: {command.robot_id}가 {self._dispatcher.config.stall_s:.0f} s 넘게 '

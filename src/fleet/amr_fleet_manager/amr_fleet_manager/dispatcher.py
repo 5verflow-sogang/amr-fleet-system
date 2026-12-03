@@ -158,6 +158,12 @@ class DispatcherConfig:
     interrupt_reserve_percent: float = 2.0
     # 끊어도 되는 작업 단계 (TaskStatus.phase). 빈 문자열은 수락 직후 단계 보고 전
     interruptible_phases: tuple[str, ...] = ('', 'move_to_pickup')
+    # 관제 예외 관리 (exception_manager.py)가 막힘·실패 뒤 행동의 주인이다. 켜면 (1) stall_s 판정을 하지 않고
+    # (예외 관리가 request_requeue로 넘긴다) (2) FAILED 보고를 같은 로봇에게 같은 목표로 다시 내지 않는다:
+    # 짐을 안 실은 작업은 큐로(failed_retries 안에서) 되돌리고 그 로봇은 움직일 때까지 일반 작업을 주지 않으며(대기 자리로),
+    # 짐을 실은 작업은 그 로봇에게 붙잡아 두고(held) 로봇이 release_hold(움직임) 될 때까지 다시 보내지 않는다.
+    # 서버가 낸 충전·복귀의 실패도 다시 내지 않는다. False면 예전 그대로 (기본)
+    exception_manager: bool = False
 
     def __post_init__(self):
         if self.algorithm not in ALGORITHMS:
@@ -235,6 +241,8 @@ class TaskEntry:
     loaded: bool = False
     # 짐을 실은 뒤 실패해 이 로봇에게만 다시 낼 작업 (retry_loaded_on_same_robot). 큐의 일반 배정에서 뺀다
     retry_robot: str = ''
+    # 예외 관리(exception_manager): 짐을 실은 채 실패해 retry_robot에게 붙잡아 둔 작업. 로봇이 움직이기 전에는 다시 보내지 않는다
+    held: bool = False
     # 마지막으로 로봇에게 맡긴 시각 (now 시계). 수시 충전의 평균 업무 시간(배정 → 완료) 추정에 쓴다
     assigned_at: Optional[float] = None
 
@@ -600,8 +608,12 @@ class Dispatcher:
                 # 주인이 안 보이면(그 사이 놓았거나 죽음) 큐로 되돌려 다시 맡긴다
                 self._release(task_id, robot_id)
             return True
-        self._count_failure(robot_id, state, error_code)
-        if state == STATE_FAILED and error_code != ERROR_CANCELED and task.failures < self.config.failed_retries:
+        if not (self.config.exception_manager and task.loaded and not task.for_robot):
+            # 예외 관리가 붙잡을 실은 작업은 세지 않는다: 격리되면 붙잡기가 풀려 다른 로봇이 픽업부터 다시 한다
+            self._count_failure(robot_id, state, error_code)
+        if state == STATE_FAILED and error_code != ERROR_CANCELED and self.config.exception_manager:
+            self._fail_to_manager(task, robot_id)
+        elif state == STATE_FAILED and error_code != ERROR_CANCELED and task.failures < self.config.failed_retries:
             task.failures += 1
             task.state = STATE_PENDING
             task.assignee = ''
@@ -642,6 +654,78 @@ class Dispatcher:
             if task_id in self.sessions and task.state in FINISHED:
                 self._close_session(task_id, state, error_code, now)
         return True
+
+    def _fail_to_manager(self, task: TaskEntry, robot_id: str) -> None:
+        """예외 관리가 켜진 FAILED (취소 아님): 같은 로봇에게 같은 목표를 그대로 다시 내지 않는다.
+
+        - 서버가 낸 충전·복귀: 다시 내지 않고 실패로 남긴다 (복귀 실패는 아래 갇힘 격리로 이어진다)
+        - 짐을 실은 작업: 그 로봇에게 붙잡아 둔다(retry_robot + held). 로봇은 다른 일을 받지 않고 그 자리에서 기다린다.
+          release_hold(로봇이 에피소드 시작점에서 나아감)가 풀어야 같은 로봇에게 다시 간다 (자리가 바뀌었으니 같은 조건이 아니다)
+        - 짐을 안 실은 작업: failed_retries 안이면 큐로 되돌리고, 그 로봇은 움직일 때까지 일반 작업을 주지 않는다
+          (안 움직이는 로봇 취소와 같은 _proving·대기 자리 복귀, 대기 자리가 없으면 격리). 넘으면 실패로 남긴다
+        """
+        if task.for_robot:
+            task.state = STATE_FAILED
+            return
+        task.failures += 1
+        if task.loaded:
+            task.state = STATE_PENDING
+            task.assignee = ''
+            task.assignment_id = 0
+            task.retry_robot = robot_id
+            task.held = True
+            return
+        if task.failures <= self.config.failed_retries:
+            task.state = STATE_PENDING
+            task.assignee = ''
+            task.assignment_id = 0
+        else:
+            task.state = STATE_FAILED
+        robot = self.robots.get(robot_id)
+        if robot is not None:
+            self._still.pop(robot_id, None)
+            if self.config.wait_stations:
+                self._proving[robot_id] = robot.info.xy
+                self._return_after.add(robot_id)
+            else:
+                self._stuck_at[robot_id] = robot.info.xy
+                self.quarantine.add(robot_id)
+
+    def held_task(self, robot_id: str) -> Optional[TaskEntry]:
+        """예외 관리가 그 로봇에게 붙잡아 둔 짐 실은 작업 (없으면 None)."""
+        for t in self.tasks.values():
+            if t.held and t.retry_robot == robot_id and not t.assignee and t.state == STATE_PENDING:
+                return t
+        return None
+
+    def release_hold(self, robot_id: str) -> bool:
+        """로봇이 붙잡힌 자리에서 나아갔다: 붙잡아 둔 작업을 같은 로봇에게 새 명령 번호로 다시 낼 수 있게 한다."""
+        task = self.held_task(robot_id)
+        if task is None:
+            return False
+        task.held = False
+        return True
+
+    def request_requeue(self, robot_id: str, now: float) -> Optional[Outgoing]:
+        """예외 관리의 넘기기: 그 로봇의 픽업 전 일반 작업 취소 명령 (안 움직이는 로봇 stall_s와 같은 길).
+
+        취소 완료가 오면 on_status가 작업을 큐로 되돌리고(재시도로 세지 않음) 로봇을 대기 자리로 보낸다.
+        넘길 수 없으면(작업 없음·서버 작업·짐 실음·이미 취소 중) None.
+        """
+        robot = self.robots.get(robot_id)
+        task_id = robot.task_id if robot is not None else ''
+        entry = self.tasks.get(task_id)
+        if (entry is None or entry.assignee != robot_id or entry.for_robot or entry.loaded
+                or entry.phase not in self.config.interruptible_phases
+                or task_id in self._stalling or task_id in self._interrupting):
+            return None
+        return self._start_stall_cancel(robot_id, task_id, now)
+
+    def _start_stall_cancel(self, robot_id: str, task_id: str, now: float) -> Outgoing:
+        assignment_id = self._next_assignment_id
+        self._next_assignment_id += 1
+        self._stalling[task_id] = (assignment_id, now)
+        return Outgoing(assignment_id, robot_id, task_id, first=True)
 
     def _count_failure(self, robot_id: str, state: int, error_code: int) -> None:
         """같은 자리에서 연달아 실패한 횟수를 세고 stuck_after_failures에 닿으면 격리한다 (재시도로 되돌린 실패도 센다)."""
@@ -920,7 +1004,8 @@ class Dispatcher:
         """이동 단계의 일반 작업을 든 로봇이 stuck_release_m 안에 머문 시작 시각을 잰다 (stalled_cancels가 본다)."""
         rid = robot.info.robot_id
         task = self.tasks.get(robot.task_id) if robot.task_id else None
-        counting = (self.config.stall_s > 0 and task is not None and not task.for_robot
+        # 예외 관리가 켜져 있으면 막힘 판단은 그쪽 한 곳이 한다 (주인 하나)
+        counting = (self.config.stall_s > 0 and not self.config.exception_manager and task is not None and not task.for_robot
                     and task.state == STATE_IN_PROGRESS and task.phase in STALL_PHASES
                     and rid not in self.zone_waiting and rid not in self.stop_waiting)
         at = self._still.get(rid)
@@ -938,7 +1023,7 @@ class Dispatcher:
         로봇이 취소 완료(FAILED + ASSIGN_CANCELED)를 보고하면 on_status가 작업을 큐로 되돌리고 로봇을 대기 위치로 보낸다.
         그 전에 로봇이 싣기로 넘어가면 재전송만 멈춘다.
         """
-        if self.config.stall_s <= 0:
+        if self.config.stall_s <= 0 and not self._stalling:
             return []
         out = []
         for task_id, sent in list(self._stalling.items()):
@@ -961,10 +1046,7 @@ class Dispatcher:
             if entry.phase not in self.config.interruptible_phases:
                 self._stalled_loaded[rid] = xy
                 continue
-            assignment_id = self._next_assignment_id
-            self._next_assignment_id += 1
-            self._stalling[task_id] = (assignment_id, now)
-            out.append(Outgoing(assignment_id, rid, task_id, first=True))
+            out.append(self._start_stall_cancel(rid, task_id, now))
         return out
 
     def proving_robots(self) -> dict[str, tuple[float, float]]:
@@ -1862,8 +1944,9 @@ class Dispatcher:
             if gone:
                 t.retry_robot = ''
                 t.loaded = False
+                t.held = False
                 continue
-            if not self._free(robot, now) or t.retry_robot in reserved:
+            if t.held or not self._free(robot, now) or t.retry_robot in reserved:
                 continue
             assignment_id = self._next_assignment_id
             self._next_assignment_id += 1

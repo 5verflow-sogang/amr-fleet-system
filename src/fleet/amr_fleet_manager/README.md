@@ -31,6 +31,7 @@
 | Publish | `/fleet/heartbeat` | `amr_msgs/msg/FleetHeartbeat` | `heartbeat_period_s`마다. `mode`는 항상 CENTRALIZED |
 | Publish | `/fleet/task_table` | `amr_msgs/msg/FleetTaskTable` | `task_table_period_s`마다. 받은 작업 전부 (끝난 작업 포함) |
 | Publish | `/fleet/zone_grants` | `amr_msgs/msg/ZoneGrant` | 요청에 대한 답, 대기 로봇 차례가 오면 |
+| Publish | `/fleet/events` | `std_msgs/msg/String` | `exception_manager.enabled`일 때만. 예외 관리 판단 하나마다 JSON 한 줄 (아래 '예외 관리') |
 
 ### `fake_robot`
 
@@ -223,6 +224,28 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 - 횟수는 로그 "인터럽트 취소 완료 (이 작업 N번째, 전체 M건)"에 남는다.
 - launch 인자는 `interrupt:=true`, `interrupt_reserve_percent`다. 충전기(`charging.stations_file`)가 있어야 한다.
 
+### 예외 관리 (`exception_manager.enabled`, v3 4단계, 기본 끔)
+
+"막힌 뒤 무엇을 하나"를 관제 한 곳이 에피소드 시계 하나로 정한다 ([exception_manager.py](amr_fleet_manager/exception_manager.py), 설계: 주행설계_1202/시스템구조_v3_설계.md '관제 — 예외 관리 하나'). 끄면 예전 그대로다 (`stall_s`, `failed_retries`, `retry_loaded_on_same_robot`).
+
+| 상태 | 들어감 | 하는 일 | 나감 |
+| --- | --- | --- | --- |
+| 주행 | — | — | 작업을 든 로봇이 이동 단계에서 0.5 m 안 3 s → 에피소드 시작 (시각은 멈춘 때) |
+| 에피소드 | 위, 또는 작업 실패 보고 | 로봇이 기다림·알림·그 자리 풀기 | 시작점에서 1 m 넘게 나아감, 또는 도킹·싣기·내리기에 들어감·다른 일반 작업을 받음. 정지 이유가 바뀌어도(WAIT_GUEST ↔ RECOVERING), 넘기기 뒤 복귀로 바뀌어도 시계는 그대로 |
+| 판단 (20 s, 한 번) | | `WAIT_ROBOT`·`WAIT_ZONE` → 대치 양보·구역 교통에 맡김 / 서버가 낸 충전·복귀 → 기다림 / 짐을 안 실음 → 작업 취소·큐로, 로봇은 대기 자리로 (안 움직이는 로봇 취소와 같은 길) / 짐을 실음 → 다른 길이 아직 없어(`Task`에 경유점 없음) 그 자리에서 기다림 (`no_alt_route`) | |
+| 직원 호출 | 에피소드 시작부터 60 s (판단으로 되돌리지 않음), 또는 막힘 + 배터리 30 % 이하면 바로 | 에피소드마다 1회, 로그 오류 + `/fleet/events` | |
+
+- 구역 허가 줄서기(정지 이유 `WAIT_ZONE`, 구역 대기열)는 에피소드를 열지 않는다. 대기 시간은 정지 이유 `WAIT_ZONE` 시간으로 따로 센다.
+- 모든 실패(`TaskStatus` FAILED, 취소 아님)가 여기로 온다. 같은 로봇에게 같은 목표를 그대로 다시 내지 않는다.
+  - 짐을 안 실음: `failed_retries` 안이면 큐로 되돌리고, 그 로봇은 움직일 때까지(0.5 m) 일반 작업을 받지 않고 대기 자리로 간다 (대기 자리가 없으면 격리).
+  - 짐을 실음: 그 로봇에게 붙잡아 두고(`held`) 아무 일도 주지 않는다 (복귀를 주면 로봇이 실은 짐을 잊는다). 막은 원인이 풀렸을 때만 같은 로봇에게 새 명령 번호로 한 번 다시 낸다 (12/3 결정): 실패 직전 막던 로봇(WAIT_ROBOT)이 그 자리에서 1 m 넘게 떠남, 직원 확인(`/fleet/staff_ack`, `std_msgs/String` data = 로봇 이름), 또는 로봇이 1 m 넘게 나아가 에피소드가 끝남. 목표가 없는 로봇의 정지 이유는 IDLE이라 손님·알 수 없는 원인은 직원 확인만 기다린다. 로봇이 끊기거나 격리되면 큐로.
+  - 서버가 낸 충전·복귀: 다시 내지 않는다 (복귀 실패는 예전처럼 갇힘 격리).
+- `stall_s`는 켜져 있어도 세지 않는다 (주인 하나). `stuck_after_failures`(같은 자리 연속 실패 격리)·`stuck_retry_s`는 그대로 둔다.
+- `/fleet/events` 한 줄: `{"robot", "event"(episode_start·decide·failure·staff_call·staff_ack·hold_cleared·episode_end), "action"(none·leave_to_traffic·requeue·wait·hold·call·resend), "episode_start", "t", "reason"(정지 이유), "task_id", "detail", "numbers": {"elapsed_s", "moved_m", "battery_percent", "loaded", "staff_calls"}}`. 시각은 노드 시계(`use_sim_time`이면 시뮬레이션 시간). 직원 호출 KPI는 `event == staff_call` 줄 수다.
+- 열린 문제: 손님 때문에 붙잡힌 로봇은 직원 확인 전까지 그 자리에 있고 그동안 충전도 안 간다 (시간으로 풀면 원인 그대로 "같은 목표 재전송"). 대기 자리가 없고 `stuck_retry_s`가 0이면 짐 없는 실패 한 번으로 격리된 로봇도 움직일 때까지 일을 받지 않는다.
+- 아직 없는 것: 다른 길(`Task.via_poses` + NavigateThroughPoses, 메시지 변경 = 팀 합의), 손님 움직임(CCTV)으로 기다림 1회 연장, 직원 "해결" 신호.
+- TODO(끊김 정지): 관제가 끊기면 로봇이 대기 자리에서 멈추는 기본값이 아직 없다 (`amr_bt`·가짜 로봇 `pause_on_link_loss_s` 기본 0 = 계속 감, 구역 클라이언트의 heartbeat 감시 없음). 이 단계에서는 heartbeat를 바꾸지 않았다. `pause_on_link_loss_s` 기본값과 로봇 쪽 허가 만료를 정해 켤 것.
+
 ### 확인과 재전송
 
 | 상황 | 서버 동작 |
@@ -333,6 +356,12 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 | `assignment.min_battery_percent` | `20.0` | 할당 후보 배터리 하한 (%) |
 | `assignment.failed_retries` | `1` | FAILED 보고된 작업을 큐로 되돌려 다시 할당하는 횟수. 넘으면 실패로 남긴다. 분산 재경매(최대 1회)와 같게 둔다 |
 | `assignment.reclaim_timeout_s` | `5.0` | 작업을 맡은 로봇의 `RobotState`가 이 시간 동안 끊기면 로봇이 죽은 것으로 보고 작업을 회수해 다시 할당한다 (실제 시간, s). 0이면 끄기. `robot_timeout_s` 이상 |
+| `exception_manager.enabled` | `false` | 예외 관리 (위 '예외 관리'). 켜면 `stall_s`·실패 재시도(`failed_retries`의 같은 로봇 재전송, `retry_loaded_on_same_robot`)는 예외 관리 밑으로 들어간다 |
+| `exception_manager.still_m` / `still_s` | `0.5` / `3.0` | 이 거리 [m] 안에 이 시간 [s] 넘게 머물면 에피소드 시작 |
+| `exception_manager.release_m` | `1.0` | 에피소드 시작점에서 이만큼 [m] 나아가야 끝 |
+| `exception_manager.decide_s` | `20.0` | 에피소드 시작부터 판단 한 번 [s] |
+| `exception_manager.call_s` | `60.0` | 에피소드 시작부터 직원 호출 [s]. 판단으로 되돌리지 않는다 |
+| `exception_manager.low_battery_percent` | `30.0` | 막힌 로봇 배터리가 이 값 이하면 바로 직원 호출 (%). 0이면 끔 |
 | `assignment.cost_fn` | `euclidean` | 할당 비용. `euclidean` / `congestion`(직선 거리 + 혼잡 구역 통과 벌점, `amr_fleet_core.make_congestion_cost`). `congestion`이면 `/fleet/congestion`을 구독하고, 아직 못 받았거나 `congestion_timeout_s` 넘게 끊기면 `euclidean`으로 할당한다. `assignments.csv`의 `cost_fn` 열에 호출마다 실제로 쓴 쪽이 남는다. launch 인자 `cost_fn`. `load_balance`는 할당 수를 먼저 보고 비용은 동률일 때만 봐서 혼잡도가 거의 안 먹힌다(시연은 `nearest`·`hungarian`) |
 | `assignment.congestion_weight` | `3.0` | 혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다. 시간으로 보면 (평소 속도 / 혼잡 구역 속도 − 1)이고, 속도 필터 55%만이면 0.8이다. 3.0은 멈춤·우회까지 감안한 시연용 값으로, 켬/끔 측정으로 다시 정한다. launch 인자 `congestion_weight` |
 | `assignment.congestion_timeout_s` | `3.0` | 혼잡도를 이 시간 동안 못 받으면 `euclidean`으로 돌아간다 (실제 시간, s). 혼잡도 노드가 죽었을 때 마지막 값으로 계속 벌점을 주지 않게 |
@@ -499,6 +528,7 @@ colcon test --packages-select amr_fleet_manager
 ```
 
 - `test/test_dispatcher.py`, `test/test_robot_sim.py`, `test/test_fleet_metrics.py`, `test/test_task_gen.py`: rclpy 없이 할당·재전송·수신 규칙·이동 모델·지표 변환·작업 일정을 확인한다.
+- `test/test_exception_manager.py`: 예외 관리 에피소드 시계(시작·끝, 이유 바뀜, 20 s 판단, 60 s·배터리 호출, 구역 줄서기)와 켰을 때 dispatcher 실패 길(짐 실은 작업 붙잡기, 같은 목표 재전송 없음, `stall_s` 안 셈)을 rclpy 없이 확인한다.
 - `test/test_fleet_metrics_bag.py`: 실제 rosbag2(sqlite3)을 써서 `fleet_metrics`가 읽고 변환하는지 확인한다 (ROS 환경에서만).
 - `test/test_fake_fleet_launch.py`: 서버와 가짜 로봇 1대를 띄워 요청 → 할당 → Ack → 완료, 구역 허가 → 대기 → 반납 후 넘김을 확인한다.
 - `test/test_server_kill_launch.py`: 서버를 죽였다 다시 띄워 heartbeat가 끊겼다가 epoch 2로 돌아오는지, `fault_events.csv`가 남는지 확인한다.
