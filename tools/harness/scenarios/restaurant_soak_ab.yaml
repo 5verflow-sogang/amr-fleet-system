@@ -69,6 +69,10 @@ processes:
       - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
     ready_timeout_s: 600
     settle_s: 5
+  - name: gt_poses
+    # 로봇·손님 실제 위치 10 Hz (위에서 본 운용 영상·로봇-손님 간격용, demo_restaurant와 같은 도구)
+    cmd: python3 /repo/tools/harness/record_gt_poses.py --out {run_dir}/gt_poses.jsonl --rate 10
+    settle_s: 1
   - name: cpu_monitor
     cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
     settle_s: 1
