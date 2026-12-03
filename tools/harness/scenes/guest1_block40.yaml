@@ -8,9 +8,10 @@
 # 기대 (7eadb21): fail. 12/3 기준선: 로봇이 기다리지도 돌아가지도 않고 손님 북쪽 0.65 m 틈(손님과 1행 의자 사이)으로 비집고
 # 들어가 (-3.16, 0.70)에서 의자 쪽을 보고 끼었다 (손님 간격 0.086 m < 0.10). 손님이 비킨 뒤(시뮬 약 55 s)에도 못 빠져나와
 # 100 s까지 도착 못 함, 못 움직인 최장 68.5 s, Nav2 포기 3번, BT 복구 spin 10·wait 10·backup 9, 사다리 풀기·지우기 반복.
+# 12/3 v3: 사람 두 겹 보호 + MPPI 뒤로 손님 앞에서 기다렸다 손님이 비킨 뒤 지나감 (92b549d 3/3, v3 통합 59.1 s) → expect pass.
 note: '설계 확인: 1.8 m 동서 통로 가운데 손님이 40 s 서 있음 (기다리기 또는 다른 길)'
 source: {run: design_1203_lane_map, robot: amr_01, t_sim: 0.0}
-expect: fail
+expect: pass
 time_limit_s: 100
 localization: amcl
 robots:
