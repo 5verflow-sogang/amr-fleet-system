@@ -448,3 +448,34 @@ def test_analyze_second_round_on_fake_bags_flat_harness_layout(tmp_path):
     assert r['scene_dir'] == 'demo_s12-on' and r['meta']['seed'] == 101 and r['invalid'] is None
     # 가짜 bag: 11 s 뒤 표본(0.5 s)마다 x가 0.2 m씩 → 처음 x ≥ 1.5(자리 3.0에서 1.5 m 안)는 15 s (x 1.6), 요청 10 s
     assert r['order']['request_to_arrive_s'] == pytest.approx(5.0)
+
+
+# ---------------------------------------------------------------- 장면 전제 확인
+AREAS = {'west_aisle': [-12.0, -9.73, -5.0, 3.0], 'aisle_1': [-9.72, -5.76, -5.0, 3.0],
+         'south_west': [-12.0, -1.2, -7.3, -5.01]}
+
+
+def test_route_zones_counts_metres_inside_each_zone_in_the_window():
+    # 남쪽 통로에서 출발해 서쪽 통로로 4 m 올라간다. 창 밖(t 0, 20) 자세는 세지 않는다
+    track = [(0.0, -10.5, -6.5), (1.0, -10.5, -6.0), (2.0, -10.5, -5.5), (3.0, -10.5, -4.5), (4.0, -10.5, -2.5),
+             (5.0, -10.5, -0.5), (20.0, -7.0, 0.0)]
+    route = dm.route_zones(track, start=1.0, end=5.0, areas=AREAS)
+    assert route == {'west_aisle': 4.0, 'south_west': 0.5}         # 구역 경계를 넘는 걸음(-5.5 → -4.5)은 빼고 센다
+    assert list(route) == ['west_aisle', 'south_west']              # 많이 지난 구역부터
+
+
+def test_congestion_at_takes_the_last_sample_before_the_request():
+    samples = [(10.0, {'west_aisle': 0.5}), (20.0, {'west_aisle': 1.0}), (30.0, {'west_aisle': 0.0})]
+    assert dm.congestion_at(samples, 25.0) == {'west_aisle': 1.0}
+    assert dm.congestion_at(samples, 5.0) == {'west_aisle': 0.5}   # 요청 전 값이 없으면 가장 이른 값
+    assert dm.congestion_at([], 5.0) == {}
+
+
+def test_premise_issues():
+    assert dm.premise_issues('1-2', 'off', 'amr_01', {'west_aisle': 7.9}) == []
+    # 11/30 1-2 끔: 20회 모두 서쪽 통로 대신 우회 통로로 갔다 (v3 매장 5 목표)
+    assert dm.premise_issues('1-2', 'off', 'amr_01', {'aisle_1': 9.0, 'west_aisle': 0.4}) == ['west_aisle을 안 지남 (0.4 m)']
+    # 11/30 1-2 켬: 출발하자마자 서쪽 끝으로 올라가 테이블 틈으로
+    assert dm.premise_issues('1-2', 'on', 'amr_01', {'west_aisle': 1.5, 'aisle_1': 6.0}) == ['west_aisle을 지남 (1.5 m)']
+    assert dm.premise_issues('1-1', 'on', 'amr_01', {}) == ['맡은 로봇 amr_01 (기대 amr_03)']
+    assert dm.premise_issues('2a', 'on', 'amr_01', {}) == []       # 전제가 없는 장면
