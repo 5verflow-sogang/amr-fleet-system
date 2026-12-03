@@ -32,6 +32,12 @@ def test_parsers():
     ('/ros2_ws/install/amr_bt/lib/amr_bt/amr_bt_node', 'fleet'),
     ('python3 /ros2_ws/install/amr_safety/lib/amr_safety/safety_node', 'perception'),
     ('/opt/ros/humble/lib/robot_state_publisher/robot_state_publisher', 'other'),
+    # 실험이 붙인 위치 평가 노드는 amcl이 이름에 있어도 위치추정 묶음이 아니다 (#408)
+    ('/usr/bin/python3 /tmp/harness_ws/install/amr_localization/lib/amr_localization/eval_node --ros-args -r __ns:=/amr_01 -r __node:=eval_amcl -p estimate_topic:=amcl_pose', 'other'),
+    ('/usr/bin/python3 /opt/ros/humble/bin/ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_02 -r __node:=eval_amcl', 'other'),
+    ('/opt/ros/humble/lib/nav2_amcl/amcl --ros-args -r __ns:=/amr_01', 'localization'),
+    ('/opt/ros/humble/lib/nav2_map_server/map_server --ros-args -r __node:=map_server', 'localization'),
+    ('/opt/ros/humble/lib/rclcpp_components/component_container_isolated --ros-args -r __node:=nav2_container', 'nav2'),
 ])
 def test_classify(cmdline, group):
     assert classify(cmdline) == group
@@ -139,6 +145,9 @@ def test_no_cpu_csv_gives_no_metrics(tmp_path):
     ('controller_server --ros-args -r __node:=controller_server -r __ns:=/amr_03', 'amr_03'),
     ('zone_client --ros-args -r __node:=zone_client -r __ns:=/amr_12', 'amr_12'),
     ('robot_state_publisher --ros-args', 'other'),
+    # 로봇 네임스페이스로 띄워도 위치 평가 노드는 실험 도구다 (로봇 1대 CPU·메모리 KPI에 넣지 않는다, #408)
+    ('/usr/bin/python3 /tmp/harness_ws/install/amr_localization/lib/amr_localization/eval_node --ros-args -r __ns:=/amr_01 -r __node:=eval_amcl -p estimate_topic:=amcl_pose', 'tool'),
+    ('/usr/bin/python3 /opt/ros/humble/bin/ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_02 -r __node:=eval_amcl', 'tool'),
 ])
 def test_role(cmdline, expected):
     assert role(cmdline) == expected

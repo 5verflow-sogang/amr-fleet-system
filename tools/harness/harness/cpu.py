@@ -21,20 +21,25 @@ from typing import Dict, Iterable, Optional, Tuple
 
 CGROUP = Path('/sys/fs/cgroup')
 
-# 명령줄에 이 문자열이 들어가면 그 묶음이다. 위에서부터 처음 맞는 묶음 (sim을 먼저 본다)
+# 명령줄에 이 문자열이 들어가면 그 묶음이다. 위에서부터 처음 맞는 묶음 (sim을 먼저 본다).
+# localization을 nav2보다 먼저 본다: AMCL·지도 서버 실행 파일은 /opt/ros/humble/lib/nav2_amcl/amcl,
+# .../nav2_map_server/map_server라 nav2의 'nav2_'에 먼저 걸려 Nav2로 세졌다 (12/4까지, #408)
 GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     # 시뮬레이터와 그 브리지. 실제 로봇에는 없는 부분이라 따로 센다 (robot_state_publisher는 실제 로봇에도 있어 other)
     ('sim', ('ign gazebo', 'gz sim', 'gazebo', 'parameter_bridge', 'ros_gz', 'ros_ign')),
-    ('nav2', ('planner_server', 'controller_server', 'behavior_server', 'bt_navigator', 'nav2_')),
     ('localization', ('amcl', 'ekf_node', 'robot_localization', 'map_server', 'amr_odometry', 'imu_filter',
                       'scan_filter', 'wheel_odometry')),
+    ('nav2', ('planner_server', 'controller_server', 'behavior_server', 'bt_navigator', 'nav2_')),
     ('fleet', ('fleet_manager', 'fault_injector', 'amr_bt', 'task_generator', 'zone_client', 'task_auction')),
     ('perception', ('tracking_node', 'safety_node', 'detection_node', 'docking_server')),
 )
 GROUP_NAMES = tuple(name for name, _ in GROUPS) + ('other',)
+# 실험이 붙이는 측정 노드: 이름·인자에 위 묶음 문자열이 들어 있어도(eval_amcl, estimate_topic:=amcl_pose) 그 묶음·로봇에
+# 넣지 않는다. 식당 소크는 로봇마다 eval_node를 붙여 로봇 1대 CPU·메모리 KPI에 0.07코어·약 120 MB씩 섞였다 (12/4, #408)
+MEASUREMENT = ('amr_localization eval_node', 'amr_localization/eval_node', 'lib/amr_localization/eval_node')
 # 역할: 실제 운용에서 어느 컴퓨터에 올라가는가. 서버(Fleet 서버), 로봇 N(그 네임스페이스의 노드),
 # 시뮬레이터, 실험 도구(실제 운용에 없음), 그 밖(other). CPU KPI를 서버·로봇 1대 기준으로 따로 보려고 센다
-TOOLS = ('fault_injector', 'task_generator', 'bag record', 'cpu_monitor', 'clock_throttle')
+TOOLS = ('fault_injector', 'task_generator', 'bag record', 'cpu_monitor', 'clock_throttle') + MEASUREMENT
 ROBOT_NS = re.compile(r'__ns:=/?(amr_\d+)')
 # 패키지 이름(amr_fleet_manager)이 아니라 노드 실행 파일·이름으로 서버를 찾는다. 'ros2 launch amr_fleet_manager ...' 같은
 # launch 프로세스는 여러 노드를 띄우는 관리 프로세스라 서버 몫이 아니다(other)
@@ -47,6 +52,8 @@ MB = 1024 * 1024
 
 def classify(cmdline: str) -> str:
     """프로세스 명령줄 → 묶음 이름."""
+    if any(m in cmdline for m in MEASUREMENT):
+        return 'other'
     for name, needles in GROUPS:
         if any(n in cmdline for n in needles):
             return name
