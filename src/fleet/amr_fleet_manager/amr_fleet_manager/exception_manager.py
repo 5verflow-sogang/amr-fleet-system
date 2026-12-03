@@ -60,7 +60,7 @@ NONE = 'none'
 LEAVE_TO_TRAFFIC = 'leave_to_traffic'    # 대치 양보·구역 교통이 푼다
 REQUEUE = 'requeue'                      # 작업 취소·큐로, 로봇은 대기 자리로
 WAIT = 'wait'                            # 그 자리에서 기다림
-HOLD = 'hold'                            # 짐 실은 작업 실패: 같은 목표를 다시 보내지 않고 그 자리에서 기다림
+HOLD = 'hold'                            # 짐 실은 작업 실패: 그 자리에서 기다리다 간격이 되면 같은 로봇에 다시 (진짜 못 함이면 직원 확인)
 CALL = 'call'                            # 직원 호출
 RESEND = 'resend'                        # 붙잡은 실은 작업을 같은 로봇에게 새 명령 번호로 다시
 
@@ -156,18 +156,24 @@ class _Episode:
     left_to_traffic: bool = False
     # 에피소드를 연 일반 작업 (서버 작업이면 빈 값)
     task_id: str = ''
-    # 열릴 때 그 작업이 이미 막혀 있던 시간 합 [s] (작업 장부, 넘기기 앞 로봇들)
-    carried_s: float = 0.0
     # 일이 없어진 시각 (done_grace_s)
     idle_since: Optional[float] = None
 
 
 @dataclass
 class _Block:
-    """작업 장부: 이 작업이 막힌 시간 합(닫힌 에피소드들), 직원 호출 여부, 다시 내기 횟수."""
-    blocked_s: float = 0.0
+    """작업 장부: 이 작업이 막힌 시간, 직원 호출 여부, 다시 내기 횟수.
+
+    막힌 시간은 이 작업을 연 에피소드들의 합집합이다 (넘기기 뒤 앞 로봇의 복귀 에피소드와 받은 로봇의 에피소드가 겹쳐도
+    한 번만 센다): 열린 에피소드가 하나라도 있는 동안만 시계가 간다."""
+    closed_s: float = 0.0
+    open_n: int = 0
+    since: float = 0.0
     called: bool = False
     retries: int = 0
+
+    def total(self, now: float) -> float:
+        return self.closed_s + (now - self.since if self.open_n > 0 else 0.0)
 
 
 @dataclass
@@ -192,10 +198,10 @@ class ExceptionManager:
     def episode(self, robot_id: str) -> Optional[_Episode]:
         return self._episodes.get(robot_id)
 
-    def blocked_s(self, task_id: str) -> float:
-        """작업 장부의 닫힌 막힘 시간 합 (시험·기록용)."""
+    def blocked_s(self, task_id: str, now: float = 0.0) -> float:
+        """작업 장부의 막힌 시간 (시험·기록용). now는 열린 에피소드를 셀 때."""
         block = self._blocks.get(task_id)
-        return block.blocked_s if block is not None else 0.0
+        return block.total(now) if block is not None else 0.0
 
     def update(self, now: float, robots: list[RobotSnapshot]) -> list[Action]:
         if not self.config.enabled:
@@ -283,24 +289,28 @@ class ExceptionManager:
     # ---- 안쪽 ----
 
     def _open(self, start: float, xy, robot_id: str, task_id: str) -> _Episode:
-        block = self._blocks.get(task_id) if task_id else None
-        ep = self._episodes[robot_id] = _Episode(start, xy, task_id=task_id,
-                                                 carried_s=block.blocked_s if block is not None else 0.0)
-        if block is not None and block.called:
-            ep.called = True                   # 이 작업은 이미 직원을 불렀다: 넘겨받은 로봇이 또 부르지 않는다
+        ep = self._episodes[robot_id] = _Episode(start, xy, task_id=task_id)
+        if task_id:
+            block = self._blocks.setdefault(task_id, _Block())
+            if block.open_n == 0:
+                block.since = start
+            block.open_n += 1
         return ep
 
-    def _end(self, now: float, snap: RobotSnapshot, ep: _Episode, detail: str, progress: bool) -> list[Action]:
-        """에피소드를 닫고 작업 장부에 막힌 시간을 쌓는다. progress(그 작업을 든 채 나아감·자리에 닿음)면 장부를 지운다."""
+    def _end(self, now: float, snap: RobotSnapshot, ep: _Episode, detail: str, progress: bool,
+             at: Optional[float] = None) -> list[Action]:
+        """에피소드를 닫고 작업 장부 시계를 멈춘다(at: 막힘이 끝난 시각, 기본 now). progress(그 작업을 든 채
+        나아감·자리에 닿음)면 장부를 지운다. 장부가 이미 지워졌으면(task_done) 되살리지 않는다."""
         out = [self._action(snap, ep, now, EPISODE_END, NONE, detail=detail)]
         del self._episodes[snap.robot_id]
-        if ep.task_id:
+        block = self._blocks.get(ep.task_id) if ep.task_id else None
+        if block is not None:
             if progress and snap.task_id == ep.task_id:
-                self._blocks.pop(ep.task_id, None)
+                del self._blocks[ep.task_id]
             else:
-                block = self._blocks.setdefault(ep.task_id, _Block())
-                block.blocked_s = ep.carried_s + (now - ep.start)
-                block.called = block.called or ep.called
+                block.open_n = max(block.open_n - 1, 0)
+                if block.open_n == 0:
+                    block.closed_s += max((now if at is None else at) - block.since, 0.0)
         return out
 
     def _update_one(self, now: float, snap: RobotSnapshot) -> list[Action]:
@@ -321,7 +331,7 @@ class ExceptionManager:
             elif snap.task_id and not snap.server_task and not snap.held and snap.task_id != ep.task_id:
                 end = 'new_task'           # 다른 일을 받았다 (막힌 일은 다른 로봇에게 갔거나 끝났다)
             elif ep.idle_since is not None and now - ep.idle_since >= cfg.done_grace_s:
-                end = 'done'               # 일이 없어졌다 (작업 끝·대기 자리 도착)
+                end = 'done'               # 일이 없어졌다 (작업 끝·대기 자리 도착). 막힘은 일이 없어진 때 끝났다
         if end == 'advanced' and rid in self._holds and snap.held:
             # 붙잡힌 로봇이 1 m 넘게 옮겨졌다(직원·대치 양보): 자리가 바뀌었으니 바로 새 번호로 다시
             hold = self._holds.pop(rid)
@@ -331,7 +341,7 @@ class ExceptionManager:
             self._anchor[rid] = (snap.xy, now)
             return out
         if end:
-            out += self._end(now, snap, ep, end, progress)
+            out += self._end(now, snap, ep, end, progress, at=ep.idle_since if end == 'done' else None)
             self._anchor[rid] = (snap.xy, now)
             ep = None
         if ep is None:
@@ -374,23 +384,31 @@ class ExceptionManager:
         cfg = self.config
         if ep.called or not (snap.task_id or task_id or snap.held):
             return []
+        block = self._blocks.get(ep.task_id) if ep.task_id else None
+        if block is not None and block.called:
+            ep.called = True              # 이 작업은 이미 직원을 불렀다 (다른 로봇 에피소드에서): 또 부르지 않는다
+            return []
         low = cfg.low_battery_percent > 0 and snap.battery_percent <= cfg.low_battery_percent
-        blocked = ep.carried_s + (now - ep.start)       # 이 작업이 막힌 시간 합 (넘기기 앞 로봇들 포함)
+        blocked = self._blocked(ep, now)  # 이 작업이 막힌 시간 (넘기기 앞 로봇들 포함, 겹친 시간은 한 번)
         if blocked < cfg.call_s and not low:
             return []
         ep.called = True
-        if ep.task_id:
-            self._blocks.setdefault(ep.task_id, _Block()).called = True
+        if block is not None:
+            block.called = True
         self.staff_calls += 1
         return [self._action(snap, ep, now, STAFF_CALL, CALL, task_id=task_id,
                              detail='battery_low' if blocked < cfg.call_s else 'timeout')]
+
+    def _blocked(self, ep: _Episode, now: float) -> float:
+        block = self._blocks.get(ep.task_id) if ep.task_id else None
+        return block.total(now) if block is not None else now - ep.start
 
     def _action(self, snap: RobotSnapshot, ep: _Episode, now: float, event: str, action: str,
                 task_id: str = '', detail: str = '') -> Action:
         return Action(
             robot_id=snap.robot_id, event=event, action=action, episode_start=ep.start, t=now,
-            reason=snap.stop_reason, task_id=task_id or snap.task_id or ep.task_id, detail=detail,
+            reason=snap.stop_reason, task_id=task_id or ep.task_id or snap.task_id, detail=detail,
             numbers={'elapsed_s': round(now - ep.start, 2), 'moved_m': round(math.dist(snap.xy, ep.xy), 3),
-                     'blocked_s': round(ep.carried_s + now - ep.start, 2),
+                     'blocked_s': round(self._blocked(ep, now), 2),
                      'battery_percent': round(snap.battery_percent, 1), 'loaded': snap.loaded,
                      'staff_calls': self.staff_calls})
