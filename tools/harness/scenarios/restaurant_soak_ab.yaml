@@ -35,6 +35,8 @@ params:
   charging: "true"
   charge_low_percent: "30.0"
   min_in_service: "3"
+  # 로봇별 시작 배터리 (amr_bt config 파일). 충전 흐름 확인은 amr_bt_battery_charge_check.yaml (12/3)
+  bt_params: amr_bt_battery_soak.yaml
   # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (Fleet 서버 기본값 그대로, 끄려면 0). 11/30 실행은 이 둘이 없어, 배달 뒤 테이블 앞에
   # 선 로봇을 같은 테이블로 온 로봇이 밀어 넣어 5시간 넘게 못 나왔다 (완료 94 / 주행 실패 183)
   idle_return_s: "10.0"
@@ -59,7 +61,7 @@ processes:
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
       guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_yield:="{guest_yield}"
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
-      stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
+      stations_file:=stations_restaurant.yaml bt_params_file:={bt_params}
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
       idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
