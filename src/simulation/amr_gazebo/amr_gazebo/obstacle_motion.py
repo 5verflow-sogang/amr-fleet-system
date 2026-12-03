@@ -42,6 +42,9 @@ yield_patience_s·yield_progress_m(선택)은 언제 돌아설지 정한다. 기
 YIELD_PATIENCE_S 동안 이어질 때다. yield_progress_m을 주면 속력 대신 위치를 본다: 막은 로봇이 그만큼도 못 움직인 채
 yield_patience_s가 지나면 돌아선다. 제자리에서 돌거나 조금씩 들썩이는 로봇(속력이 기준을 넘나든다) 앞에서 손님이 한없이
 서 있지 않게 한다 (식당 리허설: 손님과 로봇이 서로 기다림). random 패턴은 돌아설 때 로봇이 막지 않는 목표점을 고른다.
+yield_on(선택)은 로봇에 길을 내줄지 정한다: patience(기본, 위처럼 기다리다 비킴)·announce(로봇 알림을 들은 뒤
+ANNOUNCE_HEED_S 동안만 비킴, hear())·never(안 비킴). 셋 다 로봇 앞에서 걸음은 멈춘다. stubborn_s(선택)를 주면
+announce·never라도 로봇 앞에 그만큼 서 있은 뒤 비킨다 (직원 안내). 운용 판에서 v3 직원 호출 수를 재려고 섞는다 (12/3).
 
 peers(step 인자, 다른 손님 위치 목록)를 주면 손님끼리도 본다 (식당 시연: 손님이 서로 겹쳐 한 점에 뭉치지 않게).
 걷는 손님은 진행 방향 PEER_AHEAD_M 앞, 진행선 옆 PEER_GAP_M 안에 다른 손님이 있으면 서고, PEER_PATIENCE_S
@@ -109,6 +112,9 @@ YIELD_SIDE_MARGIN = 0.05
 YIELD_PATIENCE_S = 5.0
 # keep_away_m: 로봇 때문에 이만큼 [s] 넘게 서 있으면 온 쪽으로 돌아선다 (로봇이 손님 앞에 멈춰 둘 다 기다리지 않게)
 KEEP_AWAY_PATIENCE_S = 5.0
+# yield_on announce: 로봇 알림을 들은 뒤 이만큼 [s] 동안만 비킨다 (그 뒤로는 다시 안 비키는 손님)
+ANNOUNCE_HEED_S = 10.0
+YIELD_ON = ('patience', 'announce', 'never')
 # keep_away_m으로 돌아설 때 random 패턴이 가까운 로봇 쪽이 아닌 목표점을 찾아 뽑아 보는 횟수
 KEEP_AWAY_GOAL_TRIES = 50
 # 그 목표점은 가까운 로봇에서 keep_away_m보다 이만큼 [m] 더 멀다. 손님은 반경 경계에서 서므로, 여유가 없으면 바로 옆
@@ -184,6 +190,19 @@ class ObstacleMotion:
         self.progress_m = None if progress is None else float(progress)
         if self.patience_s <= 0 or (self.progress_m is not None and self.progress_m <= 0):
             raise ValueError(f'{self.id}: yield_patience_s·yield_progress_m은 양수여야 한다')
+        # 로봇에 길을 내주는지 (12/3 v3 운용 손님 섞기). patience: 지금처럼 기다리다 비킨다(기본).
+        # announce: 로봇 알림을 들어야(hear) 비킨다. never: 비키지 않는다 (걸음은 멈춘다: 로봇에 걸어 들어가지 않음).
+        # stubborn_s(선택): announce·never라도 로봇 앞에 이만큼 [s] 서 있으면 비킨다 (직원이 와서 안내한 셈)
+        self.yield_on = spec.get('yield_on', 'patience')
+        if self.yield_on not in YIELD_ON:
+            raise ValueError(f'{self.id}: yield_on은 {YIELD_ON} 중 하나여야 한다: {self.yield_on!r}')
+        stubborn = spec.get('stubborn_s')
+        self.stubborn_s = None if stubborn is None else float(stubborn)
+        if self.stubborn_s is not None and self.stubborn_s <= 0:
+            raise ValueError(f'{self.id}: stubborn_s는 양수여야 한다: {stubborn!r}')
+        self._heard_t: Optional[float] = None       # 마지막으로 로봇 알림을 들은 시각 [s]
+        self._hold_since: Optional[float] = None    # 머무는 중 다가온 로봇에 안 비키고 버티기 시작한 시각 [s]
+        self.heard = 0                              # 들은 알림 수
         self._anchor: Optional[List[Point]] = None   # yield_progress_m: 기다리기 시작한 때 막은 로봇들 위치
         self.waiting = False     # 멈춘 로봇 앞에서 서 있는 중
         self.turn_backs = 0      # 오래 멈춘 로봇 앞에서 돌아선 횟수
@@ -304,7 +323,7 @@ class ObstacleMotion:
             return 0.0, 0.0
         if self.keep_away_m > 0 and self._keep_away(xy, robots or {}, t):
             return 0.0, 0.0
-        way = self._make_way(xy, robots or {}) if self.keep_away_m > 0 else None
+        way = self._make_way(xy, robots or {}, t) if self.keep_away_m > 0 else None
         if way is not None:
             return way
         if self.yield_to and self._must_wait(xy, robots or {}, t):
@@ -314,6 +333,21 @@ class ObstacleMotion:
         dx, dy = self._goal[0] - xy[0], self._goal[1] - xy[1]
         d = math.hypot(dx, dy)
         return self.speed * dx / d, self.speed * dy / d
+
+    def hear(self, t: float) -> None:
+        """가까운 로봇의 알림(\"잠시 길을 비켜 주시겠어요?\")을 들었다. yield_on announce면 ANNOUNCE_HEED_S 동안 비킨다."""
+        self._heard_t = t
+        self.heard += 1
+
+    def _heeds(self, t: Optional[float], since: Optional[float]) -> bool:
+        """지금 로봇에 길을 내주나. since: 로봇 앞에 서 있기 시작한 시각 (stubborn_s를 잰다)."""
+        if self.yield_on == 'patience':
+            return True
+        if t is None:
+            return False
+        if self.stubborn_s is not None and since is not None and t - since >= self.stubborn_s:
+            return True
+        return self.yield_on == 'announce' and self._heard_t is not None and t - self._heard_t <= ANNOUNCE_HEED_S
 
     def _keep_away(self, xy: Point, robots: Mapping[str, RobotState], t: Optional[float]) -> bool:
         """keep_away_m 안의 로봇 쪽으로 걷는 중이면 True (self.keeping_away도 같은 값). 오래 서 있으면 돌아서고 False."""
@@ -337,7 +371,8 @@ class ObstacleMotion:
         if not self.keeping_away:
             self.keeping_away = True
             self._keep_since = t
-        elif t is not None and self._keep_since is not None and t - self._keep_since >= KEEP_AWAY_PATIENCE_S:
+        elif t is not None and self._keep_since is not None and t - self._keep_since >= KEEP_AWAY_PATIENCE_S \
+                and self._heeds(t, self._keep_since):
             # 로봇에서 멀어지는 쪽으로 돌아서 다음 걸음부터 걷는다. random은 새 목표를 무작위로 뽑으므로 가까운 로봇
             # 쪽이 아닌 점만 고른다. 안 그러면 좁은 통로에서 새 목표가 다시 로봇 너머라 바로 또 선다
             # (zone_pass 11/28: 돌아섬 2,046번 중 60%가 0.5 s 안에 다시 서 손님과 로봇이 120 s 넘게 마주 봄)
@@ -445,7 +480,8 @@ class ObstacleMotion:
             return True
         return False
 
-    def _make_way(self, xy: Point, robots: Mapping[str, RobotState]) -> Optional[Tuple[float, float]]:
+    def _make_way(self, xy: Point, robots: Mapping[str, RobotState],
+                  t: Optional[float] = None) -> Optional[Tuple[float, float]]:
         """keep_away_m 안에서 움직이는 로봇의 앞쪽·옆이면 그 로봇 진행선에서 옆으로 비키는 속도 (아니면 None).
         여럿이면 가장 가까운 로봇을 피한다. 로봇 뒤쪽(로봇이 멀어지는 중)은 비키지 않는다.
         비키기 시작한 자리에서 MAKE_WAY_M까지만 간다: 다 갔으면 (0, 0)으로 서서 로봇을 보낸다. 기준점은 모든 로봇이
@@ -467,7 +503,7 @@ class ObstacleMotion:
                 near = (d, ox, oy, hx, hy)
         if not close:
             self._way_from = None
-        if near is None:
+        if near is None or not self._heeds(t, None):
             return None
         if self._way_from is None:
             self._way_from = xy
@@ -509,7 +545,7 @@ class ObstacleMotion:
             self._stuck_since = None
         elif self._stuck_since is None:
             self._stuck_since = t
-        elif t is not None and t - self._stuck_since >= self.patience_s:
+        elif t is not None and t - self._stuck_since >= self.patience_s and self._heeds(t, self._stuck_since):
             self._turn_back(xy, robots)
             self.waiting = False
         return self.waiting
@@ -528,7 +564,7 @@ class ObstacleMotion:
             math.dist(a, b) >= self.progress_m for a, b in zip(sorted(here), sorted(self._anchor)))
         if moved or self._stuck_since is None:
             self._stuck_since, self._anchor = t, here
-        elif t is not None and t - self._stuck_since >= self.patience_s:
+        elif t is not None and t - self._stuck_since >= self.patience_s and self._heeds(t, self._stuck_since):
             self._turn_back(xy, robots)
             self.waiting, self._anchor = False, None
         return self.waiting
@@ -611,7 +647,7 @@ class ObstacleMotion:
         self._goal = self._detour if self._detour is not None else path[self._pi]
         if self.keep_away_m > 0 and self._keep_away(xy, robots, t):
             return 0.0, 0.0
-        way = self._make_way(xy, robots) if self.keep_away_m > 0 else None
+        way = self._make_way(xy, robots, t) if self.keep_away_m > 0 else None
         if way is not None:
             return way
         if self.yield_to and self._must_wait(xy, robots, t):
@@ -624,7 +660,7 @@ class ObstacleMotion:
                t: Optional[float]) -> Optional[Tuple[float, float]]:
         """머무는 중의 속도. 다 머물렀으면 다음 단계로 넘기고 None (그 단계 첫 경유점으로 걷기 시작)."""
         # 의자에 앉은 손님은 로봇이 와도 일어나 비키지 않는다 (12/3 v3, 앉은 손님 = 가구)
-        threat = None if self._seated else self._threat(xy, robots)
+        threat = None if self._seated else self._held(self._threat(xy, robots), t)
         if threat is not None:
             if self._evade_goal is None or (math.dist(xy, threat[:2]) < EVADE_CLOSE_M + 0.2
                                             and _lateral(threat, xy) < EVADE_CLEAR_M):
@@ -655,7 +691,7 @@ class ObstacleMotion:
     # ---------------------------------------------------------------- stand: 서 있다가 로봇이 오면 비킨다
     def _stand_step(self, xy: Point, robots: Mapping[str, RobotState], peers: Sequence[Point],
                     t: Optional[float]) -> Tuple[float, float]:
-        threat = self._threat(xy, robots)
+        threat = self._held(self._threat(xy, robots), t)
         if threat is not None:
             # 아직 안 비켰거나, 비킨 자리가 로봇 진행선 안이라 로봇이 다시 가까이 오면 지금 자리에서 한 번 더 비킨다
             if self._evade_goal is None or (math.dist(xy, threat[:2]) < EVADE_CLOSE_M + 0.2
@@ -679,6 +715,17 @@ class ObstacleMotion:
         while math.dist(xy, self._goal) < REACH_TOLERANCE:
             self._advance()
         return _toward(xy, self._goal, self.speed)
+
+    def _held(self, threat: Optional[RobotState], t: Optional[float]) -> Optional[RobotState]:
+        """yield_on: 다가온 로봇에 아직 안 비키면 None (그 자리에 버틴다). 이미 비키는 중이면 그대로 둔다."""
+        if threat is None:
+            self._hold_since = None
+            return None
+        if self.evading:
+            return threat
+        if self._hold_since is None:
+            self._hold_since = t
+        return threat if self._heeds(t, self._hold_since) else None
 
     def _threat(self, xy: Point, robots: Mapping[str, RobotState]) -> Optional[RobotState]:
         """비켜야 할 가장 가까운 로봇 (없으면 None)."""
@@ -772,6 +819,25 @@ class ObstacleMotion:
 
     def _new_speed(self) -> float:
         return self._rng.uniform(*self.speed_range)
+
+
+def parse_yield_overrides(text: str) -> dict:
+    """'routine_03=announce,routine_07=never:120' → {id: {'yield_on': …, 'stubborn_s': …}} (운용 판에서 손님 파일을
+    고치지 않고 몇 명만 안 비키는 손님으로 바꾼다). 빈 문자열이면 {}."""
+    out = {}
+    for item in (text or '').split(','):
+        item = item.strip()
+        if not item:
+            continue
+        oid, sep, rest = item.partition('=')
+        mode, _, stubborn = rest.partition(':')
+        if not sep or not oid.strip() or mode.strip() not in YIELD_ON:
+            raise ValueError(f'손님 비키기 설정은 id=patience|announce|never[:stubborn_s]: {item!r}')
+        o = {'yield_on': mode.strip()}
+        if stubborn.strip():
+            o['stubborn_s'] = float(stubborn)
+        out[oid.strip()] = o
+    return out
 
 
 def _parse_steps(spec: dict) -> List[dict]:

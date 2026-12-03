@@ -1144,3 +1144,82 @@ def test_trigger_holds_stand_and_routine_too(spec):
     assert m.step(xy, {'amr_01': (3.0, 0.0, math.pi, 0.5)}, 0.0) == (0.0, 0.0)       # 신호 점에서 3 m: 밖
     assert not m.started and not m.dwelling and m.evades == 0
     assert m.step(xy, {'amr_01': (1.5, 0.0, math.pi, 0.5)}, 0.1)[0] > 0 and m.started
+
+
+# ---- yield_on: 로봇에 길을 내주는지 (12/3 v3 운용 손님 섞기) ----
+
+def _parked_in_front(spec_kw, hear_at=None, seconds=40.0):
+    """+x로 걷는 손님 앞 1.0 m에 로봇이 계속 서 있다. 손님이 처음 돌아서 걷기 시작한 시각 (없으면 None)."""
+    m = ObstacleMotion({**_line(), **spec_kw}, random.Random(0), keep_away_m=1.2)
+    parked = {'amr_01': (3.0, 0.0, math.pi, 0.0)}
+    xy, t = (2.0, 0.0), 0.0
+    while t < seconds:
+        if hear_at is not None and abs(t - hear_at) < DT / 2:
+            m.hear(t)
+        vx, _ = m.step(xy, parked, t)
+        if vx < 0:
+            return m, t
+        assert vx <= 0                                   # 로봇 쪽으로 걸어 들어가지는 않는다
+        t += DT
+    return m, None
+
+
+def test_yield_on_patience_is_the_default_behavior():
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_PATIENCE_S
+    m, turned = _parked_in_front({})
+    assert m.yield_on == 'patience' and turned == pytest.approx(KEEP_AWAY_PATIENCE_S, abs=DT + 1e-9)
+
+
+def test_yield_on_never_stands_until_stubborn_s():
+    m, turned = _parked_in_front({'yield_on': 'never'})
+    assert turned is None and m.keeping_away
+    _, turned = _parked_in_front({'yield_on': 'never', 'stubborn_s': 30.0})
+    assert turned == pytest.approx(30.0, abs=DT + 1e-9)
+
+
+def test_yield_on_announce_turns_only_after_hearing():
+    from amr_gazebo.obstacle_motion import ANNOUNCE_HEED_S
+    _, turned = _parked_in_front({'yield_on': 'announce'})
+    assert turned is None
+    m, turned = _parked_in_front({'yield_on': 'announce'}, hear_at=12.0)
+    assert turned == pytest.approx(12.0, abs=DT + 1e-9) and m.heard == 1
+    # 들은 지 ANNOUNCE_HEED_S가 지나 다시 막히면 또 안 비킨다
+    assert m._heeds(12.0 + ANNOUNCE_HEED_S + 0.1, None) is False
+
+
+def test_yield_on_never_does_not_step_aside_for_a_moving_robot():
+    m = ObstacleMotion({**_line(), 'yield_on': 'never'}, random.Random(0), keep_away_m=1.2)
+    # 등 뒤에서 오는 로봇: patience 손님은 옆으로 비키지만(test_keep_away_steps_aside_for_robot_coming_from_behind)
+    # never 손님은 자기 길을 그대로 걷는다
+    vx, vy = m.step((2.0, 0.1), {'amr_01': (1.5, 0.0, 0.0, 0.5)}, 0.0)
+    assert vx == pytest.approx(0.5, abs=1e-3) and abs(vy) < 0.01
+
+
+def test_yield_on_dwelling_guest_holds_until_heard():
+    steps = [{'name': 'seat', 'path': [[0.0, 0.0]], 'wait_s': [100.0, 100.0], 'evade_dirs': [[0, 1], [0, -1]]}]
+    m = ObstacleMotion(_routine(steps=steps, loop_from=0, yield_on='announce'), random.Random(0))
+    xy, coming = (0.0, 0.0), {'amr_01': (-1.0, 0.0, 0.0, 0.0)}
+    assert m.step(xy, {}, 0.0) == (0.0, 0.0)
+    for k in range(1, 50):
+        assert m.step(xy, coming, 0.1 * k) == (0.0, 0.0)
+    assert not m.evading and m.evades == 0
+    m.hear(5.0)
+    m.step(xy, coming, 5.0)
+    assert m.evading and m.evades == 1
+
+
+def test_yield_on_rejects_bad_values():
+    with pytest.raises(ValueError):
+        ObstacleMotion({**_line(), 'yield_on': 'sometimes'}, random.Random(0))
+    with pytest.raises(ValueError):
+        ObstacleMotion({**_line(), 'yield_on': 'never', 'stubborn_s': 0}, random.Random(0))
+
+
+def test_parse_yield_overrides():
+    from amr_gazebo.obstacle_motion import parse_yield_overrides
+    assert parse_yield_overrides('') == {}
+    assert parse_yield_overrides(' routine_03=announce, routine_07=never:120 ') == {
+        'routine_03': {'yield_on': 'announce'}, 'routine_07': {'yield_on': 'never', 'stubborn_s': 120.0}}
+    for bad in ('routine_03', 'routine_03=maybe', '=never'):
+        with pytest.raises(ValueError):
+            parse_yield_overrides(bad)

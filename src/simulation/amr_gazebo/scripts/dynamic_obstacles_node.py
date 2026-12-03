@@ -19,11 +19,12 @@ import rclpy
 import yaml
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from std_msgs.msg import String
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
-from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist
+from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, parse_yield_overrides
 
 # 다른 노드 장애물 odom 토픽을 찾는 주기 [s]
 PEER_DISCOVERY_S = 2.0
@@ -31,6 +32,8 @@ _PEER_TOPIC = re.compile(r'^/dynamic_obstacles/([^/]+)/ground_truth/odom$')
 
 # 로봇 GT가 이보다 오래 [ns] 끊기면 그 로봇을 모르는 것으로 본다 (마지막 정지 값에 계속 비켜 서 있지 않게)
 ROBOT_TIMEOUT_NS = 1_000_000_000
+# yield_on announce 손님이 로봇 알림(/<ns>/announce)을 듣는 거리 [m] (로봇 중심 - 손님 중심). 식당 소리·말풍선이 닿는 거리
+HEAR_M = 3.0
 
 
 def _yaw(q) -> float:
@@ -52,6 +55,8 @@ class DynamicObstacles(Node):
         keep_away_robots = [s for s in self.declare_parameter('keep_away_robots', ['']).value if s]
         # 손님끼리 본다 (식당 시연). 끄면 예전처럼 서로 겹쳐 지나간다 (물류센터 회피 시험 조건)
         self._avoid_peers = bool(self.declare_parameter('avoid_peers', False).value)
+        # 손님 몇 명의 비키기를 바꾼다 (obstacle_motion yield_on): 'routine_03=announce,routine_07=never:120'. 비우면 yaml 그대로
+        yield_overrides = parse_yield_overrides(self.declare_parameter('yield_overrides', '').value)
 
         # 지도 yaml (map_server 형식, map = world인 지도만: 식당 restaurant_gt). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이
         # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
@@ -66,6 +71,10 @@ class DynamicObstacles(Node):
 
         with open(config, encoding='utf-8') as f:
             specs = yaml.safe_load(f)['obstacles']
+        unknown = set(yield_overrides) - {s['id'] for s in specs}
+        if unknown:
+            raise ValueError(f'yield_overrides에 yaml에 없는 장애물: {sorted(unknown)}')
+        specs = [{**s, **yield_overrides.get(s['id'], {})} for s in specs]
         if only:
             unknown = set(only) - {s['id'] for s in specs}
             if unknown:
@@ -96,6 +105,12 @@ class DynamicObstacles(Node):
                 Odometry, f'/{name}/ground_truth/odom',
                 lambda msg, name=name: self._on_robot(name, msg), 10)
 
+        # yield_on announce 손님이 있으면 그 로봇들의 알림을 듣는다 (amr_safety 탈출 노드가 손님 대기 때 낸다)
+        if any(m.yield_on == 'announce' for m in self._motions.values()):
+            for name in sorted(set(yield_to) | set(keep_away_robots)):
+                self.create_subscription(String, f'/{name}/announce',
+                                         lambda msg, name=name: self._on_announce(name), 10)
+
         if self._avoid_peers:
             self.create_timer(PEER_DISCOVERY_S, self._discover_peers)
 
@@ -109,6 +124,8 @@ class DynamicObstacles(Node):
                if keep_away_m > 0 and keep_away_robots else '')
             + (', 손님끼리 봄' if self._avoid_peers else '')
             + (f', 비킬 쪽 지도 확인: {free_map}' if free_map else '')
+            + ''.join(f', {m.id} 비키기 {m.yield_on}' + (f'(버티기 {m.stubborn_s:g} s)' if m.stubborn_s else '')
+                      for m in self._motions.values() if m.yield_on != 'patience')
             + (f', 멈춘 로봇에 비킴: {", ".join(yield_to)}' if yield_to else '')
             + ''.join(f', {m.id}는 {m.start_trigger[0]}이 ({m.start_trigger[1][0]:g}, {m.start_trigger[1][1]:g}) '
                       f'{m.start_trigger[2]:g} m 안에 오면 출발' for m in self._motions.values() if m.start_trigger))
@@ -131,6 +148,19 @@ class DynamicObstacles(Node):
         p, v = msg.pose.pose, msg.twist.twist.linear
         self._robots[name] = (p.position.x, p.position.y, _yaw(p.orientation), math.hypot(v.x, v.y),
                               self.get_clock().now().nanoseconds)
+
+    def _on_announce(self, name: str):
+        """로봇 name이 \"비켜 주세요\"를 냈다: HEAR_M 안의 yield_on announce 손님이 듣는다."""
+        robot = self._robots.get(name)
+        if robot is None:
+            return
+        now = self.get_clock().now().nanoseconds * 1e-9
+        for oid, motion in self._motions.items():
+            pose = self._pose.get(oid)
+            if motion.yield_on != 'announce' or pose is None or math.dist(pose[:2], robot[:2]) > HEAR_M:
+                continue
+            motion.hear(now)
+            self.get_logger().info(f'{oid}: {name} 알림을 듣고 비킨다 (t = {now:.2f} s)')
 
     def _control(self):
         now = self.get_clock().now().nanoseconds
