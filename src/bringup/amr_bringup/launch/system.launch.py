@@ -97,7 +97,7 @@ def _system(context):
         zone_client=flag('zone_client'), tracking=flag('tracking'), safety=flag('safety'),
         detection=flag('detection'), docking=flag('docking'), enable_camera=arg('enable_camera'),
         congestion_filter=arg('congestion_filter'), nav2_composition=flag('nav2_composition'),
-        payload_mass=arg('payload_mass'), seed=seed, map=arg('map'), map_origin_in_world=arg('map_origin_in_world'),
+        payload_mass=arg('payload_mass'), seed=seed, map=arg('map'), loc_map=arg('loc_map'), map_origin_in_world=arg('map_origin_in_world'),
         use_imu=arg('use_imu'),
         zones_file=arg('zones_file'), body=arg('body'), bt_params_file=arg('bt_params_file'))
     opt.validate([r.name for r in robots])
@@ -234,6 +234,9 @@ def generate_launch_description():
         ('seed', '0', '실행 seed. 엔코더 노이즈·동적 장애물·손실 난수에 쓴다. 하네스는 1부터 준다'),
         # 위치추정 (localization은 choices가 있어 아래에서 따로 선언한다)
         ('map', default_map, '지도 yaml'),
+        ('loc_map', 'auto',
+         'AMCL만 볼 위치추정 지도 yaml. auto면 map 옆 _gt → _loc 지도가 있을 때 그것(식당 restaurant_loc: LiDAR 높이 단면), '
+         '없거나 none이면 map을 그대로 쓴다'),
         ('map_origin_in_world', '[-0.0439, 1.4712, -0.00088]',
          'world에서 본 map 원점 [x, y, yaw] (지도 정렬값, amr_mapping README). AMCL 초기 위치 계산'),
         ('use_imu', 'true', 'EKF에 IMU를 넣을지'),
