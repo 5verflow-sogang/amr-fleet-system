@@ -23,6 +23,10 @@ params:
   duration_s: 14400
   guests: dynamic_obstacles_restaurant_routine.yaml
   guests_on: "true"
+  # 안 비키는 손님 섞기 (12/3 v3 목표 문장: 직원 호출 수를 잰다). 비우면 손님 파일 그대로(모두 3 s 기다리다 비킴).
+  # 예: params="guest_yield=routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
+  #   announce = 로봇 알림을 3 m 안에서 들어야 비킴, never:150 = 로봇 앞에서 150 s 버팀 (60 s 직원 호출 뒤 직원이 와 안내한 셈)
+  guest_yield: ""
   # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
   localization: amcl
   tracking: "true"
@@ -52,7 +56,7 @@ processes:
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
-      guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_yield:="{guest_yield}"
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
