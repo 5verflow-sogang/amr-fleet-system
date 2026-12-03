@@ -39,7 +39,7 @@ def yaw_of(x: float, y: float, z: float, w: float) -> float:
 
 
 def pose_line(t: float, poses: dict) -> str:
-    """한 줄 JSON. poses = {'robots': {id: (x, y, yaw, 위치 시각)}, 'guests': {...}}"""
+    """한 줄 JSON. poses = {'robots': {id: (x, y, yaw, 위치 시각, z)}, 'guests': {...}} (z는 손님 떠오름 확인용, 12/3)"""
     def r3(d):
         return {k: [round(v, 3) for v in d[k]] for k in sorted(d)}
     return json.dumps({'t': round(t, 3), 'robots': r3(poses['robots']), 'guests': r3(poses['guests'])},
@@ -83,7 +83,7 @@ def main(argv=None) -> int:
 
         def on_odom(self, kind, msg):
             p, q, s = msg.pose.pose.position, msg.pose.pose.orientation, msg.header.stamp
-            self.poses[kind[0]][kind[1]] = (p.x, p.y, yaw_of(q.x, q.y, q.z, q.w), s.sec + s.nanosec * 1e-9)
+            self.poses[kind[0]][kind[1]] = (p.x, p.y, yaw_of(q.x, q.y, q.z, q.w), s.sec + s.nanosec * 1e-9, round(p.z, 3))
 
         def write(self):
             t = self.get_clock().now().nanoseconds * 1e-9
