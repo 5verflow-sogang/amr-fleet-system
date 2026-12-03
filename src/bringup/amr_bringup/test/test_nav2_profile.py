@@ -217,6 +217,26 @@ def test_restaurant_wraps_the_chosen_planner_with_escape_warehouse_keeps_it(nav2
         assert warehouse['planner_server']['ros__parameters'] == {}
 
 
+def test_restaurant_wraps_the_chosen_planner_with_escape_warehouse_keeps_it(nav2_params):
+    # 식당만 GridBased 자리에 출발 탈출 planner를 얹고 원래 planner를 inner로 감싼다 (navigation.md 3-8). 물류센터는 그대로
+    blocks = nav2_params['planner_server']['ros__parameters']
+    assert blocks['planner_plugins'] == ['GridBased']
+    assert blocks['GridBased']['plugin'] == 'nav2_navfn_planner/NavfnPlanner'
+    navfn = planner_profile_overrides(nav2_params, 'restaurant', 'navfn')['GridBased']
+    assert navfn['plugin'] == 'amr_nav2_plugins::EscapeGlobalPlanner'
+    assert navfn['inner_plugin'] == blocks['GridBased']['plugin']
+    assert navfn['escape_max_distance'] == pytest.approx(0.5)
+    astar = planner_profile_overrides(nav2_params, 'restaurant', 'astar')['GridBased']
+    assert astar['inner_plugin'] == blocks['AStar']['plugin']
+    assert blocks['EscapePlanner']['inner_plugin'] == blocks['GridBased']['plugin']  # astar가 yaml 블록을 바꾸지 않는다
+    assert planner_profile_overrides(nav2_params, 'warehouse', 'navfn') == {}
+    restaurant = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
+    assert restaurant['planner_server']['ros__parameters']['GridBased']['plugin'] == navfn['plugin']
+    for planner in ('navfn', 'astar'):
+        warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local', planner=planner)
+        assert warehouse['planner_server']['ros__parameters'] == {}
+
+
 def test_unknown_profile_is_rejected(nav2_params):
     with pytest.raises(ValueError):
         profile_overrides(nav2_params, 'cafeteria')
@@ -232,6 +252,15 @@ def test_keepout_filter_appends_to_base_plugins_and_uses_congestion_node_topic()
     assert overrides['keepout_filter']['plugin'] == 'nav2_costmap_2d::KeepoutFilter'
     # 절대 토픽 - 민지 혼잡도 노드(#296)가 내는 이름 그대로, 네임스페이스와 무관
     assert overrides['keepout_filter']['filter_info_topic'] == '/fleet/congestion_keepout_info'
+
+
+def test_keepout_filter_can_use_a_per_robot_info_topic():
+    # 혼잡도 노드에 robots를 주면 로봇별 정보 토픽 (그 로봇이 있는 구역·목적지 구역을 푼 마스크)
+    overrides = congestion_filter_overrides('keepout', keepout_info_topic='/amr_01/congestion_keepout_info')
+    assert overrides['keepout_filter']['filter_info_topic'] == '/amr_01/congestion_keepout_info'
+    # 속도 필터는 공용 그대로
+    assert congestion_filter_overrides('speed', keepout_info_topic='/amr_01/x')['speed_filter']['filter_info_topic'] \
+        == '/fleet/congestion_speed_info'
 
 
 def test_speed_filter_appends_to_base_plugins_and_uses_congestion_node_topic():

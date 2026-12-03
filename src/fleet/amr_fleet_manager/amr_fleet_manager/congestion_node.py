@@ -10,6 +10,10 @@
   구역·카메라 상태와 실제로 본 사람 수(seen_count)는 /fleet/congestion_health(diagnostic_msgs/DiagnosticArray)로 따로 낸다.
   카메라 여러 대가 같은 사람을 보면 amr_fleet_core.cctv_fusion으로 한 명으로 합친다. 인식 노드가 한 주기 묶음을 같이
   내므로(amr_cctv_perception pipeline.run_cycle) 카메라마다 마지막 묶음끼리 합치면 같은 주기끼리다.
+
+robots를 주면 로봇마다 keepout 마스크(/<로봇>/congestion_mask)와 필터 정보(/<로봇>/congestion_keepout_info)를 따로 낸다.
+그 로봇이 지금 있는 구역(/fleet/robot_states, 계획 경로 첫 점)과 목적지 구역(계획 경로 끝 점, /<로봇>/plan)은 그 로봇
+마스크에서 0이다 (amr_fleet_core.congestion.release_zones). 공용 마스크(/fleet/congestion_mask)와 속도 필터 정보는 그대로다.
 """
 
 from __future__ import annotations
@@ -19,11 +23,13 @@ from pathlib import Path
 import rclpy
 import yaml
 from amr_fleet_core.cctv_fusion import Observation, coverage_fraction, fuse
-from amr_fleet_core.congestion import ZONE_VALID, CongestionTracker, Mask, ZoneValue, make_mask, zones_from_dict
-from amr_msgs.msg import CctvPeople, ZoneCongestion, ZoneCongestionArray
+from amr_fleet_core.congestion import (ZONE_VALID, CongestionTracker, Mask, ZoneValue, make_mask, release_zones,
+                                       zones_from_dict)
+from amr_msgs.msg import CctvPeople, RobotState, ZoneCongestion, ZoneCongestionArray
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import CostmapFilterInfo
 from nav_msgs.msg import Odometry, OccupancyGrid
+from nav_msgs.msg import Path as PathMsg
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -99,6 +105,9 @@ class CongestionNode(Node):
         self._padding = self.declare_parameter('mask.padding', 1.0).value
         # 이보다 오래 위치가 안 온 손님은 세지 않는다 (시뮬레이션 시간)
         self._stale_s = self.declare_parameter('stale_s', 2.0).value
+        # 로봇별 keepout 마스크를 낼 로봇 이름 (비우면 공용 마스크만). 로봇 위치·계획이 이보다 오래 [s] 안 오면 풀지 않는다
+        robots = [r for r in self.declare_parameter('robots', ['']).value if r]
+        self._release_stale_s = self.declare_parameter('release_stale_s', 5.0).value
         speed_base = self.declare_parameter('speed_filter.base', 100.0).value
         speed_multiplier = self.declare_parameter('speed_filter.multiplier', -0.5).value
 
@@ -170,13 +179,43 @@ class CongestionNode(Node):
             pub.publish(info)
             self._info_pubs.append(pub)
 
+        # 로봇 이름 → {'pose' | 'start' | 'goal': (수신 시각 [s], map 좌표)}
+        self._robot_points: dict[str, dict[str, tuple[float, tuple[float, float]]]] = {r: {} for r in robots}
+        self._robot_mask_pubs = {}
+        if robots:
+            self.create_subscription(RobotState, '/fleet/robot_states', self._on_robot_state, 50)
+        for r in robots:
+            self.create_subscription(PathMsg, f'/{r}/plan', lambda msg, r=r: self._on_plan(r, msg), 10)
+            self._robot_mask_pubs[r] = self.create_publisher(OccupancyGrid, f'/{r}/congestion_mask', latched)
+            pub = self.create_publisher(CostmapFilterInfo, f'/{r}/congestion_keepout_info', latched)
+            info = CostmapFilterInfo(type=FILTER_KEEPOUT, filter_mask_topic=f'/{r}/congestion_mask',
+                                     base=0.0, multiplier=1.0)
+            info.header.frame_id = self._frame_id
+            pub.publish(info)
+            self._info_pubs.append(pub)
+
         self.create_timer(1.0 / rate_hz, self._tick)
-        self.get_logger().info(f'혼잡도 [{self._source}]: 구역 {len(zones)}개 ({zones_file}), {source_note}, {rate_hz} Hz')
+        self.get_logger().info(
+            f'혼잡도 [{self._source}]: 구역 {len(zones)}개 ({zones_file}), {source_note}, {rate_hz} Hz'
+            + (f', 로봇별 keepout(자기 구역·목적지 구역은 풂): {", ".join(robots)}' if robots else ''))
 
     def _on_odom(self, oid: str, msg: Odometry):
         p = msg.pose.pose.position
         x, y, _ = world_to_map((p.x, p.y, 0.0), self._origin)
         self._people[oid] = (self.get_clock().now().nanoseconds * 1e-9, (x, y))
+
+    def _on_robot_state(self, msg: RobotState):
+        if msg.robot_id in self._robot_points:
+            p = msg.pose.position
+            self._robot_points[msg.robot_id]['pose'] = (self.get_clock().now().nanoseconds * 1e-9, (p.x, p.y))
+
+    def _on_plan(self, robot: str, msg: PathMsg):
+        if not msg.poses:
+            return
+        t = self.get_clock().now().nanoseconds * 1e-9
+        a, b = msg.poses[0].pose.position, msg.poses[-1].pose.position
+        self._robot_points[robot]['start'] = (t, (a.x, a.y))
+        self._robot_points[robot]['goal'] = (t, (b.x, b.y))
 
     def _on_cctv(self, msg: CctvPeople):
         if msg.camera_id not in self._coverage:
@@ -250,6 +289,13 @@ class CongestionNode(Node):
         mask = make_mask(self._tracker.zones, [v.value for v in values], self._resolution, self._max_value,
                          self._padding)
         self._mask_pub.publish(to_grid_msg(mask, self._frame_id, stamp))
+        base = [v.value for v in values]
+        for r, pub in self._robot_mask_pubs.items():
+            points = [xy for seen, xy in self._robot_points[r].values() if t - seen <= self._release_stale_s]
+            mine = release_zones(self._tracker.zones, base, points)
+            robot_mask = mask if mine == base else make_mask(self._tracker.zones, mine, self._resolution,
+                                                             self._max_value, self._padding)
+            pub.publish(to_grid_msg(robot_mask, self._frame_id, stamp))
 
 
 def main(args=None):

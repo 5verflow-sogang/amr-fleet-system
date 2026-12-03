@@ -6,6 +6,10 @@
   round(value × max_value). 구역 밖은 0, 겹치면 큰 값. 행은 아래(y 작은 쪽)부터다 (nav_msgs/OccupancyGrid와 같은 순서).
   padding: Nav2 Humble 속도 필터는 로봇이 마스크 밖에 있으면 마지막 제한을 그대로 둔다. 혼잡 구역에서 곧바로 마스크
   밖으로 나가면 감속이 안 풀리므로, 구역 둘레를 값 0(제한 없음) 칸으로 감싼다.
+- 로봇별 풀기(release_zones): 로봇이 이미 들어가 있는 구역과 가는 목적지가 든 구역은 그 로봇의 마스크에서 값 0으로 둔다.
+  keepout 필터는 로봇이 금지 구역 안에서 출발하면 가장 가까운 경계를 따라 빠져나가려 해 테이블에 붙어 갇혔다
+  (11/30 1-2 켬 seed 101: 출발 자리가 가득 찬 south_west 안이라 t11 남쪽 끝 8 cm 옆 경로, 216 s 정지). 목적지가 금지
+  구역 안이어도 같다. 그 로봇에게만 풀고 다른 로봇에게는 그대로 금지다.
 
 좌표는 모두 map 기준 m다.
 
@@ -83,6 +87,13 @@ def zones_from_dict(data: dict) -> list[CongestionZone]:
     if dup:
         raise ValueError(f'구역 id가 겹친다: {dup}')
     return zones
+
+
+def release_zones(zones: Sequence[CongestionZone], values: Sequence[float],
+                  points: Iterable[Point]) -> list[float]:
+    """points(로봇 위치·목적지) 중 하나라도 든 구역의 값을 0으로 바꾼 목록 (로봇 한 대의 keepout 마스크용)."""
+    points = list(points)
+    return [0.0 if any(z.contains(p) for p in points) else v for z, v in zip(zones, values)]
 
 
 def count_people(zones: Sequence[CongestionZone], people: Iterable[Point]) -> list[int]:

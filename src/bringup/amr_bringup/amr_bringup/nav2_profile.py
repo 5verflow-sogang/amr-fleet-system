@@ -462,7 +462,8 @@ _SPEED_INFO_TOPIC = '/fleet/congestion_speed_info'
 _BASE_GLOBAL_PLUGINS = ['static_layer', 'obstacle_layer', 'fleet_peer_layer', 'inflation_layer']
 
 
-def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '', base_plugins: list = None) -> dict:
+def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '', base_plugins: list = None,
+                                keepout_info_topic: str = '') -> dict:
     """global_costmap에 덧붙일 costmap_filters 플러그인(plugins 리스트 전체 + 플러그인 블록).
 
     plugins는 리스트라 항목만 더하는 병합이 안 되므로(YAML 오버레이는 키 단위) 전체 목록을
@@ -473,6 +474,9 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '',
     쓰는데, controller_server가 구독하는 기본 토픽은 <ns>/speed_limit라 서로 안 만난다(실측
     확인 - SpeedFilter 쪽 publisher count 0). nav2.launch.py가 로봇 네임스페이스로 절대 경로를
     만들어 넘겨준다.
+
+    keepout_info_topic: KeepoutFilter가 읽을 필터 정보 토픽. 비우면 공용(/fleet/congestion_keepout_info).
+    혼잡도 노드에 robots를 주면 /<로봇>/congestion_keepout_info가 그 로봇이 있는 구역·목적지 구역을 푼 마스크를 알려 준다.
     """
     if filter_choice not in CONGESTION_FILTERS:
         raise ValueError(f'congestion_filter는 {", ".join(CONGESTION_FILTERS)} 중 하나: {filter_choice!r}')
@@ -486,7 +490,7 @@ def congestion_filter_overrides(filter_choice: str, speed_limit_topic: str = '',
             'keepout_filter': {
                 'plugin': 'nav2_costmap_2d::KeepoutFilter',
                 'enabled': True,
-                'filter_info_topic': _KEEPOUT_INFO_TOPIC,
+                'filter_info_topic': keepout_info_topic or _KEEPOUT_INFO_TOPIC,
             },
         }
     speed_filter = {
@@ -517,9 +521,28 @@ def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'n
     return {'GridBased': escape}
 
 
+def planner_profile_overrides(nav2_params: dict, profile: str, planner: str = 'navfn') -> dict:
+    """planner_server에 덮어쓸 키 (GridBased 블록). warehouse면 빈 dict.
+
+    식당은 nav2_params.yaml planner_server.EscapePlanner 블록(출발 탈출, navigation.md 3-8)을 GridBased 자리에 얹는다.
+    11/30 4시간 운용에서 추정 위치가 테이블·벤치 팽창 안에 들어간 로봇이 NavFn 경로를 끝까지 못 받았다(13,657번).
+    planner:=astar면 우리 A*(AStar 블록의 plugin)를 inner로 감싼다 - nav2.launch.py가 AStar 블록을 GridBased.*로 이미 얹는다.
+    """
+    if profile not in PROFILES:
+        raise ValueError(f'nav2_profile은 {", ".join(PROFILES)} 중 하나: {profile!r}')
+    if profile == 'warehouse':
+        return {}
+    blocks = nav2_params['planner_server']['ros__parameters']
+    escape = dict(blocks['EscapePlanner'])
+    if planner == 'astar':
+        escape['inner_plugin'] = blocks['AStar']['plugin']
+    return {'GridBased': escape}
+
+
 def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
     planner: str = 'navfn',
+    keepout_info_topic: str = '',
 ) -> dict:
     """로봇 하나의 controller_server(FollowPath)·global_costmap·local_costmap(·velocity_smoother)에 덧붙일 오버레이 전체.
 
@@ -536,7 +559,8 @@ def build_overrides(
 
     global_over = dict(profile_over.get('global_costmap', {}))
     # 필터는 프로필 plugins 목록(식당: 길 비용 층 포함) 뒤에 붙인다 - 덮어쓰면 프로필 층이 빠진다
-    global_over.update(congestion_filter_overrides(filter_choice, speed_limit_topic, global_over.get('plugins')))
+    global_over.update(congestion_filter_overrides(
+        filter_choice, speed_limit_topic, global_over.get('plugins'), keepout_info_topic))
     local_over = dict(profile_over.get('local_costmap', {}))
 
     controller_over = {
