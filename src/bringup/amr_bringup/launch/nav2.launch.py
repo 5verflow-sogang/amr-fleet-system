@@ -13,7 +13,9 @@ planner_server는 global_costmap만, controller_server는 local_costmap만 읽�
 전역 planner: 기본은 GridBased(NavFn). planner:=astar면 우리 A*(nav2_params.yaml planner_server.AStar)를 GridBased 이름에
 얹는다 - 비교용 (amr_bringup.planner, docs/algorithms/navigation.md 3절).
 
-nav2_profile:=restaurant면 footprint를 서빙 로봇 크기(#299)로, congestion_filter:=keepout|speed면 전역
+nav2_profile:=restaurant면 footprint를 서빙 로봇 크기(#299)로, 로컬 플래너를 MPPI로 바꾸고 controller_server와
+cmd_vel_nav 사이에 nav2_velocity_smoother를 넣는다(controller → cmd_vel_controller → 평활기 → cmd_vel_nav, 복구 행동은
+cmd_vel_nav로 바로). 또 congestion_filter:=keepout|speed면 전역
 costmap에 민지 혼잡도 노드(#296)용 KeepoutFilter/SpeedFilter를 붙인다 (amr_bringup.nav2_profile). 둘 다
 기본(warehouse·none)은 바뀌는 게 없어 지금 물류센터 동작 그대로다 - nav2_params.yaml을 복사하지 않고
 controller_server override와 같은 방식(바뀌는 키만 임시 yaml에 더해 얹는다)으로 적용한다.
@@ -36,8 +38,9 @@ import os
 import tempfile
 
 import yaml
-from amr_bringup.nav2_profile import CONGESTION_FILTERS, PROFILES, build_overrides
+from amr_bringup.nav2_profile import CONGESTION_FILTERS, PROFILES, build_overrides, uses_velocity_smoother
 from amr_bringup.planner import PLANNERS, planner_overrides
+from amr_bringup.robots import smoother_topics
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
@@ -95,8 +98,13 @@ def _nav2(context):
                         'map_topic': '/map', 'topic': scan_topic},
         convert_types=True)
 
-    # 컨트롤러와 복구 행동(spin/backup)이 낸 속도는 모두 cmd_vel_nav로 모은다
+    # 컨트롤러와 복구 행동(spin/backup)이 낸 속도는 모두 cmd_vel_nav로 모은다.
+    # 평활기가 있으면(식당) 컨트롤러만 평활기를 거친다 - 복구 행동은 자체 속도 프로필이 있어 바로 낸다
     cmd_vel_remap = [('cmd_vel', cmd_vel_topic)]
+    smoother = uses_velocity_smoother(arg('nav2_profile'))
+    topics = smoother_topics(cmd_vel_topic)
+    controller_remap = [('cmd_vel', topics['controller_out'])] if smoother else cmd_vel_remap
+    lifecycle_nodes = LIFECYCLE_NODES + (['velocity_smoother'] if smoother else [])
 
     # restaurant일 때만 기본 BT(아래 bt_navigator dict)를 1초 재계획 BT로 덮어쓴다. FindPackageShare는
     # 생성만 해서는 아무 것도 안 찾는다(실제 launch의 evaluate() 때만 찾는다)
@@ -111,7 +119,7 @@ def _nav2(context):
         ('nav2_planner', 'planner_server', 'nav2_planner::PlannerServer', 'planner_server',
          [planner_params, use_sim_time, {'GridBased.use_astar': True}, planner_params_extra, overrides_file.name], []),
         ('nav2_controller', 'controller_server', 'nav2_controller::ControllerServer', 'controller_server',
-         [controller_params, use_sim_time, overrides_file.name], cmd_vel_remap),
+         [controller_params, use_sim_time, overrides_file.name], controller_remap),
         ('nav2_behaviors', 'behavior_server', 'behavior_server::BehaviorServer', 'behavior_server',
          [{'robot_base_frame': base_footprint, 'global_frame': odom_frame, **use_sim_time}], cmd_vel_remap),
         # bt_loop_duration 50ms(20Hz) - 기본 10ms(100Hz)는 5대 통합 실행에서 "tick rate 100
@@ -128,15 +136,23 @@ def _nav2(context):
           *restaurant_bt_override], []),
         ('nav2_lifecycle_manager', 'lifecycle_manager', 'nav2_lifecycle_manager::LifecycleManager',
          'lifecycle_manager_navigation',
-         [{'autostart': True, 'node_names': LIFECYCLE_NODES, 'bond_timeout': BOND_TIMEOUT_S, **use_sim_time}], []),
+         [{'autostart': True, 'node_names': lifecycle_nodes, 'bond_timeout': BOND_TIMEOUT_S, **use_sim_time}], []),
     ]
+
+    if smoother:
+        # controller_server 바로 뒤 (lifecycle_manager는 맨 끝에 둔다). 파라미터는 nav2_params.yaml velocity_smoother +
+        # 프로필 오버레이(속도 한계·odom_topic)
+        servers.insert(2, (
+            'nav2_velocity_smoother', 'velocity_smoother', 'nav2_velocity_smoother::VelocitySmoother',
+            'velocity_smoother', [controller_params, use_sim_time, overrides_file.name],
+            [('cmd_vel', topics['smoother_in']), ('cmd_vel_smoothed', topics['smoother_out'])]))
 
     if arg('use_composition').lower() != 'true':
         return [Node(package=pkg, executable=exe, name=name, namespace=ns, parameters=params,
                      remappings=remaps, output='screen')
                 for pkg, exe, _, name, params, remaps in servers]
 
-    # 컴포지션: 5개를 프로세스 하나로 (DDS 참가자 5 → 1). 식당 시연 5대에 추적을 켜면 프로세스가 120개를 넘어
+    # 컴포지션: 5개(식당은 평활기까지 6개)를 프로세스 하나로 (DDS 참가자 5 → 1). 식당 시연 5대에 추적을 켜면 프로세스가 120개를 넘어
     # 뒤늦게 뜬 노드가 다른 노드를 못 찾았다 (11/6 demo_smoke track: 녹화 하네스가 /clock을 못 받음).
     # costmap 노드는 컴포넌트 파라미터가 아니라 프로세스 --params-file을 읽으므로 컨테이너에 파일을 준다
     # (nav2_bringup과 같은 방식). 파일이 하나라 지도 기준(planner_params)으로 주고 local_costmap은 overrides가 맞춘다

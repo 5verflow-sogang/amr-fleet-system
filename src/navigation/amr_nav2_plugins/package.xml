@@ -24,6 +24,9 @@
   <depend>nav_msgs</depend>
   <depend>std_msgs</depend>
   <depend>builtin_interfaces</depend>
+  <depend>nav2_mppi_controller</depend>
+  <depend>sensor_msgs</depend>
+  <depend>xtensor</depend>
   <!-- EscapeGlobalPlanner 기본 inner_plugin (실행 때 pluginlib으로 찾는다) -->
   <exec_depend>nav2_navfn_planner</exec_depend>
 
