@@ -183,3 +183,21 @@ def test_stop_reason_follows_ladder_to_blocked(node):
     assert t_blocked == pytest.approx(cancels[0], abs=0.11)
     t_recovering = next(t for t, r in changes if r == 'RECOVERING')
     assert t_recovering == pytest.approx(3.0, abs=0.11)
+
+
+def test_no_escape_nudge_toward_standing_guest(node):
+    # 12/3 새 눈 검토 3-4: 손님 앞 안전 정지(CRITICAL 근접)에 MPPI가 계속 앞으로 명령해도 탈출 움직임·지우기를 내지 않는다
+    node.on_goal_status(_status(11))
+    clock = {'t': 0.0}
+    cmds = []
+
+    def each(t):
+        _standing_guest(node)
+        node.on_status(SafetyStatus(level=SafetyStatus.LEVEL_CRITICAL, reason=SafetyStatus.REASON_OBSTACLE_PROXIMITY,
+                                    related_track_id=-1, min_obstacle_distance=0.04, speed_limit=0.0))
+        tw = Twist()
+        tw.linear.x = 0.2
+        node.on_cmd(tw)
+    reports, cancels, cmds = _drive(node, 20.0, each=each)
+    assert not [e for _, e, _ in reports if not e.startswith('ladder')]     # 탈출 이벤트 없음
+    assert not cancels

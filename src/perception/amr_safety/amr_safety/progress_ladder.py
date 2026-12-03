@@ -34,10 +34,10 @@ integ3peak 5호 (bag으로 확인, 시뮬 시각): 시뮬 111 s 출발, 북쪽 �
 시계 둘 (12/3 장면 stall1_bench_gap_stuck, 75ec422: 처음엔 "작은 진행 한 번이면 처음으로"였다. 1.0 m 통로에서 MPPI가 0.2~0.6 m
 가다 서기를 되풀이하자 그때마다 1단계로 돌아가 90 s에 1.5 m, 지우기·표시·넘기기까지 한 번도 못 갔다):
 - 풀기 시계(idle): 마지막 작은 진행 뒤 시간. unlock_s(3 s)면 풀기 움직임. 작은 진행마다 0 - 조금 가다 다시 서면 그 자리에서 또 푼다
-- 단계 시계(stalled): 지우기·표시·넘기기. 작은 진행 뒤 progress_hold_s(1.5 s)만 멈추고(0.10 m를 1.5 s 안에 = 0.067 m/s 넘게
+- 단계 시계(stalled): 지우기·넘기기. 작은 진행 뒤 progress_hold_s(1.5 s)만 멈추고(0.10 m를 1.5 s 안에 = 0.067 m/s 넘게
   가는 동안은 안 센다) 0으로는 "제대로 된 진행"에서만 돌린다: 최근 rate_window_s(10 s)에 남은 거리가 rate_distance(0.5 m, 평균
   0.05 m/s = 순항 0.8 m/s의 6 %) 넘게 줄고, 시계를 잡은 자리에서 몸이 spot_radius(1.0 m, 탈출 spot_radius와 같다) 넘게 벗어났을 때.
-  같은 자리를 맴돌거나(1 m 안) 조금씩 기면 시계가 계속 가서 20 s 막힌 자리 표시·45 s 넘기기까지 반드시 간다.
+  같은 자리를 맴돌거나(1 m 안) 조금씩 기면 시계가 계속 가서 8 s 지우기·45 s 넘기기까지 반드시 간다.
   보통 주행(0.3 m/s)은 0.33 s마다 작은 진행이라 시계가 멈춰 있고 3.3 s마다 0으로 돌아간다
 
 단계 (단계 시계, 정상 대기 뺌):
@@ -219,7 +219,7 @@ class LadderParams:
     # 대기 길이로 줄이는 이유: 1 s 지나간 행인 때문에 풀기가 10 s 늦어지지 않게 (오래 막은 손님만 10 s)
     guest_no_unlock_s: float = 10.0
     # 손님 대기가 이만큼 끊겨야 끝난 것으로 본다 [s]. wait_hold_s(1 s)보다 길게: 서 있는 손님 트랙이 잠깐 끊겨도(가구 대조·
-    # 가려짐) 20 s·60 s 시계를 처음부터 다시 세지 않게 (12/3 검토 5). 몸이 진행하면 이 값과 상관없이 처음부터
+    # 가려짐) 60 s 직원 호출 시계를 처음부터 다시 세지 않게 (12/3 검토 5). 몸이 진행하면 이 값과 상관없이 처음부터
     guest_gap_s: float = 3.0
     settle_s: float = 2.0             # 풀기 뒤 MPPI에 돌려주는 시간 [s]
     max_unlocks: int = 3              # 한 번 서 있는 동안 풀기 횟수
@@ -291,7 +291,7 @@ class _Episode:
     anchor: Optional[Tuple[float, float]] = None
     anchor_yaw: Optional[float] = None
     turn_credit: float = 0.0
-    stalled: float = 0.0              # 단계 시계 (지우기·표시·넘기기): 제대로 된 진행에서만 0으로
+    stalled: float = 0.0              # 단계 시계 (지우기·넘기기): 제대로 된 진행에서만 0으로
     idle: float = 0.0                 # 마지막 작은 진행 뒤 시간 (풀기 움직임): 작은 진행마다 0으로
     last_small: float = -math.inf     # 마지막 작은 진행 시각
     spot: Optional[Tuple[float, float]] = None     # 단계 시계를 0으로 잡은 자리
@@ -488,15 +488,18 @@ class ProgressLadder:
             e.anchor, e.anchor_yaw = obs.position, obs.yaw
             e.last_small, e.idle, e.unlocks, e.stall_reported = now, 0.0, 0, False
             e.last_unlock_end = -math.inf
-            # 손님 뒤를 따라 실제로 앞으로 가는 중이면 손님 대기 시계(20 s 표시·60 s 넘기기)를 처음부터 (12/3 검토 4).
-            # 제자리 회전은 다시 세지 않는다: MPPI가 0.3 rad씩 흔들면 시계가 계속 밀려 몇 분 넘기지 못한다 (12/3 새 눈 검토 2-1)
+            # 손님 뒤를 따라 실제로 앞으로 가는 중이면 손님 대기 시계(60 s 직원 호출)를 처음부터, 부른 직원 호출도 끝 (12/3 검토 4).
+            # 제자리 회전은 다시 세지 않는다: MPPI가 0.3 rad씩 흔들면 시계가 계속 밀려 몇 분 부르지 못한다 (12/3 새 눈 검토 2-1)
             if advanced and e.guest_since is not None:
                 e.guest_since = now
+                if e.staff_called:
+                    e.staff_called = False
+                    events.append((EV_STAFF_CALL, '손님 뒤로 앞으로 감 → 직원 호출 끝'))
         self._check_rate(now, obs, e, events)
 
     def _check_rate(self, now, obs: LadderInput, e: _Episode, events):
         """제대로 된 진행: 최근 rate_window_s에 남은 거리가 rate_distance 넘게 줄고, 단계 시계를 잡은 자리에서 몸이
-        spot_radius 넘게 벗어났다 → 단계 시계를 0으로 (지우기·표시를 다시 쓸 수 있게)."""
+        spot_radius 넘게 벗어났다 → 단계 시계를 0으로 (지우기를 다시 쓸 수 있게)."""
         p = self.params
         if e.spot is None:
             e.spot = obs.position

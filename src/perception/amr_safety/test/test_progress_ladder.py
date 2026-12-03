@@ -317,7 +317,7 @@ def test_staff_call_ends_when_guest_leaves():
         return LadderInput('g', 6.0 - 0.4 * (t - 70.0), (0.4 * (t - 70.0), 0.0), 0.0)
     log = run(ladder, 80.0, obs)
     calls = events_of(log, EV_STAFF_CALL)
-    assert [round(t) for t, _ in calls] == [60, 73]              # 호출, 손님 3 s 안 보임 → 끝
+    assert [round(t) for t, _ in calls] == [60, 70]              # 호출, 손님 비켜 앞으로 감 → 바로 끝
     assert not ladder.staff_call
     assert ACT_UNLOCK not in [a for _, a in actions(log)]       # 끝난 뒤에도 손님 쪽으로 밀지 않음 (곧 진행)
 
@@ -605,3 +605,18 @@ def test_handoff_cancels_match_amr_bt_retries():
     with open(path) as f:
         retries = yaml.safe_load(f)['/**']['ros__parameters']['nav_retries']
     assert LadderParams().handoff_cancels == retries + 1
+
+
+def test_staff_call_ends_when_robot_moves_forward_behind_guest():
+    # 12/3 새 눈 검토 3-2: 손님 뒤로 실제로 앞으로 가면 직원 호출도 끝 (다시 서면 60 s를 처음부터)
+    ladder = ProgressLadder()
+
+    def obs(t):
+        remaining = 6.0 if t < 65.0 else 5.0           # 65 s에 1 m 앞으로
+        pos = (0.0, 0.0) if t < 65.0 else (1.0, 0.0)
+        return LadderInput('g', remaining, pos, 0.0, GUEST)
+    log = run(ladder, 70.0, obs)
+    calls = [t for t, _ in events_of(log, EV_STAFF_CALL)]
+    assert calls[0] == pytest.approx(60.0, abs=0.11)
+    assert len(calls) == 2 and calls[1] == pytest.approx(65.0, abs=0.11)
+    assert not ladder.staff_call

@@ -1,7 +1,7 @@
 """탈출 노드: 안전 노드 바로 앞에서 속도 명령을 넘기다가, 진행 경로 정지가 2 s 이어지면 멀어지는 짧은 움직임을 낸다.
 같은 노드가 진행 감시 사다리(amr_safety.progress_ladder)도 돈다: Nav2 목표가 남았는데 진행이 없으면
-3 s 풀기 움직임 → 8 s costmap 지우기 → 20 s 막힌 자리 표시·돌아가기 → 45 s Nav2 목표 취소(관제에 넘김).
-표시 뒤 다른 길이 없으면(새 경로가 잇달아 표시 자리를 지나거나 경로가 4 s 안 옴) 바로 표시를 거두고 취소한다.
+3 s 풀기 움직임 → 8 s costmap 지우기 → 45 s Nav2 목표 취소(관제에 넘김).
+손님 앞(WAIT_GUEST)에서는 풀기·지우기·취소·탈출 없이 기다리고, 60 s 넘으면 정지 이유 detail 앞에 '직원 호출'을 붙인다.
 
 사슬 (safety.launch.py escape:=true, 식당 기본):
     ... → (구역 클라이언트) → cmd_vel_zone_limited → [탈출 노드] → cmd_vel_escape → [안전 노드] → cmd_vel(바퀴)
@@ -364,8 +364,8 @@ class EscapeNode(Node):
         points = self.scan_points if fresh else None
         measure = self.measure_points if fresh else None
         stop_in = self._stop_input(now, status) if (self.ladder_enabled or self.stop_reason_enabled) else None
+        hold = wait_reason(stop_in, self.stop_params) if stop_in is not None else None
         if self.ladder_enabled:
-            hold = wait_reason(stop_in, self.stop_params)
             wait = None if hold is None or hold.reason not in LADDER_HOLD_REASONS else (
                 f'{hold.reason} {hold.detail}'.strip() + (f' (track {hold.track_id})' if hold.track_id >= 0 else '')
                 + (f' ({hold.peer_id})' if hold.peer_id else ''))
@@ -373,7 +373,9 @@ class EscapeNode(Node):
         self._publish_stop_reason(now, stop_in)
         if self.unlocker.active:
             return                            # 풀기 움직임이 명령을 낸다 (_ladder_tick)
-        decision = self.supervisor.update(now, moving, path_stopped, blocked, points, self.position,
+        # 손님 앞에서는 탈출(손님 쪽으로 미는 짧은 움직임·costmap 지우기)도 하지 않는다 (12/3 단순화: 서서 기다리기만)
+        guest_wait = hold is not None and hold.reason == WAIT_GUEST
+        decision = self.supervisor.update(now, moving, path_stopped, blocked or guest_wait, points, self.position,
                                           measure)
         for event, detail in decision.events:
             self._report(event, detail)
