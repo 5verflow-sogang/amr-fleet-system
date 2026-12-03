@@ -1,0 +1,19 @@
+# (12/3 v3) guest1_stay를 관제 작업으로: 짐을 실은 로봇이 끝까지 안 비키는 손님 뒤에 막힌다.
+# 묻는 것: 막힌 뒤 행동을 관제 예외 관리 하나가 맡나 — 기대: 로봇은 손님 앞에서 기다리고(WAIT_GUEST, 닿지 않음),
+# 관제가 막힌 지 60 s에 직원 호출 한 번(stack.log "직원 호출 1건째", /fleet/events STAFF_CALL), 사다리는 넘기기·호출 없음,
+# 짐을 실었으니 다른 로봇에게 넘기지 않음. 도착 못 하므로 expect fail.
+note: 'v3 확인: 짐 실은 로봇이 안 비키는 손님 뒤 — 관제 60 s 직원 호출 하나'
+source: {run: design_1203_v3, robot: amr_01, t_sim: 0.0}
+expect: fail
+time_limit_s: 150
+localization: amcl
+robots:
+  - pose: [-8.0, 0.2, -1.5708]
+    task: {pickup: t06, dropoff: t09}
+    note: t06(-8.8, -0.1)에서 싣고 동쪽 t09(0.35, -0.1)로 (약 9 m)
+guests:
+  - pose: [-2.7, 0.2]
+    mode: fixed
+judge:
+  arrive_s: 120
+  max_handoffs: 0
