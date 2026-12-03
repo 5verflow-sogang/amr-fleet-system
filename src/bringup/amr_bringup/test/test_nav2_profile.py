@@ -64,9 +64,9 @@ def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     # FollowPath = 회전 shim, 길 따라가기는 그 안의 MPPI (MPPI 파라미터는 같은 FollowPath.* 아래)
     assert follow['plugin'] == 'nav2_rotation_shim_controller::RotationShimController'
     assert follow['primary_controller'] == 'nav2_mppi_controller::MPPIController'
-    # Nav2 기본 critic 구성(ObstaclesCritic → 같은 비용의 FootprintObstaclesCritic) + 안전 노드 규칙(그 바로 뒤) + 식당 값
+    # Nav2 기본 critic 구성(ObstaclesCritic → 같은 비용의 FootprintObstaclesCritic) + 식당 값 (SafetyBand 없음, #404)
     assert follow['critics'] == [
-        'ConstraintCritic', 'FootprintObstaclesCritic', 'SafetyBandCritic', 'GoalCritic', 'GoalAngleCritic',
+        'ConstraintCritic', 'FootprintObstaclesCritic', 'GoalCritic', 'GoalAngleCritic',
         'PathAlignCritic', 'PathFollowCritic', 'PathAngleCritic']
     assert follow['motion_model'] == 'DiffDrive'
     assert (follow['vx_max'], follow['vx_min'], follow['wz_max']) == pytest.approx((0.8, 0.0, 1.5))
@@ -573,7 +573,7 @@ def _safety_params(name):
         return yaml.safe_load(f)['/**/safety']['ros__parameters']
 
 
-def test_safety_band_critic_only_in_restaurant(nav2_params):
+def test_safety_band_critic_off_like_pr404(nav2_params):
     base = nav2_params['controller_server']['ros__parameters']['MPPI']
     # 원본 yaml MPPI 블록에는 없다 - 식당 프로필이 기준 원본에서 넣는다
     assert 'SafetyBandCritic' not in base['critics'] and 'SafetyBandCritic' not in base
@@ -581,8 +581,8 @@ def test_safety_band_critic_only_in_restaurant(nav2_params):
     assert 'SafetyBandCritic' not in warehouse['controller_server']['ros__parameters']['FollowPath']
     follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
-    assert follow['critics'].count('SafetyBandCritic') == 1
-    assert follow['SafetyBandCritic']['enabled'] is True
+    # #404와 같게 식당에도 넣지 않는다 (효과 측정 없음, 점수판 12/3 14시)
+    assert 'SafetyBandCritic' not in follow['critics'] and 'SafetyBandCritic' not in follow
 
 
 def test_safety_band_critic_uses_safety_node_rule_from_source(nav2_params):
@@ -625,7 +625,7 @@ def test_safety_band_weight_between_soft_critics_and_collision(nav2_params):
     # 막히는 샘플이 평균에서 빠질 만큼 크고(temperature 0.3에서 e^-333), 실제 충돌(collision_cost)보다는 늘 작다
     follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
-    critic = follow['SafetyBandCritic']
+    critic = safety_band_critic(follow['model_dt'])
     worst = critic['cost_weight'] * critic['check_steps']
     assert worst < follow[RESTAURANT_OBSTACLES_CRITIC]['collision_cost']
     soft = [follow[name]['cost_weight'] for name in follow['critics'] if 'cost_weight' in follow.get(name, {})
@@ -724,4 +724,3 @@ def test_restaurant_mppi_drops_prefer_forward_because_no_reverse(nav2_params):
         'ros__parameters']['FollowPath']
     assert nav2_params['controller_server']['ros__parameters']['MPPI']['vx_min'] == 0.0
     assert 'PreferForwardCritic' not in follow['critics']
-    assert 'SafetyBandCritic' in follow['critics']

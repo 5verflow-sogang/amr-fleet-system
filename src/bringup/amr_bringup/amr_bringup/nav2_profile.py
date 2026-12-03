@@ -361,11 +361,11 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'closed_loop': True,
             'vx_max': RESTAURANT_MAX_V,
             'prune_distance': window['prune_distance'],
-            # Nav2 기본 critic 구성 + 안전 노드 규칙(ObstaclesCritic 바로 뒤). 물류센터(DWA)는 그대로
+            # Nav2 기본 critic 구성. 물류센터(DWA)는 그대로. SafetyBandCritic은 넣지 않는다(#404와 같게): 효과 측정이 없고
+            # 제어 주기 CPU를 쓴다 (점수판 12/3 14시). 켜 볼 때는 safety_band_critic()을 그대로 쓴다
             # PreferForward는 뺀다: vx_min 0이라 뒤로 가는 궤적이 없어 비용이 늘 0인데 2000 궤적마다 계산만 쓴다 (설계 U6)
-            'critics': _with_safety_band(_with_footprint_obstacles(
-                [c for c in mppi['critics'] if c != 'PreferForwardCritic'])),
-            'SafetyBandCritic': safety_band_critic(mppi['model_dt']),
+            'critics': _with_footprint_obstacles(
+                [c for c in mppi['critics'] if c != 'PreferForwardCritic']),
             # yaml ObstaclesCritic 블록(Nav2 기본 가중치) + 식당 값을 같은 파라미터 이름 그대로 새 critic 이름 아래로
             RESTAURANT_OBSTACLES_CRITIC: _deep_update(mppi['ObstaclesCritic'], {
                 # 몸을 원(내접 0.27)으로 보면 모서리 약 12 cm를 모른다. 키운 몸 모양(로컬 footprint)으로 검사한다
@@ -393,13 +393,6 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
 
 def _with_footprint_obstacles(critics: list) -> list:
     return [RESTAURANT_OBSTACLES_CRITIC if c == 'ObstaclesCritic' else c for c in critics]
-
-
-def _with_safety_band(critics: list) -> list:
-    out = [c for c in critics if c != 'SafetyBandCritic']
-    obstacles = next((c for c in out if c in ('ObstaclesCritic', RESTAURANT_OBSTACLES_CRITIC)), None)
-    at = out.index(obstacles) + 1 if obstacles else len(out)
-    return out[:at] + ['SafetyBandCritic'] + out[at:]
 
 
 def uses_velocity_smoother(profile: str) -> bool:
