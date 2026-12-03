@@ -50,6 +50,7 @@ from amr_safety.stop_reason import (
     guest_on_path,
     path_front,
     peer_on_path,
+    safety_track_peer,
     wait_reason,
 )
 
@@ -88,6 +89,14 @@ RULES = [
     ('안전 노드 TTC 정지 (띠 밖 손님)', StopInput((SAFETY_LEVEL_CRITICAL, SAFETY_REASON_COLLISION_RISK, 521),
                                            has_goal=True), WAIT_GUEST, 521, ''),
     ('움직이는 물체 근접 감속', StopInput((SAFETY_LEVEL_WARNING, 1, 77), has_goal=True), WAIT_GUEST, 77, ''),
+    ('안전 노드 TTC 정지 트랙이 다른 로봇 몸',
+     StopInput((SAFETY_LEVEL_CRITICAL, SAFETY_REASON_COLLISION_RISK, 521), has_goal=True, safety_peer='amr_03'),
+     WAIT_ROBOT, -1, 'amr_03'),
+    ('다른 로봇 몸 근접 감속', StopInput((SAFETY_LEVEL_WARNING, 1, 77), has_goal=True, safety_peer='amr_03'),
+     WAIT_ROBOT, -1, 'amr_03'),
+    ('경로 띠 손님이 안전 노드 로봇 트랙보다 먼저',
+     StopInput((SAFETY_LEVEL_WARNING, 1, 77), has_goal=True, guest=guest(11), safety_peer='amr_03'),
+     WAIT_GUEST, 11, ''),
     ('정적 근접 정지', StopInput(STATIC_STOP, has_goal=True), SAFETY_STOP, -1, ''),
     ('정적 정지가 복구보다 먼저', StopInput(STATIC_STOP, has_goal=True, stage='unlock', acting=True),
      SAFETY_STOP, -1, ''),
@@ -370,3 +379,15 @@ def test_constants_match_messages():
         s.REASON_COLLISION_RISK, s.REASON_ESTOP_REQUEST, s.REASON_SENSOR_FAULT)
     r = msg.RobotState
     assert (ROBOT_MODE_CHARGING, ROBOT_MODE_ESTOP) == (r.MODE_CHARGING, r.MODE_ESTOP)
+
+
+def test_safety_track_peer_uses_the_same_robot_body_rule_as_guests():
+    """안전 노드 원인 트랙이 다른 로봇 중심 peer_exclusion 안이면 그 로봇, 아니거나 트랙을 모르면 None (사람 쪽)."""
+    p = StopReasonParams()
+    tracks = [GuestTrack(7, 1.0, 0.0), GuestTrack(8, 3.0, 0.0)]
+    peers = [('amr_02', 1.3, 0.0), ('amr_03', 1.1, 0.1)]
+    assert safety_track_peer(7, tracks, peers, p) == 'amr_03'
+    assert safety_track_peer(8, tracks, peers, p) is None
+    assert safety_track_peer(9, tracks, peers, p) is None
+    assert safety_track_peer(-1, tracks, peers, p) is None
+    assert safety_track_peer(7, tracks, [], p) is None

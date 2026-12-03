@@ -85,6 +85,7 @@ from .stop_reason import (
     decide,
     guest_on_path,
     peer_on_path,
+    safety_track_peer,
     wait_reason,
 )
 
@@ -407,19 +408,23 @@ class EscapeNode(Node):
                                     and now - self.loc_state[0] <= self.loc_timeout) else None
         mode = self.own_mode[1] if (self.own_mode is not None
                                     and now - self.own_mode[0] <= self.own_state_timeout) else None
-        peer = guest = None
+        peer = guest = safety_peer = None
+        fresh = [(rid, x, y) for rid, (t, x, y) in self.peers.items() if now - t <= self.peer_timeout]
+        tracks_fresh = self.tracks is not None and now - self.tracks[0] <= self.tracks_timeout
+        if status is not None and tracks_fresh:
+            safety_peer = safety_track_peer(status.related_track_id, self.tracks[1], fresh, sp)
         if plan is not None:
-            fresh = [(rid, x, y) for rid, (t, x, y) in self.peers.items() if now - t <= self.peer_timeout]
             pose = self._map_pose()
             robot_xy = None if pose is None else pose[:2]
             peer = peer_on_path(plan[1], fresh, robot_xy, sp.peer_ahead, sp.peer_radius)
-            if self.tracks is not None and now - self.tracks[0] <= self.tracks_timeout:
+            if tracks_fresh:
                 guest = guest_on_path(plan[1], self.tracks[1], sp, robot_xy, [(x, y) for _, x, y in fresh],
                                       self.static_map)
         return StopInput(
             safety=None if status is None else (status.level, status.reason, status.related_track_id),
             robot_mode=mode, localization=loc, zone=zone, has_goal=self.goal_info is not None,
-            docking=self.docking, speed=self.velocity[0], turn=self.velocity[1], peer=peer, guest=guest)
+            docking=self.docking, speed=self.velocity[0], turn=self.velocity[1], peer=peer, guest=guest,
+            safety_peer=safety_peer)
 
     def _publish_stop_reason(self, now, stop_in: StopInput):
         if not self.stop_reason_enabled:

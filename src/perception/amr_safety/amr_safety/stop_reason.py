@@ -202,6 +202,23 @@ def is_guest(track: GuestTrack, peers_xy: Sequence[Tuple[float, float]], p: Stop
     return True
 
 
+def safety_track_peer(track_id: int, tracks: Sequence[GuestTrack], peers: Sequence[Tuple[str, float, float]],
+                      p: StopReasonParams) -> Optional[str]:
+    """안전 노드 원인 트랙(track_id)이 다른 로봇 중심 peer_exclusion 안이면 가장 가까운 그 로봇 이름 (is_guest와 같은 규칙).
+    트랙을 못 찾거나 로봇이 없으면 None (사람으로 본다 - 모를 때는 사람 쪽이 안전하다)."""
+    if track_id < 0:
+        return None
+    t = next((t for t in tracks if int(t.track_id) == int(track_id)), None)
+    if t is None or not (math.isfinite(t.x) and math.isfinite(t.y)):
+        return None
+    best = None
+    for rid, px, py in peers:
+        d = math.hypot(t.x - px, t.y - py)
+        if d <= p.peer_exclusion and (best is None or d < best[1]):
+            best = (rid, d)
+    return None if best is None else best[0]
+
+
 def guest_on_path(path_xy, tracks: Sequence[GuestTrack], p: StopReasonParams, robot_xy=None,
                   peers_xy: Sequence[Tuple[float, float]] = (), static: Optional[StaticMap] = None
                   ) -> Optional[Tuple[GuestTrack, float, float]]:
@@ -237,6 +254,7 @@ class StopInput:
     turn: float = 0.0                                  # 몸 각속도 [rad/s]
     peer: Optional[Tuple[str, float]] = None           # peer_on_path 결과
     guest: Optional[Tuple[GuestTrack, float, float]] = None   # guest_on_path 결과
+    safety_peer: Optional[str] = None                  # 안전 노드 원인 트랙이 다른 로봇 몸이면 그 로봇 (safety_track_peer)
     stage: Optional[str] = None                        # 사다리 단계 (STAGE_NAMES 키) 또는 None
     acting: bool = False                               # 사다리 풀기·탈출이 명령을 내는 중
     handed_off: bool = False                           # 사다리가 넘긴 뒤 (blocked_hold_s 안)
@@ -284,6 +302,10 @@ def wait_reason(obs: StopInput, p: StopReasonParams = StopReasonParams()) -> Opt
         return Verdict(WAIT_GUEST, track_id=int(t.track_id), detail=f'경로 앞 {s:.1f} m, 옆 {side:.2f} m')
     if track >= 0 and (reason == SAFETY_REASON_COLLISION_RISK or level >= SAFETY_LEVEL_WARNING):
         why = 'TTC' if reason == SAFETY_REASON_COLLISION_RISK else '근접'
+        if obs.safety_peer:
+            # 안전 노드가 고른 트랙이 다른 로봇 몸(서빙 탑): 사람 대기가 아니라 로봇 대기 - 관제가 대치 양보로 받는다
+            # (12/3 B-v3 첫 운용판: 로봇끼리 TTC 정지 5번이 손님 대기로 기록돼 60 s 직원 호출 시계를 돌렸다)
+            return Verdict(WAIT_ROBOT, peer_id=obs.safety_peer, detail=f'안전 노드 {why} {_fmt_level(level)}')
         return Verdict(WAIT_GUEST, track_id=int(track), detail=f'안전 노드 {why} {_fmt_level(level)}')
     return None
 
