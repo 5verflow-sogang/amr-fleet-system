@@ -238,11 +238,11 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 - 구역 허가 줄서기(정지 이유 `WAIT_ZONE`, 구역 대기열)는 에피소드를 열지 않는다. 대기 시간은 정지 이유 `WAIT_ZONE` 시간으로 따로 센다.
 - 모든 실패(`TaskStatus` FAILED, 취소 아님)가 여기로 온다. 같은 로봇에게 같은 목표를 그대로 다시 내지 않는다.
   - 짐을 안 실음: `failed_retries` 안이면 큐로 되돌리고, 그 로봇은 움직일 때까지(0.5 m) 일반 작업을 받지 않고 대기 자리로 간다 (대기 자리가 없으면 격리).
-  - 짐을 실음: 그 로봇에게 붙잡아 두고(`held`) 아무 일도 주지 않는다 (복귀를 주면 로봇이 실은 짐을 잊는다). 로봇이 1 m 넘게 나아가 에피소드가 끝나면 같은 로봇에게 새 명령 번호로 다시 낸다 (자리가 바뀌었으니 같은 조건이 아니다). 로봇이 끊기거나 격리되면 큐로.
+  - 짐을 실음: 그 로봇에게 붙잡아 두고(`held`) 아무 일도 주지 않는다 (복귀를 주면 로봇이 실은 짐을 잊는다). 막은 원인이 풀렸을 때만 같은 로봇에게 새 명령 번호로 한 번 다시 낸다 (12/3 결정): 실패 직전 막던 로봇(WAIT_ROBOT)이 그 자리에서 1 m 넘게 떠남, 직원 확인(`/fleet/staff_ack`, `std_msgs/String` data = 로봇 이름), 또는 로봇이 1 m 넘게 나아가 에피소드가 끝남. 목표가 없는 로봇의 정지 이유는 IDLE이라 손님·알 수 없는 원인은 직원 확인만 기다린다. 로봇이 끊기거나 격리되면 큐로.
   - 서버가 낸 충전·복귀: 다시 내지 않는다 (복귀 실패는 예전처럼 갇힘 격리).
 - `stall_s`는 켜져 있어도 세지 않는다 (주인 하나). `stuck_after_failures`(같은 자리 연속 실패 격리)·`stuck_retry_s`는 그대로 둔다.
-- `/fleet/events` 한 줄: `{"robot", "event"(episode_start·decide·failure·staff_call·episode_end), "action"(none·leave_to_traffic·requeue·wait·hold·call), "episode_start", "t", "reason"(정지 이유), "task_id", "detail", "numbers": {"elapsed_s", "moved_m", "battery_percent", "loaded", "staff_calls"}}`. 시각은 노드 시계(`use_sim_time`이면 시뮬레이션 시간). 직원 호출 KPI는 `event == staff_call` 줄 수다.
-- 열린 문제: 붙잡힌 로봇은 스스로 움직이지 않아(일을 안 받음) 직원이 옮기거나 대치 양보로 밀리지 않으면 붙잡기가 풀리지 않는다. 그동안 충전도 안 간다. 시간으로 풀면 "같은 목표 재전송"이 되므로 직원 "해결" 신호나 다른 길이 생길 때까지 둔다. 대기 자리가 없고 `stuck_retry_s`가 0이면 짐 없는 실패 한 번으로 격리된 로봇도 움직일 때까지 일을 받지 않는다.
+- `/fleet/events` 한 줄: `{"robot", "event"(episode_start·decide·failure·staff_call·staff_ack·hold_cleared·episode_end), "action"(none·leave_to_traffic·requeue·wait·hold·call·resend), "episode_start", "t", "reason"(정지 이유), "task_id", "detail", "numbers": {"elapsed_s", "moved_m", "battery_percent", "loaded", "staff_calls"}}`. 시각은 노드 시계(`use_sim_time`이면 시뮬레이션 시간). 직원 호출 KPI는 `event == staff_call` 줄 수다.
+- 열린 문제: 손님 때문에 붙잡힌 로봇은 직원 확인 전까지 그 자리에 있고 그동안 충전도 안 간다 (시간으로 풀면 원인 그대로 "같은 목표 재전송"). 대기 자리가 없고 `stuck_retry_s`가 0이면 짐 없는 실패 한 번으로 격리된 로봇도 움직일 때까지 일을 받지 않는다.
 - 아직 없는 것: 다른 길(`Task.via_poses` + NavigateThroughPoses, 메시지 변경 = 팀 합의), 손님 움직임(CCTV)으로 기다림 1회 연장, 직원 "해결" 신호.
 - TODO(끊김 정지): 관제가 끊기면 로봇이 대기 자리에서 멈추는 기본값이 아직 없다 (`amr_bt`·가짜 로봇 `pause_on_link_loss_s` 기본 0 = 계속 감, 구역 클라이언트의 heartbeat 감시 없음). 이 단계에서는 heartbeat를 바꾸지 않았다. `pause_on_link_loss_s` 기본값과 로봇 쪽 허가 만료를 정해 켤 것.
 

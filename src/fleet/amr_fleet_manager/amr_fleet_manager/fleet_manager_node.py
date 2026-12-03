@@ -34,7 +34,7 @@ from std_msgs.msg import String
 
 from .dispatcher import (STALL_PHASES, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing,
                          TaskEntry)
-from .exception_manager import (CALL, HOLD, REQUEUE, STAFF_CALL, Action, ExceptionConfig, ExceptionManager,
+from .exception_manager import (CALL, HOLD, REQUEUE, RESEND, STAFF_CALL, Action, ExceptionConfig, ExceptionManager,
                                 RobotSnapshot)
 from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
@@ -257,6 +257,8 @@ class FleetManager(Node):
         self._stop_reason_stale_s = self.declare_parameter('stop_reason.stale_s', 3.0).value
         self._stop_reason_wait_cap_s = self.declare_parameter('stop_reason.wait_cap_s', 120.0).value
         self._stop_reasons: dict[str, tuple[str, float, float]] = {}
+        # WAIT_ROBOT의 막던 로봇 (예외 관리 붙잡기 원인)
+        self._stop_peers: dict[str, str] = {}
         self._stop_reason_subs: dict[str, object] = {}
         heartbeat_period_s = self.declare_parameter('heartbeat_period_s', 0.2).value
         task_table_period_s = self.declare_parameter('task_table_period_s', 1.0).value
@@ -314,6 +316,8 @@ class FleetManager(Node):
             # 예외 관리 판단 하나하나를 JSON 한 줄로 (새 메시지 형식·새 프로세스 없이). 시계는 노드 시계
             self._events_pub = self.create_publisher(String, '/fleet/events', qos)
             self.create_timer(1.0, self._check_exceptions)
+            # 직원 확인 (data = 로봇 이름): 붙잡아 둔 실은 작업을 새 번호로 한 번 다시 낸다
+            self.create_subscription(String, '/fleet/staff_ack', self._on_staff_ack, 10)
             c = self._exceptions.config
             self.get_logger().info(
                 f'예외 관리 켬: {c.still_m:g} m 안 {c.still_s:g} s → 막힘, {c.decide_s:g} s 판단(빈 로봇 넘기기·짐 실은 로봇 '
@@ -388,6 +392,7 @@ class FleetManager(Node):
         waiting = is_wait_reason(msg.reason)
         since = old[2] if old is not None and waiting and is_wait_reason(old[0]) else now
         self._stop_reasons[robot_id] = (msg.reason, now, since)
+        self._stop_peers[robot_id] = msg.peer_id
 
     def _stop_waiting(self, robot_id: str, now: float) -> bool:
         entry = self._stop_reasons.get(robot_id)
@@ -558,7 +563,15 @@ class FleetManager(Node):
             held=bool(held),
             battery_percent=robot.info.battery_percent,
             stop_reason=reason,
-            zone_waiting=robot_id in self._dispatcher.zone_waiting)
+            zone_waiting=robot_id in self._dispatcher.zone_waiting,
+            peer_id=self._stop_peers.get(robot_id, '') if reason else '')
+
+    def _on_staff_ack(self, msg: String):
+        robot_id = msg.data.strip()
+        if robot_id not in self._dispatcher.robots:
+            self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
+            return
+        self._run_exceptions(self._exceptions.staff_ack(self._now_sec(), self._snapshot(robot_id)))
 
     def _check_exceptions(self):
         now = self._now_sec()
@@ -582,6 +595,10 @@ class FleetManager(Node):
                 command = self._dispatcher.request_requeue(a.robot_id, self._now_sec())
                 if command is not None:
                     self._send_cancel(command, requeue=True)
+            elif a.action == RESEND and self._dispatcher.release_hold(a.robot_id):
+                # 막은 원인이 풀렸다 (막던 로봇 떠남·직원 확인): 실은 작업을 같은 로봇에게 새 명령 번호로 한 번 다시
+                self.get_logger().info(f'{a.robot_id}: 막은 원인 풀림({a.detail}) → 붙잡아 둔 실은 작업을 다시 낸다')
+                self._assign()
             elif a.event == 'episode_end' and self._dispatcher.release_hold(a.robot_id):
                 # 로봇이 붙잡힌 자리에서 나아갔다: 조건이 바뀌었으니 실은 작업을 새 명령 번호로 다시 낸다
                 self.get_logger().info(f'{a.robot_id}: 붙잡아 둔 실은 작업을 다시 낸다 (자리 바뀜)')
