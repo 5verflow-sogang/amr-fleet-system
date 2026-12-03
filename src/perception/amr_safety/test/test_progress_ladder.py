@@ -36,6 +36,7 @@ from amr_safety.progress_ladder import (
     ACT_UNLOCK,
     EV_HANDOFF_DONE,
     EV_STAFF_CALL,
+    EV_STALL,
     EV_WAIT_CAP,
     MODE_CLEARANCE,
     MODE_PATH,
@@ -585,6 +586,38 @@ def test_params_validation():
         LadderParams(handoff_cancels=0)
     with pytest.raises(ValueError):
         LadderParams(progress_distance=0.0)
+
+
+def test_params_zero_turns_a_step_off():
+    # v3 단계 2c: 지우기·넘기기·직원 호출은 0 = 끔 (막힌 뒤 행동은 관제 예외 관리). 켠 단계끼리는 차례대로
+    LadderParams(clear_s=0.0, handoff_s=0.0, guest_call_s=0.0)
+    LadderParams(clear_s=0.0, handoff_s=45.0)
+    LadderParams(clear_s=8.0, handoff_s=0.0)
+    with pytest.raises(ValueError):
+        LadderParams(unlock_s=0.0)                      # 풀기는 끌 수 없다 (그 자리 풀기는 로봇 몫)
+    with pytest.raises(ValueError):
+        LadderParams(clear_s=0.0, handoff_s=2.0)        # 켠 넘기기가 풀기보다 먼저
+    with pytest.raises(ValueError):
+        LadderParams(guest_call_s=-1.0)
+
+
+UNLOCK_ONLY = LadderParams(clear_s=0.0, handoff_s=0.0, guest_call_s=0.0)
+
+
+def test_unlock_only_never_clears_or_hands_off():
+    # 같은 자리에서 200 s 못 가도 풀기(3 s)만 하고 지우기·취소는 없다
+    ladder = ProgressLadder(UNLOCK_ONLY)
+    log = run(ladder, 200.0, lambda t: LadderInput('g', 6.0, (0.0, 0.0), 0.0), on_unlock=ladder.unlock_finished)
+    assert first(log, ACT_UNLOCK) == pytest.approx(3.0, abs=0.11)
+    assert first(log, ACT_CLEAR) is None and first(log, ACT_CANCEL) is None
+    assert events_of(log, EV_STALL)
+
+
+def test_unlock_only_guest_wait_never_calls_staff():
+    ladder = ProgressLadder(UNLOCK_ONLY)
+    log = run(ladder, 150.0, lambda t: LadderInput('g', 6.0, (0.0, 0.0), 0.0, GUEST))
+    assert actions(log) == [] and events_of(log, EV_STAFF_CALL) == []
+    assert not ladder.staff_call
 
 
 def test_escape_yaml_ladder_matches_params():

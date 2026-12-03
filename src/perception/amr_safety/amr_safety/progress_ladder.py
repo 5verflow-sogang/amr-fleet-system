@@ -203,8 +203,8 @@ GUEST_WAIT_PREFIX = 'WAIT_GUEST'
 @dataclass(frozen=True)
 class LadderParams:
     unlock_s: float = 3.0             # 진행 없음 → 풀기 움직임 [s]
-    clear_s: float = 8.0              # → costmap 지우기 [s]
-    handoff_s: float = 45.0           # → Nav2 목표 취소(관제에 넘기기) [s]
+    clear_s: float = 8.0              # → costmap 지우기 [s] (0 = 끔)
+    handoff_s: float = 45.0           # → Nav2 목표 취소(관제에 넘기기) [s] (0 = 끔: v3 막힌 뒤 행동은 관제 예외 관리)
     progress_distance: float = 0.10   # 남은 거리가 이만큼 줄어야 진행 [m]
     progress_move: float = 0.10       # 그리고 몸이 이만큼 움직여야 [m]
     progress_turn: float = 0.3        # Nav2 제자리 회전 진행 [rad]
@@ -214,7 +214,7 @@ class LadderParams:
     wait_cap_s: float = 30.0          # 구역·로봇 대기가 이보다 길면 다시 센다 [s] (손님 대기는 아래 guest_* 규칙)
     # 손님 대기 (12/3 단순화): 서 있는 손님 앞에서는 비집거나 미는 움직임·돌아가기 없이 기다리고, guest_call_s 넘으면
     # 직원 호출을 내고 목표는 그대로 둔 채 계속 기다린다 (취소해 다른 로봇에 맡기면 그 로봇도 같은 손님 앞에 선다)
-    guest_call_s: float = 60.0        # 손님 대기 → 직원 호출 [s]
+    guest_call_s: float = 60.0        # 손님 대기 → 직원 호출 [s] (0 = 끔: 관제 예외 관리가 낸다)
     # 손님 대기가 끝난 뒤 min(이 값, 그 손님 대기 길이) 안에는 풀기 움직임을 내지 않는다 [s] (손님 쪽으로 밀지 않게).
     # 대기 길이로 줄이는 이유: 1 s 지나간 행인 때문에 풀기가 10 s 늦어지지 않게 (오래 막은 손님만 10 s)
     guest_no_unlock_s: float = 10.0
@@ -239,11 +239,16 @@ class LadderParams:
     unlock_xy_ok: float = 0.20        # 목표 자세면 위치도 이 안 [m]
 
     def __post_init__(self):
+        # 풀기는 늘 켠다(그 자리 풀기는 로봇 몫). 지우기·넘기기는 0 = 끔, 켠 단계끼리는 차례대로 커야 한다
         steps = (self.unlock_s, self.clear_s, self.handoff_s)
-        if not all(math.isfinite(v) and v > 0.0 for v in steps) or list(steps) != sorted(steps):
-            raise ValueError(f'단계 시간은 양수이고 차례대로 커야 한다: {steps}')
+        on = [v for v in steps if v != 0.0]
+        if (not all(math.isfinite(v) and v >= 0.0 for v in steps) or self.unlock_s <= 0.0
+                or on != sorted(on)):
+            raise ValueError(f'단계 시간은 풀기 > 0, 지우기·넘기기 0(끔) 또는 차례대로 커야 한다: {steps}')
+        if not (math.isfinite(self.guest_call_s) and self.guest_call_s >= 0.0):
+            raise ValueError(f'guest_call_s는 0(끔) 이상이어야 한다: {self.guest_call_s}')
         for name in ('progress_distance', 'progress_move', 'progress_turn', 'max_turn_credit', 'route_jump',
-                     'wait_cap_s', 'guest_call_s', 'handoff_retry_s', 'max_dt',
+                     'wait_cap_s', 'handoff_retry_s', 'max_dt',
                      'rate_window_s', 'rate_distance', 'spot_radius'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0.0):
@@ -404,7 +409,7 @@ class ProgressLadder:
             # 보임)은 트랙이 guest_gap_s 안으로 끊긴 사이도 대기로 본다 (wait_hold_s 1 s만 멈추면 깜빡이는 손님 앞에서
             # 지우기까지 간다). 잠깐 지나간 사람은 그 길이만큼만 늦춘다
             held = now - e.guest_since
-            if held >= p.guest_call_s and not e.staff_called:
+            if p.guest_call_s > 0.0 and held >= p.guest_call_s and not e.staff_called:
                 e.staff_called = True
                 events.append((EV_STAFF_CALL, f'손님 대기 {held:.0f} s → 직원 호출, 목표는 그대로 두고 계속 기다린다'))
             return LadderStep(tuple(actions), tuple(events), e.stalled, True)
@@ -431,10 +436,10 @@ class ProgressLadder:
             e.stall_reported = True
             events.append((EV_STALL, f'진행 없음 {e.idle:.1f} s, 단계 시계 {t:.1f} s (남은 거리 '
                                      f'{self._fmt(obs.remaining)}, 기준 {self._fmt(e.best)})'))
-        if t >= p.handoff_s:
+        if p.handoff_s > 0.0 and t >= p.handoff_s:
             self._handoff(now, e, actions, events, f'제대로 된 진행 없음 {t:.0f} s')
             return LadderStep(tuple(actions), tuple(events), t)
-        if t >= p.clear_s and not e.cleared:
+        if p.clear_s > 0.0 and t >= p.clear_s and not e.cleared:
             e.cleared = True
             actions.append(ACT_CLEAR)
             events.append((ACT_CLEAR, f'제대로 된 진행 없음 {t:.0f} s → 전역 costmap 지우고 재계획'))

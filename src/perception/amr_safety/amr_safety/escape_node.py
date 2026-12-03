@@ -188,10 +188,12 @@ class EscapeNode(Node):
         if not self.ladder_enabled:
             return
         self.cancel_client = self.create_client(CancelGoal, f'{nav}/_action/cancel_goal')
+        def step(v, what):
+            return f'{v:.0f} s {what}' if v > 0.0 else f'{what} 끔'
         self.get_logger().info(
-            f'진행 감시 사다리: {nav} 목표 중 진행 없음 {lp.unlock_s:.0f} s 풀기 → {lp.clear_s:.0f} s costmap 지우기 → '
-            f'{lp.handoff_s:.0f} s 목표 취소 (정상 대기 {lp.wait_cap_s:.0f} s까지 뺌), 손님 대기는 돌아가기 없이 기다리고 '
-            f'{lp.guest_call_s:.0f} s에 직원 호출')
+            f'진행 감시 사다리: {nav} 목표 중 진행 없음 {lp.unlock_s:.0f} s 풀기 → {step(lp.clear_s, "costmap 지우기")} → '
+            f'{step(lp.handoff_s, "목표 취소")} (정상 대기 {lp.wait_cap_s:.0f} s까지 뺌), 손님 대기는 돌아가기 없이 기다리고 '
+            f'{step(lp.guest_call_s, "직원 호출")}')
 
     def _init_stop_reason(self):
         p = self.declare_parameter
