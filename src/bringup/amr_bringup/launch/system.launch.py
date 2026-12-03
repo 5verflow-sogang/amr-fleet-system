@@ -64,7 +64,10 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from amr_bringup.robots import load_robots, world_to_map, world_to_map_tf_args
-from amr_bringup.stack import LOCALIZATION_CHOICES, Options, robot_stack
+from amr_bringup.stack import LOCALIZATION_CHOICES, NAV2_PROFILE, Options, robot_stack
+
+# 식당이면 관제 예외 관리를 늘 켠다: 탈출 노드 escape.yaml이 사다리 넘기기·직원 호출을 꺼 두어 (v3) 둘은 짝이다
+V3_EXCEPTIONS_FLEET_PARAMS = 'fleet_manager_v3_exceptions.yaml'
 
 
 def _launch(package, launch_file, **arguments):
@@ -164,8 +167,10 @@ def _system(context):
         # 시연별 서버 설정 덮어쓰기 (예: fleet_manager_restaurant.yaml의 aging_rate). 쉼표로 여러 개면 차례로 얹는다
         # (푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml). 상대 이름이면 amr_fleet_manager config/
         fleet_config = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
-        fleet_params = ','.join(f if os.path.isabs(f) else os.path.join(fleet_config, f)
-                                for f in (v.strip() for v in arg('fleet_params_file').split(',')) if f)
+        fleet_files = [v.strip() for v in arg('fleet_params_file').split(',') if v.strip()]
+        if NAV2_PROFILE.get(arg('body')) == 'restaurant':
+            fleet_files.append(V3_EXCEPTIONS_FLEET_PARAMS)      # 맨 뒤: 다른 설정이 끄지 못하게
+        fleet_params = ','.join(f if os.path.isabs(f) else os.path.join(fleet_config, f) for f in fleet_files)
         actions.append(_launch(
             'amr_fleet_manager', 'fleet_manager.launch.py',
             algorithm=arg('algorithm'), assignments_csv=arg('assignments_csv'), epoch_file=arg('epoch_file'),

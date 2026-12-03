@@ -190,6 +190,24 @@ def test_fleet_params_file_reaches_fleet_manager():
         get_package_share_directory('amr_fleet_manager'), 'config', 'fleet_manager_restaurant.yaml')
 
 
+def test_restaurant_body_always_turns_fleet_exception_manager_on_last():
+    # v3 짝: 식당(body serving)은 탈출 노드 escape.yaml이 사다리 넘기기·직원 호출을 끈다 → 관제 예외 관리를 맨 뒤에 얹어
+    # 어느 설정(시연 fleet_manager.yaml 그대로 포함)을 써도 켠다. 물류센터(amr)는 그대로
+    import yaml as _yaml
+    module = load_module()
+    config = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+    v3 = os.path.join(config, 'fleet_manager_v3_exceptions.yaml')
+    context = context_with_defaults(module, num_robots=1, body='serving')
+    assert include_args(context, module._system(context), 'cost_fn')['extra_params_file'] == v3
+    context = context_with_defaults(module, num_robots=1, body='serving', fleet_params_file='fleet_manager_restaurant.yaml')
+    assert include_args(context, module._system(context), 'cost_fn')['extra_params_file'] == ','.join(
+        (os.path.join(config, 'fleet_manager_restaurant.yaml'), v3))
+    with open(v3) as f:
+        assert _yaml.safe_load(f)['fleet_manager']['ros__parameters']['exception_manager']['enabled'] is True
+    context = context_with_defaults(module, num_robots=1, body='amr')
+    assert include_args(context, module._system(context), 'cost_fn')['extra_params_file'] == ''
+
+
 def test_congestion_node_uses_spawned_guests():
     # 혼잡도 노드는 실제로 스폰한 손님 파일과 지도 원점으로 센다 (식당 시연 "명령 한 줄")
     module = load_module()
