@@ -288,3 +288,22 @@ def test_other_demo_scenes_keep_the_task_generator(name):
     procs = _demo_procs(name)
     assert 'task_generator' in procs and 'scene' not in procs
     assert not any(arg.startswith('fleet_params_file:=') for arg in _stack_launch_args(procs))
+
+
+def test_restaurant_soak_records_location_error_per_robot():
+    # #403 리뷰: 4시간 운용에서 위치를 잃어 선 로봇을 주행 문제와 가르려고 로봇마다 amcl_pose를 정답과 견준다.
+    # 정답을 0.1 s 간격으로만 받아 이 노드가 메모리 누수 판정을 흐리지 않게 한다
+    s = run.load_scenario('restaurant_soak')
+    params = {**s['params'], 'run_dir': '/tmp/r', 'seed': 1, 'repeat': 0, 'label': ''}
+    procs = {p['name']: p for p in render(s['processes'], params)}
+    robots = [f'amr_{i:02d}' for i in range(1, int(s['params']['num_robots']) + 1)]
+    for r in robots:
+        p = procs[f'eval_amcl_{r}']
+        for arg in (f'__ns:=/{r}', f'robot:={r}', 'estimate_topic:=amcl_pose', 'estimate_type:=pose',
+                    'map_origin_in_world:=[0.0, 0.0, 0.0]', f'output_dir:=/tmp/r/{r}/eval_amcl',
+                    'gt_min_interval_s:=0.1', 'max_gap:=0.15'):
+            assert arg in p['cmd'], (r, arg)
+        assert p['stop_first'] and p['wait_files'] == [f'/tmp/r/{r}/eval_amcl/localization_summary.json']
+    # 보간 간격이 정답 간격보다 넓어야 짝이 지어진다
+    assert float(s['params']['loc_max_gap_s']) > float(s['params']['loc_gt_interval_s'])
+    assert s['params']['localization'] == 'amcl'

@@ -45,6 +45,9 @@ class EvalRecorder:
     skip_initial_stationary: 로봇이 처음 움직이기 전 샘플을 평가에서 뺀다. 초기 위치를 정답으로 주므로
         이 구간은 모든 추정기가 오차 0이라 정지 RMSE를 실제보다 낮춘다(10/6 실측: 대기 60초가 정지 RMSE를
         5.5 → 2.4 cm로 낮춤). 궤적 원자료(TUM)에는 그대로 남는다.
+    gt_min_interval: 0보다 크면 정답을 이 간격 [s]보다 촘촘히 받지 않는다 (기본 0 = 다 받는다). 정답을 모두 메모리에
+        쌓으므로 오래 도는 실행(식당 4시간 운용, 100 Hz 정답이면 로봇당 144만 개)에서 이 노드가 메모리 누수 판정을
+        흐리지 않게 줄인다. 보간 짝짓기의 max_gap은 이 간격보다 크게 준다.
     """
 
     def __init__(
@@ -56,6 +59,7 @@ class EvalRecorder:
         moving_w: float = 0.05,
         stream_dir: Optional[str] = None,
         skip_initial_stationary: bool = True,
+        gt_min_interval: float = 0.0,
     ):
         self.robot = robot
         self.map_origin_in_world = map_origin_in_world
@@ -63,6 +67,7 @@ class EvalRecorder:
         self.moving_v = moving_v
         self.moving_w = moving_w
         self.skip_initial_stationary = skip_initial_stationary
+        self.gt_min_interval = gt_min_interval
         self.skipped_initial = 0
         # 정답은 받을 때 바로 map 기준으로 바꿔 둔다 (저장·평가 때 다시 변환하지 않게)
         self._gt_map: list[Pose2D] = []
@@ -95,6 +100,9 @@ class EvalRecorder:
             self.flush()
 
     def add_gt(self, pose: Pose2D) -> None:
+        # 1e-6: 0.01 s 간격 시각을 더해 온 값(0.0999…)이 간격에 조금 못 미쳐 한 칸씩 건너뛰지 않게
+        if self.gt_min_interval > 0.0 and self._gt_map and pose.t - self._gt_map[-1].t < self.gt_min_interval - 1e-6:
+            return
         [p] = transform_to_map([pose], self.map_origin_in_world)
         self._gt_map.append(p)
         self._write(0, p)

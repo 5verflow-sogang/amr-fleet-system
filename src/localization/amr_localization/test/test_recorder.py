@@ -162,3 +162,23 @@ def test_skip_initial_stationary(tmp_path):
     assert s_keep['segments']['stationary']['rmse'] < 0.015
     assert s_skip['counts']['skipped_initial_stationary'] == 100
     assert s_keep['counts']['skipped_initial_stationary'] == 0
+
+
+def test_gt_min_interval_thins_ground_truth_and_still_evaluates(tmp_path):
+    # 100 Hz 정답을 0.1 s 간격으로만 받는다 (식당 4시간 운용에서 메모리를 줄이려고). 기본값은 다 받는다
+    def fill(rec):
+        for i in range(1001):                              # 10 s, 0.5 m/s 직진, 추정은 정답보다 2 cm 옆, 5 Hz
+            t = i * 0.01
+            rec.add_gt(Pose2D(t, 0.5 * t, 1.5, 0.0))
+            if i % 20 == 0:
+                rec.add_est(Pose2D(t, 0.5 * t, 0.02, 0.0))
+    thin = EvalRecorder('amr_01', (0.0, 1.5, 0.0), max_gap=0.15, gt_min_interval=0.1, skip_initial_stationary=False)
+    fill(thin)
+    full = EvalRecorder('amr_01', (0.0, 1.5, 0.0), skip_initial_stationary=False)
+    fill(full)
+    assert full.counts == (1001, 51)
+    assert 100 <= thin.counts[0] <= 102 and thin.counts[1] == 51
+    s = thin.save(str(tmp_path / 'thin'))
+    # 정답을 줄여도 보간으로 같은 오차를 낸다
+    assert s['segments']['straight']['rmse'] == pytest.approx(0.02, abs=1e-3)
+    assert s['counts']['paired'] >= 49
