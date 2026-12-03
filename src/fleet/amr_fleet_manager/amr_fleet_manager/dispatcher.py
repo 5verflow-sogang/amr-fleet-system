@@ -514,6 +514,18 @@ class Dispatcher:
         return (f'후보 {len(robots)}대 모두 시작점 {at(info.start_xy)}까지 경로가 없다'
                 + (f' (통행 칸에서 {planner.snap_m:g} m 넘게 떨어진 로봇: {", ".join(off)})' if off else ''))
 
+    def _route_ok(self, robot: RobotInfo, task: TaskInfo) -> bool:
+        """route_time이면 robot → 시작점, 픽업 → 배달지 경로가 있는지 (덩어리 비교, 시간 지도 안 구함). 아니면 늘 True.
+
+        assign()의 경로 판정(비용이 유한한가)과 같은 답이다. 회수(recall_returns)·수시 충전 수요(_feasible_fn)도
+        이걸 봐야 못 맡을 작업 때문에 로봇을 부르지 않는다.
+        """
+        if self.config.cost_fn != 'route_time' or self.route is None:
+            return True
+        planner = self.route
+        return (planner.reachable(robot.xy, task.start_xy)
+                and (task.pickup_xy is None or planner.reachable(task.pickup_xy, task.dropoff_xy)))
+
     def add_task(self, info: TaskInfo, payload: Any = None, for_robot: str = '', station: str = '',
                  received_at: Optional[float] = None) -> bool:
         """새 작업을 큐에 넣는다. 같은 task_id가 이미 있으면 무시하고 False.
@@ -1433,14 +1445,15 @@ class Dispatcher:
         return taken
 
     def _feasible_fn(self, now: float):
-        """(로봇, 작업)을 맡길 수 있는지: 할당 하한 + 에너지 예측(energy.enabled면). assign()과 같은 기준."""
+        """(로봇, 작업)을 맡길 수 있는지: 할당 하한 + 에너지 예측(energy.enabled면) + 경로(route_time). assign()과 같은 기준."""
         energy = None
         if self.config.energy_check:
             energy = make_energy_feasible(self.config.chargers, self.config.energy, self.charge_queue(now),
                                           self.config.charge.low_percent)
 
         def feasible(robot: RobotInfo, task: TaskInfo) -> bool:
-            return robot.battery_percent >= self.config.min_battery_percent and (energy is None or energy(robot, task))
+            return (robot.battery_percent >= self.config.min_battery_percent and (energy is None or energy(robot, task))
+                    and self._route_ok(robot, task))
 
         return feasible
 
@@ -1644,7 +1657,8 @@ class Dispatcher:
             if (robot is None or robot.decentral or now - robot.last_seen > self.config.robot_timeout_s
                     or robot.info.battery_percent < self.config.min_battery_percent):
                 continue
-            able = [info for info in queued if allowed is None or allowed(robot.info, info)]
+            able = [info for info in queued if (allowed is None or allowed(robot.info, info))
+                    and self._route_ok(robot.info, info)]
             if able:
                 near = min(math.dist(robot.info.xy, info.pickup_xy or info.dropoff_xy) for info in able)
                 returning.append((near, task_id, entry.assignee))

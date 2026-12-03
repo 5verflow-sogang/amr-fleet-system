@@ -2007,6 +2007,25 @@ def test_recalled_robot_without_a_task_goes_back_after_the_delay():
     assert [(o.robot_id, o.task_type) for o in d.plan_charging(22.5)] == [('amr_01', TYPE_RETURN)]
 
 
+def test_route_time_does_not_recall_or_count_a_robot_that_has_no_path_to_the_task():
+    # route_time: 경로가 없는 작업 때문에 복귀 중인 로봇을 부르면 그 작업을 못 맡고 다시 복귀 → 부름을 되풀이한다.
+    # 회수·수시 충전 수요의 "맡을 수 있나"도 assign()과 같이 경로를 본다 (#379 rebase 뒤 새 눈 검토)
+    d = _on(cost_fn='route_time')
+    ret = _returning(d)
+    d.set_route_planner(corridor_planner(walls=[(9.8, 10.2, 0.0, 4.0)]))     # x 10에서 끊긴 두 방
+    d.update_robot(robot('amr_01', (2.0, 2.0), mode=BUSY), ret, 11.0)        # 서쪽 방에서 돌아가는 중
+    east = TaskInfo(task_id='east', task_type=0, dropoff_xy=(15.0, 1.0), pickup_xy=(15.0, 2.0), priority=0,
+                    created=0.0)
+    west = TaskInfo(task_id='west', task_type=0, dropoff_xy=(5.0, 1.0), pickup_xy=(5.0, 2.0), priority=0,
+                    created=0.0)
+    d.add_task(east)
+    assert d.recall_returns(11.0) == []
+    feasible = d._feasible_fn(11.0)
+    assert not feasible(d.robots['amr_01'].info, east) and feasible(d.robots['amr_01'].info, west)
+    d.add_task(west)
+    assert [(c.robot_id, c.task_id) for c in d.recall_returns(11.5)] == [('amr_01', ret)]
+
+
 def test_robot_on_its_way_to_charge_is_never_recalled():
     d = make(standing_radius_m=0.5, idle_return_s=10.0, wait_stations=WAITS, charging_enabled=True,
              chargers=(Station('charger_c1', (0.0, -10.0)),), charge=ChargeConfig(low_percent=30.0))
