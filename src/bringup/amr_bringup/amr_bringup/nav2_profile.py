@@ -56,12 +56,11 @@ RESTAURANT_BAND_MINIMUM = 0.05
 RESTAURANT_PATH_HORIZON_MIN = 0.5
 RESTAURANT_BAND_HYSTERESIS = 0.03
 # --- 진행 감시 사다리와 Nav2 기본 복구 (amr_safety progress_ladder, escape.yaml ladder) ---
-# 식당은 "목표가 남았는데 진행이 없음"을 탈출 노드 안 사다리가 푼다: 3 s 풀기 움직임 → 8 s costmap 지우기
-# → 45 s Nav2 목표 취소(관제에 넘김). 막힌 자리 표시·돌아가기는 12/3 뺐다 (손님 앞은 기다리고 60 s에 직원 호출). Nav2 progress checker(기본 0.5 m/10 s)가 그 사이 진행 실패를 내면 BT 복구(회전·후진)가
-# 사다리 움직임과 같은 시각에 명령을 내고(둘 다 탈출 노드를 지난다), 복구 차례가 고정이라 integ3peak 5호처럼 맞는 후진이 약 60 s
-# 뒤에 온다. 그래서 식당만 사다리 넘기기(45 s) + amr_bt 재시도 취소(재시도마다 최대 handoff_retry_s 3 s × 2 = 6 s)보다 뒤로
-# 미룬다 - 사다리가 안 돌 때(탈출 노드 꺼짐·멈춤)의 마지막 받침. 관제 갇힘(stall_s 60 s)보다는 먼저.
-# 사다리는 정상 대기(손님·구역·다른 로봇, 30 s까지)를 빼고 세지만 이 시계는 빼지 않아, 대기가 길었던 자리에서는 이쪽이 먼저 올 수 있다
+# 식당은 "목표가 남았는데 진행이 없음"을 탈출 노드 안 사다리 하나가 푼다: 3 s 풀기 움직임 → 8 s 전역 costmap 지우기
+# → 45 s Nav2 목표 취소(관제에 넘김). 막힌 자리 표시·돌아가기·2 s 탈출 밀기는 12/3 뺐다 (손님 앞은 기다림).
+# Nav2 progress checker는 BT 복구(지역 지우기 + 1 s 대기)만 부른다 - 움직임은 내지 않는다. 사다리 넘기기(45 s) + amr_bt 재시도
+# 취소(최대 3 s × 2 = 6 s)보다 뒤로 미룬다 - 사다리가 안 돌 때의 마지막 받침. 관제 갇힘(stall_s 60 s)보다는 먼저.
+# 이 시계는 정상 대기(손님 앞 등)도 세어 55 s마다 BT가 지역 costmap을 한 번 지울 수 있다 (사람 층은 다음 트랙으로 바로 다시 그린다)
 RESTAURANT_PROGRESS_TIME_ALLOWANCE = 55.0
 # 식당 NavigateToPose BT (amr_bringup share/behavior_trees). 바깥 복구는 지역 costmap 지우기 + 1 s 대기뿐: 회전·후진·5 s 대기는
 # 사다리 풀기와 겹쳐 뺐다 (파일 머리말). 그래서 progress checker 55 s가 사다리 중에 와도 움직임 명령이 끼어들지 않는다
@@ -330,7 +329,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     global_costmap[RESTAURANT_LANE_LAYER] = {
         'plugin': 'amr_nav2_plugins::LaneCostLayer', 'enabled': True, 'mask_yaml': RESTAURANT_LANE_MASK}
     # 사람 층 (식당 사람 층 블록): 로컬만, 팽창 층 바로 앞. 전역에는 그리지 않는다 (12/3 설계 U5: 잠깐 선 손님에도 멀리 돌고
-    # 1 Hz 재계획마다 길이 흔들리며 가짜 사람이 전역 경로까지 흔든다. 서서 막은 손님은 로컬이 막고, 오래면 사다리 표시가 돌린다)
+    # 1 Hz 재계획마다 길이 흔들리며 가짜 사람이 전역 경로까지 흔든다. 서서 막은 손님은 로컬이 막고 로봇은 기다린다)
     local.update(restaurant_people_layer(base_local['plugins']))
     # critic 팽창 값은 실제로 뜨는 local_costmap 값(원본 yaml + 이 프로필 오버레이를 합친 것)에서 읽는다.
     # 원본만 읽으면 프로필이 inflation_layer를 바꿀 때 critic이 옛 값으로 비용을 거리로 되돌린다
