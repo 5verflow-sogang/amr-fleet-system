@@ -349,6 +349,10 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'max_angular_accel': RESTAURANT_ANGULAR_ACCEL,
             'angular_dist_threshold': _SHIM_ANGULAR_DIST_THRESHOLD,
             'angular_disengage_threshold': _SHIM_ANGULAR_DISENGAGE_THRESHOLD,
+            # 경로 앞 점을 xy 허용 거리에서 본다(기본 0.5 m). shim은 그만큼 앞 점이 없으면 MPPI에 넘기는데, 0.5면
+            # xy 허용(0.25) ~ 0.5 m 사이에서 방향을 잡아 주는 것이 없다: 목표를 등진 로봇에 MPPI(vx_min 0)는 거의 0만 낸다
+            # (12/3 기준선 aisle2 amr_02, 목표 0.31 m 앞 60 s). 같은 거리로 두면 그 사이도 90° 넘게 틀어지면 서서 돈다
+            'forward_sampling_distance': goal_checker['xy_goal_tolerance'],
             # MPPI가 목표 방향을 보기 시작하는 거리 = shim이 넘겨받는 거리(goal_checker xy 허용). 더 멀면(Nav2 기본 0.5 m)
             # 위치에 닿기 전 제자리에서 목표 방향부터 맞추고, 들어온 방향과 반대인 자리는 목표가 등 뒤에 남아 뒤로 못 가는
             # MPPI(vx_min 0)가 0만 낸다 (12/3 integ1: amr_01이 wait_1 31 cm 앞에서 약 400 s(벽시계) 섬, 후진 복구로 풀림)

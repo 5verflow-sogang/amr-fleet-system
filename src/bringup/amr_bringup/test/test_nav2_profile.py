@@ -508,6 +508,16 @@ def test_shim_start_rotation_only_when_path_is_behind(nav2_params):
     assert 0 < follow['angular_disengage_threshold'] < follow['angular_dist_threshold']
 
 
+def test_shim_samples_path_down_to_goal_tolerance(nav2_params):
+    # 방향을 잡아 주는 것에 빈틈이 없게: shim은 경로 위 forward_sampling_distance 앞 점이 없으면(남은 경로가 더 짧으면)
+    # MPPI에 넘긴다 (Humble 1.1.20 "Unable to find a sampling point ... passing off"). 그 거리가 xy 허용보다 길면
+    # xy 허용 ~ 그 거리 사이는 shim 출발 회전도, shim 목표 방향 회전도, MPPI 목표 방향도 없다.
+    # 12/3 기준선 aisle2 amr_02: 목표 0.31 m 앞에서 목표를 등지고(약 100°) 서서 MPPI가 0.08 rad/s만 내다 60 s
+    follow = _restaurant_follow(nav2_params)
+    xy_tol = nav2_params['controller_server']['ros__parameters']['general_goal_checker']['xy_goal_tolerance']
+    assert follow['forward_sampling_distance'] == pytest.approx(xy_tol)
+
+
 def test_mppi_goal_heading_only_inside_goal_tolerance(nav2_params):
     # 위치 먼저, 방향은 나중: MPPI가 목표 방향을 보는 거리 <= shim이 넘겨받는 거리(goal_checker xy 허용).
     # 더 멀면 들어온 방향과 반대인 자리(대기 wait_1~5: 북쪽으로 들어와 남쪽을 본다)에서 위치에 닿기 전 제자리에서
