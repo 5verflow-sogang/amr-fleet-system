@@ -10,7 +10,7 @@ import yaml
 from amr_gazebo.obstacle_motion import (
     ROBOT_LENGTH, ROBOT_WIDTH, YIELD_DISTANCE, YIELD_PATIENCE_S, YIELD_SIDE_MARGIN, ObstacleMotion, blocks_path,
     body_twist,
-    catmull_rom, segment_box_distance)
+    catmull_rom, height_hold, segment_box_distance)
 
 CONFIG = os.path.join(os.path.dirname(__file__), '..', 'config', 'dynamic_obstacles.yaml')
 DT = 0.05
@@ -98,6 +98,13 @@ def test_catmull_rom_hits_points_and_spacing():
         assert min(math.dist(p, c) for c in curve) < 1e-9
     gaps = [math.dist(a, b) for a, b in zip(curve, curve[1:])]
     assert max(gaps) < 0.7
+
+
+def test_height_hold_pulls_a_lifted_or_sunk_body_back_to_its_first_height():
+    # 손님끼리 부딪혀 0.40 m 뜬 몸은 내려오고, 가라앉은 몸은 올라오고, 제자리면 0 (속도는 0.3 m/s로 자름)
+    assert height_hold(0.40, 0.0) == pytest.approx(-0.3)
+    assert height_hold(-0.05, 0.0) == pytest.approx(0.1)
+    assert height_hold(0.02, 0.02) == 0.0
 
 
 def test_body_twist():

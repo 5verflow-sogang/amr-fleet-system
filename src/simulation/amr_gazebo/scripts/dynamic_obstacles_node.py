@@ -24,7 +24,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
-from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, parse_yield_overrides
+from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, height_hold, parse_yield_overrides
 
 # 다른 노드 장애물 odom 토픽을 찾는 주기 [s]
 PEER_DISCOVERY_S = 2.0
@@ -84,6 +84,9 @@ class DynamicObstacles(Node):
         master = random.Random(seed or None)
         self._motions = {}
         self._pose = {}
+        # 높이 (odometry dimensions 3): 처음 받은 높이를 기준으로 붙잡는다 (height_hold)
+        self._z = {}
+        self._z0 = {}
         self._pose_ns = {}     # id → 마지막으로 받은 시각 [ns] (다른 노드 장애물이 사라지면 빼려고)
         self._cmd_pub = {}
         for spec in specs:
@@ -133,6 +136,8 @@ class DynamicObstacles(Node):
     def _on_odom(self, oid: str, msg: Odometry):
         p = msg.pose.pose
         self._pose[oid] = (p.position.x, p.position.y, _yaw(p.orientation))
+        self._z[oid] = p.position.z
+        self._z0.setdefault(oid, p.position.z)
         self._pose_ns[oid] = self.get_clock().now().nanoseconds
 
     def _discover_peers(self):
@@ -198,6 +203,7 @@ class DynamicObstacles(Node):
             bx, by, wz = body_twist(vx, vy, yaw)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
+            t.linear.z = height_hold(self._z.get(oid, 0.0), self._z0.get(oid, 0.0))
             self._cmd_pub[oid].publish(t)
 
     def stop_all(self):
