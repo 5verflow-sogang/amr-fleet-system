@@ -7,8 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from harness.batch import (append_log, free_slots, parse_conditions, parse_slots, pending,  # noqa: E402
-                           read_log, running, with_ref)
+from harness.batch import (append_log, fetch_plan, free_slots, pair_conditions, parse_conditions,  # noqa: E402
+                           parse_key, parse_seeds, parse_slots, pending, read_log, running, seed_batches,
+                           slots_used_by_others, with_ref)
 
 LIST = """
 # 중앙집중 지연 스윕
@@ -95,3 +96,61 @@ def test_dispatch_failure_counts_as_attempt(tmp_path):
     log = read_log(log_path)
     assert k0 not in [c.key for c in pending(conds, log, retries=1)]
     assert running(log) == {}
+
+
+def test_parse_slots_c_and_s():
+    assert parse_slots('c1,c2') == ['c1', 'c2']
+    assert parse_slots('s1') == ['s1']
+    for bad in ('b1,c1', 'a,c2', 'c1,s1', 'c3'):
+        with pytest.raises(ValueError):
+            parse_slots(bad)
+
+
+def test_slots_used_by_others():
+    runs = [
+        {'databaseId': 1, 'status': 'in_progress', 'displayTitle': 'Fleet demo_s12 · on · 슬롯 c1 (n2-16) · alswl722'},
+        {'databaseId': 2, 'status': 'pending', 'displayTitle': 'Fleet fleet_stack · x · 슬롯 a (n2d-16) · wjddlwls'},
+        {'databaseId': 3, 'status': 'completed', 'displayTitle': 'Fleet demo_s11 · off · 슬롯 c2 (n2-16) · alswl722'},
+        {'databaseId': 4, 'status': 'queued', 'displayTitle': 'Fleet restaurant_soak · s · 슬롯 s1 (n2-32 일반) · noeyish'},
+    ]
+    # 내 기록의 실행(1)은 빼고, 끝난 실행(3)도 뺀다
+    assert slots_used_by_others(runs, mine=['1']) == {'a', 's1'}
+    assert slots_used_by_others(runs, mine=[]) == {'c1', 'a', 's1'}
+
+
+def test_seed_batches_avoid_single_seed_batch():
+    assert parse_seeds('101-110') == list(range(101, 111))
+    assert parse_seeds('7') == [7]
+    assert seed_batches(list(range(101, 111)), 3) == [[101, 102, 103], [104, 105, 106], [107, 108], [109, 110]]
+    assert seed_batches(list(range(1, 10)), 3) == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+    assert seed_batches([1, 2, 3], 1) == [[1], [2], [3]]
+    for bad in ('0-3', '5-2'):
+        with pytest.raises(ValueError):
+            parse_seeds(bad)
+
+
+def test_pair_conditions_alternate_and_parse():
+    lines = pair_conditions('demo_s11', [('on', ['cost_fn=congestion']), ('off', ['cost_fn=euclidean'])],
+                            list(range(101, 108)), 3, ['duration_s=360'], fresh=True)
+    conds = parse_conditions('\n'.join(lines))                      # gcp_batch.py 입력으로 그대로 읽힌다
+    # 묶음마다 먼저 도는 조건이 바뀐다
+    assert [parse_key(c.key)[1] for c in conds] == ['on', 'off', 'off', 'on', 'on', 'off']
+    first = conds[0].args
+    assert first[:5] == ('demo_s11', '-n', '3', '--seed-base', '101') and '--fresh' in first
+    assert ('--set', 'cost_fn=congestion') == first[5:7] and 'duration_s=360' in first
+    # 7개 = 3 + 2 + 2 (끝에 1개짜리 묶음을 만들지 않는다). 짝은 같은 seed 묶음
+    assert [c.args[2:5] for c in conds[::2]] == [('3', '--seed-base', '101'), ('2', '--seed-base', '104'),
+                                                 ('2', '--seed-base', '106')]
+    assert all(conds[i].args[2:5] == conds[i + 1].args[2:5] for i in range(0, 6, 2))
+
+
+def test_parse_key_and_fetch_plan():
+    assert parse_key('demo_s12 -n 3 --seed-base 101 --set a=b --label on --ref abc') == ('demo_s12', 'on')
+    log = [
+        {'key': 'demo_s11 -n 3 --label on', 'status': 'dispatched', 'conclusion': '', 'run_id': '10'},
+        {'key': 'demo_s11 -n 3 --label on', 'status': 'completed', 'conclusion': 'success', 'run_id': '10'},
+        {'key': 'demo_s11 -n 3 --label off', 'status': 'completed', 'conclusion': 'failure', 'run_id': '11'},
+        {'key': 'demo_s11 -n 3 --label off', 'status': 'completed', 'conclusion': 'success', 'run_id': '12'},
+        {'key': 'demo_s11 -n 3 --label x', 'status': 'completed', 'conclusion': 'dispatch_failed', 'run_id': ''},
+    ]
+    assert fetch_plan(log) == [('demo_s11', 'on', '10'), ('demo_s11', 'off', '12')]

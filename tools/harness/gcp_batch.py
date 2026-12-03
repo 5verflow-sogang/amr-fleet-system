@@ -6,6 +6,9 @@ GitHub는 같은 슬롯(concurrency 그룹)에 대기 실행을 1개만 남겨�
 
     caffeinate -i python3 tools/harness/gcp_batch.py conditions.txt --slots b1,b2,b3,b4 --ref dev
     python3 tools/harness/gcp_batch.py conditions.txt --slots b1,b2 --ref dev --dry-run   # 넣을 순서만 본다
+    # 켬·끔 짝 (pair_conditions.py로 만든 목록)을 16코어 c1·c2에. 커밋 SHA로 고정한다
+    caffeinate -i python3 tools/harness/gcp_batch.py s11.txt --slots c1,c2 --ref <40자리 SHA>
+    python3 tools/harness/gcp_fetch.py s11.txt.log.csv --out runs_s11      # 끝나면 이 기록의 실행만 받는다
 
 conditions.txt: 한 줄 = gcp_run.sh 인자 한 벌 (시나리오부터, --label 필수, # 주석)
     fleet_fake -n 10 --set delay_ms=0   --label central_d0
@@ -13,6 +16,7 @@ conditions.txt: 한 줄 = gcp_run.sh 인자 한 벌 (시나리오부터, --label
 
 기록: <conditions.txt>.log.csv (--log). 줄마다 이어 써서, 꺼졌다 다시 켜면 돌던 실행부터 다시 지켜보고 이어 간다.
 실패한 조건은 --retries번(기본 1) 목록 끝에서 다시 넣는다 (Spot 회수·VM 한도로 실패하는 경우).
+다른 사람 실행이 돌거나 기다리는 슬롯은 비었어도 넣지 않는다 (넣으면 GitHub가 그 사람의 대기 실행을 취소한다).
 Mac에서 돌릴 때는 caffeinate로 잠들지 않게 한다. 필요: gh (gh auth login)
 """
 
@@ -26,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from harness.batch import (append_log, attempts, free_slots, latest, parse_conditions, parse_slots,  # noqa: E402
-                           pending, read_log, running, with_ref)
+                           pending, read_log, running, slots_used_by_others, with_ref)
 
 GCP_RUN = Path(__file__).resolve().parent / 'gcp_run.sh'
 RUN_URL = re.compile(r'https://github\.com/\S+/actions/runs/(\d+)')
@@ -57,10 +61,20 @@ def run_state(repo: str, run_id: str) -> tuple[str, str]:
     return status, conclusion
 
 
+def others_busy(repo: str, log: list[dict]) -> set[str]:
+    """이 기록 밖의 실행(다른 사람·다른 목록)이 쓰거나 기다리는 슬롯. gh가 잠깐 실패하면 빈 집합 (다음 확인 때 다시)."""
+    proc = subprocess.run(['gh', 'run', 'list', '-R', repo, '--workflow', 'fleet-test.yml', '-L', '50',
+                           '--json', 'databaseId,status,displayTitle'], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return set()
+    import json
+    return slots_used_by_others(json.loads(proc.stdout or '[]'), (r['run_id'] for r in log if r.get('run_id')))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='조건 목록을 GCP 러너 슬롯에 줄 세워 돌린다')
     ap.add_argument('conditions', type=Path, help='조건 목록 (한 줄 = gcp_run.sh 인자)')
-    ap.add_argument('--slots', required=True, help='쓸 슬롯 (예: b1,b2,b3,b4). a와 b를 섞지 않는다')
+    ap.add_argument('--slots', required=True, help='쓸 슬롯 (예: b1,b2,b3,b4 또는 c1,c2). 종류가 다른 슬롯은 섞지 않는다')
     ap.add_argument('--ref', help='돌릴 코드 (줄에 --ref·--pr이 없을 때)')
     ap.add_argument('--pr', help='돌릴 PR 번호 (줄에 --ref·--pr이 없을 때)')
     ap.add_argument('--log', type=Path, help='실행 기록 CSV (기본 <conditions>.log.csv)')
@@ -87,6 +101,7 @@ def main(argv=None) -> int:
             print('  ' + ' '.join(with_ref(cond.args, args.ref, args.pr)))
         return 0
 
+    last_waiting: list[str] = []
     while True:
         # 돌고 있는 실행이 끝났는지 본다
         for slot, row in running(read_log(log_path)).items():
@@ -103,9 +118,16 @@ def main(argv=None) -> int:
         if not todo and not busy:
             break
 
+        taken = others_busy(args.repo, log) if todo else set()
+        waiting = sorted(set(free_slots(slots, busy)) & taken)
+        if waiting and waiting != last_waiting:
+            print(f'[{now()}] 슬롯 {",".join(waiting)}: 다른 실행이 쓰는 중이라 기다린다')
+        last_waiting = waiting
         for slot in free_slots(slots, busy):
             if not todo:
                 break
+            if slot in taken:
+                continue
             cond = todo.pop(0)
             attempt = attempts(log, cond.key) + 1
             run_id, url = dispatch(with_ref(cond.args, args.ref, args.pr), slot)
