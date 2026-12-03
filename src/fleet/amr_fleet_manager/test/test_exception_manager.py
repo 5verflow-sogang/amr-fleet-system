@@ -90,6 +90,16 @@ def test_robot_waiting_for_another_robot_is_left_to_traffic():
     assert [(e, a) for e, a, _ in out if e == DECIDE] == [(DECIDE, LEAVE_TO_TRAFFIC)]
 
 
+def test_traffic_decision_stays_open_and_decides_again_when_the_robot_still_stands_after_traffic():
+    # 20 s에 대치 양보에 맡김(기록 한 번) → 상대가 떠났는데도 서 있으면(정지 이유가 교통이 아님) 그때 넘기기
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 40.0, stop_reason='WAIT_ROBOT')
+    assert [(e, a, t) for e, a, t in out if e == DECIDE] == [(DECIDE, LEAVE_TO_TRAFFIC, 20.0)]
+    out = run(m, 41.0, 50.0, stop_reason='RECOVERING')
+    assert [(e, a, t) for e, a, t in out if e == DECIDE] == [(DECIDE, REQUEUE, 41.0)]
+    assert [e for e, _, _ in run(m, 51.0, 59.0, stop_reason='RECOVERING')] == []    # 한 번 정하면 끝
+
+
 def test_server_return_task_is_not_requeued():
     m = ExceptionManager(ON)
     out = run(m, 0.0, 25.0, server_task=True)
@@ -493,3 +503,20 @@ def test_adopting_a_ledger_hold_without_a_failure_report():
     assert m.has_hold('amr_01')
     assert [a.detail for a in m.staff_ack(6.0, RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), **HELD))
             if a.action == RESEND] == ['staff_ack']
+
+
+def test_loaded_wait_timeout_is_not_held_but_continues_on_the_same_robot_with_one_staff_call():
+    # 로봇 BT의 구역 허가 60 s·이동 300 s 초과는 막힘이 아니라 기다리는 중: 붙잡지 않고 바로 이어 간다
+    m = ExceptionManager(ON)
+    for i in range(0, 50):
+        two(m, float(i), loaded=True, stop_reason='WAIT_GUEST')
+    a = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='', stop_reason='IDLE')
+    acts = m.on_failure(50.0, a, 't1', loaded=True, wait_timeout=True)
+    assert [(x.event, x.action, x.detail) for x in acts] == [(FAILURE, RESEND, 'wait_timeout')]
+    assert not m.has_hold('amr_01')
+    assert m.episode('amr_01').start == 0.0                              # 같은 에피소드, 시계 그대로
+    out = []
+    for i in range(51, 200):
+        out += two(m, float(i), loaded=True, stop_reason='WAIT_GUEST')  # 다시 받아 계속 기다림
+    assert [(x.event, x.t) for x in out if x.event == STAFF_CALL] == [(STAFF_CALL, 60.0)]
+    assert [x for x in out if x.event == EPISODE_END] == []
