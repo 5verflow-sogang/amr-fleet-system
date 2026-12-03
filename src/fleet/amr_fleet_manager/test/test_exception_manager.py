@@ -1,8 +1,13 @@
-"""관제 예외 관리 (exception_manager.py) 에피소드 시계. rclpy 없이 돈다."""
+"""관제 예외 관리 (exception_manager.py) 에피소드 시계와, 켰을 때 dispatcher 실패·막힘 길. rclpy 없이 돈다."""
 
 import json
 
 import pytest
+from amr_fleet_core.assignment import RobotInfo, TaskInfo
+from amr_fleet_core.charging import Station
+
+from amr_fleet_manager.dispatcher import (ERROR_CANCELED, STATE_FAILED, STATE_IN_PROGRESS, STATE_PENDING, TYPE_RETURN,
+                                          Dispatcher, DispatcherConfig)
 from amr_fleet_manager.exception_manager import (CALL, DECIDE, EPISODE_END, EPISODE_START, FAILURE, HOLD,
                                                  LEAVE_TO_TRAFFIC, REQUEUE, STAFF_CALL, WAIT, ExceptionConfig,
                                                  ExceptionManager, RobotSnapshot)
@@ -195,3 +200,143 @@ def test_bad_config_rejected():
         ExceptionConfig(still_m=1.0, release_m=1.0)
     with pytest.raises(ValueError):
         ExceptionConfig(decide_s=70.0, call_s=60.0)
+
+
+# ---- 켰을 때 dispatcher: 실패는 같은 로봇에게 같은 목표로 다시 가지 않는다 ----
+
+WAITS = (Station('wait_1', (20.0, 1.0)),)
+
+
+def task(task_id, xy=(0.0, 0.0)):
+    return TaskInfo(task_id=task_id, task_type=0, dropoff_xy=(50.0, 50.0), pickup_xy=xy, priority=0, created=0.0)
+
+
+def robot(robot_id, xy=(0.0, 0.0), mode=0):
+    return RobotInfo(robot_id=robot_id, xy=xy, battery_percent=100.0, mode=mode)
+
+
+def _loaded_failure(d):
+    """amr_01이 t1을 싣고 가다 (40, 40)에서 실패했다. amr_02는 픽업 자리 옆에 비어 있다."""
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1'))
+    assert [(c.robot_id, c.task_id) for c in d.assign(0.0)[0]] == [('amr_01', 't1')]
+    for p in ('move_to_pickup', 'docking', 'loading', 'move_to_dropoff'):
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 2.0)
+    d.update_robot(robot('amr_01', (40.0, 40.0), mode=1), 't1', 2.0)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=3.0, phase='move_to_dropoff')
+    d.update_robot(robot('amr_01', (40.0, 40.0)), '', 3.0)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 3.0)
+
+
+def test_loaded_failure_is_held_on_its_robot_and_not_resent_until_it_moves():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, idle_return_s=10.0))
+    _loaded_failure(d)
+    held = d.held_task('amr_01')
+    assert held is not None and held.info.task_id == 't1' and held.held
+    for now in (3.0, 10.0, 30.0, 100.0):
+        d.update_robot(robot('amr_01', (40.0, 40.0)), '', now)
+        d.update_robot(robot('amr_02', (0.5, 0.0)), '', now)
+        assert d.plan_charging(now) == []                            # 실은 로봇에게 복귀도 내지 않는다 (짐을 잊는다)
+        assert d.assign(now)[0] == []                                # 같은 목표 재전송 없음, 다른 로봇에게도 안 감
+    # 로봇이 나아갔다(예외 관리 에피소드 끝): 같은 로봇에게 새 명령 번호로 다시 낸다
+    assert d.release_hold('amr_01')
+    [again] = d.assign(101.0)[0]
+    assert (again.robot_id, again.task_id) == ('amr_01', 't1')
+
+
+def test_old_behavior_resends_the_loaded_task_to_the_same_robot_when_disabled():
+    d = Dispatcher(DispatcherConfig())
+    _loaded_failure(d)
+    assert d.held_task('amr_01') is None
+    assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == [('amr_01', 't1')]
+
+
+def test_unloaded_failure_goes_to_the_queue_and_the_failed_robot_waits_to_move():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1', (5.0, 0.0)))
+    d.assign(0.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase='move_to_pickup')
+    d.update_robot(robot('amr_01', mode=1), 't1', 1.0)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0, phase='move_to_pickup')
+    d.update_robot(robot('amr_01'), '', 2.0)
+    assert (d.tasks['t1'].state, d.tasks['t1'].failures) == (STATE_PENDING, 1)
+    # 실패한 로봇에게는 같은 작업을 다시 주지 않고 대기 자리 복귀를 낸다
+    [ret] = d.plan_charging(2.0)
+    assert (ret.robot_id, ret.task_type) == ('amr_01', TYPE_RETURN)
+    assert [(c.robot_id, c.task_id) for c in d.assign(2.0)[0]] == [('amr_01', ret.task_id)]
+    d.update_robot(robot('amr_02', (6.0, 0.0)), '', 3.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == [('amr_02', 't1')]
+
+
+def test_server_return_failure_is_not_resent_when_enabled():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, failed_retries=1))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1', (5.0, 0.0)))
+    d.assign(0.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase='move_to_pickup')
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0, phase='move_to_pickup')
+    d.update_robot(robot('amr_01'), '', 2.0)
+    [ret] = d.plan_charging(2.0)
+    d.assign(2.0)
+    d.on_status(ret.task_id, 'amr_01', STATE_FAILED, now=5.0)
+    d.update_robot(robot('amr_01'), '', 5.0)
+    assert d.tasks[ret.task_id].state == STATE_FAILED                # 같은 복귀를 다시 내지 않는다
+    assert 'amr_01' in d.quarantine                                  # 복귀도 못 가면 갇힘 격리 (예전과 같은 길)
+
+
+def test_stall_s_does_not_act_when_the_manager_owns_it():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, stall_s=60.0, wait_stations=WAITS))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1', (5.0, 0.0)))
+    d.assign(0.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=0.0, phase='move_to_pickup')
+    for i in range(0, 200):
+        d.update_robot(robot('amr_01', mode=1), 't1', float(i))
+        assert d.stalled_cancels(float(i)) == []
+    assert d.stalled_loaded() == {}
+
+
+def test_manager_requeue_reuses_the_stall_cancel_path():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1', (5.0, 0.0)))
+    d.assign(0.0)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=0.0, phase='move_to_pickup')
+    d.update_robot(robot('amr_01', mode=1), 't1', 20.0)
+    cancel = d.request_requeue('amr_01', 20.0)
+    assert (cancel.robot_id, cancel.task_id, cancel.first) == ('amr_01', 't1', True)
+    assert d.request_requeue('amr_01', 20.5) is None                 # 이미 취소 중
+    [resend] = d.stalled_cancels(21.0)                               # 확인 전에는 같은 번호로 다시
+    assert (resend.assignment_id, resend.first) == (cancel.assignment_id, False)
+    d.on_status('t1', 'amr_01', STATE_FAILED, ERROR_CANCELED, now=21.5)
+    assert (d.tasks['t1'].state, d.tasks['t1'].failures) == (STATE_PENDING, 0)
+    assert d.proving_robots() == {'amr_01': (0.0, 0.0)} and d.stall_count == 1
+
+
+def test_manager_requeue_refuses_loaded_or_server_tasks():
+    d = Dispatcher(DispatcherConfig(exception_manager=True))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1'))
+    d.assign(0.0)
+    for p in ('move_to_pickup', 'loading', 'move_to_dropoff'):
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
+    assert d.request_requeue('amr_01', 20.0) is None
+    assert d.request_requeue('nobody', 20.0) is None
+
+
+def test_loaded_failure_is_not_counted_toward_quarantine_so_the_hold_survives():
+    # 같은 자리 연속 실패 격리가 걸리면 붙잡기가 풀려 다른 로봇이 픽업부터 다시 한다 (짐은 1호에 실린 채)
+    d = Dispatcher(DispatcherConfig(exception_manager=True, stuck_after_failures=1))
+    _loaded_failure(d)
+    assert 'amr_01' not in d.quarantine and d.held_task('amr_01') is not None
+    assert d.assign(3.0)[0] == []
+
+
+def test_held_task_goes_to_the_queue_if_its_robot_dies():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, reclaim_timeout_s=5.0))
+    _loaded_failure(d)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 20.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(20.0)[0]] == [('amr_02', 't1')]
+    assert d.tasks['t1'].held is False
