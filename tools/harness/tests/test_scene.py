@@ -116,6 +116,19 @@ def test_guests_yaml_is_accepted_by_obstacle_motion():
     assert fixed.step((1.0, 1.0), robots={'amr_01': (1.4, 1.0, 0.0, 0.3)}, t=1.0) == (0.0, 0.0)
 
 
+def test_path_guest_yield_on_passes_to_obstacle_motion():
+    # 안 비키고 걸어오는 손님 (12/3 어려운 운용판 재현): yield_on·stubborn_s를 obstacle_motion까지 넘긴다
+    s = scene.load_scene(base_scene(guests=[
+        {'pose': [3, 1], 'mode': 'path', 'path': [[3, 1], [3, -2]], 'yield_on': 'never', 'stubborn_s': 90},
+    ]))
+    obs = scene.guests_yaml(s)['obstacles']
+    assert (obs[0]['yield_on'], obs[0]['stubborn_s']) == ('never', 90.0)
+    assert ObstacleMotion(obs[0], random.Random(1)).yield_on == 'never'
+    with pytest.raises(ValueError, match='yield_on'):
+        scene.load_scene(base_scene(guests=[{'pose': [3, 1], 'mode': 'path', 'path': [[3, 1], [3, 0]],
+                                             'yield_on': 'sometimes'}]))
+
+
 def test_launch_args_without_fleet_and_with_guests():
     s = scene.load_scene(base_scene(guests=[{'pose': [1, 1]}]))
     args = scene.launch_args(s, '/r/scene', 3, '/m/restaurant_gt.yaml')

@@ -165,6 +165,13 @@ def load_scene(scene: dict, name: str = '') -> dict:
             if 'trigger_within_m' in g:
                 gg['trigger_within_m'] = float(g['trigger_within_m'])
                 gg['trigger_robot'] = g.get('trigger_robot', 'amr_01')
+            # 로봇 앞에서 비키는 법 (obstacle_motion yield_on): patience(기본)·announce·never, stubborn_s면 그만큼 버틴 뒤 비킴
+            if 'yield_on' in g:
+                if g['yield_on'] not in ('patience', 'announce', 'never'):
+                    raise ValueError(f"guests[{i}].yield_on은 patience·announce·never 중 하나: {g['yield_on']!r}")
+                gg['yield_on'] = g['yield_on']
+                if 'stubborn_s' in g:
+                    gg['stubborn_s'] = float(g['stubborn_s'])
         if 'leave' in g:
             lv = g['leave']
             if mode != 'fixed':
@@ -213,6 +220,9 @@ def guests_yaml(scene: dict) -> dict:
         else:
             spec.update({'pattern': 'straight', 'once': True, 'speed_range_mps': [g['speed'], g['speed']],
                          'waypoints': [{'x': p[0], 'y': p[1]} for p in g['path']]})
+            for key in ('yield_on', 'stubborn_s'):
+                if key in g:
+                    spec[key] = g[key]
             if 'trigger_within_m' in g:
                 p0 = g['path'][0]
                 spec['start_trigger'] = {'robot': g['trigger_robot'], 'x': p0[0], 'y': p0[1],
