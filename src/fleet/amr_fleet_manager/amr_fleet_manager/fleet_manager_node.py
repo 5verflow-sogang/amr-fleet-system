@@ -246,10 +246,16 @@ class FleetManager(Node):
                 release_m=self.declare_parameter('exception_manager.release_m', 1.0).value,
                 decide_s=self.declare_parameter('exception_manager.decide_s', 20.0).value,
                 call_s=self.declare_parameter('exception_manager.call_s', 60.0).value,
-                low_battery_percent=self.declare_parameter('exception_manager.low_battery_percent', 30.0).value,
+                low_battery_percent=self.declare_parameter('exception_manager.low_battery_percent', 15.0).value,
                 retry_first_s=self.declare_parameter('exception_manager.retry_first_s', 10.0).value,
                 retry_max_s=self.declare_parameter('exception_manager.retry_max_s', 60.0).value,
                 done_grace_s=self.declare_parameter('exception_manager.done_grace_s', 5.0).value))
+            low = self._exceptions.config.low_battery_percent
+            charge_low = self._dispatcher.config.charge.low_percent
+            if self._dispatcher.config.charging_enabled and low > 0 and low >= charge_low:
+                # 자동 충전 기준 이상이면 충전하러 가는 정상 로봇이 잠깐 설 때마다 직원을 부른다 (12/3 B-v3 어려운 판 5호 2번)
+                raise ValueError(f'exception_manager.low_battery_percent({low:g})는 charging.low_percent({charge_low:g})보다 '
+                                 '작아야 한다: 그 사이는 로봇이 스스로 충전하러 가는 정상 구간')
         self._charge_waiting: list[str] = []
         self._stuck: set[str] = set()
         self._stalled_loaded: set[str] = set()

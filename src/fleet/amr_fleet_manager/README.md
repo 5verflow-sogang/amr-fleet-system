@@ -363,7 +363,7 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 | `exception_manager.release_m` | `1.0` | 에피소드 시작점에서 이만큼 [m] 나아가야 끝 |
 | `exception_manager.decide_s` | `20.0` | 에피소드 시작부터 판단 한 번 [s] |
 | `exception_manager.call_s` | `60.0` | 에피소드 시작부터 직원 호출 [s]. 판단으로 되돌리지 않는다 |
-| `exception_manager.low_battery_percent` | `30.0` | 막힌 로봇 배터리가 이 값 이하면 바로 직원 호출 (%). 0이면 끔 |
+| `exception_manager.low_battery_percent` | `15.0` | 막힌 로봇 배터리가 이 값 이하면 바로 직원 호출 (%). 0이면 끔. 자동 충전을 켜면 `charging.low_percent`보다 작아야 한다 (그 사이는 스스로 충전하러 가는 정상 구간) |
 | `assignment.cost_fn` | `euclidean` | 할당 비용. `euclidean` / `congestion`(직선 거리 + 혼잡 구역 통과 벌점, `amr_fleet_core.make_congestion_cost`). `congestion`이면 `/fleet/congestion`을 구독하고, 아직 못 받았거나 `congestion_timeout_s` 넘게 끊기면 `euclidean`으로 할당한다. `assignments.csv`의 `cost_fn` 열에 호출마다 실제로 쓴 쪽이 남는다. launch 인자 `cost_fn`. `load_balance`는 할당 수를 먼저 보고 비용은 동률일 때만 봐서 혼잡도가 거의 안 먹힌다(시연은 `nearest`·`hungarian`) |
 | `assignment.congestion_weight` | `3.0` | 혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다. 시간으로 보면 (평소 속도 / 혼잡 구역 속도 − 1)이고, 속도 필터 55%만이면 0.8이다. 3.0은 멈춤·우회까지 감안한 시연용 값으로, 켬/끔 측정으로 다시 정한다. launch 인자 `congestion_weight` |
 | `assignment.congestion_timeout_s` | `3.0` | 혼잡도를 이 시간 동안 못 받으면 `euclidean`으로 돌아간다 (실제 시간, s). 혼잡도 노드가 죽었을 때 마지막 값으로 계속 벌점을 주지 않게 |

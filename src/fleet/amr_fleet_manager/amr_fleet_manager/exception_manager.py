@@ -82,8 +82,9 @@ class ExceptionConfig:
     decide_s: float = 20.0
     # 에피소드 시작부터 직원 호출 [s] (판단으로 되돌리지 않는다)
     call_s: float = 60.0
-    # 막힌 로봇의 배터리가 이 값 [%] 이하면 바로 직원 호출. 0 이하면 끈다
-    low_battery_percent: float = 30.0
+    # 막힌 로봇의 배터리가 이 값 [%] 이하면 바로 직원 호출. 0 이하면 끈다. 자동 충전 기준(charging.low_percent, 식당 30)보다
+    # 낮아야 한다 - 그 사이는 로봇이 스스로 충전하러 가는 정상 구간이라 잠깐 설 때마다 부르게 된다 (12/3 B-v3 어려운 판)
+    low_battery_percent: float = 15.0
     # 짐 실은 작업 실패 뒤 다시 내기 간격 [s]: 처음 retry_first_s, 그 뒤 두 배씩 retry_max_s까지
     retry_first_s: float = 10.0
     retry_max_s: float = 60.0

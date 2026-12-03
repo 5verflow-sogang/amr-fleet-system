@@ -117,9 +117,18 @@ def test_staff_call_once_at_sixty_seconds_not_reset_by_the_decision():
 
 def test_low_battery_stuck_robot_calls_staff_at_once():
     m = ExceptionManager(ON)
-    out = run(m, 0.0, 70.0, battery_percent=25.0)
+    out = run(m, 0.0, 70.0, battery_percent=12.0)
     calls = [(a, t) for e, a, t in out if e == STAFF_CALL]
     assert calls == [(CALL, 3.0)]                                    # 에피소드가 열리자마자, 한 번만
+
+
+def test_battery_in_self_charging_range_waits_for_the_usual_sixty_seconds():
+    # 자동 충전 기준(식당 30 %) 밑이라도 기본 기준(15 %) 위면 로봇이 스스로 충전하러 가는 정상 구간: 잠깐 설 때마다 부르지 않는다
+    # (12/3 B-v3 어려운 판: 충전하러 가던 5호가 3 s 설 때마다 battery_low 호출 2번)
+    assert ExceptionConfig().low_battery_percent < 30.0
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 70.0, battery_percent=25.0)
+    assert [t for e, _, t in out if e == STAFF_CALL] == [60.0]
 
 
 def test_new_episode_after_advancing_can_call_again():
