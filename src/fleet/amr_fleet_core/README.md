@@ -69,10 +69,12 @@ per_m = move_per_m + idle_per_s / speed_mps        # 이동 소모 + 가는 동�
 - `energy.opportunity_gain`: 순이득 = min(쓸 수 있는 유휴 × 충전 속도, 목표 − 도착 배터리) − (이동 + 출차 + 도킹 대기 소모)
 - `ChargeConfig` 검사는 opportunity일 때만 더한다 (`low < opportunity_start ≤ 100`, 시간·계수 범위, `peaks`와 같이 못 씀)
 
-### CCTV 혼잡도 (푸드코트 명세 B)
+### CCTV 혼잡도·통행 영역·경로 시간 (푸드코트 명세 B·C)
 
 - `cctv_fusion`: 여러 고정 카메라 관측을 일대일로 합친다 (같은 카메라·먼 시각·서로의 시야(`distance_m`만큼 넓힘) 밖은 안 합침, 사슬 합치기 없음). `coverage_fraction`은 구역 중 카메라 시야 다각형이 덮는 비율
-- `congestion.CongestionTracker.update(people, observed=…)`: 관측 못 한 구역은 unknown = max(마지막 정상 값, `unknown_value`)을 평활 없이. `people_count`도 그 값에 맞춘 추정 인원(본 수는 `seen_count`). 다시 보이면 raw로 시작. `observed`를 안 주면 예전과 같다.
+- `congestion.CongestionTracker.update(people, observed=…)`: 관측 못 한 구역은 unknown = max(마지막 정상 값, `unknown_value`)을 평활 없이. `people_count`도 그 값에 맞춘 추정 인원(본 수는 `seen_count`). 다시 보이면 raw로 시작. `observed`를 안 주면 예전과 같다. `rater`로 원시 값 계산을 바꾼다
+- `walkable`: map_server 지도(PGM) → 통행 가능 칸(막힌 칸 모서리에서 clearance 넘게). `WalkableCongestion`은 raw = 0.7 × 통로에 닿는 사람 수/capacity + 0.3 × 덮인 통로 비율
+- `assignment/route.py`: `RoutePlanner`(0.2 m 격자, 8방향, 혼잡도로 감속, scipy Dijkstra 시간 지도 캐시), `make_route_time_cost` → (비용 [s], 경로 있음). 비용 이름 `route_time` (`COST_FNS`). 연결 성분을 시작할 때 구해 `reachable`(경로 있음, 혼잡도와 상관없음)·`check_stops`(정차 자리가 본 덩어리에 붙는지)에 쓴다. 통행 칸이 0개면 만들 때 ValueError
 
 ### 작업 할당 (설계 초안)
 

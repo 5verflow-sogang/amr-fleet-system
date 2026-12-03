@@ -19,10 +19,12 @@ import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, has_pickup
+from amr_fleet_core.assignment.route import RoutePlanner
 from amr_fleet_core.charging import ChargeConfig, Station
 from amr_fleet_core.energy import EnergyModel
 from amr_fleet_core.deadlock import BACK, StandoffConfig, StandoffDetector
 from amr_fleet_core.traffic import Decision, ZoneManager
+from amr_fleet_core.walkable import OccupancyMap
 from amr_msgs.msg import (ErrorInfo, FleetHeartbeat, FleetTaskTable, RobotFleetMode, RobotState, Task,
                           TaskAssignment, TaskAssignmentAck, TaskRecord, TaskStatus, ZoneCongestionArray, ZoneGrant,
                           ZoneRequest)
@@ -31,7 +33,8 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 
-from .dispatcher import TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing
+from .dispatcher import (ROUTE_WARN_INTERVAL_S, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig,
+                         Outgoing, RouteEvent)
 from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
 
@@ -88,6 +91,15 @@ def resolve_config_path(path: str, config_dir: str) -> str:
     return os.path.join(config_dir, path)
 
 
+def resolve_package_path(path: str) -> str:
+    """package://<패키지>/<경로>면 그 패키지 share 아래 파일. 그 밖은 그대로."""
+    prefix = 'package://'
+    if not path.startswith(prefix):
+        return path
+    package, _, rest = path[len(prefix):].partition('/')
+    return os.path.join(get_package_share_directory(package), rest)
+
+
 def format_charge_event(e: ChargeEvent) -> str:
     """수시 충전 결정 1건의 로그 문장 (명세 D.4: 로봇, 이유, 배터리, 충전기, 예약·해제, 취소 이유)."""
     who = f'{e.robot_id} ({e.battery:.1f} %)' if e.robot_id else ''
@@ -106,6 +118,16 @@ def format_charge_event(e: ChargeEvent) -> str:
         'clamp': f'최소 운영 대수 조정: {e.detail}',
     }
     return text.get(e.kind, f'{e.kind}: {who} {e.station} {e.detail}')
+
+
+def format_route_event(e: RouteEvent) -> str:
+    """경로 시간 비용(route_time) 경고 1건의 로그 문장."""
+    if e.kind == 'unreachable':
+        return (f'경로 없음 → 배정 보류: {e.task_id} - {e.detail} '
+                f'(같은 작업은 {ROUTE_WARN_INTERVAL_S:g} s에 한 번)')
+    if e.kind == 'fallback':
+        return f'경로 계산 한도 초과 → 직선 시간으로 대신: {e.detail}'
+    return f'{e.kind}: {e.task_id} {e.detail}'
 
 
 class FleetManager(Node):
@@ -156,6 +178,12 @@ class FleetManager(Node):
             failed_retries=self.declare_parameter('assignment.failed_retries', 1).value,
             reclaim_timeout_s=self.declare_parameter('assignment.reclaim_timeout_s', 5.0).value,
             station_clearance_m=self.declare_parameter('assignment.station_clearance_m', 1.0).value,
+            retry_loaded_on_same_robot=self.declare_parameter('assignment.retry_loaded_on_same_robot', True).value,
+            standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
+            idle_return_s=self.declare_parameter('assignment.idle_return_s', 10.0).value,
+            stuck_after_failures=self.declare_parameter('assignment.stuck_after_failures', 3).value,
+            stall_s=self.declare_parameter('assignment.stall_s', 120.0).value,
+            stuck_retry_s=self.declare_parameter('assignment.stuck_retry_s', 300.0).value,
             cost_fn=self.declare_parameter('assignment.cost_fn', 'euclidean').value,
             congestion_weight=self.declare_parameter('assignment.congestion_weight', 3.0).value,
             congestion_timeout_s=self.declare_parameter('assignment.congestion_timeout_s', 3.0).value,
@@ -201,8 +229,52 @@ class FleetManager(Node):
             aging_rate=self.declare_parameter('assignment.aging_rate', 0.0).value,
             interrupt_enabled=interrupt,
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
+            route_service_s=self.declare_parameter('assignment.route.service_s', 0.0).value,
+            route_budget_s=self.declare_parameter('assignment.route.budget_s', 0.2).value,
         ))
+        # 경로 시간 비용 (cost_fn route_time, 명세 C.2): 정적 지도를 읽어 경로 계획기를 넣는다
+        if self._dispatcher.config.cost_fn == 'route_time':
+            map_file = self.declare_parameter('assignment.route.map_file', '').value
+            if not map_file:
+                raise ValueError('cost_fn route_time에는 assignment.route.map_file(정적 지도 yaml)이 필요하다 '
+                                 '(식당: extra_params_file에 fleet_manager_route.yaml을 더한다)')
+            map_file = resolve_package_path(map_file)
+            try:
+                planner = RoutePlanner(
+                    OccupancyMap.from_yaml(map_file),
+                    clearance_m=self.declare_parameter('assignment.route.clearance_m', 0.32).value,
+                    cell_m=self.declare_parameter('assignment.route.cell_m', 0.2).value,
+                    speed_mps=self.declare_parameter('assignment.route.speed_mps', 0.5).value,
+                    min_speed_mps=self.declare_parameter('assignment.route.min_speed_mps', 0.1).value,
+                    slowdown=self.declare_parameter('assignment.route.slowdown', 0.45).value,
+                    snap_m=self.declare_parameter('assignment.route.snap_m', 1.0).value)
+            except ValueError as e:
+                # 통행 칸 0개면 어떤 작업도 배정되지 않으므로 시작하지 않는다
+                raise ValueError(f'경로 시간 비용 지도 {map_file}: {e}') from e
+            self._dispatcher.set_route_planner(planner)
+            self.get_logger().info(
+                f'경로 시간 비용: 지도 {map_file}, 통행 칸 {planner.nodes}개 ({planner.cell:g} m, 덩어리 '
+                f'{planner.components}개, 본 덩어리 {planner.main_nodes}칸), 속도 '
+                f'{planner.speed:g} m/s × (1 − {planner.slowdown:g} × 혼잡도), 계산 한도 '
+                f'{self._dispatcher.config.route_budget_s:g} s (넘으면 직선 시간)')
+            # 정차 자리(스테이션 파일)가 본 덩어리에 붙는지. 지도·clearance_m이 바뀌어 통로가 끊겨도 알 수 있게
+            stops = {name: pose[:2] for name, pose in stations.items()}
+            problems = planner.check_stops(stops)
+            if problems:
+                self.get_logger().warn(
+                    f'경로 지도 본 덩어리에 안 붙는 정차 자리 {len(problems)}곳 ({stations_file}, 그 자리로 가는 작업은 '
+                    '배정되지 않는다): ' + '; '.join(problems))
+            elif stops:
+                far = max(planner.attach(xy)[1] for xy in stops.values())
+                self.get_logger().info(
+                    f'정차 자리 {len(stops)}곳 모두 본 덩어리에 붙음 (가장 먼 것 {far:.2f} m, {stations_file})')
+            if self._dispatcher.config.battery_weight > 0:
+                self.get_logger().warn(
+                    f'assignment.battery_weight {self._dispatcher.config.battery_weight:g}: route_time 비용은 초 [s]인데 '
+                    '배터리 항은 m 단위로 더한다. 단위가 달라 같이 켜지 않는다')
         self._charge_waiting: list[str] = []
+        self._stuck: set[str] = set()
+        self._stalled_loaded: set[str] = set()
         # 수시 충전 로그: 같은 경고(unreachable·shortage)는 로봇마다 30 s에 한 번, 수요 요약은 바뀔 때만
         self._event_logged: dict[tuple[str, str], float] = {}
         self._demand_logged = None
@@ -247,7 +319,7 @@ class FleetManager(Node):
         # 하이브리드: 서버와 끊겨 분산 모드로 도는 로봇 (amr_fleet_decentralized, architecture.md 5-2절)
         self.create_subscription(RobotFleetMode, '/fleet/robot_modes', self._on_robot_mode, qos)
         # 혼잡도 반영 할당 (식당 시연 1-1, api.md 4-5절). 끈 쪽은 구독하지 않아 켬/끔 조건이 섞이지 않는다
-        if self._dispatcher.config.cost_fn == 'congestion':
+        if self._dispatcher.config.cost_fn in ('congestion', 'route_time'):
             self.create_subscription(ZoneCongestionArray, '/fleet/congestion', self._on_congestion, qos)
 
         # 재전송·heartbeat 주기는 네트워크 쪽 시간이라 use_sim_time과 상관없이 실제 시간으로 잰다
@@ -320,6 +392,11 @@ class FleetManager(Node):
             battery_percent=msg.battery_percent,
             mode=msg.mode,
         )
+        # 구역 허가 대기열에 선 로봇은 멈춰 있는 게 정상이다 (안 움직이는 로봇 판정 stall_s에서 뺀다)
+        if any(msg.robot_id in self._zones.queue(z) for z in self._zones.zone_ids):
+            self._dispatcher.zone_waiting.add(msg.robot_id)
+        else:
+            self._dispatcher.zone_waiting.discard(msg.robot_id)
         self._dispatcher.update_robot(info, msg.current_task_id, self._now_sec())
         if self._standoff is not None:
             busy = msg.mode == RobotState.MODE_BUSY
@@ -465,19 +542,29 @@ class FleetManager(Node):
             self._send_cancel(command)
         for command in self._dispatcher.interrupt_low_battery(now):
             self._send_cancel(command, interrupt=True)
+        for command in self._dispatcher.stalled_cancels(now):
+            self._send_cancel(command, stalled=True)
+        loaded = self._dispatcher.stalled_loaded()
+        for robot_id in sorted(set(loaded) - self._stalled_loaded):
+            x, y = loaded[robot_id]
+            self.get_logger().error(
+                f'{robot_id}: 짐을 실은 채 {self._dispatcher.config.stall_s:.0f} s 넘게 안 움직인다 ({x:.2f}, {y:.2f}). '
+                '실은 작업은 취소하지 않는다')
+        self._stalled_loaded = set(loaded)
 
     def _attach(self, order: ChargeTask):
         """서버가 만든 충전·복귀 작업에 Task 메시지를 붙인다. 수시 충전의 충전 예약은 ChargeEvent로 따로 남긴다."""
         self._dispatcher.tasks[order.task_id].payload = self._charge_task(order)
         if order.task_type != TYPE_CHARGE or not self._dispatcher.opportunity:
-            kind = '충전' if order.task_type == TYPE_CHARGE else '충전 뒤 복귀'
+            kind = '충전' if order.task_type == TYPE_CHARGE else '대기 위치 복귀'
             self.get_logger().info(f'{kind}: {order.robot_id} → {order.station} ({order.task_id})')
 
-    def _send_cancel(self, command: Outgoing, interrupt: bool = False):
+    def _send_cancel(self, command: Outgoing, interrupt: bool = False, recall: bool = False,
+                     stalled: bool = False):
         """작업 취소 (TaskAssignment ACTION_CANCEL, 재전송은 같은 번호).
 
-        피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 또는 배터리 부족 인터럽트(3단계)로 놓게 할
-        픽업 전 배송 작업. 로봇은 FAILED + ASSIGN_CANCELED를 보고한다.
+        피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 배터리 부족 인터럽트(3단계)로 놓게 할
+        픽업 전 배송 작업, 또는 큐의 작업을 맡기려고 끊는 대기 위치 복귀(recall). 로봇은 FAILED + ASSIGN_CANCELED를 보고한다.
         """
         msg = TaskAssignment()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -491,6 +578,13 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'배터리 부족 인터럽트: {command.robot_id} {robot.info.battery_percent:.1f} % < 필요 '
                 f'{need:.1f} %, 픽업 전 {command.task_id} 취소')
+        elif command.first and stalled:
+            self.get_logger().warn(
+                f'안 움직이는 로봇: {command.robot_id}가 {self._dispatcher.config.stall_s:.0f} s 넘게 '
+                f'{self._dispatcher.config.stuck_release_m:g} m 안에 있다. 픽업 전 {command.task_id}를 취소해 큐로 되돌리고 '
+                '대기 위치로 보내 본다')
+        elif command.first and recall:
+            self.get_logger().info(f'복귀 중 호출: {command.robot_id} 복귀 취소 ({command.task_id}), 큐의 작업을 맡긴다')
         elif command.first and not self._dispatcher.opportunity:
             self.get_logger().info(f'피크 중 짧은 충전: {command.robot_id} 충전 끝냄 ({command.task_id})')
         self._assignment_pub.publish(msg)
@@ -542,6 +636,11 @@ class FleetManager(Node):
         commands, rows = self._dispatcher.assign(now, aging_now=now)
         if rows and self._log is not None:
             self._log.write(stamp_to_sec(self.get_clock().now().to_msg()), rows)
+        if self._dispatcher.route_events:
+            # route_time 경고 (경로 없음·직선 시간 대체). 간격은 dispatcher가 둔다
+            events, self._dispatcher.route_events = self._dispatcher.route_events, []
+            for e in events:
+                self.get_logger().warn(format_route_event(e))
         if self._dispatcher.opportunity:
             # 수시 충전: 일반 업무를 맡긴 뒤 수요를 보고 회수·기회 충전을 정한다 (dispatcher 순서 주석)
             for order in self._dispatcher.plan_opportunity(now):
@@ -552,6 +651,21 @@ class FleetManager(Node):
             for command in self._dispatcher.charge_cancels(now):
                 self._send_cancel(command)
             self._log_charge_events()
+        for command in self._dispatcher.recall_returns(now):
+            self._send_cancel(command, recall=True)
+        stuck = self._dispatcher.stuck_robots()
+        for robot_id in sorted(set(stuck) - self._stuck):
+            x, y = stuck[robot_id]
+            self.get_logger().error(
+                f'{robot_id}: 대기 위치 복귀가 실패했거나 같은 자리에서 작업이 연달아 실패했다 ({x:.2f}, {y:.2f}). '
+                '갇힌 것으로 보고 움직일 때까지 작업을 주지 않는다')
+        proving = self._dispatcher.proving_robots()
+        for robot_id in sorted(self._stuck - set(stuck)):
+            if robot_id in proving:
+                self.get_logger().warn(f'{robot_id}: 격리한 지 오래됐다. 대기 위치 복귀로 움직일 수 있는지 다시 본다')
+            else:
+                self.get_logger().warn(f'{robot_id}: 다시 움직였다. 작업 배정 후보로 되돌린다')
+        self._stuck = set(stuck)
 
     def _resend(self):
         now = self._now_sec()

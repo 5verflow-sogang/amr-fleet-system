@@ -30,6 +30,9 @@ _RESTAURANT_CLEARANCE_COMMON_LENGTH = True
 # 따라가다 t01 동쪽 의자 몇 cm 옆에서 DWA가 궤적을 못 찾아 105 s 섰다. 0.85면 통로 반폭(0.825)까지 비용이 남아
 # 가운데가 가장 싸다 (가운데 47, 0.24 m 옆 98). 폭 1.0 m 통로 가운데 비용은 그대로 126이다 (반폭 0.5 m가 0.55 안)
 _RESTAURANT_INFLATION_RADIUS = 0.85
+# DWA 탈출(장애물 0.20 m 안에서 이 시간 [s] 못 움직이면 느리게 물러난다, nav2_params.yaml DWA.escape_after_s)은 식당만 켠다.
+# 의자·테이블에 2~8 cm로 붙은 로봇이 몇 시간 섰다 (11/30 restaurant_soak). 물류센터 Nav KPI는 이 동작 없이 쟀다
+_RESTAURANT_ESCAPE_AFTER_S = 3.0
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
@@ -66,6 +69,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             'footprint_half_width': _RESTAURANT_HALF_WIDTH,
             'max_v': _RESTAURANT_MAX_V,
             'clearance_common_length': _RESTAURANT_CLEARANCE_COMMON_LENGTH,
+            'escape_after_s': _RESTAURANT_ESCAPE_AFTER_S,
         },
     }
 

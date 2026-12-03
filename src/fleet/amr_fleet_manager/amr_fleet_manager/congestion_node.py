@@ -14,6 +14,9 @@
 robots를 주면 로봇마다 keepout 마스크(/<로봇>/congestion_mask)와 필터 정보(/<로봇>/congestion_keepout_info)를 따로 낸다.
 그 로봇이 지금 있는 구역(/fleet/robot_states, 계획 경로 첫 점)과 목적지 구역(계획 경로 끝 점, /<로봇>/plan)은 그 로봇
 마스크에서 0이다 (amr_fleet_core.congestion.release_zones). 공용 마스크(/fleet/congestion_mask)와 속도 필터 정보는 그대로다.
+
+원시 값(metric): count(기본, 구역 안 사람 수 / capacity) / walkable(정적 지도의 통행 가능 칸만 본다: 0.7 × 통로에 닿는
+사람 수 / capacity + 0.3 × 사람이 덮는 통로 비율, amr_fleet_core.walkable, 명세 C.1). 두 입력 어느 쪽과도 쓴다.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import yaml
 from amr_fleet_core.cctv_fusion import Observation, coverage_fraction, fuse
 from amr_fleet_core.congestion import (ZONE_VALID, CongestionTracker, Mask, ZoneValue, make_mask, release_zones,
                                        zones_from_dict)
+from amr_fleet_core.walkable import OccupancyMap, WalkableCongestion
 from amr_msgs.msg import CctvPeople, RobotState, ZoneCongestion, ZoneCongestionArray
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import CostmapFilterInfo
@@ -34,6 +38,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
+from .fleet_manager_node import resolve_package_path
 from .task_gen import world_to_map
 
 # nav2_msgs/msg/CostmapFilterInfo.type
@@ -131,7 +136,26 @@ class CongestionNode(Node):
         if not zones:
             raise ValueError(f'구역이 없다: {zones_file}')
         self._areas = [z.area for z in zones]
-        self._tracker = CongestionTracker(zones, alpha)
+        metric = self.declare_parameter('metric', 'count').value
+        rater = None
+        if metric == 'walkable':
+            map_file = self.declare_parameter('walkable.map_file', '').value
+            if not map_file:
+                raise ValueError('metric:=walkable에는 walkable.map_file(정적 지도 yaml)이 필요하다')
+            # Fleet 서버 assignment.route.map_file과 같이 package://<패키지>/<경로>도 받는다
+            map_file = resolve_package_path(map_file)
+            rater = WalkableCongestion(
+                zones, OccupancyMap.from_yaml(map_file),
+                clearance_m=self.declare_parameter('walkable.clearance_m', 0.32).value,
+                person_radius_m=self.declare_parameter('walkable.person_radius_m', 0.3).value,
+                w_density=self.declare_parameter('walkable.w_density', 0.7).value,
+                w_occupancy=self.declare_parameter('walkable.w_occupancy', 0.3).value)
+            self.get_logger().info(
+                f'통행 영역 혼잡도 ({map_file}): 구역별 통행 면적 '
+                + ', '.join(f'{z.zone_id} {rater.walkable_area_m2(k):.1f} m²' for k, z in enumerate(zones)))
+        elif metric != 'count':
+            raise ValueError(f'metric은 count 또는 walkable: {metric}')
+        self._tracker = CongestionTracker(zones, alpha, rater)
 
         # 손님 id → (수신 시각 [s], map 좌표)
         self._people: dict[str, tuple[float, tuple[float, float]]] = {}

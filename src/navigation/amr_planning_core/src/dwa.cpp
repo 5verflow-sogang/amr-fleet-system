@@ -227,6 +227,88 @@ bool DwaPlanner::footprintCollides(const Grid & grid, double x, double y, double
   return evaluateFootprint(grid, x, y, yaw, &unused_cost);
 }
 
+bool DwaPlanner::footprintNearObstacle(
+  const Grid & grid, double x, double y, double yaw, double margin) const
+{
+  double unused_cost = 0.0;
+  return evaluateFootprint(grid, x, y, yaw, &unused_cost, std::max(0.0, margin));
+}
+
+double DwaPlanner::footprintCostSum(
+  const Grid & grid, double x, double y, double yaw, int * lethal_cells) const
+{
+  const double step = std::max(grid.resolution() * 0.5, 1e-3);
+  const double cos_yaw = std::cos(yaw);
+  const double sin_yaw = std::sin(yaw);
+  double sum = 0.0;
+  int lethal = 0;
+  for (double lx = -config_.footprint_half_length; lx <= config_.footprint_half_length + 1e-9;
+    lx += step)
+  {
+    for (double ly = -config_.footprint_half_width; ly <= config_.footprint_half_width + 1e-9;
+      ly += step)
+    {
+      const Cell cell = worldToCell(
+        x + lx * cos_yaw - ly * sin_yaw, y + lx * sin_yaw + ly * cos_yaw, grid.resolution());
+      if (!grid.inBounds(cell)) {
+        continue;
+      }
+      const uint8_t cost = grid.cost(cell);
+      sum += static_cast<double>(cost);
+      if (cost >= config_.lethal_cost_threshold) {
+        ++lethal;
+      }
+    }
+  }
+  if (lethal_cells != nullptr) {
+    *lethal_cells = lethal;
+  }
+  return sum;
+}
+
+DwaCommand DwaPlanner::computeEscapeCommand(const RobotState & state, const Grid & grid) const
+{
+  DwaCommand result;
+  if (config_.escape_speed <= 0.0 || config_.escape_time <= 0.0 || config_.dt <= 0.0) {
+    return result;
+  }
+  int start_lethal = 0;
+  const double start_sum = footprintCostSum(grid, state.x, state.y, state.yaw, &start_lethal);
+  const int steps = std::max(1, static_cast<int>(std::round(config_.escape_time / config_.dt)));
+  // 후진 직선을 먼저 본다: 붙는 것은 대개 앞이나 옆이고, 같은 점수면 먼저 본 후보가 남는다
+  const double speeds[] = {-config_.escape_speed, config_.escape_speed};
+  const double turns[] = {0.0, config_.escape_turn_rate, -config_.escape_turn_rate};
+  // 셀 비용 1만큼은 줄어야 한다 - 부동소수 오차로 제자리와 같은 후보를 고르지 않게
+  double best_sum = start_sum - 1.0;
+  for (const double w : turns) {
+    for (const double v : speeds) {
+      double x = state.x;
+      double y = state.y;
+      double yaw = state.yaw;
+      double sum = start_sum;
+      bool worse = false;
+      for (int i = 0; i < steps; ++i) {
+        x += v * std::cos(yaw) * config_.dt;
+        y += v * std::sin(yaw) * config_.dt;
+        yaw = normalizeAngle(yaw + w * config_.dt);
+        int lethal = 0;
+        sum = footprintCostSum(grid, x, y, yaw, &lethal);
+        if (lethal > start_lethal) {
+          worse = true;
+          break;
+        }
+      }
+      if (!worse && sum < best_sum) {
+        best_sum = sum;
+        result.status = DwaStatus::kOk;
+        result.v = v;
+        result.w = w;
+      }
+    }
+  }
+  return result;
+}
+
 namespace
 {
 

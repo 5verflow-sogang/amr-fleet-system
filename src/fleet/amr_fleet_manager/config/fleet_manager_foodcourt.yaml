@@ -11,6 +11,7 @@
 # - 대기 작업이 생기거나 필요 대수가 늘면 기회 충전만 취소해 업무로 돌린다 (필수 충전은 자동 취소 안 함)
 # - 충전을 끝낸 로봇은 위치가 충전기 반경(0.5 m)을 벗어나야 그 충전기를 놓는다 (로봇 BT에 출차 단계는 없다)
 # 시간은 노드 시계 s (use_sim_time이면 시뮬레이션 시간), SOC %, 변화량 %p.
+# 경로 시간 비용(cost_fn:=route_time)은 이 파일과 따로 fleet_manager_route.yaml을 얹는다 (충전 설정과 섞지 않는다).
 fleet_manager:
   ros__parameters:
     charging:

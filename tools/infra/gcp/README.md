@@ -159,9 +159,11 @@ gcloud storage cp -r gs://amr-fleet-results/runs/<시나리오>-<라벨>/<날짜
 | `a` (기본) | `n2d-standard-16` (템플릿) | Gazebo 시나리오 (`fleet_stack`, `loc_*`, `nav_*`) |
 | `b1`~`b4` | `c2d-standard-8` | 가짜 로봇 시나리오 `fleet_fake` (연구 1). 4개를 같이 띄우면 32 vCPU |
 | `c1`·`c2` | `n2-standard-16` | 식당 시연 녹화 `demo_*` 켬/끔 한 쌍 (11/6). 서울 Spot 시간당 약 375원(`b` 약 269원), 코어 두 배 |
+| `s1` | `n2-standard-32` 일반 VM, 최대 20시간 | 연속 4시간 운용 `restaurant_soak` (test-plan I15). 다른 슬롯과 합쳐 80을 넘으면 만들어지지 않는다 |
 
 - 11/6 한도: 전체 80, 서울 N2D 16(64·48 증설 요청 모두 자동 거절), N2 200. `a`+`c` 둘+`b` 넷 = 80
 - `a`와 `b` 네 개를 한꺼번에 띄우면 48 vCPU라 마지막 VM이 한도에 걸려 만들어지지 않는다(그 실행은 시작 단계에서 실패). `a`를 쓰는 동안은 `b` 두 개만 쓴다.
+- **식당 시연 측정은 8코어(`b`)에서 돌리지 않는다.** 11/29 `c2d-standard-8`에서 load 49로 기동 확인이 600 s 안에 안 끝나 실행마다 기동 실패였다. 16코어(`c`)를 쓴다.
 - **지연을 재는 실험은 기계가 다르면 값이 달라진다.** 한 실험의 조건은 같은 종류 슬롯(`b`끼리)에서 돌리고, `index.csv`의 `machine_type`으로 확인한다. 예전 결과(`n2d-standard-16`)와 섞어 비교하지 않는다.
 - 템플릿은 그대로 두고 VM을 만들 때 종류만 바꾼다(`--machine-type`). Spot·최대 실행 시간·디스크는 같다.
 
@@ -179,7 +181,11 @@ python3 tools/harness/gcp_batch.py central_delay.txt --slots b1,b2,b3,b4 --ref d
 caffeinate -i python3 tools/harness/gcp_batch.py central_delay.txt --slots b1,b2,b3,b4 --ref dev
 ```
 
-- `--slot`·`--watch`는 줄에 쓰지 않는다. 슬롯은 `--slots`로, `a`와 `b`는 섞지 않는다.
+- `--slot`·`--watch`는 줄에 쓰지 않는다. 슬롯은 `--slots`로, 종류가 다른 슬롯(`a`·`b`·`c`·`s`)은 섞지 않는다.
+- 다른 사람 실행이 돌거나 기다리는 슬롯은 비었어도 넣지 않고 기다린다 (Actions 실행 이름의 "슬롯 c1"을 본다).
+- 켬·끔 짝 측정은 `pair_conditions.py`로 목록을 만든다 (같은 seed 묶음, 묶음마다 먼저 도는 조건을 바꾼다). 끝나면
+  `gcp_fetch.py <목록>.log.csv --out <폴더>`가 그 기록의 실행만 `<폴더>/<시나리오>-<라벨>/<실행 폴더>/`로 받는다 (영상 빼고,
+  `--with-video`면 같이). 예시는 [하네스 README](../../harness/README.md) 맨 위
 - 줄에 `--ref`·`--pr`이 없으면 `--ref`·`--pr` 공통 값을 붙인다.
 - `gcp_run.sh`는 방금 넣은 실행을 "가장 최근 실행"으로 찾는다. 디스패처가 도는 동안 다른 사람이 같은 워크플로를 손으로 넣으면 실행 번호를 잘못 잡을 수 있으니 팀 채널에 알린다.
 - 워크플로를 고친 PR을 머지 전에 시험할 때는 원 저장소에 그 브랜치를 올리고 `HARNESS_WORKFLOW_REF=<브랜치>`를 준다 (기본 `dev`의 워크플로 파일로 돈다).

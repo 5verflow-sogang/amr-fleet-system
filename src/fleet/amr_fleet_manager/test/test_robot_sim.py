@@ -165,3 +165,16 @@ def test_carrying_from_loading_until_done():
     assert not run.carrying
     # 픽업이 없는 작업(충전·복귀)은 언제나 취소를 받는다
     assert not TaskRun((0.0, 0.0), None, (1.0, 0.0), speed=1.0, dwell_s=0.0).carrying
+
+
+def test_loaded_run_skips_pickup_and_is_carrying_from_the_start():
+    # 짐을 실은 채 실패했던 작업을 다시 받으면 목적지부터 간다 (amr_bt NeedsPickup과 같다)
+    run = TaskRun((0.0, 0.0), pickup=(1.0, 0.0), dropoff=(2.0, 0.0), speed=1.0, dwell_s=1.0, loaded=True)
+    assert run.phase == 'move_to_dropoff' and run.carrying
+    run.step(2.0)
+    assert run.phase == 'unloading' and run.carrying
+    run.step(1.0)
+    assert run.done and not run.carrying
+    # 픽업이 없는 작업(충전·복귀)은 loaded를 줘도 그대로다
+    run = TaskRun((0.0, 0.0), pickup=None, dropoff=(2.0, 0.0), speed=1.0, dwell_s=1.0, loaded=True)
+    assert run.phase == 'move_to_dropoff' and not run.carrying

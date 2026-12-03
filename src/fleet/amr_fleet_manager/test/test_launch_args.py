@@ -72,3 +72,21 @@ def test_foodcourt_profile():
     assert 'peaks' not in c                      # 수시 충전과 고정 피크를 같이 쓰지 않는다
     stations = yaml.safe_load((CONFIG / c['stations_file']).read_text(encoding='utf-8'))['stations']
     assert sorted(n for n in stations if n.startswith('charger_')) == ['charger_c1', 'charger_c2', 'charger_c3']
+    # 경로 시간 비용은 따로 얹는다 (fleet_manager_route.yaml): route_time과 수시 충전을 따로 켜고 끈다 (#379 리뷰 2)
+    assert 'route' not in p.get('assignment', {})
+
+
+def test_route_profile_does_not_touch_charging_or_energy():
+    p = _params('fleet_manager_route.yaml')
+    route = p['assignment']['route']
+    assert route['map_file'] == 'package://amr_mapping/maps/restaurant_gt.yaml'
+    assert (route['clearance_m'], route['cell_m'], route['speed_mps'], route['slowdown'], route['budget_s']) == (
+        0.32, 0.2, 0.5, 0.45, 0.2)
+    # cost_fn은 launch 인자가 늘 넘어가 덮으므로 적지 않는다. battery_weight(m 단위)도 켜지 않는다
+    assert set(p['assignment']) == {'route'}
+    # 충전·에너지 동작은 그대로: 정차 자리 점검용 스테이션·원점만 식당으로 (수시 충전 프로필과 같은 값)
+    assert 'energy' not in p and 'interrupt' not in p
+    assert p['charging'] == {'stations_file': 'stations_restaurant.yaml', 'map_origin_in_world': [0.0, 0.0, 0.0]}
+    food = _params('fleet_manager_foodcourt.yaml')['charging']
+    assert (food['stations_file'], food['map_origin_in_world']) == (
+        p['charging']['stations_file'], p['charging']['map_origin_in_world'])

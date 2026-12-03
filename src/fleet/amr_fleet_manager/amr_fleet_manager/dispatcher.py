@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from amr_fleet_core.assignment import (ALGORITHMS, COST_FNS, Aging, CongestedArea, CostFn, RobotInfo, TaskInfo,
                                        euclidean_cost, filter_candidates, make_congestion_cost, sort_by_priority)
 
+from amr_fleet_core.assignment.route import RoutePlanner, make_route_time_cost
 from amr_fleet_core.assignment.types import MODE_CHARGING, MODE_ERROR, MODE_ESTOP, MODE_IDLE
 from amr_fleet_core.charging import (PHASE_CANCEL_PENDING, PHASE_CHARGING, PHASE_DOCKING, PHASE_GO_CHARGE,
                                      PHASE_RESERVED, POLICY_OPPORTUNITY, REASON_OPPORTUNITY, REASON_REQUIRED,
@@ -38,10 +39,14 @@ TYPE_CHARGE = 1
 TYPE_RETURN = 2
 # 서버가 만드는 충전·복귀 작업의 우선순위 (구역 허가 순서에서 배송보다 먼저)
 CHARGE_PRIORITY = 200
+# 짐을 실은 뒤의 단계 (TaskStatus.phase, 픽업이 있는 작업에서). 도킹은 픽업·하역 양쪽에 있어 넣지 않는다
+LOADED_PHASES = ('loading', 'move_to_dropoff', 'unloading')
 # 수시 충전 취소 이유 (ChargeSession.cancel_reason)
 CANCEL_DEMAND = 'demand'                # 업무 수요 (실제 대기 작업 또는 예측 부족)
 CANCEL_REQUIRED_SLOT = 'required_slot'  # 필수 충전 로봇에게 충전기를 비켜 준다
 CANCEL_BUSY_TARGET = 'busy_target'      # 바쁠 때 busy_target_percent까지 충전한 필수 충전을 업무로 돌린다
+# route_time 경고(RouteEvent)를 같은 작업·같은 종류마다 이 간격 [s, assign()의 now]에 한 번만 낸다
+ROUTE_WARN_INTERVAL_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -63,11 +68,62 @@ class DispatcherConfig:
     # 스테이션 예약: 맡겨진 작업의 픽업·하역 위치에서 이 거리 [m] 안을 쓰는 작업은 그 작업이 끝날 때까지 맡기지 않는다.
     # 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 정차 자세로 들어가 막혔다 (11/2 fleet_stack-release_build,
     # dock_a). 0이면 끈다 (기본. 노드 설정은 1.0, 연구 1 가짜 로봇 실험은 지난 조건대로 끈다)
+    # 픽업 자리는 짐을 싣고 떠나면 먼저 푼다 (TaskEntry.loaded이고 로봇이 픽업에서 이 거리보다 멀다). 하역이 끝날
+    # 때까지 잡으면 매장 6곳인 식당에서 같은 매장 주문이 줄줄이 기다렸다 (12/2 restaurant_soak 스모크: 주문이 대기 중인데
+    # 로봇이 쉬거나 대기 자리로 돌아가던 1,301 s 중 1,266 s가 대기 주문 전부 예약에 걸린 때)
     station_clearance_m: float = 0.0
+    # 짐을 실은 뒤(loading부터) 실패한 배송·회수의 재시도는 그 로봇에게만 다시 낸다. 큐로 되돌리면 픽업 자리에 가까운
+    # 다른 로봇이 받아 픽업부터 다시 하고, 실은 로봇은 짐을 든 채 남는다 (11/30 restaurant_soak: 다시 배정된 177건 중
+    # 27건이 다른 로봇). 로봇은 같은 작업을 다시 받으면 픽업을 건너뛴다 (amr_bt NeedsPickup, 가짜 로봇도 같다).
+    # 그 로봇이 죽거나(reclaim_timeout_s) 격리되면(quarantine) 큐로 되돌린다. False면 예전처럼 큐로
+    retry_loaded_on_same_robot: bool = True
+    # 서 있는 로봇의 정차 자리: 작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리 [m] 안에 있으면 그 작업을
+    # 그 로봇 말고는 맡기지 않는다 (서 있는 로봇 자신은 맡을 수 있다). 스테이션 예약은 맡겨진 작업의 자리만 잡아서,
+    # 배달을 끝내고 테이블 앞에 선 로봇의 자리로 다음 로봇을 보냈다: 뒤에서 온 로봇이 앞 로봇을 테이블 쪽으로 0.37 m
+    # 밀어, 테이블에 2 cm 붙은 로봇이 5시간 넘게 못 나왔다 (11/30 restaurant_soak, c02). 0이면 끈다 (기본).
+    # 배달 뒤 복귀(idle_return_s)도 켜져 있으면 그 로봇을 바로 대기 위치로 보낸다 (기다리지 않고). 비키라고 한 로봇의
+    # 자리는 막힌 것으로 보지 않는다: 새로 맡은 로봇은 픽업부터 다녀와야 해서 그 사이 비워진다. 픽업 자리에 선 로봇은
+    # 그 작업을 직접 맡을 수 있어, 못 맡았을 때만 비키게 한다. 복귀를 끄면 서 있는 로봇이 떠날 때까지 작업이 기다린다
+    standing_radius_m: float = 0.0
+    # 배달 뒤 복귀: 배송·회수를 끝낸(실패 포함) 로봇이 이 시간 [s] 동안 새 작업을 못 받으면 빈 대기 위치(wait_stations)로
+    # 보낸다 (충전 뒤 복귀와 같은 TYPE_RETURN). 전에는 충전 뒤에만 돌아가, 배달을 끝낸 로봇이 다음 작업까지 테이블 앞에
+    # 서 있었다 (같은 실행에서 17분). 0이면 끈다 (기본). wait_stations가 비면 안 쓴다.
+    # 돌아가는 중에 큐의 작업이 놀고 있는 로봇보다 많으면 복귀를 취소하고(recall_returns) 그 로봇도 후보로 쓴다
+    # (충전 중인 로봇을 부르는 것은 수시 충전 plan_opportunity가 맡는다). 복귀가 끝내 실패한 로봇은 갇힌 것으로 보고
+    # 격리(quarantine)해 움직일 때까지 배정에서 뺀다 (stuck_robots). 쉰 시간은 수시 충전과 같은 _idle_since로 잰다:
+    # 수시 충전(min_idle_s 5 s)이 먼저 충전하러 보낸 로봇은 빠지고, 충전 대상이 아닌 로봇만 대기 위치로 간다
+    idle_return_s: float = 0.0
+    # 갇힌 로봇이 이 거리 [m] 넘게 움직이면 다시 배정 후보로 넣는다
+    stuck_release_m: float = 0.5
+    # 같은 자리(stuck_release_m 안)에서 작업이 이 횟수만큼 연달아 실패하면(취소 제외, 작업 종류 무관) 그 로봇도 갇힌 것으로
+    # 보고 격리한다. 큐가 밀려 있으면 배송 실패 → 10 s 안에 다음 배송 → 또 실패로 돌아 복귀가 나가지 않으니, 복귀 실패만
+    # 보는 판정으로는 못 잡는다 (11/30 restaurant_soak 4호: 76건을 받아 모두 실패). 그 사이 완료가 하나라도 있으면 다시 센다.
+    # 0이면 끈다 (기본. 노드 설정은 3)
+    stuck_after_failures: int = 0
+    # 안 움직이는 로봇: 배송·회수를 맡아 이동 단계(STALL_PHASES)인 로봇이 stuck_release_m 안에 이 시간 [s] 넘게 머물면 갇힌
+    # 것으로 본다. 로봇은 막혀도 주행을 다시 시도하며 "진행 중"만 보고해서, 실패를 세는 위 판정에 안 걸린다 (12/2
+    # restaurant_soak 스모크: 2호가 배송 하나를 든 채 1,127 s 섰고 실패 보고는 0번).
+    # 픽업 전(interruptible_phases)이면 그 작업을 취소해 큐로 되돌리고(재시도로 세지 않음) 로봇을 빈 대기 위치로 보낸다.
+    # 서버는 손님 무리에 막힌 로봇과 의자에 낀 로봇을 가를 수 없어서, 복귀로 움직일 수 있는지 본다: stuck_release_m 넘게
+    # 움직이면 다시 후보이고, 복귀가 끝내 실패하면 격리한다 (위 복귀 실패 판정). 그동안은 일반 작업을 주지 않고 복귀를
+    # 끊지도 않는다 (proving_robots). 대기 위치가 없으면(wait_stations 빔) 바로 격리한다.
+    # 짐을 실은 뒤면 취소하지 않는다 (실은 로봇은 취소를 거절하고, 짐은 그 로봇이 끝낸다): stalled_loaded()로 알리기만 한다.
+    # 구역 허가를 기다리는 로봇(zone_waiting), 도킹·싣기·내리기 단계, 서버가 낸 충전·복귀는 세지 않는다. 0이면 끈다 (기본)
+    stall_s: float = 0.0
+    # 갇힌 것으로 격리한 로봇을 이 시간 [s] 뒤에 대기 위치 복귀로 다시 시험한다 (그 뒤로도 이 간격마다). 격리된 로봇은
+    # 작업을 안 받아 스스로 움직이지 않으므로, 잠깐 막혔던 로봇도 풀릴 길이 없었다 (#394 리뷰: 11/30 restaurant_soak
+    # 기록에 연속 실패 규칙을 돌리면 1호가 격리되는데, 실제로는 약 10분 뒤 빠져나와 9건을 더 완료했다).
+    # 시험 중에는 안 움직이는 로봇의 복귀와 똑같이 다룬다 (proving_robots): stuck_release_m 넘게 움직이면 다시 후보이고,
+    # 복귀가 끝내 실패하면 다시 격리한다. 주문은 주지 않는다. 0이면 끈다 (기본). 대기 위치가 없으면 쓰지 않는다
+    stuck_retry_s: float = 0.0
     # 비용 함수 (COST_FNS). congestion: 직선 거리 + congestion_weight × Σ(혼잡도 × 혼잡 구역 통과 길이).
     # 혼잡도는 set_congestion으로 넣는다(노드가 /fleet/congestion을 구독). 식당 시연 1-1 켬/끔 비교
     cost_fn: str = 'euclidean'
     congestion_weight: float = 3.0
+    # route_time (명세 C.2): 비용 = 경로 시간 [s] + 이 값 (업무 처리 시간. 로봇마다 같아 고르는 데는 안 바뀐다) +
+    # 출차 중인 로봇은 charge.exit_s. 지도는 set_route_planner. 한 번 배정에서 경로를 새로 구하는 시간 한도 [s]
+    route_service_s: float = 0.0
+    route_budget_s: float = 0.2
     # 혼잡도를 이 시간 [s] 동안 못 받으면 직선 거리로 돌아간다. 혼잡도 노드가 죽었을 때 마지막 값으로 계속 벌점을 주지 않게
     congestion_timeout_s: float = 3.0
     # 자동 충전 배정 (배터리 인지 운영 1단계, amr_fleet_core charging). 끄면(기본) 지금처럼 하한 밑 로봇을 빼기만 한다
@@ -117,8 +173,18 @@ class DispatcherConfig:
             raise ValueError(f'max_resends는 0 이상이어야 한다: {self.max_resends}')
         if self.failed_retries < 0:
             raise ValueError(f'failed_retries는 0 이상이어야 한다: {self.failed_retries}')
+        if not self.stuck_retry_s >= 0:
+            raise ValueError(f'stuck_retry_s는 0 이상이어야 한다: {self.stuck_retry_s}')
+        if not self.stall_s >= 0:
+            raise ValueError(f'stall_s는 0 이상이어야 한다: {self.stall_s}')
+        if self.stuck_after_failures < 0:
+            raise ValueError(f'stuck_after_failures는 0 이상이어야 한다: {self.stuck_after_failures}')
         if not self.station_clearance_m >= 0:
             raise ValueError(f'station_clearance_m는 0 이상이어야 한다: {self.station_clearance_m}')
+        if not self.standing_radius_m >= 0:
+            raise ValueError(f'standing_radius_m는 0 이상이어야 한다: {self.standing_radius_m}')
+        if not self.idle_return_s >= 0:
+            raise ValueError(f'idle_return_s는 0 이상이어야 한다: {self.idle_return_s}')
         if not self.interrupt_reserve_percent >= 0:
             raise ValueError(f'interrupt_reserve_percent는 0 이상이어야 한다: {self.interrupt_reserve_percent}')
         if 0 < self.reclaim_timeout_s < self.robot_timeout_s:
@@ -158,6 +224,10 @@ class TaskEntry:
     phase: str = ''
     # 배터리 부족 인터럽트로 되돌린 횟수
     interrupts: int = 0
+    # 맡은 로봇이 짐을 실었는지 (loading 이후 단계를 보고한 적이 있다). 일반 배정으로 새 로봇에게 가면 지운다
+    loaded: bool = False
+    # 짐을 실은 뒤 실패해 이 로봇에게만 다시 낼 작업 (retry_loaded_on_same_robot). 큐의 일반 배정에서 뺀다
+    retry_robot: str = ''
     # 마지막으로 로봇에게 맡긴 시각 (now 시계). 수시 충전의 평균 업무 시간(배정 → 완료) 추정에 쓴다
     assigned_at: Optional[float] = None
 
@@ -258,6 +328,17 @@ class ChargeEvent:
 
 
 @dataclass(frozen=True)
+class RouteEvent:
+    """노드가 경고로 남길 경로 시간 비용(route_time) 문제 1건. 같은 작업·종류는 ROUTE_WARN_INTERVAL_S에 한 번."""
+
+    # unreachable: 대기 작업에 경로가 닿는 후보 로봇이 없다 (그 작업은 큐에 남는다)
+    # fallback: 계산 한도(route_budget_s)를 넘어 직선 시간으로 대신한 구간이 있었다 (task_id 없음, detail에 수)
+    kind: str
+    task_id: str = ''
+    detail: str = ''
+
+
+@dataclass(frozen=True)
 class DemandSnapshot:
     """마지막 수시 충전 계획의 수요 계산 (로그·시험용)."""
 
@@ -282,6 +363,13 @@ class Dispatcher:
         # 혼잡도 반영 비용과 그 혼잡도를 받은 시각 (cost_fn이 congestion일 때만)
         self._congestion_cost: Optional[CostFn] = None
         self._congestion_at = -math.inf
+        # route_time: 정적 지도 경로 계획기 (노드가 넣는다). 없으면 euclidean으로 돌아간다
+        self.route: Optional[RoutePlanner] = None
+        self._congestion_areas: list[CongestedArea] = []
+        # route_time 경고 (노드가 꺼내 로그로 남긴다). (종류, task_id) → 마지막으로 낸 시각, 마지막 경고까지 센 대체 수
+        self.route_events: list[RouteEvent] = []
+        self._route_warned: dict[tuple[str, str], float] = {}
+        self._fallbacks_reported = 0
         # 넣은 순서를 유지한다 (작업표 방송 순서)
         self.tasks: dict[str, TaskEntry] = {}
         self.robots: dict[str, RobotEntry] = {}
@@ -325,20 +413,118 @@ class Dispatcher:
         self.charge_events: list[ChargeEvent] = []
         self.last_demand: Optional[DemandSnapshot] = None
         self._clamp_warned = False
+        # 배달 뒤 복귀 (idle_return_s): 일반 업무를 끝내고 아직 대기 위치로 보내지 않은 로봇 (쉰 시간은 _idle_since).
+        # 한 번도 일하지 않은 로봇은 여기 없어 보내지 않는다 (시연 장면의 입구 옆·매장 앞 로봇)
+        self._after_work: set[str] = set()
+        # 일을 주려고 취소를 보낸 복귀 작업 → (명령 번호, 마지막 발송)
+        self._recalling: dict[str, tuple[int, float]] = {}
+        # 복귀가 끝내 실패해 격리(quarantine)한 로봇 → 그때 위치. stuck_release_m 넘게 움직이면 격리를 푼다
+        self._stuck_at: dict[str, tuple[float, float]] = {}
+        # 로봇 → (연달아 실패하기 시작한 위치, 그 자리에서 연달아 실패한 횟수). stuck_after_failures에 쓴다
+        self._fail_streak: dict[str, tuple[tuple[float, float], int]] = {}
+        # 갇힌 로봇 → 격리한 것을 처음 본 시각 (stuck_retry_s). _stuck_at에서 빠지면 같이 지운다
+        self._stuck_since: dict[str, float] = {}
+        # 격리한 로봇을 대기 위치 복귀로 다시 시험한 횟수
+        self.stuck_retry_count = 0
+        # 안 움직이는 로봇 (stall_s). 로봇 → (머물기 시작한 위치, 시각): 이동 단계의 일반 작업을 든 동안만 있다
+        self._still: dict[str, tuple[tuple[float, float], float]] = {}
+        # 안 움직여서 취소를 보낸 픽업 전 작업 → (명령 번호, 마지막 발송 시각). 끝 보고까지 남긴다 (_interrupting과 같다)
+        self._stalling: dict[str, tuple[int, float]] = {}
+        # 안 움직여서 작업을 되돌린 뒤 대기 위치 복귀로 움직일 수 있는지 보는 로봇 → 그때 위치 (일반 작업을 주지 않는다)
+        self._proving: dict[str, tuple[float, float]] = {}
+        # 짐을 실은 채 안 움직이는 로봇 → 위치 (알리기만 한다)
+        self._stalled_loaded: dict[str, tuple[float, float]] = {}
+        # 구역 허가 대기열에 선 로봇 (노드가 넣는다). 멈춰 있는 게 정상이라 세지 않는다
+        self.zone_waiting: set[str] = set()
+        # 안 움직여서 취소해 되돌린 작업 수
+        self.stall_count = 0
 
     # ---- 입력 ----
 
     def set_congestion(self, areas: list[CongestedArea], now: float) -> None:
-        """구역별 혼잡도 (/fleet/congestion 한 장). cost_fn이 congestion일 때만 할당에 쓴다."""
+        """구역별 혼잡도 (/fleet/congestion 한 장). cost_fn이 congestion·route_time일 때만 할당에 쓴다."""
         if self.config.cost_fn == 'congestion':
             self._congestion_cost = make_congestion_cost(areas, self.config.congestion_weight)
             self._congestion_at = now
+        elif self.config.cost_fn == 'route_time':
+            self._congestion_areas = list(areas)
+            self._congestion_at = now
+
+    def set_route_planner(self, planner: RoutePlanner) -> None:
+        self.route = planner
 
     def _current_cost_fn(self, now: float) -> tuple[str, CostFn]:
-        """이번 할당에 쓸 (이름, 비용 함수). 혼잡도를 아직 못 받았거나 오래됐으면 euclidean."""
+        """이번 할당에 쓸 (이름, 비용 함수). 혼잡도를 아직 못 받았거나 오래됐으면 euclidean.
+
+        route_time은 혼잡도가 오래되면 혼잡도 없이 경로 시간만 쓴다 (지도가 없으면 euclidean).
+        """
+        if self.config.cost_fn == 'route_time' and self.route is not None:
+            fresh = now - self._congestion_at <= self.config.congestion_timeout_s
+            self.route.set_congestion(self._congestion_areas if fresh else [], now)
+            self.route.begin(self.config.route_budget_s)
+            cost, _ = make_route_time_cost(self.route, self.config.route_service_s, self._exit_extra, now)
+            return 'route_time', cost
         if self._congestion_cost is not None and now - self._congestion_at <= self.config.congestion_timeout_s:
             return 'congestion', self._congestion_cost
         return 'euclidean', euclidean_cost
+
+    def _exit_extra(self, robot: RobotInfo) -> float:
+        """출차 중인 로봇은 충전기에서 빠져나오는 시간을 더한다 (route_time)."""
+        return self.config.charge.exit_s if robot.robot_id in self.exiting else 0.0
+
+    def _route_warnings(self, queued: list[TaskInfo], unassigned: list[str], robots: list[RobotInfo],
+                        now: float) -> None:
+        """route_time 배정 뒤: 경로가 닿는 후보가 없는 작업과 직선 시간 대체를 route_events에 낸다 (#379 리뷰 1).
+
+        경로가 없는 짝은 feasible에서 빠져 그 작업이 조용히 큐에 남는다. 로봇이 모자라 남은 작업은 경고하지 않는다.
+        판정은 RoutePlanner.reachable(덩어리 비교)이라 시간 지도를 새로 구하지 않는다.
+        """
+        self._route_warned = {k: t for k, t in self._route_warned.items() if now - t < ROUTE_WARN_INTERVAL_S}
+        left = set(unassigned)
+        for info in queued:
+            key = ('unreachable', info.task_id)
+            if info.task_id not in left or key in self._route_warned:
+                continue
+            detail = self._route_unreachable(info, robots)
+            if detail is not None:
+                self._route_warned[key] = now
+                self.route_events.append(RouteEvent('unreachable', info.task_id, detail))
+        added = self.route.fallbacks - self._fallbacks_reported
+        if added > 0 and ('fallback', '') not in self._route_warned:
+            self._route_warned[('fallback', '')] = now
+            self._fallbacks_reported = self.route.fallbacks
+            self.route_events.append(RouteEvent(
+                'fallback', detail=f'{added}구간 (한도 {self.config.route_budget_s:g} s, 누적 {self.route.fallbacks})'))
+
+    def _route_unreachable(self, info: TaskInfo, robots: list[RobotInfo]) -> Optional[str]:
+        """이 작업에 경로가 닿는 후보 로봇이 없으면 까닭 한 줄, 있으면 None."""
+        planner = self.route
+
+        def at(xy):
+            return f'({xy[0]:.2f}, {xy[1]:.2f})'
+
+        for label, xy in (('시작점', info.start_xy), ('배달지', info.dropoff_xy)):
+            if planner.node_of(xy) is None:
+                return f'{label} {at(xy)}이 통행 칸에서 {planner.snap_m:g} m 넘게 떨어져 있다'
+        if info.pickup_xy is not None and not planner.reachable(info.pickup_xy, info.dropoff_xy):
+            return f'픽업 {at(info.pickup_xy)} → 배달지 {at(info.dropoff_xy)} 경로가 없다'
+        if any(planner.reachable(r.xy, info.start_xy) for r in robots):
+            return None
+        off = sorted(r.robot_id for r in robots if planner.node_of(r.xy) is None)
+        return (f'후보 {len(robots)}대 모두 시작점 {at(info.start_xy)}까지 경로가 없다'
+                + (f' (통행 칸에서 {planner.snap_m:g} m 넘게 떨어진 로봇: {", ".join(off)})' if off else ''))
+
+    def _route_ok(self, robot: RobotInfo, task: TaskInfo) -> bool:
+        """route_time이면 robot → 시작점, 픽업 → 배달지 경로가 있는지 (덩어리 비교, 시간 지도 안 구함). 아니면 늘 True.
+
+        assign()의 경로 판정(비용이 유한한가)과 같은 답이다. 회수(recall_returns)·수시 충전 수요(_feasible_fn)도
+        이걸 봐야 못 맡을 작업 때문에 로봇을 부르지 않는다.
+        """
+        if self.config.cost_fn != 'route_time' or self.route is None:
+            return True
+        planner = self.route
+        return (planner.reachable(robot.xy, task.start_xy)
+                and (task.pickup_xy is None or planner.reachable(task.pickup_xy, task.dropoff_xy)))
 
     def add_task(self, info: TaskInfo, payload: Any = None, for_robot: str = '', station: str = '',
                  received_at: Optional[float] = None) -> bool:
@@ -368,6 +554,15 @@ class Dispatcher:
         else:
             entry.info = info
             entry.last_seen = now
+        stuck_at = self._stuck_at.get(info.robot_id)
+        if stuck_at is not None and math.dist(info.xy, stuck_at) > self.config.stuck_release_m:
+            del self._stuck_at[info.robot_id]
+            self._fail_streak.pop(info.robot_id, None)
+            self.quarantine.discard(info.robot_id)
+        proving_at = self._proving.get(info.robot_id)
+        if proving_at is not None and math.dist(info.xy, proving_at) > self.config.stuck_release_m:
+            del self._proving[info.robot_id]
+        self._track_still(entry, now)
         # Ack가 유실돼도 로봇이 그 작업을 하고 있으면 받은 것이다 (TaskAssignmentAck 주석).
         # last_assignment_id 대신 작업 ID로 본다: 서버가 재시작하면 번호가 1부터 다시 시작해
         # 로봇이 epoch를 바꾸기 전에 보낸 큰 번호를 확인으로 잘못 볼 수 있다
@@ -427,6 +622,8 @@ class Dispatcher:
         self._confirm(robot_id, task_id)
         if phase is not None:
             task.phase = phase
+            if task.info.pickup_xy is not None and phase in LOADED_PHASES:
+                task.loaded = True
             session = self.sessions.get(task_id)
             if (state == STATE_IN_PROGRESS and phase == PHASE_CHARGING and session is not None
                     and session.charging_started_at is None):
@@ -440,6 +637,24 @@ class Dispatcher:
                 task.phase = ''
                 self._charge_now.add(robot_id)
                 return True
+        if task_id in self._stalling and state in FINISHED:
+            del self._stalling[task_id]
+            if state == STATE_FAILED and error_code == ERROR_CANCELED:
+                # 안 움직여서 취소한 픽업 전 작업: 재시도로 세지 않고 큐로. 로봇은 대기 위치로 보내 움직일 수 있는지 본다
+                # (대기 위치가 없으면 바로 격리)
+                self._release(task_id, robot_id)
+                task.phase = ''
+                self.stall_count += 1
+                robot = self.robots.get(robot_id)
+                if robot is not None:
+                    self._still.pop(robot_id, None)
+                    if self.config.wait_stations:
+                        self._proving[robot_id] = robot.info.xy
+                        self._return_after.add(robot_id)
+                    else:
+                        self._stuck_at[robot_id] = robot.info.xy
+                        self.quarantine.add(robot_id)
+                return True
         if state == STATE_FAILED and error_code == ERROR_TASK_TAKEN:
             owner = self.claims.owner(task_id, now)
             if owner is not None:
@@ -449,11 +664,15 @@ class Dispatcher:
                 # 주인이 안 보이면(그 사이 놓았거나 죽음) 큐로 되돌려 다시 맡긴다
                 self._release(task_id, robot_id)
             return True
+        self._count_failure(robot_id, state, error_code)
         if state == STATE_FAILED and error_code != ERROR_CANCELED and task.failures < self.config.failed_retries:
             task.failures += 1
             task.state = STATE_PENDING
             task.assignee = ''
             task.assignment_id = 0
+            # 짐을 실은 뒤 실패: 그 로봇에게만 다시 낸다 (로봇은 픽업을 건너뛴다)
+            if task.loaded and self.config.retry_loaded_on_same_robot and not task.for_robot:
+                task.retry_robot = robot_id
         else:
             task.state = state
         if state in FINISHED:
@@ -470,10 +689,43 @@ class Dispatcher:
                 if state == STATE_COMPLETED and task.assigned_at is not None:
                     self.demand.completed(now - task.assigned_at)
                 self._idle_since[robot_id] = now
+                self._after_work.add(robot_id)
+            if task.for_robot and task.info.task_type == TYPE_RETURN:
+                self._recalling.pop(task_id, None)
+                if error_code == ERROR_CANCELED:
+                    # 일을 주려고 끊은 복귀: 그 일을 못 받으면 idle_return_s 뒤에 다시 돌아간다
+                    self._idle_since[robot_id] = now
+                    self._after_work.add(robot_id)
+                elif robot is not None and task.state == STATE_FAILED:
+                    # 빈 손으로 대기 위치도 못 간다 (재시도까지 실패): 갇힌 로봇. 움직일 때까지 격리한다
+                    self._stuck_at[robot_id] = robot.info.xy
+                    self.quarantine.add(robot_id)
+                if task.state in FINISHED:
+                    self._proving.pop(robot_id, None)
             # 실패를 다시 맡기는 경우(task.state PENDING)는 장부를 그대로 둔다 (같은 로봇에게 다시 간다)
             if task_id in self.sessions and task.state in FINISHED:
                 self._close_session(task_id, state, error_code, now)
         return True
+
+    def _count_failure(self, robot_id: str, state: int, error_code: int) -> None:
+        """같은 자리에서 연달아 실패한 횟수를 세고 stuck_after_failures에 닿으면 격리한다 (재시도로 되돌린 실패도 센다)."""
+        limit = self.config.stuck_after_failures
+        if limit <= 0 or state not in FINISHED:
+            return
+        if state == STATE_COMPLETED:
+            self._fail_streak.pop(robot_id, None)
+            return
+        robot = self.robots.get(robot_id)
+        if state != STATE_FAILED or error_code == ERROR_CANCELED or robot is None:
+            return
+        xy = robot.info.xy
+        at, count = self._fail_streak.get(robot_id, (xy, 0))
+        if math.dist(xy, at) > self.config.stuck_release_m:
+            at, count = xy, 0
+        self._fail_streak[robot_id] = (at, count + 1)
+        if count + 1 >= limit:
+            self._stuck_at[robot_id] = xy
+            self.quarantine.add(robot_id)
 
     # ---- 출력 ----
 
@@ -496,34 +748,52 @@ class Dispatcher:
         # 서버가 낸 충전을 먼저 보낸다 (그 로봇에게 다른 작업을 주지 않게). 복귀는 할당 알고리즘 뒤.
         # 수시 충전의 기회 충전 예약은 일반 업무 뒤(dispatch_directed)에 보낸다 (업무 우선)
         commands = self._assign_directed(TYPE_CHARGE, now, required_only=self.opportunity)
+        # 짐을 실은 채 실패한 작업은 그 로봇에게 다시 낸다 (일반 배정·기회 충전보다 먼저: 그 로봇이 다른 일을 받지 않게)
+        retry_commands, retry_rows = self._assign_loaded_retries(now)
+        commands += retry_commands
         # aging은 받은 시각(received_at)으로 잰다. info.created(Task.created_time)는 기록용으로만 남긴다
         queued = self._station_free(
             [replace(t.info, created=t.received_at) for t in self.tasks.values()
-             if t.state == STATE_PENDING and not t.assignee and not t.for_robot],
+             if t.state == STATE_PENDING and not t.assignee and not t.for_robot and not t.retry_robot],
             aging)
-        # 취소 확인을 못 받은 로봇(quarantine)은 수시 충전에서만 생긴다
-        reserved = self._reserved() | self.quarantine
+        # 격리(quarantine): 취소 확인을 못 받은 로봇(수시 충전), 복귀가 끝내 실패한 갇힌 로봇
+        reserved = self._reserved() | self.quarantine | set(self._proving)
         free = [
             replace(r.info, load=r.load) for r in self.robots.values()
             if self._free(r, now) and r.info.robot_id not in reserved
         ]
         candidates = filter_candidates(free, self.config.min_battery_percent)
         if not queued or not candidates:
-            return commands + self._assign_directed(TYPE_RETURN, now), []
+            # 후보가 없어도 하역 자리에 선 로봇은 미리 비키게 한다 (복귀 중인 로봇을 불러 맡길 수 있다)
+            self._evict_standing(queued, now, pickup=False)
+            return commands + self._assign_directed(TYPE_RETURN, now), retry_rows
 
         cost_name, cost_fn = self._current_cost_fn(now)
+        route_cost = cost_fn if cost_name == 'route_time' else None
         cost_fn = make_battery_cost(cost_fn, self.config.chargers, self.config.energy, self.config.battery_weight)
         feasible = None
         if self.config.energy_check:
             queue = self.charge_queue(now) if self.config.charging_enabled else None
             feasible = make_energy_feasible(self.config.chargers, self.config.energy, queue,
                                             self.config.charge.low_percent if queue is not None else None)
+        self._evict_standing(queued, now, pickup=False)
+        if route_cost is not None:
+            # 경로가 없는 (로봇, 작업)은 뺀다 (물리적 unreachable). 계산 시간 초과는 직선 시간으로 대신하고 빼지 않는다
+            energy_ok = feasible
+
+            def feasible(robot, task, energy_ok=energy_ok):
+                return math.isfinite(route_cost(robot, task)) and (energy_ok is None or energy_ok(robot, task))
+        feasible = self._not_standing_on(feasible, now)
         result = self._assign_fn(queued, candidates, cost_fn, feasible, aging=aging)
+        # 픽업 자리에 선 로봇이 그 작업을 못 맡았으면(배터리 등) 그 로봇도 비키게 한다
+        self._evict_standing([info for info in queued if info.task_id not in result.assignments], now, pickup=True)
+        if route_cost is not None:
+            self._route_warnings(queued, result.unassigned, candidates, now)
         call_id = self._next_call_id
         self._next_call_id += 1
         by_id = {r.robot_id: r for r in candidates}
 
-        rows = []
+        rows = retry_rows
         for info in queued:
             robot_id = result.assignments.get(info.task_id)
             if robot_id is None:
@@ -535,6 +805,7 @@ class Dispatcher:
             task.assignment_id = assignment_id
             task.assigned_at = now
             task.phase = ''
+            task.loaded = False
             robot = self.robots[robot_id]
             robot.task_id = info.task_id
             robot.load += 1
@@ -562,24 +833,31 @@ class Dispatcher:
         alive = self._alive(now)
         # 배터리 부족 인터럽트로 작업을 놓은 로봇: 최소 운영 대수와 상관없이 가장 가까운 빈 충전기로 (자동 충전을 꺼도)
         created = self._charge_interrupted(alive, now)
-        if not self.config.charging_enabled or not self.config.chargers:
+        charging = self.config.charging_enabled and bool(self.config.chargers)
+        # 충전도 배달 뒤 복귀도 꺼져 있어도, 안 움직여 작업을 되돌린 로봇의 복귀(_return_after)와 격리한 로봇의 다시
+        # 시험(stuck_retry_s)은 내야 한다. 여기서 끝내면 그 로봇은 복귀도 일반 작업도 격리 로그도 없이 빠진다 (#399 리뷰)
+        if not charging and not self._idle_return and not self._return_after and not self._stuck_retry_due():
             return created
         for task_id, entry in list(self.tasks.items()):
             if entry.for_robot and not entry.assignee and entry.state == STATE_PENDING and entry.for_robot not in alive:
                 del self.tasks[task_id]
-        reserved = self._reserved()
-        plan = plan_charging([r.info for r in alive.values()],
-                             {rid for rid, r in alive.items() if self._free(r, now) and rid not in reserved},
-                             self._charging(), self.config.chargers, self.config.charge, t)
-        self.charge_waiting = plan.waiting
-        by_name = {s.name: s for s in self.config.chargers}
-        for order in plan.orders:
-            self._return_after.discard(order.robot_id)
-            created.append(self._add_directed(order.robot_id, TYPE_CHARGE, by_name[order.station], now))
+        if charging:
+            reserved = self._reserved() | self.quarantine | set(self._proving)
+            plan = plan_charging([r.info for r in alive.values()],
+                                 {rid for rid, r in alive.items() if self._free(r, now) and rid not in reserved},
+                                 self._charging(), self.config.chargers, self.config.charge, t)
+            self.charge_waiting = plan.waiting
+            by_name = {s.name: s for s in self.config.chargers}
+            for order in plan.orders:
+                self._return_after.discard(order.robot_id)
+                created.append(self._add_directed(order.robot_id, TYPE_CHARGE, by_name[order.station], now))
         return created + self._plan_returns(alive, now)
 
     def _plan_returns(self, alive: dict[str, RobotEntry], now: float) -> list[ChargeTask]:
-        """충전을 마친 로봇: 일을 받아 이미 떠났으면 그만, 아니면 빈 대기 위치로 (legacy·opportunity 같음)."""
+        """충전을 마친 로봇·배달 뒤 오래 쉰 로봇·작업이 쓸 자리에 선 로봇: 일을 받아 이미 떠났으면 그만, 아니면 빈
+        대기 위치로 (legacy·opportunity 같음). 수시 충전에서는 plan_opportunity가 충전 보낼 로봇을 정한 뒤에 부른다."""
+        self._retry_stuck(alive, now)
+        self._mark_idle_returns(alive, now)
         created = []
         reserved = self._reserved()
         for rid in sorted(self._return_after):
@@ -687,6 +965,89 @@ class Dispatcher:
             out.append(Outgoing(assignment_id, entry.assignee, task_id, first=True))
         return out
 
+    def _stuck_retry_due(self) -> bool:
+        """격리한 로봇을 다시 시험할 일이 있는지 (stuck_retry_s가 켜져 있고 대기 위치와 갇힌 로봇이 있다)."""
+        return self.config.stuck_retry_s > 0 and bool(self.config.wait_stations) and bool(self._stuck_at)
+
+    def _retry_stuck(self, alive: dict[str, RobotEntry], now: float) -> None:
+        """갇힌 것으로 격리한 로봇을 stuck_retry_s 뒤에 대기 위치 복귀로 시험한다 (격리를 풀고 proving으로 옮긴다)."""
+        for rid in list(self._stuck_since):
+            if rid not in self._stuck_at:
+                del self._stuck_since[rid]
+        if self.config.stuck_retry_s <= 0 or not self.config.wait_stations:
+            return
+        for rid, xy in list(self._stuck_at.items()):
+            since = self._stuck_since.setdefault(rid, now)
+            robot = alive.get(rid)
+            if now - since < self.config.stuck_retry_s or robot is None or robot.task_id:
+                continue
+            del self._stuck_at[rid]
+            del self._stuck_since[rid]
+            self._fail_streak.pop(rid, None)
+            self.quarantine.discard(rid)
+            self._proving[rid] = robot.info.xy
+            self._return_after.add(rid)
+            self.stuck_retry_count += 1
+
+    def _track_still(self, robot: RobotEntry, now: float) -> None:
+        """이동 단계의 일반 작업을 든 로봇이 stuck_release_m 안에 머문 시작 시각을 잰다 (stalled_cancels가 본다)."""
+        rid = robot.info.robot_id
+        task = self.tasks.get(robot.task_id) if robot.task_id else None
+        counting = (self.config.stall_s > 0 and task is not None and not task.for_robot
+                    and task.state == STATE_IN_PROGRESS and task.phase in STALL_PHASES
+                    and rid not in self.zone_waiting)
+        at = self._still.get(rid)
+        if not counting:
+            self._still.pop(rid, None)
+            self._stalled_loaded.pop(rid, None)
+        elif at is None or math.dist(robot.info.xy, at[0]) > self.config.stuck_release_m:
+            self._still[rid] = (robot.info.xy, now)
+            self._stalled_loaded.pop(rid, None)
+
+    def stalled_cancels(self, now: float) -> list[Outgoing]:
+        """안 움직이는 로봇 (stall_s): 픽업 전 작업의 취소 명령. 짐을 실은 로봇은 stalled_loaded()에 넣기만 한다.
+
+        취소는 배터리 부족 인터럽트와 같은 길을 탄다: 같은 작업에는 같은 번호로 resend_interval_s마다 다시 보내고,
+        로봇이 취소 완료(FAILED + ASSIGN_CANCELED)를 보고하면 on_status가 작업을 큐로 되돌리고 로봇을 대기 위치로 보낸다.
+        그 전에 로봇이 싣기로 넘어가면 재전송만 멈춘다.
+        """
+        if self.config.stall_s <= 0:
+            return []
+        out = []
+        for task_id, sent in list(self._stalling.items()):
+            entry = self.tasks.get(task_id)
+            if entry is None or entry.state in FINISHED or not entry.assignee:
+                del self._stalling[task_id]
+            elif (entry.phase in self.config.interruptible_phases
+                  and now - sent[1] >= self.config.resend_interval_s):
+                self._stalling[task_id] = (sent[0], now)
+                out.append(Outgoing(sent[0], entry.assignee, task_id, first=False))
+        for rid, (xy, since) in self._still.items():
+            robot = self.robots.get(rid)
+            if (robot is None or now - since < self.config.stall_s
+                    or now - robot.last_seen > self.config.robot_timeout_s):
+                continue
+            task_id = robot.task_id
+            entry = self.tasks.get(task_id)
+            if entry is None or entry.assignee != rid or task_id in self._stalling or task_id in self._interrupting:
+                continue
+            if entry.phase not in self.config.interruptible_phases:
+                self._stalled_loaded[rid] = xy
+                continue
+            assignment_id = self._next_assignment_id
+            self._next_assignment_id += 1
+            self._stalling[task_id] = (assignment_id, now)
+            out.append(Outgoing(assignment_id, rid, task_id, first=True))
+        return out
+
+    def proving_robots(self) -> dict[str, tuple[float, float]]:
+        """안 움직여서 작업을 되돌린 뒤 대기 위치 복귀로 움직일 수 있는지 보는 로봇 → 그때 위치."""
+        return dict(self._proving)
+
+    def stalled_loaded(self) -> dict[str, tuple[float, float]]:
+        """짐을 실은 채 stall_s 넘게 안 움직이는 로봇 → 머문 위치. 취소하지 않는다 (움직이거나 단계가 바뀌면 빠진다)."""
+        return dict(self._stalled_loaded)
+
     def interrupting(self) -> set[str]:
         """인터럽트 취소를 보내고 끝 보고(취소 완료·완료·실패)를 기다리는 작업."""
         return set(self._interrupting)
@@ -766,7 +1127,8 @@ class Dispatcher:
                    if r.task_id and r.task_id in self.tasks and not self.tasks[r.task_id].for_robot)
         # 맡기지 못한 일반 작업. 스테이션 예약으로 잠깐 못 맡기는 작업은 로봇을 더 불러도 못 맡으니 뺀다
         queued = self._station_free([replace(t.info, created=t.received_at) for t in self.tasks.values()
-                                     if t.state == STATE_PENDING and not t.assignee and not t.for_robot])
+                                     if t.state == STATE_PENDING and not t.assignee and not t.for_robot
+                                     and not t.retry_robot])
         feasible = self._feasible_fn(now)
         # 필요 대수에는 일하지 않는 운영 가능 로봇(유휴·기회 충전)이 맡을 수 있는 대기 작업만 센다. 그런 로봇이 아무도 못
         # 하는 작업(너무 멀어 에너지가 모자람 등)은 일하는 로봇이 끝내고 맡으니 busy로 이미 셌다. 세면 회수한 로봇이
@@ -1023,7 +1385,10 @@ class Dispatcher:
     def _close_session(self, task_id: str, state: int, error_code: int, now: float) -> None:
         """충전 작업의 최종 보고. 충전기 반경 안이면 출차 중으로 두고, 필수 충전에 자리를 비켜 준 것이면 대기 위치로."""
         s = self.sessions.pop(task_id)
-        self.quarantine.discard(s.robot_id)
+        # 취소 확인을 못 받아 넣은 격리만 푼다. 이 실패로 방금 갇힌 로봇(같은 자리 연속 실패의 세 번째가 충전 작업)까지
+        # 풀면, 격리했다는 기록(_stuck_at)은 남는데 작업은 계속 받는다 (#394 리뷰)
+        if s.robot_id not in self._stuck_at:
+            self.quarantine.discard(s.robot_id)
         canceled = state == STATE_FAILED and error_code == ERROR_CANCELED
         self._hold_if_near(s.robot_id, s.station)
         if canceled and s.cancel_reason in (CANCEL_REQUIRED_SLOT, CANCEL_BUSY_TARGET):
@@ -1080,14 +1445,15 @@ class Dispatcher:
         return taken
 
     def _feasible_fn(self, now: float):
-        """(로봇, 작업)을 맡길 수 있는지: 할당 하한 + 에너지 예측(energy.enabled면). assign()과 같은 기준."""
+        """(로봇, 작업)을 맡길 수 있는지: 할당 하한 + 에너지 예측(energy.enabled면) + 경로(route_time). assign()과 같은 기준."""
         energy = None
         if self.config.energy_check:
             energy = make_energy_feasible(self.config.chargers, self.config.energy, self.charge_queue(now),
                                           self.config.charge.low_percent)
 
         def feasible(robot: RobotInfo, task: TaskInfo) -> bool:
-            return robot.battery_percent >= self.config.min_battery_percent and (energy is None or energy(robot, task))
+            return (robot.battery_percent >= self.config.min_battery_percent and (energy is None or energy(robot, task))
+                    and self._route_ok(robot, task))
 
         return feasible
 
@@ -1193,12 +1559,156 @@ class Dispatcher:
 
     # ---- 내부 ----
 
+    @property
+    def _idle_return(self) -> bool:
+        """배달 뒤 복귀가 켜져 있는지 (idle_return_s + 대기 위치 있음)."""
+        return self.config.idle_return_s > 0 and bool(self.config.wait_stations)
+
+    def _mark_idle_returns(self, alive: dict[str, RobotEntry], now: float) -> None:
+        """일반 업무를 끝내고 idle_return_s 동안 새 작업을 못 받은 로봇을 복귀 대상(_return_after)에 넣는다.
+
+        쉰 시간은 수시 충전과 같은 _idle_since다. 그 사이 일을 받았거나 서버가 충전·복귀를 낸 로봇(수시 충전이 먼저
+        고른 로봇 포함), 이미 대기 위치에 선 로봇, 격리된 로봇은 넣지 않는다. 빈 대기 위치가 없으면 _plan_returns가
+        다음에 다시 본다.
+        """
+        if not self._idle_return:
+            return
+        radius = self.config.charge.occupied_radius_m
+        directed = {t.for_robot for t in self.tasks.values() if t.for_robot and t.state not in FINISHED}
+        for rid in sorted(self._after_work):
+            robot = alive.get(rid)
+            if robot is None:
+                continue
+            if robot.task_id or rid in directed:
+                self._after_work.discard(rid)
+                continue
+            if now - self._idle_since.get(rid, now) < self.config.idle_return_s:
+                continue
+            self._after_work.discard(rid)
+            if rid in self.quarantine or any(math.dist(robot.info.xy, s.xy) <= radius
+                                             for s in self.config.wait_stations):
+                continue
+            self._return_after.add(rid)
+
+    def _standing(self, now: float) -> dict[str, tuple[float, float]]:
+        """작업 없이 서 있는 살아 있는 로봇 → 위치 (standing_radius_m이 0이면 빈 dict).
+
+        분산 모드 로봇도 넣는다 (몸은 그 자리에 있다). 비키라고 한 로봇(대기 위치 복귀·충전이 곧 나갈 로봇)은 뺀다.
+        갇혀서 격리된 로봇은 비킬 수 없으므로 늘 넣는다.
+        """
+        if self.config.standing_radius_m <= 0:
+            return {}
+        leaving = self._return_after | {t.for_robot for t in self.tasks.values()
+                                        if t.for_robot and not t.assignee and t.state == STATE_PENDING}
+        return {rid: r.info.xy for rid, r in self.robots.items()
+                if not r.task_id and now - r.last_seen <= self.config.robot_timeout_s
+                and (rid in self._stuck_at or rid not in leaving)}
+
+    def _evict_standing(self, queued: list[TaskInfo], now: float, pickup: bool) -> None:
+        """queued 작업의 하역 자리(pickup이면 픽업 자리)에 서 있는 로봇을 바로 대기 위치로 보낸다 (_return_after).
+
+        배달 뒤 복귀(idle_return_s)가 켜져 있을 때만. 격리된 로봇과 분산 모드 로봇(명령이 안 닿는다)은 보내지 않는다.
+        """
+        if not queued or not self._idle_return:
+            return
+        radius = self.config.standing_radius_m
+        for rid, xy in self._standing(now).items():
+            if rid in self.quarantine or self.robots[rid].decentral:
+                continue
+            spots = [info.pickup_xy if pickup else info.dropoff_xy for info in queued]
+            if any(spot is not None and math.dist(xy, spot) <= radius for spot in spots):
+                self._return_after.add(rid)
+
+    def recall_returns(self, now: float) -> list[Outgoing]:
+        """대기 위치로 돌아가는 중인 로봇의 복귀 취소 명령: 큐의 작업이 놀고 있는 로봇보다 많을 때만.
+
+        그 로봇이 맡을 수 있는 작업(배터리 하한, 서 있는 로봇의 자리)이 있을 때 가까운 로봇부터 모자란 수만큼 부른다.
+        취소 완료(FAILED + ASSIGN_CANCELED)가 오면 로봇이 비고 다음 assign()이 맡긴다. 못 받으면 idle_return_s 뒤 다시
+        돌아간다. 같은 작업에는 같은 명령 번호로 resend_interval_s마다 다시 보낸다. 충전 작업은 건드리지 않는다
+        (충전 중인 로봇을 부르는 것은 수시 충전 plan_opportunity가 맡는다).
+        """
+        out = []
+        for task_id, sent in list(self._recalling.items()):
+            entry = self.tasks.get(task_id)
+            if entry is None or entry.state in FINISHED or not entry.assignee:
+                del self._recalling[task_id]
+            elif now - sent[1] >= self.config.resend_interval_s:
+                self._recalling[task_id] = (sent[0], now)
+                out.append(Outgoing(sent[0], entry.assignee, task_id, first=False))
+        if self.config.idle_return_s <= 0:
+            return out
+        queued = self._station_free([t.info for t in self.tasks.values()
+                                     if t.state == STATE_PENDING and not t.assignee and not t.for_robot
+                                     and not t.retry_robot])
+        reserved = self._reserved() | self.quarantine | set(self._proving)
+        free = sum(1 for r in self.robots.values()
+                   if self._free(r, now) and r.info.robot_id not in reserved
+                   and r.info.battery_percent >= self.config.min_battery_percent)
+        short = len(queued) - free - len(self._recalling)
+        if short <= 0:
+            return out
+        allowed = self._not_standing_on(None, now)
+        returning = []
+        for task_id, entry in self.tasks.items():
+            if (not entry.for_robot or entry.info.task_type != TYPE_RETURN or not entry.assignee
+                    or entry.state in FINISHED or task_id in self._recalling or entry.assignee in self._proving):
+                continue
+            robot = self.robots.get(entry.assignee)
+            if (robot is None or robot.decentral or now - robot.last_seen > self.config.robot_timeout_s
+                    or robot.info.battery_percent < self.config.min_battery_percent):
+                continue
+            able = [info for info in queued if (allowed is None or allowed(robot.info, info))
+                    and self._route_ok(robot.info, info)]
+            if able:
+                near = min(math.dist(robot.info.xy, info.pickup_xy or info.dropoff_xy) for info in able)
+                returning.append((near, task_id, entry.assignee))
+        for _, task_id, robot_id in sorted(returning)[:short]:
+            assignment_id = self._next_assignment_id
+            self._next_assignment_id += 1
+            self._recalling[task_id] = (assignment_id, now)
+            out.append(Outgoing(assignment_id, robot_id, task_id, first=True))
+        return out
+
+    def stuck_robots(self) -> dict[str, tuple[float, float]]:
+        """갇힌 것으로 보고 격리한 로봇(복귀가 끝내 실패, 같은 자리에서 연달아 실패) → 그때 위치.
+        stuck_release_m 넘게 움직이면 빠진다."""
+        return dict(self._stuck_at)
+
+    def _not_standing_on(self, base: Optional[Callable[[RobotInfo, TaskInfo], bool]],
+                         now: float) -> Optional[Callable[[RobotInfo, TaskInfo], bool]]:
+        """base에 '다른 로봇이 서 있는 정차 자리를 쓰는 작업은 안 된다'를 더한 판정 (standing_radius_m).
+
+        서 있는 로봇 = 맡은 작업이 없는 살아 있는 로봇 (분산 모드 포함: 몸은 그 자리에 있다). 작업 중인 로봇의 자리는
+        스테이션 예약(_station_free)이 본다. 서 있는 로봇이 없거나 꺼져 있으면 base를 그대로 돌려준다.
+        """
+        radius = self.config.standing_radius_m
+        standing = self._standing(now)
+        if not standing:
+            return base
+
+        def feasible(robot: RobotInfo, task: TaskInfo) -> bool:
+            if base is not None and not base(robot, task):
+                return False
+            return not any(rid != robot.robot_id and math.dist(xy, station) <= radius
+                           for rid, xy in standing.items() for station in _stations(task))
+
+        return feasible
+
     def _free(self, robot: RobotEntry, now: float) -> bool:
         """맡은 작업이 없고 서버 명령이 닿는 살아 있는 로봇."""
         return not robot.task_id and not robot.decentral and now - robot.last_seen <= self.config.robot_timeout_s
 
     def _reserved(self) -> set[str]:
-        """아직 보내지 않은 충전 작업이 기다리는 로봇, 인터럽트로 충전하러 갈 로봇 (다른 작업을 주지 않는다).
+        """다른 작업을 주지 않는 로봇: 서버가 낸 충전이 기다리는 로봇(_charge_reserved), 짐을 실은 채 재시도를 기다리는 로봇.
+
+        재시도를 기다리는 로봇(retry_robot)에게 충전·복귀를 먼저 내면 그 작업을 받는 순간 로봇이 실은 짐을 잊어
+        (amr_bt held_cargo) 픽업부터 다시 한다 (#396 리뷰).
+        """
+        return self._charge_reserved() | {t.retry_robot for t in self.tasks.values()
+                                          if t.retry_robot and not t.assignee and t.state == STATE_PENDING}
+
+    def _charge_reserved(self) -> set[str]:
+        """아직 보내지 않은 충전 작업이 기다리는 로봇, 인터럽트로 충전하러 갈 로봇.
 
         수시 충전의 기회 충전 예약은 넣지 않는다: 그 로봇이 일반 업무를 맡으면 예약을 지운다 (plan_opportunity).
         """
@@ -1297,17 +1807,54 @@ class Dispatcher:
             commands.append(Outgoing(assignment_id, t.for_robot, task_id, first=True))
         return commands
 
+    def _assign_loaded_retries(self, now: float) -> tuple[list[Outgoing], list[AssignmentRow]]:
+        """짐을 실은 뒤 실패한 작업(retry_robot)을 그 로봇이 비어 있으면 다시 맡긴다. (명령, assignments.csv 행).
+
+        배터리 하한·에너지 검사·스테이션 예약은 보지 않는다: 짐이 이미 실려 있어 다른 로봇이 대신할 수 없다.
+        그 로봇의 상태가 reclaim_timeout_s 넘게 끊겼거나(죽음) 격리됐으면(갇힘·취소 미확인) 포기하고 큐로 되돌린다
+        (다른 로봇이 픽업부터 한다). 서버가 낸 충전이 기다리는 로봇은 그 충전 뒤에 본다.
+        """
+        commands, rows = [], []
+        reserved = self._charge_reserved()
+        for t in self.tasks.values():
+            if not t.retry_robot or t.assignee or t.state != STATE_PENDING:
+                continue
+            robot = self.robots.get(t.retry_robot)
+            gone = robot is None or t.retry_robot in self.quarantine or (
+                self.config.reclaim_timeout_s > 0 and now - robot.last_seen >= self.config.reclaim_timeout_s)
+            if gone:
+                t.retry_robot = ''
+                t.loaded = False
+                continue
+            if not self._free(robot, now) or t.retry_robot in reserved:
+                continue
+            assignment_id = self._next_assignment_id
+            self._next_assignment_id += 1
+            call_id = self._next_call_id
+            self._next_call_id += 1
+            t.assignee = t.retry_robot
+            t.assignment_id = assignment_id
+            t.assigned_at = now
+            robot.task_id = t.info.task_id
+            robot.load += 1
+            self._pending[assignment_id] = _PendingAck(t.retry_robot, t.info.task_id, now)
+            commands.append(Outgoing(assignment_id, t.retry_robot, t.info.task_id, first=True))
+            rows.append(AssignmentRow(call_id, self.config.algorithm, 'same_robot_retry', t.info.task_id,
+                                      t.retry_robot, 0.0))
+        return commands, rows
+
     def _station_free(self, queued: list[TaskInfo], aging: Optional[Aging] = None) -> list[TaskInfo]:
         """스테이션 예약(DispatcherConfig.station_clearance_m)에 걸리지 않는 작업만 남긴다 (순서는 그대로).
 
-        맡겨진 작업의 스테이션은 끝날 때까지 잡혀 있다. 큐 안에서 같은 스테이션을 쓰는 작업끼리는 우선순위가 높은
-        하나만 이번에 남기고, 나머지는 큐에서 기다렸다가 다음 assign()에서 다시 본다.
+        맡겨진 작업의 스테이션은 끝날 때까지 잡혀 있다 (픽업 자리는 싣고 떠나면 먼저 풀린다, _held_stations). 큐 안에서
+        같은 스테이션을 쓰는 작업끼리는 우선순위가 높은 하나만 이번에 남기고, 나머지는 큐에서 기다렸다가 다음 assign()에서
+        다시 본다.
         """
         clearance = self.config.station_clearance_m
         if clearance <= 0:
             return queued
         taken = [xy for t in self.tasks.values() if t.assignee and t.state not in FINISHED
-                 for xy in _stations(t.info)]
+                 for xy in self._held_stations(t)]
         allowed = set()
         for info in sort_by_priority(queued, aging):
             mine = _stations(info)
@@ -1316,6 +1863,21 @@ class Dispatcher:
             allowed.add(info.task_id)
             taken += mine
         return [info for info in queued if info.task_id in allowed]
+
+    def _held_stations(self, task: TaskEntry) -> list:
+        """맡겨진 작업이 지금 잡고 있는 스테이션 위치. 짐을 싣고 픽업에서 station_clearance_m보다 멀어진 배송은 하역만.
+
+        "실었다"는 TaskEntry.loaded(#396: 로봇이 loading 이후 단계를 보고했다)를 그대로 읽는다. 싣는 중에는 로봇이
+        픽업 앞에 있어 거리 조건에 걸린다. 싣고도 픽업 앞에 서 있으면(나오다 막힘) 계속 잡는다: 풀면 다음 로봇이 그
+        자리로 와 앞 로봇을 민다. 로봇 위치를 모르면(보고 없음) 풀지 않는다.
+        같은 로봇이 하역부터 다시 하는 재시도(retry_robot)는 loaded가 남아 있어 픽업을 다시 잡지 않는다.
+        """
+        info = task.info
+        if task.loaded and info.pickup_xy is not None and info.dropoff_xy is not None:
+            robot = self.robots.get(task.assignee)
+            if robot is not None and math.dist(robot.info.xy, info.pickup_xy) > self.config.station_clearance_m:
+                return [info.dropoff_xy]
+        return _stations(info)
 
     def _confirm(self, robot_id: str, task_id: str) -> None:
         for assignment_id, pending in list(self._pending.items()):
@@ -1344,17 +1906,26 @@ class Dispatcher:
         로봇에게는 옛 명령 번호로 가서(로봇은 지난 번호로 보고 무시) 그 작업에서 새 인터럽트가 나가지 않는다.
         """
         self._interrupting.pop(task_id, None)
+        self._stalling.pop(task_id, None)
         task = self.tasks.get(task_id)
         if task is not None and task.assignee == robot_id and task.state not in FINISHED:
             task.state = STATE_PENDING
             task.assignee = ''
             task.assignment_id = 0
+            # 그 로봇이 거절했거나 죽었다: 실은 짐에 기대지 않고 큐로 (다른 로봇이 픽업부터 한다)
+            task.retry_robot = ''
+            task.loaded = False
         robot = self.robots.get(robot_id)
         if robot is not None and robot.task_id == task_id:
             robot.task_id = ''
             # 서버가 낸 충전·복귀는 load에 넣지 않았다
             if task is None or not task.for_robot:
                 robot.load = max(0, robot.load - 1)
+
+
+# 로봇이 움직이고 있어야 하는 작업 단계 (amr_bt task_cycle.xml). 빈 문자열은 수락 직후 단계 보고 전.
+# 도킹·싣기·내리기·충전은 서 있는 게 정상이라 뺀다 (stall_s)
+STALL_PHASES = ('', 'move_to_pickup', 'move_to_dropoff')
 
 
 def _stations(info: TaskInfo) -> list:

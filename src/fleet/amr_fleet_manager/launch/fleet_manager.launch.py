@@ -40,7 +40,8 @@ SERVER_ARGS = [
 OPTIONAL_NAMES = ['charging', 'charging_policy', 'charge_low_percent', 'min_in_service', 'stations_file',
                   'map_origin_in_world', 'peaks', 'pre_peak_s', 'peak_max_charging', 'peak_target_percent',
                   'energy_check', 'energy_move_per_m', 'energy_idle_per_s', 'energy_speed_mps', 'energy_path_factor',
-                  'battery_weight', 'interrupt', 'interrupt_reserve_percent']
+                  'battery_weight', 'interrupt', 'interrupt_reserve_percent', 'standing_radius_m', 'idle_return_s',
+                  'stuck_after_failures', 'stall_s']
 
 
 def _record(context, path, event):
@@ -121,7 +122,8 @@ def generate_launch_description():
             description='할당 알고리즘: nearest / load_balance / hungarian'),
         DeclareLaunchArgument(
             'cost_fn', default_value='euclidean',
-            description='할당 비용: euclidean / congestion (직선 거리 + 혼잡 구역 통과 벌점, /fleet/congestion 구독)'),
+            description='할당 비용: euclidean / congestion (직선 거리 + 혼잡 구역 통과 벌점, /fleet/congestion 구독) / '
+                        'route_time (정적 지도 경로 시간 [s], 혼잡도로 감속. 식당: extra_params_file에 fleet_manager_route.yaml)'),
         DeclareLaunchArgument(
             'congestion_weight', default_value='3.0',
             description='혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),
@@ -187,7 +189,8 @@ def generate_launch_description():
             'extra_params_file', default_value='',
             description='fleet_manager.yaml 위에 얹을 파라미터 파일. 쉼표로 여러 개면 차례로, 상대 이름이면 config/ 아래 '
                         '(식당 시연: fleet_manager_restaurant.yaml, 푸드코트 수시 충전: '
-                        'fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml). 비우면 없음'),
+                        'fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml, 경로 시간 비용: 뒤에 '
+                        ',fleet_manager_route.yaml). 비우면 없음'),
         DeclareLaunchArgument(
             'zones_file', default_value=os.path.join(share, 'config', 'zones.yaml'),
             description='구역 허가 대상 구역 목록'),
@@ -209,6 +212,18 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'station_clearance_m', default_value='1.0',
             description='스테이션 예약 거리 (m). 맡겨진 작업의 스테이션 근처를 쓰는 작업은 끝날 때까지 미룬다. 0이면 끔 (config 기본 1.0)'),
+        DeclareLaunchArgument(
+            'standing_radius_m', default_value='',
+            description='작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리(m) 안이면 그 작업은 그 로봇만 맡는다. 0이면 끔. 비우면 설정 파일 값 (0.5)'),
+        DeclareLaunchArgument(
+            'idle_return_s', default_value='',
+            description='배송·회수를 끝내고 이 시간(s) 새 작업이 없으면 빈 대기 위치로 보낸다 (stations_file의 wait_*). 0이면 끔. 비우면 설정 파일 값 (10)'),
+        DeclareLaunchArgument(
+            'stuck_after_failures', default_value='',
+            description='같은 자리에서 작업이 이 횟수만큼 연달아 실패하면 그 로봇을 격리한다. 0이면 끔. 비우면 설정 파일 값 (3)'),
+        DeclareLaunchArgument(
+            'stall_s', default_value='',
+            description='작업을 든 로봇이 이동 단계에서 이 시간(s) 넘게 안 움직이면 갇힌 것으로 본다. 0이면 끔. 비우면 설정 파일 값 (120)'),
         DeclareLaunchArgument(
             'standoff', default_value='',
             description='구역 밖 대치 양보 켬/끔 (true/false). 비우면 설정 파일 값 (fleet_manager.yaml 켬, 식당 끔). 가짜 로봇 실험은 false'),

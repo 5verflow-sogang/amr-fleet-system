@@ -46,6 +46,10 @@ OPTIONAL_ARGS: list[tuple[str, str, Callable[[str], object]]] = [
     ('assignment.battery_weight', 'battery_weight', float),
     ('interrupt.enabled', 'interrupt', _bool),
     ('interrupt.reserve_percent', 'interrupt_reserve_percent', float),
+    ('assignment.standing_radius_m', 'standing_radius_m', float),
+    ('assignment.idle_return_s', 'idle_return_s', float),
+    ('assignment.stuck_after_failures', 'stuck_after_failures', int),
+    ('assignment.stall_s', 'stall_s', float),
 ]
 
 

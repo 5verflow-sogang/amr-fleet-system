@@ -78,6 +78,7 @@ ros2 launch amr_fleet_manager congestion.launch.py                              
 ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant guests:=peak    # 식당: 구역 13개, 일과 손님 20명(기본 10 + 몰림 10), map = world
 ros2 launch amr_fleet_manager congestion.launch.py zones_file:=<구역> obstacles_file:=<손님 yaml> map_origin_in_world:='[x, y, yaw]'
 ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant source:=cctv    # 식당: 천장 CCTV 인식 입력
+ros2 launch amr_fleet_manager congestion.launch.py site:=restaurant metric:=walkable # 식당: 통행 영역 혼잡도 (system.launch congestion_metric:=walkable)
 ```
 
 **CCTV 입력 (`source:=cctv`, 푸드코트 명세 B)**: 카메라별 마지막 정상 묶음(`cctv.stale_timeout_s` 안)만 쓰고, 그 카메라들의 시야
@@ -86,6 +87,10 @@ cctv.unknown_congestion)`을 평활 없이 바로 쓴다 (0명으로 세지 않�
 수는 `/fleet/congestion_health`의 `seen_count`). 다시 보이면 첫 새 값으로 시작한다. 여러 카메라가 같은 사람을
 보면 일대일로 합친다(`amr_fleet_core.cctv_fusion`, 같은 카메라끼리·먼 시각끼리는 안 합친다). 식당 값은
 `config/congestion_cctv_restaurant.yaml`. 정의는 [api.md 4-7절](../../../docs/api.md#4-7-푸드코트-수시-충전과-cctv-혼잡도-1129).
+
+**통행 영역 혼잡도 (`metric:=walkable`, 명세 C.1)**: 정적 지도의 통행 칸(막힌 칸에서 0.32 m 넘게)만 구역과 겹치고, 사람은 반경 0.3 m 원으로
+본다. `raw = 0.7 × 통로에 닿는 사람 수 / capacity + 0.3 × 사람이 덮는 통로 비율` (`amr_fleet_core.walkable`). 좌석 안 손님보다 통로를 막은
+손님이 더 높게 잡힌다. 통행 칸이 없는 구역은 시작할 때 설정 오류다.
 
 전체 API 명세는 [docs/api.md](../../../docs/api.md)에 반영한다.
 
@@ -117,6 +122,20 @@ cctv.unknown_congestion)`을 평활 없이 바로 쓴다 (0명으로 세지 않�
   - 보내기 전에 로봇이 죽으면 지운다.
 - 충전을 마친 로봇은 빈 대기 위치(`charging.wait_pattern`)로 보낸다(`return_<robot>_<번호>`, `TYPE_RETURN`). 충전기를 비워 다음 로봇이 쓰게 하려는 것이다.
   - 같은 틱에 배송을 받으면 복귀는 보내지 않는다.
+- 배달 뒤 복귀 (`assignment.idle_return_s`, 기본 10 s, 0이면 끔): 배송·회수를 끝낸(실패 포함) 로봇이 이 시간 동안 새 작업을 못 받으면 같은 방식으로 빈 대기 위치로 보낸다.
+  - 자동 충전을 꺼도 동작한다. 대기 위치가 없으면(`wait_pattern`에 맞는 자리 없음) 쓰지 않는다.
+  - 이미 대기 위치에 서 있는 로봇, 한 번도 일하지 않은 로봇은 보내지 않는다 (시연 1-1·1-2의 입구 옆·매장 앞 로봇).
+  - 복귀 중 호출: 돌아가는 중에 큐의 작업이 놀고 있는 로봇보다 많으면 복귀를 취소하고(`ACTION_CANCEL`) 그 작업을 맡긴다. 불렀는데 작업을 못 받으면 같은 시간 뒤 다시 돌아간다. 충전 중인 로봇을 부르는 것은 수시 충전(`charging.policy: opportunity`)이 맡는다.
+  - 갇힌 로봇: 복귀가 재시도까지 실패하면 그 로봇을 격리해(수시 충전의 취소 미확인 로봇과 같은 `quarantine`) 배정에서 뺀다 (로그 `갇힌 것으로 보고 …`). 0.5 m 넘게 움직이면 되돌린다. 테이블에 붙어 못 움직이는 로봇이 배달을 계속 받아 실패가 쌓이는 것을 막는다.
+  - 같은 자리(0.5 m 안)에서 작업이 연달아 3번(`assignment.stuck_after_failures`, 0이면 끔) 실패한 로봇도 갇힌 것으로 보고 격리한다. 취소는 세지 않고, 그 사이 완료가 있으면 다시 센다. 큐가 밀려 있으면 실패한 로봇이 10 s 안에 다음 배송을 받아 복귀가 나가지 않으므로 복귀 실패 판정으로는 못 잡는다 (11/30 `restaurant_soak` 4호: 76건을 받아 모두 실패).
+  - 안 움직이는 로봇 (`assignment.stall_s`, 기본 120 s, 0이면 끔): 배송·회수를 맡아 이동 단계인 로봇이 0.5 m 안에 이 시간 넘게 머물면 갇힌 것으로 본다. 막힌 로봇은 주행을 다시 시도하며 "진행 중"만 보고해 실패 횟수 판정에 안 걸린다. 픽업 전이면 작업을 취소해 큐로 되돌리고(재시도로 세지 않음) 로봇을 빈 대기 위치로 보낸다. 0.5 m 넘게 움직이면 다시 후보이고, 그 복귀가 끝내 실패하면 격리한다 (그동안 일반 작업을 주지 않는다). 짐을 실은 뒤면 취소하지 않고 오류 로그만 남긴다. 구역 허가 대기, 도킹·싣기·내리기, 충전·복귀 작업은 세지 않는다.
+  - 격리 뒤 다시 시험 (`assignment.stuck_retry_s`, 기본 300 s, 0이면 끔): 갇힌 것으로 격리한 로봇에게 이 시간 뒤, 그리고 그 간격마다 대기 위치 복귀를 보낸다. 격리된 로봇은 작업을 안 받아 스스로 움직이지 않으므로 잠깐 막혔던 로봇도 풀릴 길이 없었다. 0.5 m 넘게 움직이면 다시 후보이고, 복귀가 끝내 실패하면 다시 격리한다. 주문은 주지 않는다.
+  - 쉰 시간은 수시 충전과 같은 시계(마지막 일반 업무가 끝난 시각)로 잰다. 수시 충전이 켜져 있으면 5 s 쉰 남는 로봇(85 % 미만)은 충전기로 먼저 가고, 충전 대상이 아닌 로봇만 10 s 뒤 대기 위치로 간다.
+- 서 있는 로봇의 정차 자리 (`assignment.standing_radius_m`, 기본 0.5 m, 0이면 끔): 작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리 안에 있으면 그 작업은 그 로봇만 맡을 수 있다.
+  - 스테이션 예약(`station_clearance_m`)은 맡겨진 작업의 자리만 잡는다. 배달을 끝내고 서 있는 로봇의 자리는 비어 있다고 봐서 다음 로봇을 보냈고, 뒤에서 온 로봇이 앞 로봇을 테이블로 밀었다 (11/30 `restaurant_soak`).
+  - 복귀가 켜져 있으면 그 자리를 쓰는 작업이 큐에 있을 때 서 있는 로봇을 기다리지 않고 바로 대기 위치로 보낸다. 비키라고 한 로봇의 자리는 막힌 것으로 보지 않는다. 픽업 자리에 선 로봇은 그 작업을 직접 맡을 수 있고, 못 맡으면 그 로봇도 비킨다.
+  - 갇힌 로봇이 선 자리를 쓰는 작업은 그 로봇이 움직일 때까지 큐에서 기다린다.
+  - 가짜 로봇 실험(`fleet_fake`·`fleet_collect_aging`·`fleet_battery`)은 둘 다 0으로 끈다 (서로 막히지 않고 지난 조건과 맞춘다).
 - 충전기·대기 위치는 작업 생성기와 같은 스테이션 파일에서 이름 패턴으로 고른다.
   - launch 인자는 `stations_file`, `map_origin_in_world`이고, 식당은 `stations_restaurant.yaml`, `[0, 0, 0]`이다.
   - 패턴 기본값은 `charger_*`, `wait_*`이다.
@@ -210,6 +229,26 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 - 작업을 회수(`reclaim_timeout_s`)하거나 다른 로봇에게 넘기면 보내던 인터럽트 취소는 버린다.
 - 횟수는 로그 "인터럽트 취소 완료 (이 작업 N번째, 전체 M건)"에 남는다.
 - launch 인자는 `interrupt:=true`, `interrupt_reserve_percent`다. 충전기(`charging.stations_file`)가 있어야 한다.
+
+### 경로 시간 비용 (`assignment.cost_fn: route_time`, 푸드코트 명세 C.2)
+
+비용 [s] = 정적 지도 경로 시간(로봇 → 시작점) + 경로 시간(픽업 → 배달지) + `assignment.route.service_s` (+ 출차 중이면 `charging.exit_s`). 칸 속도는 `speed_mps × (1 − slowdown × 혼잡도)`라 `/fleet/congestion`을 반영한다. Nav2를 부르지 않고 `amr_fleet_core.assignment.route`가 scipy 최단 경로로 목표점 시간 지도를 구해 캐시한다(구역 혼잡도를 0.1 단위로 반올림한 값이 바뀌면 다시 구한다). 경로가 없는 짝은 후보에서 빼고, 계산 한도(`route.budget_s`)를 넘으면 직선 시간으로 대신한다.
+
+설정은 `config/fleet_manager_route.yaml` 하나에 모았다 (지도 `assignment.route.map_file` = `package://amr_mapping/maps/restaurant_gt.yaml`, 정차 자리 점검용 식당 스테이션). 충전·에너지 설정은 바꾸지 않아 수시 충전(`fleet_manager_foodcourt.yaml`)과 따로 켜고 끈다. `cost_fn`은 launch 인자(기본 euclidean)라 프로필에 적지 않는다.
+
+```bash
+# 식당 + 경로 시간 비용 (충전은 예전대로)
+ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true cost_fn:=route_time \
+    extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml
+# 푸드코트 전체 (수시 충전 + 경로 시간)
+ros2 launch amr_fleet_manager fleet_manager.launch.py use_sim_time:=true cost_fn:=route_time \
+    extra_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_route.yaml
+```
+
+- 경로가 닿는 후보 로봇이 없는 대기 작업은 "경로 없음 → 배정 보류: <작업> - <까닭>"으로 경고한다 (작업마다 30 s에 한 번. 까닭: 시작점·배달지가 통행 칸 밖, 픽업 → 배달지 끊김, 후보 로봇 모두 다른 덩어리·통행 칸 밖). 로봇이 모자라 남은 작업은 경고하지 않는다
+- 계산 한도를 넘어 직선 시간으로 대신한 구간 수는 30 s에 한 번 경고한다
+- 시작할 때 통행 칸이 0개면 멈추고, 스테이션 파일(`charging.stations_file`)의 정차 자리가 경로 그래프 본 덩어리에 `snap_m` 안으로 안 붙으면 경고한다
+- `assignment.battery_weight > 0`과 같이 켜지 않는다. route_time 비용은 초 [s]인데 배터리 항(`make_battery_cost`)은 m 단위로 더한다 (켜면 시작 경고)
 
 ### 확인과 재전송
 
@@ -345,7 +384,7 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 | `charging.peak_max_charging` | `0` | 피크 중 동시 충전 상한 (0이면 최소 운영 대수 규칙만) |
 | `charging.peak_target_percent` | `100.0` | 피크 중 충전 목표. 닿으면 서버가 충전을 끝낸다 (100이면 끝까지) |
 | `charging.wait_pattern` | `wait_*` | 충전을 마친 로봇을 보낼 대기 위치 패턴. 비우면 충전기 위에 그대로 둔다 |
-| `assignment.station_clearance_m` | `1.0` | 스테이션 예약 (m). 맡겨진 작업의 픽업·하역 위치에서 이 거리 안을 쓰는 작업은 그 작업이 끝날 때까지 큐에서 기다린다. 큐 안에서 겹치면 우선순위가 높은 하나만 맡긴다. 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 자리에서 막혔다 (11/2). 0이면 끄기 (`fleet_fake`는 연구 1 조건대로 0) |
+| `assignment.station_clearance_m` | `1.0` | 스테이션 예약 (m). 맡겨진 작업의 픽업·하역 위치에서 이 거리 안을 쓰는 작업은 그 작업이 끝날 때까지 큐에서 기다린다. 픽업 자리는 로봇이 짐을 싣고(`TaskEntry.loaded`, #396과 같은 표시) 이 거리보다 멀어지면 먼저 풀린다. 큐 안에서 겹치면 우선순위가 높은 하나만 맡긴다. 같은 도크로 가는 두 작업을 동시에 내보내 두 로봇이 한 자리에서 막혔다 (11/2). 0이면 끄기 (`fleet_fake`는 연구 1 조건대로 0) |
 | `assignment.aging_rate` | `0.0` | 우선순위 aging: 큐에서 기다린 1초마다 우선순위에 더하는 값. 유효 우선순위 = priority + aging_rate × (노드 시계 − `Task.created_time`). 0이면 끄기(지금 순서와 같음). 식당 시연은 `config/fleet_manager_restaurant.yaml`(100/60 ≈ 1.667: 일반 작업 100이 60 s 기다리면 새 회수 호출 200과 같아짐)을 launch 인자 `extra_params_file`로 얹는다. 근거는 amr_fleet_core README '우선순위 aging' |
 | `robot_timeout_s` | `3.0` | 이 시간 동안 `RobotState`가 없으면 후보에서 뺀다 (s) |
 | `resend.interval_s` | `1.0` | Ack 없을 때 재전송 간격 (s) launch 인자 `resend_interval_s`(연구 1 재시도 간격 비교) |

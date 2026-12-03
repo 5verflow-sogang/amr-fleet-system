@@ -40,6 +40,13 @@ def test_restaurant_profile_matches_serving_robot_footprint(nav2_params):
     assert nav2_params['controller_server']['ros__parameters']['DWA']['max_v'] == pytest.approx(0.5)
 
 
+def test_escape_is_on_in_the_restaurant_profile_only(nav2_params):
+    # 물류센터 Nav KPI는 탈출 없이 쟀다 (#395 리뷰). 기본 yaml은 끔(0.0), 식당 프로필만 3 s
+    assert nav2_params['controller_server']['ros__parameters']['DWA']['escape_after_s'] == 0.0
+    assert profile_overrides(nav2_params, 'restaurant')['DWA']['escape_after_s'] == pytest.approx(3.0)
+    assert 'DWA' not in profile_overrides(nav2_params, 'warehouse')
+
+
 def test_restaurant_profile_scores_clearance_over_common_length_warehouse_keeps_each_trajectory(nav2_params):
     # 식당만 clearance를 같은 길이로 잰다 (폭 1.0 m 빈틈 입구 앞 기어가기). 물류센터는 False(각 궤적 그대로)
     assert profile_overrides(nav2_params, 'restaurant')['DWA']['clearance_common_length'] is True

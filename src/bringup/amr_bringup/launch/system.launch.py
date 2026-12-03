@@ -16,6 +16,9 @@
     ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
         congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
         fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml   # 푸드코트: CCTV 혼잡도 + 수시 충전
+    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
+        congestion:=restaurant congestion_metric:=walkable cost_fn:=route_time \
+        fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml     # 통행 영역 혼잡도 + 경로 시간 비용
     ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
         localization:=ground_truth                                         # 식당 시연 녹화 전용 - KPI에는 안 씀
 
@@ -99,8 +102,7 @@ def _system(context):
         congestion_filter=arg('congestion_filter'), nav2_composition=flag('nav2_composition'),
         payload_mass=arg('payload_mass'), seed=seed, map=arg('map'), map_origin_in_world=arg('map_origin_in_world'),
         use_imu=arg('use_imu'),
-        zones_file=arg('zones_file'), zone_stop_margin_m=arg('zone_stop_margin_m'), body=arg('body'),
-        bt_params_file=arg('bt_params_file'))
+        zones_file=arg('zones_file'), body=arg('body'), bt_params_file=arg('bt_params_file'))
     opt.validate([r.name for r in robots])
 
     # 상대 이름이면 amr_gazebo config/ 아래 파일 (식당 기본: dynamic_obstacles_restaurant_routine.yaml)
@@ -135,7 +137,7 @@ def _system(context):
         actions.append(_launch('amr_fleet_manager', 'congestion.launch.py', site=arg('congestion'),
                                zones_file='', obstacles_file=obstacles, robots=robot_names,
                                map_origin_in_world=arg('map_origin_in_world'), use_sim_time='true',
-                               source=arg('congestion_source')))
+                               source=arg('congestion_source'), metric=arg('congestion_metric')))
         if arg('congestion_source') == 'cctv':
             # 고정 카메라 인식 (정답 위치 대신). 천장 CCTV(amr_gazebo cctv_cameras_restaurant.yaml)는 월드가 뜬 뒤 한 번,
             # 녹화 카메라(demo_cameras)와 다른 모델 이름(cctv_cameras)으로 스폰해 녹화 하네스와 같이 써도 겹치지 않는다
@@ -175,6 +177,8 @@ def _system(context):
             # 배터리 인지 운영 (1·2·3단계). 비운 인자는 넘기지 않아 Fleet 설정 파일 값을 쓴다 (fleet_manager.launch.py
             # launch_args.py): 푸드코트 프로필(fleet_manager_foodcourt.yaml)의 수시 충전이 여기 기본값에 덮이지 않는다
             charging=arg('charging'), charge_low_percent=arg('charge_low_percent'),
+            standing_radius_m=arg('standing_radius_m'), idle_return_s=arg('idle_return_s'),
+            stuck_after_failures=arg('stuck_after_failures'), stall_s=arg('stall_s'),
             min_in_service=arg('min_in_service'), energy_check=arg('energy_check'),
             energy_move_per_m=arg('energy_move_per_m'), energy_idle_per_s=arg('energy_idle_per_s'),
             energy_speed_mps=arg('energy_speed_mps'), interrupt=arg('interrupt'),
@@ -252,16 +256,20 @@ def generate_launch_description():
         ('congestion', 'none', '혼잡도 노드 site: none / warehouse / restaurant. 손님 파일은 dynamic_obstacles_file을 같이 쓴다'),
         ('congestion_source', 'ground_truth', '혼잡도 사람 입력: ground_truth(손님 정답 위치) / cctv(고정 카메라 인식, '
                                               '식당 천장 CCTV. 카메라·인식 노드를 같이 띄운다). congestion:=restaurant 필요'),
+        ('congestion_metric', 'count', '혼잡도 원시 값: count(구역 안 사람 수 / capacity) / walkable(정적 지도 통행 칸만, '
+                                       '0.7 인원 + 0.3 점유, 식당 지도 restaurant_gt). congestion.launch metric'),
         ('cctv_cameras', 'cctv_sw,cctv_s,cctv_se,cctv_nw,cctv_ne',
          'congestion_source:=cctv 천장 CCTV (amr_gazebo cctv_cameras_restaurant.yaml 이름, 쉼표)'),
         ('cctv_spawn_camera', 'true', 'congestion_source:=cctv에서 천장 CCTV를 이 launch가 스폰할지 (밖에서 띄우면 false)'),
         ('cctv_device', '', 'CCTV 인식 장치 cpu / cuda:0. 비우면 amr_cctv_perception config (cpu)'),
         ('algorithm', 'nearest', '할당 알고리즘'),
-        ('cost_fn', 'euclidean', '할당 비용: euclidean 또는 congestion (식당 혼잡도, congestion:=restaurant로 혼잡도 노드를 같이 띄운다)'),
+        ('cost_fn', 'euclidean', '할당 비용: euclidean / congestion (식당 혼잡도, congestion:=restaurant로 혼잡도 노드를 같이 띄운다) / '
+                                 'route_time (정적 지도 경로 시간. fleet_params_file에 fleet_manager_route.yaml을 더한다)'),
         ('congestion_weight', '3.0', '혼잡도 1.0인 구역 1 m를 (1 + 이 값) m로 본다 (cost_fn:=congestion일 때)'),
         ('fleet_params_file', '', 'Fleet 서버 설정 덮어쓰기 yaml (fleet_manager.launch.py extra_params_file). 쉼표로 여러 개, '
                                   '상대 이름이면 amr_fleet_manager config/ 아래. 식당 장면 2 aging: fleet_manager_restaurant.yaml, '
-                                  '푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml'),
+                                  '푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml, '
+                                  '경로 시간 비용(cost_fn:=route_time): 뒤에 ,fleet_manager_route.yaml'),
         ('stations_file', '', 'Fleet 서버 충전기·대기 위치 스테이션 파일 (world 좌표). 비우면 Fleet 설정 파일 값 '
                               '(물류센터 stations.yaml, 푸드코트 프로필은 stations_restaurant.yaml). 상대 이름이면 amr_fleet_manager config/ 아래'),
         ('delay_ms', '100.0', '서버 → 로봇 지연 (원 명세 "통신 지연 100ms 반영")'),
@@ -275,12 +283,14 @@ def generate_launch_description():
         # 서버와 로봇(구역 클라이언트)이 같은 파일을 쓴다. 교착 유도 실험은 구역을 나눈 파일을 준다
         ('zones_file', os.path.join(get_package_share_directory('amr_fleet_manager'), 'config', 'zones.yaml'),
          '구역 목록 (world 좌표)'),
-        ('zone_stop_margin_m', '0.5',
-         '구역 허가 없이 서는 자리: 경계 이만큼 앞 [m]. 식당 1.0 (0.5면 기다리는 로봇이 통로 출구 길목을 막는다)'),
         ('deadlock_strategy', 'revoke', '교착 해소 전략: revoke / avoid'),
         # 배터리 인지 운영 (1단계 자동 충전, 2단계 에너지 예측 배정, 3단계 작업 중 인터럽트). 비우면 Fleet 설정 파일 값
         # (fleet_manager.yaml → fleet_params_file 순서, 괄호 안은 fleet_manager.yaml 기본값). 기본은 모두 꺼짐
         ('charging', '', '자동 충전 배정 true/false (false): 낮은 로봇을 빈 충전기로, 최소 운영 대수 유지'),
+        ('standing_radius_m', '', '작업 없이 서 있는 다른 로봇이 픽업·하역 위치에서 이 거리(m) 안이면 그 작업은 그 로봇만 맡는다 (0.5, 0이면 끔)'),
+        ('idle_return_s', '', '배송·회수를 끝내고 이 시간(s) 새 작업이 없으면 빈 대기 위치로 보낸다 (10, 0이면 끔)'),
+        ('stuck_after_failures', '', '같은 자리에서 작업이 이 횟수만큼 연달아 실패하면 그 로봇을 격리한다 (3, 0이면 끔)'),
+        ('stall_s', '', '작업을 든 로봇이 이동 단계에서 이 시간(s) 넘게 안 움직이면 갇힌 것으로 본다 (120, 0이면 끔)'),
         ('charge_low_percent', '', '놀고 있는 로봇이 이보다 낮으면 충전하러 보낸다 (%, 30.0)'),
         ('min_in_service', '', '운영 중 로봇 최소 대수 N (0: 충전기 수로만 묶는다)'),
         ('energy_check', '', '에너지 예측 배정 true/false (false): 작업 + 충전기까지 갈 배터리가 없으면 그 작업에서 뺀다'),

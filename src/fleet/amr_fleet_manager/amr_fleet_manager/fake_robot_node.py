@@ -69,6 +69,8 @@ class FakeRobot(Node):
         self._step_s = 1.0 / step_hz
         self._filter = AssignmentFilter()
         self._run: TaskRun | None = None
+        # 짐을 실은 뒤 실패한 배송의 task_id (짐이 아직 실려 있다). 같은 작업이 다시 오면 목적지부터 간다
+        self._held_cargo = ''
         self._task: Task | None = None
         self._start_time = Time()
         self._claims = TaskClaims(claim_timeout_s)
@@ -162,7 +164,10 @@ class FakeRobot(Node):
             pickup = (task.pickup_pose.position.x, task.pickup_pose.position.y)
         dropoff = (task.dropoff_pose.position.x, task.dropoff_pose.position.y)
         self._task = task
-        self._run = TaskRun(self._xy, pickup, dropoff, self._speed, self._dwell_s)
+        # 짐을 실은 채 실패했던 그 작업이면 픽업을 건너뛴다 (amr_bt TaskContext.held_cargo와 같다)
+        loaded = bool(self._held_cargo) and self._held_cargo == task.task_id
+        self._held_cargo = ''
+        self._run = TaskRun(self._xy, pickup, dropoff, self._speed, self._dwell_s, loaded=loaded)
         self._start_time = self.get_clock().now().to_msg()
         self._publish_status(TaskStatus.STATE_PENDING, '')
         self._publish_status(TaskStatus.STATE_IN_PROGRESS, self._run.phase)
@@ -209,6 +214,9 @@ class FakeRobot(Node):
             self._publish_status(TaskStatus.STATE_IN_PROGRESS, self._run.phase)
 
     def _finish(self, state: int, error: ErrorInfo):
+        # 끝까지 못 하고 끝났는데 짐을 실은 뒤였으면 짐은 그대로 있다
+        carrying = self._run is not None and self._run.carrying
+        self._held_cargo = self._task.task_id if state != TaskStatus.STATE_COMPLETED and carrying else ''
         self._publish_status(state, '', error, end=True)
         self._run = None
         self._task = None
