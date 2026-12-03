@@ -18,17 +18,22 @@ ROS 없이 도는 순수 모듈이다. 노드가 1 s마다 (지금 시각, 로�
     짐을 실은 로봇 → 다른 길이 아직 없다(Task에 경유점 없음) → 그 자리에서 기다림 (no_alt_route)
 - call_s(60 s, 판단과 상관없이 에피소드 시작부터) 또는 막힘 + 배터리 low_battery_percent 이하: 직원 호출 1회 (KPI).
 
-짐 실은 채 실패한 작업 (붙잡기, 12/3 연우 결정: 막은 원인이 풀렸을 때만 새 명령 번호로 한 번 다시)
-- 목표가 없는 로봇의 정지 이유는 IDLE이라 "대기가 끝났나"를 로봇 쪽에서 볼 수 없다. 그래서 실패 직전 마지막 막힘
-  원인(정지 이유·막던 로봇)을 적어 두고, 아래 중 하나일 때만 다시 낸다 (HOLD_CLEARED/RESEND):
-    막던 로봇(WAIT_ROBOT peer)이 실패 때 자리에서 release_m 넘게 떠남 → peer_left
-    직원 확인(staff_ack) → staff_ack
-    로봇이 에피소드 시작점에서 나아감 → 에피소드 끝 (노드가 붙잡기를 푼다)
-- 손님·알 수 없는 원인은 관제가 풀림을 못 보므로 직원 확인만 기다린다 (60 s 직원 호출은 그대로 나간다).
-- 다시 낸 뒤 또 실패하면 새 원인을 적고 새로 풀림을 기다린다 (같은 원인 그대로 덮어놓고 다시 보내지 않는다).
-- 기다림 시간 초과(로봇 BT의 구역 허가 60 s·이동 300 s 초과)는 막힘이 아니라 아직 기다리는 중이다: 붙잡지 않고
-  같은 로봇에게 새 번호로 바로 이어 가게 한다(RESEND wait_timeout). 에피소드·직원 호출 시계는 그대로 (호출은 한 번).
-  붙잡으면 구역이 비어도·손님이 떠나도 직원 확인 전까지 다시 가지 않는다 (12/3 새 눈 검토).
+작업 장부 (12/3 연우 결정: 시계는 로봇이 아니라 작업에 붙인다)
+- 막힌 시간은 작업마다 쌓는다. 넘기기(다른 로봇이 같은 작업을 받음)·다시 내기에도 이어진다. 직원 호출은 작업마다 한 번:
+  그 작업이 막힌 시간 합이 call_s(60 s)가 되면 어느 로봇이 들고 있든 한 번 부른다. 빈 로봇 넘기기가 되풀이돼도
+  로봇마다 시계가 0부터라 호출이 영영 안 나가던 구멍을 막는다.
+- 작업을 든 로봇이 나아가거나(advanced) 자리에 닿으면(station) 그 작업의 장부를 지운다 (막힘이 풀렸다). 노드가
+  작업 끝(task_done)을 알려도 지운다.
+- 일이 없어진 로봇(작업 끝)의 에피소드는 done_grace_s 뒤 닫는다 (대기 자리에 닿아 서 있는 로봇을 막힘으로 남기지 않게).
+
+짐 실은 채 실패한 작업 = 기다리며 다시 내기 (12/3 연우 결정: 기다림은 실패가 아니다)
+- 목표를 든 로봇은 막은 것이 사라지면 스스로 간다 (Nav2). 실패하면 목표가 없어 그걸 못 한다. 그래서 짐 실은 작업이
+  실패하면 원인을 따지지 않고 같은 로봇에게 새 명령 번호로 다시 낸다. 간격을 retry_first_s(10 s)부터 두 배씩
+  retry_max_s(60 s)까지 늘린다 (같은 목표를 쉴 새 없이 보내지 않게). 에피소드·호출 시계는 그대로 (호출은 한 번).
+- 진짜 못 하는 것(위치 잃음·후진 안전 한도, 노드의 NO_RETRY_CODES)만 붙잡아 직원 확인(staff_ack)을 기다린다.
+  붙잡힌 로봇이 1 m 넘게 옮겨지면(직원이 밀어 줌) 그때도 다시 낸다.
+- 옛 방식(막던 로봇이 떠났을 때만 한 번 다시, 손님·모르는 원인은 직원 확인만)은 버렸다: 관제가 풀림을 못 보는
+  원인이 대부분이라 직원 버튼 없이는 영영 멈췄다.
 """
 
 from __future__ import annotations
@@ -63,8 +68,6 @@ RESEND = 'resend'                        # 붙잡은 실은 작업을 같은 로
 HOLD_CLEARED = 'hold_cleared'
 STAFF_ACK = 'staff_ack'
 
-# 막힘의 결과로 뒤따르는 정지 이유: 이미 적힌 원인(예: 막던 로봇)을 덮지 않는다 (사다리 취소 → BLOCKED, 목표 없음 → IDLE)
-CONSEQUENCE_REASONS = ('BLOCKED', 'RECOVERING', 'IDLE')
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,11 @@ class ExceptionConfig:
     call_s: float = 60.0
     # 막힌 로봇의 배터리가 이 값 [%] 이하면 바로 직원 호출. 0 이하면 끈다
     low_battery_percent: float = 30.0
+    # 짐 실은 작업 실패 뒤 다시 내기 간격 [s]: 처음 retry_first_s, 그 뒤 두 배씩 retry_max_s까지
+    retry_first_s: float = 10.0
+    retry_max_s: float = 60.0
+    # 일이 없어진 로봇의 에피소드를 닫기까지 [s] (넘기기 취소 → 서버 복귀 사이 잠깐 빈 것은 같은 에피소드)
+    done_grace_s: float = 5.0
 
     def __post_init__(self):
         if not 0 < self.still_m < self.release_m:
@@ -89,6 +97,10 @@ class ExceptionConfig:
             raise ValueError(f'still_s는 0 이상: {self.still_s}')
         if not 0 < self.decide_s <= self.call_s:
             raise ValueError(f'0 < decide_s({self.decide_s}) <= call_s({self.call_s})이어야 한다')
+        if not 0 < self.retry_first_s <= self.retry_max_s:
+            raise ValueError(f'0 < retry_first_s({self.retry_first_s}) <= retry_max_s({self.retry_max_s})이어야 한다')
+        if self.done_grace_s < 0:
+            raise ValueError(f'done_grace_s는 0 이상: {self.done_grace_s}')
 
 
 @dataclass(frozen=True)
@@ -111,8 +123,6 @@ class RobotSnapshot:
     stop_reason: str = ''
     # 구역 허가 대기열에 서 있나
     zone_waiting: bool = False
-    # WAIT_ROBOT의 막던 로봇 (StopReason.peer_id). 없으면 빈 문자열
-    peer_id: str = ''
 
 
 @dataclass(frozen=True)
@@ -146,41 +156,51 @@ class _Episode:
     left_to_traffic: bool = False
     # 에피소드를 연 일반 작업 (서버 작업이면 빈 값)
     task_id: str = ''
+    # 열릴 때 그 작업이 이미 막혀 있던 시간 합 [s] (작업 장부, 넘기기 앞 로봇들)
+    carried_s: float = 0.0
+    # 일이 없어진 시각 (done_grace_s)
+    idle_since: Optional[float] = None
+
+
+@dataclass
+class _Block:
+    """작업 장부: 이 작업이 막힌 시간 합(닫힌 에피소드들), 직원 호출 여부, 다시 내기 횟수."""
+    blocked_s: float = 0.0
+    called: bool = False
+    retries: int = 0
 
 
 @dataclass
 class _Hold:
-    """짐 실은 채 실패해 붙잡은 작업과, 실패 직전 막은 원인."""
+    """짐 실은 채 실패해 붙잡은 작업. retry_at이 None이면 진짜 못 함 = 직원 확인을 기다린다."""
     task_id: str
-    reason: str                       # 실패 직전 막힘 정지 이유 (모르면 빈 값)
-    peer: str = ''                    # WAIT_ROBOT이면 막던 로봇
-    peer_xy: Optional[tuple[float, float]] = None   # 실패 때 그 로봇 위치
+    retry_at: Optional[float] = None
 
 
 class ExceptionManager:
-    """로봇별 에피소드 시계. update()·on_failure()가 행동 목록을 돌려준다 (실행은 노드)."""
+    """로봇별 에피소드 + 작업 장부. update()·on_failure()가 행동 목록을 돌려준다 (실행은 노드)."""
 
     def __init__(self, config: ExceptionConfig):
         self.config = config
         # 로봇 → (머물기 시작한 위치, 시각). 에피소드를 열 후보
         self._anchor: dict[str, tuple[tuple[float, float], float]] = {}
         self._episodes: dict[str, _Episode] = {}
-        self.staff_calls = 0
-        # 붙잡기 원인 판단용: 로봇별 마지막 위치, 마지막 막힘 원인 (정지 이유, 막던 로봇), 붙잡은 작업
-        self._xy: dict[str, tuple[float, float]] = {}
-        self._cause: dict[str, tuple[str, str]] = {}
+        self._blocks: dict[str, _Block] = {}
         self._holds: dict[str, _Hold] = {}
+        self.staff_calls = 0
 
     def episode(self, robot_id: str) -> Optional[_Episode]:
         return self._episodes.get(robot_id)
+
+    def blocked_s(self, task_id: str) -> float:
+        """작업 장부의 닫힌 막힘 시간 합 (시험·기록용)."""
+        block = self._blocks.get(task_id)
+        return block.blocked_s if block is not None else 0.0
 
     def update(self, now: float, robots: list[RobotSnapshot]) -> list[Action]:
         if not self.config.enabled:
             return []
         out: list[Action] = []
-        for snap in robots:
-            self._xy[snap.robot_id] = snap.xy
-            self._note_cause(snap)
         for snap in robots:
             out += self._update_one(now, snap)
             out += self._check_hold(now, snap)
@@ -189,36 +209,25 @@ class ExceptionManager:
     def has_hold(self, robot_id: str) -> bool:
         return robot_id in self._holds
 
-    def _note_cause(self, snap: RobotSnapshot) -> None:
-        """막힘 원인 기록: 마지막 원인 정지 이유(WAIT_ROBOT이면 막던 로봇까지). 붙잡힌 뒤에는 바꾸지 않는다."""
-        rid, reason = snap.robot_id, snap.stop_reason
-        if snap.held or not reason:
-            return                                        # 붙잡힌 로봇(IDLE)·오래된 정지 이유는 원인이 아니다
-        if reason == 'MOVING':
-            self._cause.pop(rid, None)                    # 다시 가기 시작했다: 옛 원인은 끝
-        elif reason in CONSEQUENCE_REASONS:
-            self._cause.setdefault(rid, (reason, ''))     # 앞선 원인이 있으면 그대로
-        else:
-            self._cause[rid] = (reason, snap.peer_id if reason == 'WAIT_ROBOT' else '')
-
-    def _resend(self, now: float, snap: RobotSnapshot, ep: Optional[_Episode], hold: _Hold, detail: str):
-        """붙잡기 풀림 → 새 번호로 한 번 다시. 에피소드도 끝낸다: 또 실패하면 새 시계로 다시 직원 호출이 나간다."""
-        ep = ep or _Episode(now, snap.xy)
-        out = [self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail=detail),
-               self._action(snap, ep, now, EPISODE_END, NONE, detail='resent')]
-        self._episodes.pop(snap.robot_id, None)
-        self._anchor.pop(snap.robot_id, None)
-        return out
+    def task_done(self, task_id: str) -> None:
+        """작업이 끝났다 (완료·마지막 실패, 노드가 알린다): 작업 장부를 지운다."""
+        self._blocks.pop(task_id, None)
 
     def staff_ack(self, now: float, snap: RobotSnapshot) -> list[Action]:
-        """직원 확인 (관제 화면·버튼). 붙잡은 실은 작업이 있으면 새 번호로 한 번 다시 낸다."""
+        """직원 확인 (관제 화면·버튼). 붙잡은 작업이 있으면 새 번호로 다시 내고, 에피소드와 작업 장부를 새로 시작한다
+        (직원이 보고 처리했다: 또 막히면 새 시계로 다시 호출)."""
         if not self.config.enabled:
             return []
         ep = self._episodes.get(snap.robot_id)
         out = [self._action(snap, ep or _Episode(now, snap.xy), now, STAFF_ACK, NONE)]
         hold = self._holds.pop(snap.robot_id, None)
         if hold is not None:
-            out += self._resend(now, snap, ep, hold, 'staff_ack')
+            ep = ep or _Episode(now, snap.xy)
+            out.append(self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail='staff_ack'))
+            out.append(self._action(snap, ep, now, EPISODE_END, NONE, detail='resent'))
+            self._episodes.pop(snap.robot_id, None)
+            self._anchor.pop(snap.robot_id, None)
+            self._blocks.pop(hold.task_id, None)
         return out
 
     def _check_hold(self, now: float, snap: RobotSnapshot) -> list[Action]:
@@ -229,69 +238,100 @@ class ExceptionManager:
             # 장부에서 붙잡기가 풀렸다 (로봇이 나아감·로봇 죽음 등): 따라 지운다
             del self._holds[snap.robot_id]
             return []
-        if hold.peer and hold.peer_xy is not None and hold.peer in self._xy \
-                and math.dist(self._xy[hold.peer], hold.peer_xy) > self.config.release_m:
+        if hold.retry_at is not None and now >= hold.retry_at:
             del self._holds[snap.robot_id]
-            return self._resend(now, snap, self._episodes.get(snap.robot_id), hold, 'peer_left')
+            ep = self._episodes.get(snap.robot_id) or _Episode(now, snap.xy)
+            return [self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail='retry')]
         return []
 
     def on_failure(self, now: float, snap: RobotSnapshot, task_id: str, loaded: bool,
-                   wait_timeout: bool = False) -> list[Action]:
+                   retry: bool = True) -> list[Action]:
         """작업 실패 보고 (TaskStatus FAILED, 취소 아님). 실패는 판단 한 번으로 친다.
 
-        짐을 안 실었으면 큐로 되돌린다(로봇은 대기 자리로). 짐을 실었으면 같은 목표를 다시 보내지 않고 그 자리에서
-        기다린다(에피소드는 이어진다). 에피소드가 없으면 그 자리에서 연다 (실패 = 막힘).
+        짐을 안 실었으면 큐로 되돌린다(로봇은 대기 자리로). 짐을 실었으면 같은 로봇에게 간격을 두고 다시 낸다
+        (retry False = 진짜 못 함이면 붙잡아 직원 확인을 기다린다). 에피소드가 없으면 그 자리에서 연다 (실패 = 막힘).
         """
         if not self.config.enabled:
             return []
+        cfg = self.config
         out = []
         ep = self._episodes.get(snap.robot_id)
-        if ep is not None and math.dist(snap.xy, ep.xy) > self.config.release_m:
-            # 지난 에피소드 자리에서 이미 나아간 뒤의 실패: 지금 자리에서 새로 연다 (옛 자리 기준으로 바로 끝나 풀리지 않게)
-            out.append(self._action(snap, ep, now, EPISODE_END, NONE, detail='advanced'))
+        if ep is not None and math.dist(snap.xy, ep.xy) > cfg.release_m:
+            # 지난 에피소드 자리에서 이미 나아간 뒤의 실패: 지금 자리에서 새로 연다
+            out += self._end(now, snap, ep, 'advanced', progress=True)
             ep = None
         if ep is None:
-            ep = self._episodes[snap.robot_id] = _Episode(now, snap.xy, task_id=task_id)
+            ep = self._open(now, snap.xy, snap.robot_id, task_id)
             out.append(self._action(snap, ep, now, EPISODE_START, NONE, detail='failure'))
         ep.decided = True
-        if loaded and wait_timeout:
-            # 기다림 시간 초과: 아직 기다리는 중 → 같은 로봇이 새 번호로 이어 간다 (에피소드·호출 시계 그대로)
-            self._cause.pop(snap.robot_id, None)
-            out.append(self._action(snap, ep, now, FAILURE, RESEND, task_id=task_id, detail='wait_timeout'))
-            out += self._maybe_call(now, snap, ep, task_id=task_id)
-            return out
         if loaded:
-            reason, peer = self._cause.pop(snap.robot_id, ('', ''))
-            self._holds[snap.robot_id] = _Hold(task_id, reason, peer if reason == 'WAIT_ROBOT' else '',
-                                               self._xy.get(peer) if reason == 'WAIT_ROBOT' and peer else None)
-        out.append(self._action(snap, ep, now, FAILURE, HOLD if loaded else REQUEUE, task_id=task_id,
-                                detail='no_alt_route' if loaded else 'unloaded'))
+            block = self._blocks.setdefault(task_id, _Block())
+            if retry:
+                delay = min(cfg.retry_first_s * 2 ** block.retries, cfg.retry_max_s)
+                block.retries += 1
+                self._holds[snap.robot_id] = _Hold(task_id, retry_at=now + delay)
+                out.append(self._action(snap, ep, now, FAILURE, HOLD, task_id=task_id,
+                                        detail=f'retry_in_{delay:g}s'))
+            else:
+                self._holds[snap.robot_id] = _Hold(task_id)
+                out.append(self._action(snap, ep, now, FAILURE, HOLD, task_id=task_id, detail='needs_staff'))
+        else:
+            out.append(self._action(snap, ep, now, FAILURE, REQUEUE, task_id=task_id, detail='unloaded'))
         out += self._maybe_call(now, snap, ep, task_id=task_id)
         return out
 
     # ---- 안쪽 ----
+
+    def _open(self, start: float, xy, robot_id: str, task_id: str) -> _Episode:
+        block = self._blocks.get(task_id) if task_id else None
+        ep = self._episodes[robot_id] = _Episode(start, xy, task_id=task_id,
+                                                 carried_s=block.blocked_s if block is not None else 0.0)
+        if block is not None and block.called:
+            ep.called = True                   # 이 작업은 이미 직원을 불렀다: 넘겨받은 로봇이 또 부르지 않는다
+        return ep
+
+    def _end(self, now: float, snap: RobotSnapshot, ep: _Episode, detail: str, progress: bool) -> list[Action]:
+        """에피소드를 닫고 작업 장부에 막힌 시간을 쌓는다. progress(그 작업을 든 채 나아감·자리에 닿음)면 장부를 지운다."""
+        out = [self._action(snap, ep, now, EPISODE_END, NONE, detail=detail)]
+        del self._episodes[snap.robot_id]
+        if ep.task_id:
+            if progress and snap.task_id == ep.task_id:
+                self._blocks.pop(ep.task_id, None)
+            else:
+                block = self._blocks.setdefault(ep.task_id, _Block())
+                block.blocked_s = ep.carried_s + (now - ep.start)
+                block.called = block.called or ep.called
+        return out
 
     def _update_one(self, now: float, snap: RobotSnapshot) -> list[Action]:
         cfg = self.config
         rid = snap.robot_id
         out: list[Action] = []
         ep = self._episodes.get(rid)
-        end = ''
+        end, progress = '', False
         if ep is not None:
+            if snap.task_id or snap.held:
+                ep.idle_since = None
+            elif ep.idle_since is None:
+                ep.idle_since = now
             if math.dist(snap.xy, ep.xy) > cfg.release_m:
-                end = 'advanced'
+                end, progress = 'advanced', True
             elif snap.task_id and not snap.held and not snap.moving_phase:
-                end = 'station'            # 도킹·싣기·내리기: 자리에 닿았다
+                end, progress = 'station', True     # 도킹·싣기·내리기: 자리에 닿았다
             elif snap.task_id and not snap.server_task and not snap.held and snap.task_id != ep.task_id:
-                end = 'new_task'           # 다른 일을 받았다 (막힌 일은 끝났다)
+                end = 'new_task'           # 다른 일을 받았다 (막힌 일은 다른 로봇에게 갔거나 끝났다)
+            elif ep.idle_since is not None and now - ep.idle_since >= cfg.done_grace_s:
+                end = 'done'               # 일이 없어졌다 (작업 끝·대기 자리 도착)
         if end == 'advanced' and rid in self._holds and snap.held:
-            # 붙잡힌 로봇이 1 m 넘게 옮겨졌다(직원·대치 양보): 자리가 바뀌었으니 새 번호로 한 번 다시
-            out += self._resend(now, snap, ep, self._holds.pop(rid), 'advanced')
+            # 붙잡힌 로봇이 1 m 넘게 옮겨졌다(직원·대치 양보): 자리가 바뀌었으니 바로 새 번호로 다시
+            hold = self._holds.pop(rid)
+            out.append(self._action(snap, ep, now, HOLD_CLEARED, RESEND, task_id=hold.task_id, detail='advanced'))
+            out += self._end(now, snap, ep, 'advanced', progress=False)
+            self._blocks.pop(hold.task_id, None)
             self._anchor[rid] = (snap.xy, now)
             return out
         if end:
-            out.append(self._action(snap, ep, now, EPISODE_END, NONE, detail=end))
-            del self._episodes[rid]
+            out += self._end(now, snap, ep, end, progress)
             self._anchor[rid] = (snap.xy, now)
             ep = None
         if ep is None:
@@ -307,8 +347,7 @@ class ExceptionManager:
                 return out
             if now - anchor[1] < cfg.still_s:
                 return out
-            ep = self._episodes[rid] = _Episode(anchor[1], anchor[0],
-                                                task_id='' if snap.server_task else snap.task_id)
+            ep = self._open(anchor[1], anchor[0], rid, '' if snap.server_task else snap.task_id)
             out.append(self._action(snap, ep, now, EPISODE_START, NONE))
         if not ep.decided and snap.task_id and now - ep.start >= cfg.decide_s:
             act = self._decide(now, snap, ep)
@@ -327,27 +366,31 @@ class ExceptionManager:
         if snap.server_task:
             return self._action(snap, ep, now, DECIDE, WAIT, detail='server_task')
         if snap.loaded:
-            # 다른 길은 Task.via_poses가 생긴 뒤 (v3 5단계). 같은 목표를 다시 보내지 않는다
+            # 다른 길은 Task.via_poses가 생긴 뒤 (v3 5단계). 목표를 든 채 기다린다 (막은 것이 사라지면 스스로 간다)
             return self._action(snap, ep, now, DECIDE, WAIT, detail='no_alt_route')
         return self._action(snap, ep, now, DECIDE, REQUEUE, detail='unloaded')
 
     def _maybe_call(self, now: float, snap: RobotSnapshot, ep: _Episode, task_id: str = '') -> list[Action]:
         cfg = self.config
-        if ep.called or not (snap.task_id or task_id):
+        if ep.called or not (snap.task_id or task_id or snap.held):
             return []
         low = cfg.low_battery_percent > 0 and snap.battery_percent <= cfg.low_battery_percent
-        if now - ep.start < cfg.call_s and not low:
+        blocked = ep.carried_s + (now - ep.start)       # 이 작업이 막힌 시간 합 (넘기기 앞 로봇들 포함)
+        if blocked < cfg.call_s and not low:
             return []
         ep.called = True
+        if ep.task_id:
+            self._blocks.setdefault(ep.task_id, _Block()).called = True
         self.staff_calls += 1
         return [self._action(snap, ep, now, STAFF_CALL, CALL, task_id=task_id,
-                             detail='battery_low' if now - ep.start < cfg.call_s else 'timeout')]
+                             detail='battery_low' if blocked < cfg.call_s else 'timeout')]
 
     def _action(self, snap: RobotSnapshot, ep: _Episode, now: float, event: str, action: str,
                 task_id: str = '', detail: str = '') -> Action:
         return Action(
             robot_id=snap.robot_id, event=event, action=action, episode_start=ep.start, t=now,
-            reason=snap.stop_reason, task_id=task_id or snap.task_id, detail=detail,
+            reason=snap.stop_reason, task_id=task_id or snap.task_id or ep.task_id, detail=detail,
             numbers={'elapsed_s': round(now - ep.start, 2), 'moved_m': round(math.dist(snap.xy, ep.xy), 3),
+                     'blocked_s': round(ep.carried_s + now - ep.start, 2),
                      'battery_percent': round(snap.battery_percent, 1), 'loaded': snap.loaded,
                      'staff_calls': self.staff_calls})
