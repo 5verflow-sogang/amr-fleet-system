@@ -12,6 +12,7 @@
 규칙(path_hazard, 안전 노드 내다보는 시간)에 걸리지 않는지 본다.
 """
 
+import dataclasses
 import json
 import math
 import os
@@ -627,7 +628,10 @@ def test_escape_yaml_ladder_matches_params():
         values = yaml.safe_load(f)['/**/escape']['ros__parameters']['ladder']
     fields = set(LadderParams.__dataclass_fields__) - {'max_turn_credit', 'max_dt'}
     assert fields <= set(values)
-    assert LadderParams(**{k: values[k] for k in fields}) == LadderParams()
+    # v3: 막힌 뒤 행동(지우기·넘기기·직원 호출)은 관제 예외 관리 하나 → yaml은 셋을 끄고(0) 나머지는 기본값 그대로
+    v3_off = {'clear_s': 0.0, 'handoff_s': 0.0, 'guest_call_s': 0.0}
+    assert {k: values[k] for k in v3_off} == v3_off
+    assert LadderParams(**{k: values[k] for k in fields}) == dataclasses.replace(LadderParams(), **v3_off)
     assert values['enabled'] is True
 
 

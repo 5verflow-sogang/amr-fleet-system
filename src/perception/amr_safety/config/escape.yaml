@@ -23,8 +23,8 @@
     ladder:
       enabled: true
       unlock_s: 3.0             # 풀기 움직임 (탈출 후보·안전 규칙 그대로, 경로 방향·목표 자세로. 안전 정지 중이면 여유 늘리기)
-      clear_s: 8.0              # 전역 costmap 지우기 → 1 s 재계획 BT가 다시 계획 (지역은 Nav2 BT가 지운다)
-      handoff_s: 45.0           # Nav2 목표 취소 (amr_bt 재시도까지 3번) → 작업 실패 → 관제가 다시 맡김. 관제 stall_s 60보다 먼저
+      clear_s: 0.0              # 끔 (v3: 막힌 뒤 행동은 관제 예외 관리). 켜면 전역 costmap 지우기
+      handoff_s: 0.0            # 끔 (v3: 20 s 판단·넘기기는 관제 예외 관리). 켜면 Nav2 목표 취소 → 작업 실패
       progress_distance: 0.10   # m
       progress_move: 0.10       # m
       progress_turn: 0.3        # rad
@@ -32,7 +32,7 @@
       wait_hold_s: 1.0
       wait_cap_s: 30.0          # 손님 아닌 대기만 (손님 대기는 아래 guest_*)
       # 손님 대기 (12/3 단순화): 비집거나 밀거나 돌아가지 않고 기다림 → 60 s에 직원 호출(목표는 그대로, 계속 기다림)
-      guest_call_s: 60.0
+      guest_call_s: 0.0          # 끔 (v3: 60 s 직원 호출은 관제 예외 관리 하나)
       guest_no_unlock_s: 10.0   # 손님 대기 뒤 풀기 금지 = min(이 값, 대기 길이)
       guest_gap_s: 3.0          # 손님 대기가 이만큼 끊겨야 끝 (트랙 깜빡임에 시계를 다시 세지 않게)
       settle_s: 2.0             # 풀기 뒤 MPPI에 돌려주는 시간

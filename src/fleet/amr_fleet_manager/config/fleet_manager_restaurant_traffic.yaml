@@ -35,5 +35,5 @@ fleet_manager:
       wait_cap_s: 120.0
     exception_manager:
       # 관제 예외 관리 (v3 4단계, README '예외 관리'): 막힌 뒤 행동을 에피소드 시계 하나로. 켜면 위 stall_s와 실패 재시도
-      # (같은 로봇 같은 목표)는 쓰지 않는다. 사다리 45 s 넘기기·60 s 호출을 끄는 2c와 같이 켜고 장면으로 잰다 (그 전까지 끔)
-      enabled: false
+      # (같은 로봇 같은 목표)는 쓰지 않는다. 사다리 지우기·넘기기·호출은 escape.yaml에서 꺼 둔다 (2c, 같이 켜고 끈다)
+      enabled: true

@@ -329,24 +329,31 @@ def test_yaml_stop_reason_keys_are_params():
 
 
 def test_time_chain_invariant():
-    # 3 < 8 < 30(대기 상한) < 45 < 55(Nav2 진행 검사) < 60(관제 갇힘). 순서가 뒤집혀 사고가 두 번 났다
+    # 켜 있는 시계만 순서대로: 3(풀기) < 30(대기 상한) < 55(Nav2 진행 검사). 순서가 뒤집혀 사고가 두 번 났다.
+    # 막힌 뒤 행동은 한 곳만 맡는다 (v3): 관제 예외 관리가 켜 있으면 사다리 넘기기·직원 호출은 꺼져 있고
+    # 풀기 < 관제 판단(20 s) < 관제 직원 호출(60 s). 꺼 있으면 옛 사다리 사슬(… < 넘기기 < 55 < 관제 stall_s)
     esc = _params('escape.yaml', 'escape')
     lad = esc['ladder']
-    chain = [lad['unlock_s'], lad['clear_s'], lad['wait_cap_s'],
-             lad['handoff_s']]
     nav = _nav2_profile()
-    chain.append(nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE)
     fleet = os.path.join(HERE, '..', '..', '..', 'fleet', 'amr_fleet_manager', 'config',
                          'fleet_manager_restaurant_traffic.yaml')
+    params = {}
     if os.path.exists(fleet):
         with open(fleet) as f:
-            text = yaml.safe_load(f)
-        stall = text.get('fleet_manager', {}).get('ros__parameters', {}).get('assignment', {}).get('stall_s')
+            params = yaml.safe_load(f).get('fleet_manager', {}).get('ros__parameters', {})
+    exc = params.get('exception_manager', {})
+    chain = [lad[k] for k in ('unlock_s', 'clear_s', 'wait_cap_s', 'handoff_s') if lad[k] > 0.0]
+    chain.append(nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE)
+    if exc.get('enabled'):
+        assert lad['clear_s'] == 0.0 and lad['handoff_s'] == 0.0 and lad['guest_call_s'] == 0.0, lad
+        assert lad['unlock_s'] < exc.get('decide_s', 20.0) < exc.get('call_s', 60.0)
+    else:
+        stall = params.get('assignment', {}).get('stall_s')
         if stall is not None:
             chain.append(stall)
+        # 넘기기 + amr_bt 재시도 취소(재시도마다 최대 3 s × 2)도 Nav2 진행 검사보다 먼저
+        assert lad['handoff_s'] + 2 * lad['handoff_retry_s'] < nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE
     assert chain == sorted(chain) and len(set(chain)) == len(chain), chain
-    # 넘기기 + amr_bt 재시도 취소(재시도마다 최대 3 s × 2)도 Nav2 진행 검사보다 먼저
-    assert lad['handoff_s'] + 2 * lad['handoff_retry_s'] < nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE
 
 
 def test_constants_match_messages():
