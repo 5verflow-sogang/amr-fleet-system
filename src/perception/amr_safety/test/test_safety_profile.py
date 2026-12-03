@@ -61,10 +61,14 @@ def test_restaurant_values_pass_safety_config_checks(base, restaurant):
     config = SafetyConfig(**{k: v for k, v in merged.items() if k in fields})
     assert config.dynamic_slow_distance == pytest.approx(0.4)
     assert config.dynamic_slow_speed_limit == pytest.approx(0.3)
-    assert config.dynamic_warning_distance == pytest.approx(1.0)
+    # 12/3 v3 사람 두 겹 보호: 바깥 0.6 m/s 원은 근접 저속 원과 같게(사실상 끔), 1 m 감속은 성능 층(MPPI) 몫
+    assert config.dynamic_warning_distance == pytest.approx(config.dynamic_slow_distance)
+    # 추적이 끊기면 사람 옆 상한과 같게
+    assert config.tracks_fault_speed_limit == pytest.approx(config.dynamic_slow_speed_limit)
     assert config.front_margin(0.8) == pytest.approx(0.61)
     assert config.front_margin(0.05) == pytest.approx(0.06625)
     warehouse = SafetyConfig(**{k: v for k, v in base.items() if k in fields})
+    assert warehouse.tracks_fault_speed_limit == 0.0
     assert warehouse.front_margin(0.8) == warehouse.front_margin(0.05) == 0.3
 
 
