@@ -20,7 +20,7 @@
 발행: <cmd_vel_out_topic>, escape/status (std_msgs/String: "이벤트: 설명", 로그·rosbag 확인용; 사다리는 "ladder " 앞붙임)
      stop_reason (amr_msgs/StopReason: 바뀌면 바로 + 1 Hz, reliable·transient_local 깊이 1.
                   손님 대기가 사다리 guest_call_s를 넘으면 WAIT_GUEST 설명 앞에 "직원 호출")
-     announce (std_msgs/String JSON: 손님 대기 2 s 뒤 + 8 s마다 "비켜 주세요" 알림, amr_safety.announce. 말풍선·소리·
+     announce (std_msgs/String JSON: 손님 대기 2 s 뒤 + 8 s부터 두 배씩(최대 60 s) "비켜 주세요" 알림, amr_safety.announce. 말풍선·소리·
                장면 손님이 듣는다)
 서비스 호출(올려 보내기): local_costmap/clear_entirely_local_costmap, global_costmap/clear_entirely_global_costmap,
      navigate_to_pose/_action/cancel_goal (사다리 넘기기)
@@ -226,6 +226,7 @@ class EscapeNode(Node):
             self.announcer = GuestAnnouncer(self.robot_id, AnnounceParams(
                 first_s=float(p('announce.first_s', da.first_s).value),
                 repeat_s=float(p('announce.repeat_s', da.repeat_s).value),
+                repeat_max_s=float(p('announce.repeat_max_s', da.repeat_max_s).value),
                 gap_s=float(p('announce.gap_s', da.gap_s).value)))
             self.announce_pub = self.create_publisher(String, p('announce.topic', 'announce').value, 10)
         self.stop_pub = self.create_publisher(StopReason, p('stop_reason.topic', 'stop_reason').value,

@@ -65,7 +65,8 @@
       enabled: true
       topic: announce
       first_s: 2.0              # 손님 대기가 이만큼 이어져야 첫 알림 (지나가는 손님엔 안 냄)
-      repeat_s: 8.0
+      repeat_s: 8.0             # 두 번째 알림까지. 그 뒤 두 배씩 늘려
+      repeat_max_s: 60.0        # 이 간격까지 (안 비키는 손님 앞에서 끝없이 되풀이하지 않게)
       gap_s: 3.0                # 사다리 guest_gap_s와 같은 뜻
     stop_reason:
       enabled: true

@@ -17,10 +17,11 @@ def feed(a, start, stop, reason='WAIT_GUEST', step=1.0, track=7):
     return out
 
 
-def test_first_announcement_after_two_seconds_then_every_eight_seconds():
+def test_first_announcement_after_two_seconds_then_backs_off_to_a_minute():
     a = GuestAnnouncer('amr_01')
-    assert feed(a, 10.0, 30.0) == [(1, 12.0), (2, 20.0), (3, 28.0)]
-    assert a.total == 3
+    out = feed(a, 10.0, 260.0)
+    assert out == [(1, 12.0), (2, 20.0), (3, 36.0), (4, 68.0), (5, 128.0), (6, 188.0), (7, 248.0)]
+    assert a.total == 7
 
 
 def test_no_announcement_while_moving_or_waiting_for_other_reasons():
@@ -77,3 +78,5 @@ def test_params_checked():
         AnnounceParams(repeat_s=0.0)
     with pytest.raises(ValueError):
         AnnounceParams(gap_s=-1.0)
+    with pytest.raises(ValueError):
+        AnnounceParams(repeat_s=8.0, repeat_max_s=4.0)
