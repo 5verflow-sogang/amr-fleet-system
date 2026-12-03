@@ -437,7 +437,7 @@ class ProgressLadder:
         if t >= p.clear_s and not e.cleared:
             e.cleared = True
             actions.append(ACT_CLEAR)
-            events.append((ACT_CLEAR, f'제대로 된 진행 없음 {t:.0f} s → costmap 지우고 재계획'))
+            events.append((ACT_CLEAR, f'제대로 된 진행 없음 {t:.0f} s → 전역 costmap 지우고 재계획'))
         if (e.idle >= p.unlock_s and e.unlocks < p.max_unlocks and now - e.last_unlock_end >= p.settle_s
                 and now - e.last_guest_t >= min(p.guest_no_unlock_s, e.guest_len)):
             e.unlocks += 1

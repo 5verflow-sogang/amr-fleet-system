@@ -201,3 +201,12 @@ def test_no_escape_nudge_toward_standing_guest(node):
     reports, cancels, cmds = _drive(node, 20.0, each=each)
     assert not [e for _, e, _ in reports if not e.startswith('ladder')]     # 탈출 이벤트 없음
     assert not cancels
+
+
+def test_ladder_clear_is_global_only(node):
+    # 12/3 겹침 정리: 지역 costmap 지우기는 Nav2 BT 몫, 사다리 8 s 지우기는 전역만
+    node.on_goal_status(_status(12))
+    cleared = []
+    node._clear_costmaps = lambda local=True: cleared.append((round(node.now(), 1), local))
+    _drive(node, 10.0)
+    assert cleared == [(pytest.approx(8.0, abs=0.11), False)]

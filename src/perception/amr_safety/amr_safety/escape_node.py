@@ -447,7 +447,8 @@ class EscapeNode(Node):
             if action == ACT_UNLOCK:
                 self.unlocker.start(now, MODE_CLEARANCE if path_stopped else MODE_PATH)
             elif action == ACT_CLEAR:
-                self._clear_costmaps()
+                # 전역만 지운다: 지역 costmap은 Nav2 BT(따라가기 실패 Context·바깥 복구)가 이미 지운다 (12/3 겹침 정리)
+                self._clear_costmaps(local=False)
             elif action == ACT_CANCEL:
                 self._cancel_goal()
         if self.unlocker.active:

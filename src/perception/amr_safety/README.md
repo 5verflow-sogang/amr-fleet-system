@@ -122,7 +122,7 @@ ros2 topic echo /amr_01/escape/status
 | 진행 없음 | 하는 일 |
 | --- | --- |
 | 3 s | 풀기 움직임: 탈출 후보·안전 규칙 그대로, 경로 0.3 m 앞 자세(목표 0.5 m 안이면 목표 자세)에 가까워지는 것. 안전 노드가 진행 경로를 막고 있으면 몸 여유 늘리기 기준. 4 s 상한, 2 s 쉬고 최대 3번 |
-| 8 s | 로컬·전역 costmap 지우기 → 1 s 재계획 |
+| 8 s | 전역 costmap 지우기 → 1 s 재계획 (지역 costmap은 Nav2 BT 복구가 지운다 — 같은 일을 두 곳이 하지 않게) |
 | 45 s | Nav2 목표 취소, amr_bt 재시도(3 s 안에 다시 온 목표)도 취소해 모두 3번 → amr_bt FAILED → 관제가 다시 맡김 |
 
 식당 Nav2 progress checker는 55 s(amr_bringup `nav2_profile.RESTAURANT_PROGRESS_TIME_ALLOWANCE`)이고, 식당 BT
