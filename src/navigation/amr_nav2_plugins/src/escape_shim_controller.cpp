@@ -57,6 +57,7 @@ void EscapeShimController::configure(
   int lethal_cost_threshold = static_cast<int>(config.lethal_cost_threshold);
   declareAndGet(node, prefix + "escape_after_s", escape_after_s);
   declareAndGet(node, prefix + "escape_clear_margin", escape_clear_margin_);
+  declareAndGet(node, prefix + "escape_xy_goal_tolerance", escape_xy_goal_tolerance_);
   declareAndGet(node, prefix + "escape_max_s", escape_max_s);
   declareAndGet(node, prefix + "escape_speed", config.escape_speed);
   declareAndGet(node, prefix + "escape_turn_rate", config.escape_turn_rate);
@@ -111,6 +112,14 @@ void EscapeShimController::deactivate()
 
 void EscapeShimController::setPlan(const nav_msgs::msg::Path & path)
 {
+  if (!path.poses.empty() && !plan_.poses.empty()) {
+    const auto & a = path.poses.back().pose.position;
+    const auto & b = plan_.poses.back().pose.position;
+    if (std::hypot(a.x - b.x, a.y - b.y) > escape_new_goal_m_ && !supervisor_.escaping()) {
+      supervisor_.end();
+    }
+  }
+  plan_ = path;
   inner_->setPlan(path);
 }
 
@@ -127,13 +136,21 @@ geometry_msgs::msg::TwistStamped EscapeShimController::computeVelocityCommands(
   if (!supervisor_.enabled()) {
     return inner_->computeVelocityCommands(pose, velocity, goal_checker);
   }
+  const double now = clock_->now().seconds();
+  // DwaController::computeVelocityCommands와 같다: 최종 목표 xy 허용 안이면 방향 맞추기만 하고 탈출은 보지 않는다
+  // (시계도 그대로 둔다 - DWA는 그때 escapeCommand를 부르지 않는다)
+  if (!supervisor_.escaping() && !plan_.poses.empty()) {
+    const auto & goal = plan_.poses.back().pose.position;
+    if (std::hypot(goal.x - pose.pose.position.x, goal.y - pose.pose.position.y) <= escape_xy_goal_tolerance_) {
+      return inner_->computeVelocityCommands(pose, velocity, goal_checker);
+    }
+  }
 
   // DwaController::computeVelocityCommands와 같은 Grid·상태 (로컬 costmap 원점 기준)
   nav2_costmap_2d::Costmap2D * costmap = costmap_ros_->getCostmap();
   amr_planning_core::RobotState state;
   amr_planning_core::DwaCommand escape;
   bool near = false;
-  const double now = clock_->now().seconds();
   {
     std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
     const amr_planning_core::Grid grid(
@@ -164,7 +181,9 @@ geometry_msgs::msg::TwistStamped EscapeShimController::computeVelocityCommands(
       const bool moving = std::abs(velocity.linear.x) > 0.01 || std::abs(velocity.angular.z) > 0.03;
       if (supervisor_.shouldStart(now, moving, near)) {
         const double stalled = supervisor_.stalledFor(now);
-        if (!escape_repeats_.allowed(state.x + costmap->getOriginX(), state.y + costmap->getOriginY(), now)) {
+        // 반복 상한 좌표는 DwaController와 같게 로컬 costmap 원점 기준으로 넘긴다. 식당 로컬 costmap은 rolling window라
+        // 이 값은 늘 창 가운데 근처다 - DWA 쪽도 그래서 "어디서든 마지막 탈출 뒤 reset_s 안"으로 센다. 비교가 같게 그대로 둔다
+        if (!escape_repeats_.allowed(state.x, state.y, now)) {
           RCLCPP_INFO_THROTTLE(
             logger_, *clock_, 5000,
             "탈출 안 함: 같은 자리에서 %d번 했다 (장애물 %.2f m 안에서 %.1f s 못 움직임)",
@@ -177,8 +196,7 @@ geometry_msgs::msg::TwistStamped EscapeShimController::computeVelocityCommands(
               "탈출 못 함: 더 멀어질 후보 없음 (장애물 %.2f m 안에서 %.1f s 못 움직임)",
               escape_clear_margin_, stalled);
           } else {
-            escape_repeats_.started(
-              state.x + costmap->getOriginX(), state.y + costmap->getOriginY(), now);
+            escape_repeats_.started(state.x, state.y, now);
             supervisor_.begin(now);
             ++escape_count_;
             RCLCPP_WARN(

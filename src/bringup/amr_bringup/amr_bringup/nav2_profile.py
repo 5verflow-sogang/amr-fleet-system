@@ -200,6 +200,7 @@ def restaurant_escape_params(dwa: dict) -> dict:
     params.update({
         'escape_after_s': RESTAURANT_ESCAPE_AFTER_S,
         'escape_dt': dwa['dt'],
+        'escape_xy_goal_tolerance': dwa['xy_goal_tolerance'],
         'escape_lethal_cost_threshold': dwa['lethal_cost_threshold'],
         'escape_footprint_half_length': RESTAURANT_HALF_LENGTH,
         'escape_footprint_half_width': RESTAURANT_HALF_WIDTH,
@@ -277,7 +278,10 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
         # 평활기 속도 한계 = MPPI 한계 (평활기가 MPPI보다 빠듯하면 MPPI가 낸 궤적과 실제 움직임이 어긋난다), 가속 = 원본 a·회전 가속
         'velocity_smoother': {
             'max_velocity': [RESTAURANT_MAX_V, 0.0, float(mppi['wz_max'])],
-            'min_velocity': [float(mppi['vx_min']), 0.0, -float(mppi['wz_max'])],
+            # 뒤로는 탈출(EscapeShimController, -escape_speed)만 간다 - MPPI는 vx_min 0이라 뒤로 안 낸다.
+            # vx_min(0)으로 막으면 평활기가 탈출 후진을 0으로 자른다 (12/3 restaurant_escape B판: 탈출 3번 모두 0 m 이동)
+            'min_velocity': [min(float(mppi['vx_min']), -float(controller['DWA']['escape_speed'])), 0.0,
+                             -float(mppi['wz_max'])],
             'max_accel': [RESTAURANT_ACCEL, 0.0, RESTAURANT_ANGULAR_ACCEL],
             'max_decel': [-RESTAURANT_ACCEL, 0.0, -RESTAURANT_ANGULAR_ACCEL],
         },

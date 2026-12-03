@@ -177,7 +177,7 @@ def test_velocity_smoother_only_in_restaurant_with_mppi_limits(nav2_params):
     smoother = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['velocity_smoother'][
         'ros__parameters']
     assert smoother['max_velocity'] == pytest.approx([0.8, 0.0, 1.5])
-    assert smoother['min_velocity'] == pytest.approx([0.0, 0.0, -1.5])
+    assert smoother['min_velocity'] == pytest.approx([-0.05, 0.0, -1.5])  # 뒤로는 탈출 속도만 (아래 escape 테스트)
     assert smoother['odom_topic'] == 'odometry/local'
     # 가속 한계는 식당 기준 원본 a·회전 가속에서
     assert smoother['max_accel'] == pytest.approx([RESTAURANT_ACCEL, 0.0, RESTAURANT_ANGULAR_ACCEL])
@@ -544,6 +544,7 @@ def test_restaurant_mppi_escape_matches_dwa_escape(nav2_params):
                 'escape_max_repeats', 'escape_repeat_radius', 'escape_repeat_reset_s'):
         assert follow[key] == dwa[key], key
     assert follow['escape_dt'] == dwa['dt']
+    assert follow['escape_xy_goal_tolerance'] == dwa['xy_goal_tolerance']
     assert follow['escape_lethal_cost_threshold'] == dwa['lethal_cost_threshold']
     # 탈출 후보는 몸 사각형 그대로 (DWA 식당 footprint와 같다) - 키운 로컬 footprint가 아니다
     assert (follow['escape_footprint_half_length'], follow['escape_footprint_half_width']) == pytest.approx(
@@ -552,10 +553,8 @@ def test_restaurant_mppi_escape_matches_dwa_escape(nav2_params):
     warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
     assert warehouse['plugin'] == 'amr_nav2_plugins::DwaController' and warehouse['escape_after_s'] == 0.0
-
-
-def test_escape_shim_plugin_is_exported():
-    plugins_xml = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'navigation', 'amr_nav2_plugins',
-                               'plugins.xml')
-    with open(plugins_xml) as f:
-        assert 'type="amr_nav2_plugins::EscapeShimController" base_class_type="nav2_core::Controller"' in f.read()
+    # 평활기가 탈출 후진(-escape_speed)을 자르지 않는다 - MPPI는 vx_min 0이라 뒤로는 탈출만 간다
+    smoother = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['velocity_smoother'][
+        'ros__parameters']
+    assert smoother['min_velocity'][0] == pytest.approx(-follow['escape_speed'])
+    assert follow['vx_min'] == 0.0

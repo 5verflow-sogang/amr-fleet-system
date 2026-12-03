@@ -61,6 +61,13 @@ private:
   // 탈출 계산만 쓴다 (평소 DWA 탐색은 부르지 않는다)
   std::unique_ptr<amr_planning_core::DwaPlanner> planner_;
   double escape_clear_margin_ = 0.20;
+  // DwaController처럼 최종 목표 xy 허용 안(제자리 방향 맞추기)에서는 탈출을 보지 않는다 (DWA xy_goal_tolerance와 같은 값)
+  double escape_xy_goal_tolerance_ = 0.25;
+  // 경로 끝(목표)이 이만큼 [m] 넘게 바뀌면 새 목표로 보고 서 있는 시계를 지운다 - 지난 목표의 서 있던 시간을 새 목표가
+  // 이어 쓰지 않게. 호출 간격으로 가르지 않는다: MPPI는 막히면 예외를 던져 controller_server가 중단·BT 복구로 넘어가
+  // 같은 목표에서도 호출이 몇 초씩 끊긴다 (12/3 restaurant_escape B판)
+  double escape_new_goal_m_ = 0.5;
+  nav_msgs::msg::Path plan_;
   EscapeSupervisor supervisor_;
   amr_planning_core::EscapeRepeatLimit escape_repeats_;
   std::size_t escape_count_ = 0;
