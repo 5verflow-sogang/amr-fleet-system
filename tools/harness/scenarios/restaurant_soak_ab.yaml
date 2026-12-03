@@ -9,6 +9,7 @@
 # 한 번 충전한다. 시작 배터리는 100·85·70·55·40 %로 흩어 첫 충전이 겹치지 않게 한다(amr_bt_battery_soak.yaml).
 # 충전기·대기 자리는 식당 정차 자리 파일(stations_file)에서 고른다 (#336)
 name: restaurant_soak_ab
+# A/B·운용 판정용 (12/3): restaurant_soak와 같고 bag에 amcl_pose·odom만 더한다 (~/Downloads/주행설계_1202/스크립트/ab_eval.py)
 packages: amr_bringup
 num_robots: 5
 use_sim_time: true
@@ -23,6 +24,10 @@ params:
   duration_s: 14400
   guests: dynamic_obstacles_restaurant_routine.yaml
   guests_on: "true"
+  # 안 비키는 손님 섞기 (12/3 v3 목표 문장: 직원 호출 수를 잰다). 비우면 손님 파일 그대로(모두 3 s 기다리다 비킴).
+  # 예: params="guest_yield=routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
+  #   announce = 로봇 알림을 3 m 안에서 들어야 비킴, never:150 = 로봇 앞에서 150 s 버팀 (60 s 직원 호출 뒤 직원이 와 안내한 셈)
+  guest_yield: ""
   # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
   localization: amcl
   tracking: "true"
@@ -52,7 +57,7 @@ processes:
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
-      guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_yield:="{guest_yield}"
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
@@ -68,8 +73,12 @@ processes:
     cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
     settle_s: 1
   - name: rosbag
-    # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다)
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|/amr_[0-9][0-9]/safety/status|/amr_[0-9][0-9]/amcl_pose|/amr_[0-9][0-9]/odom|/clock'
+    # Fleet 토픽 + 로봇마다 주행 원인을 가를 토픽(scan·local costmap·전역 경로·최종 cmd_vel·안전 상태).
+    # 막힌 로봇을 재현 없이 bag으로 진단하려고 넣는다. 로봇 1대 실측 약 80 KB/s(scan 56, 경로 18, costmap 5) - 5대·4시간 약 6 GB.
+    # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
+    cmd: >-
+      ros2 bag record -o {run_dir}/rosbag
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason|amcl_pose|odom))$'
     settle_s: 3
   - name: task_generator
     cmd: >-
