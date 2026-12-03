@@ -82,6 +82,31 @@ def test_build_makes_a_looping_routine():
     assert ob['steps'][0]['path'] == [[0.75, 0.75]] and ob['steps'][1]['path'][-1] == [3.05, 2.05]
 
 
+def test_build_seat_place_sits_on_chair_and_leaves_via_approach():
+    # 자리에 seat가 있으면: at(여유 칸으로 옮긴 다가갈 점)까지 걸어 seat(의자 위, 칠한 칸이어도 그대로)에 앉는다.
+    # 앉은 단계는 seated, 비킬 방향 없음. 떠날 때는 다가갈 점을 먼저 지난다 (12/3 v3 단계 0: 시뮬 손님이 의자선 밖 통로에 앉아 있었다)
+    g = _grid(['#' * 40] + ['#' + '.' * 38 + '#'] * 28 + ['#' * 40])
+    spec = {'places': {'a': [0.75, 0.75], 'chair': {'at': [3.05, 2.05], 'seat': [3.6, 2.05]}},
+            'guests': [{'id': 'x', 'start': 'a', 'loop_from': 0,
+                        'steps': [{'go': 'chair', 'wait_s': [1, 2]}, {'go': 'a', 'wait_s': [1, 2]}]}]}
+    (ob,) = build_obstacles(spec, g)
+    sit, back = ob['steps']
+    assert sit['path'][-2] == [3.05, 2.05] and sit['path'][-1] == [3.6, 2.05]
+    assert sit['seated'] is True and sit['evade_dirs'] == []
+    assert back['path'][0] == [3.05, 2.05] and back['path'][-1] == [0.75, 0.75]
+    assert 'seated' not in back
+
+
+def test_build_starts_on_seat():
+    g = _grid(['#' * 40] + ['#' + '.' * 38 + '#'] * 28 + ['#' * 40])
+    spec = {'places': {'a': [0.75, 0.75], 'chair': {'at': [3.05, 2.05], 'seat': [3.6, 2.05]}},
+            'guests': [{'id': 'x', 'start': 'chair', 'loop_from': 0,
+                        'steps': [{'go': 'a', 'wait_s': [1, 2]}, {'go': 'chair', 'wait_s': [1, 2]}]}]}
+    (ob,) = build_obstacles(spec, g)
+    assert (ob['spawn']['x'], ob['spawn']['y']) == (3.6, 2.05)
+    assert ob['steps'][0]['path'][0] == [3.05, 2.05]
+
+
 def test_read_pgm_with_comment():
     raw = b'P5\n# c\n2 1\n255\n' + bytes([0, 254])
     assert _read_pgm(raw) == (2, 1, 255, bytes([0, 254]))

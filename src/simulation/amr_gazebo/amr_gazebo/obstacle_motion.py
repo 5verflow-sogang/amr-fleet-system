@@ -244,6 +244,7 @@ class ObstacleMotion:
         self.step_index = 0
         self._pi = 0
         self.dwelling = False
+        self._seated = False
         self._dwell_until: Optional[float] = None
         self._leg_start: Optional[Point] = None    # 이번 단계를 떠나온 자리
         self._detour: Optional[Point] = None       # 물러서는 점 (닿으면 원래 경유점으로)
@@ -603,6 +604,7 @@ class ObstacleMotion:
             self.dwelling = True
             self._home = path[-1]
             self.evade_dirs = st['evade_dirs']
+            self._seated = bool(st.get('seated', False))
             self._dwell_until = None if t is None else t + self._rng.uniform(*st['wait_s'])
             self.speed = self._new_speed()
             return 0.0, 0.0
@@ -621,7 +623,8 @@ class ObstacleMotion:
     def _dwell(self, xy: Point, robots: Mapping[str, RobotState], peers: Sequence[Point],
                t: Optional[float]) -> Optional[Tuple[float, float]]:
         """머무는 중의 속도. 다 머물렀으면 다음 단계로 넘기고 None (그 단계 첫 경유점으로 걷기 시작)."""
-        threat = self._threat(xy, robots)
+        # 의자에 앉은 손님은 로봇이 와도 일어나 비키지 않는다 (12/3 v3, 앉은 손님 = 가구)
+        threat = None if self._seated else self._threat(xy, robots)
         if threat is not None:
             if self._evade_goal is None or (math.dist(xy, threat[:2]) < EVADE_CLOSE_M + 0.2
                                             and _lateral(threat, xy) < EVADE_CLEAR_M):
@@ -788,7 +791,7 @@ def _parse_steps(spec: dict) -> List[dict]:
                 raise ValueError(f'{spec["id"]}: steps[{i}] evade_dirs에 0 벡터가 있다')
             dirs.append((float(d[0]) / n, float(d[1]) / n))
         out.append({'name': str(st.get('name', i)), 'path': path, 'wait_s': (float(lo), float(hi)),
-                    'evade_dirs': dirs})
+                    'evade_dirs': dirs, 'seated': bool(st.get('seated', False))})
     return out
 
 

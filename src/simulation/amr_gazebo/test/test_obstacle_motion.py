@@ -916,6 +916,18 @@ def test_routine_dwell_evades_robot_and_comes_back():
     assert math.hypot(vx, vy) > 0
 
 
+def test_routine_seated_dwell_does_not_evade():
+    # 의자에 앉은 손님(seated)은 로봇이 와도 일어나 비키지 않는다 (12/3 v3: 앉은 손님 = 가구, 로봇이 옆을 지난다)
+    m = ObstacleMotion(_routine(steps=[{'name': 'seat', 'path': [[0.0, 0.0]], 'wait_s': [100.0, 100.0],
+                                        'evade_dirs': [], 'seated': True}], loop_from=0), random.Random(0))
+    xy = (0.0, 0.0)
+    assert m.step(xy, {}, 0.0) == (0.0, 0.0)
+    coming = {'amr_01': (-1.0, 0.0, 0.0, 0.5)}
+    for k in range(1, 20):
+        assert m.step(xy, coming, 0.1 * k) == (0.0, 0.0)
+    assert not m.evading and m.evades == 0 and m.dwelling
+
+
 def test_routine_stops_for_robot_and_peer_while_walking():
     # 다 머물고 water로 걷기 시작한 뒤 (로봇이 1.5 m 안에 있으면 걷기 전에 먼저 비킨다)
     m = ObstacleMotion(_routine(), random.Random(0), keep_away_m=1.2)
@@ -1032,11 +1044,17 @@ def test_restaurant_routine_files_are_up_to_date_and_valid(spec_name, out_name):
     for g, w in zip(generated, want):
         assert g['steps'] == w['steps'] and g['spawn'] == w['spawn'], g['id']
         assert ObstacleMotion(g, random.Random(0)).pattern == 'routine'
+        # 의자 위 자리(seated 단계의 마지막 점)로 들어가고 나오는 한 걸음은 칠한 의자 칸이라 몸 여유 검사에서 뺀다
         prev = (g['spawn']['x'], g['spawn']['y'])
+        on_seat = any(st.get('seated') and st['path'][-1] == [g['spawn']['x'], g['spawn']['y']]
+                      for st in g['steps'])
         for st in g['steps']:
-            for p in st['path']:
-                assert grid.segment_clear(prev, tuple(p), 0.3), (g['id'], st['name'], prev, p)
+            last = len(st['path']) - 1
+            for i, p in enumerate(st['path']):
+                hop = (i == 0 and on_seat) or (i == last and st.get('seated'))
+                assert hop or grid.segment_clear(prev, tuple(p), 0.3), (g['id'], st['name'], prev, p)
                 prev = tuple(p)
+            on_seat = bool(st.get('seated'))
 
 
 # ---- start_trigger: 로봇이 다가오면 걷기 시작 / once: 한 번만 걷고 선다 ----

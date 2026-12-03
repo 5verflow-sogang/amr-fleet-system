@@ -232,7 +232,15 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
 
     경로는 다른 손님이 머무는 자리(이 설정의 모든 머무는 자리 + other_spots)를 비켜 뽑는다.
     """
-    places = {name: grid.snap((float(p[0]), float(p[1]))) for name, p in spec['places'].items()}
+    # 자리 = [x, y] 또는 {at: [x, y], seat: [x, y]}. seat가 있으면 at(여유 칸으로 옮긴 다가갈 점)까지 걸어 seat(의자 위,
+    # 지도에서 칠한 칸이어도 그대로)에 앉는다. 앉은 단계는 seated(로봇이 와도 안 비킴). 12/3 v3 단계 0: 의자 칸이 칠해져
+    # 있어 손님이 의자선 밖 통로 쪽 0.335 m에 앉아 있었다 → 실제 앉은 사람보다 약 0.4 m 통로 안 (aisle_check)
+    places, seats = {}, {}
+    for name, p in spec['places'].items():
+        at = p['at'] if isinstance(p, dict) else p
+        places[name] = grid.snap((float(at[0]), float(at[1])))
+        if isinstance(p, dict) and p.get('seat') is not None:
+            seats[name] = (float(p['seat'][0]), float(p['seat'][1]))
     dwell = {places[n] for g in spec['guests'] for n in [g['start']] + [st['go'] for st in g['steps']]
              if n in places}
     spots = sorted(dwell) + [tuple(p) for p in other_spots]
@@ -249,16 +257,22 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
             raise ValueError(f'{g["id"]}: 마지막 자리 {names[-1]}와 loop_from {loop_from} 직전 자리 '
                              f'{names[loop_from]}가 달라 되풀이가 끊긴다')
         steps = []
-        here = places[g['start']]
+        here_name = g['start']
         for st in g['steps']:
-            there = places[st['go']]
-            path = grid.plan(here, there, avoid=spots)
-            steps.append({'name': st['go'],
-                          'path': [[round(x, 3), round(y, 3)] for x, y in path],
-                          'wait_s': [float(v) for v in st['wait_s']],
-                          'evade_dirs': grid.evade_dirs(there)})
-            here = there
-        x0, y0 = places[g['start']]
+            here, there = places[here_name], places[st['go']]
+            path = grid.plan(here, there, avoid=spots) if here != there else [there]
+            if here_name in seats:
+                path = [here] + path                       # 의자에서 일어나 다가갈 점부터
+            step = {'name': st['go'], 'wait_s': [float(v) for v in st['wait_s']]}
+            if st['go'] in seats:
+                path = path + [seats[st['go']]]
+                step.update(evade_dirs=[], seated=True)
+            else:
+                step['evade_dirs'] = grid.evade_dirs(there)
+            step['path'] = [[round(x, 3), round(y, 3)] for x, y in _dedup(path)]
+            steps.append({k: step[k] for k in ('name', 'path', 'wait_s', 'evade_dirs', 'seated') if k in step})
+            here_name = st['go']
+        x0, y0 = seats.get(g['start'], places[g['start']])
         ob = {'id': g['id'], 'type': 'customer', 'pattern': 'routine'}
         ob.update({k: v for k, v in defaults.items()})
         ob.update({k: v for k, v in g.items() if k not in ('id', 'start', 'steps', 'loop_from', 'note')})
@@ -268,6 +282,15 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
         if 'note' in g:
             ob['note'] = g['note']
         out.append(ob)
+    return out
+
+
+def _dedup(path: Sequence[Point]) -> List[Point]:
+    """잇달아 같은 점 하나로."""
+    out: List[Point] = []
+    for p in path:
+        if not out or math.dist(out[-1], p) > 1e-9:
+            out.append(p)
     return out
 
 
