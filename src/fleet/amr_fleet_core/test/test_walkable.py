@@ -61,6 +61,7 @@ def test_restaurant_map_every_zone_has_walkable_area():
         (REPO / 'src/fleet/amr_fleet_manager/config/congestion_zones_restaurant.yaml').read_text(encoding='utf-8')))
     rater = WalkableCongestion(zones, m, clearance_m=0.32)
     areas = {z.zone_id: rater.walkable_area_m2(k) for k, z in enumerate(zones)}
-    assert len(areas) == 12 and min(areas.values()) > 0.5
+    # 구역 수는 고정하지 않는다 (구역이 늘어도 깨지지 않게, #379 리뷰). 이름이 겹치지 않고 모든 구역에 통행 면적이 있다
+    assert len(areas) == len(zones) and min(areas.values()) > 0.5
     # 폭 1.0 m 통로(aisle_5)도 로봇 중심이 설 곳이 있다
     assert areas['aisle_5'] > 0.5
