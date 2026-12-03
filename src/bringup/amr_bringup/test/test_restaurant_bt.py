@@ -1,7 +1,7 @@
 """식당 NavigateToPose BT (behavior_trees/restaurant_navigate_to_pose.xml)와 진행 감시 사다리 시간이 맞는지.
 
-복구 역할 (12/3 설계 v2 ③): ~3 s MPPI → 3~20 s 사다리 풀기·지우기 → 20 s 막힌 자리 표시 → 45 s 관제 넘기기.
-BT는 움직임 복구(회전·후진)를 내지 않고, 사다리 넘기기보다 먼저 abort하지 않으며, 재계획을 사다리 "경로 없음" 판정보다 짧게만 멈춘다.
+복구 역할 (12/3 설계 v2 ③, 오후 단순화): ~3 s MPPI → 3~45 s 사다리 풀기·지우기 → 45 s 관제 넘기기.
+BT는 움직임 복구(회전·후진)를 내지 않고, 사다리 넘기기보다 먼저 abort하지 않는다.
 """
 
 import os
@@ -52,7 +52,7 @@ def test_keeps_replanning_and_costmap_clearing():
     services = [e.get('service_name') for e in root.iter('ClearEntireCostmap')]
     assert 'global_costmap/clear_entirely_global_costmap' in services     # 계획 실패 Context
     assert services.count('local_costmap/clear_entirely_local_costmap') == 2   # 따라가기 Context + 바깥 복구
-    # 바깥 복구는 전역을 안 지운다 (사다리 막힌 자리 표시를 지우면 표시 없는 경로가 나온다)
+    # 바깥 복구는 전역을 안 지운다 (전역 지우기는 계획 실패 Context와 사다리 8 s 지우기만)
     recovery = _outer(root).find('./ReactiveFallback')
     assert recovery.find('GoalUpdated') is not None
     assert all('global' not in e.get('service_name') for e in recovery.iter('ClearEntireCostmap'))

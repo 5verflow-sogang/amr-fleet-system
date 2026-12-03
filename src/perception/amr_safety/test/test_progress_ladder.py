@@ -397,7 +397,7 @@ def test_peer_robot_ahead_waits_for_fleet_standoff():
         return LadderInput('g', 5.0 - 0.3 * (t - 40.0), (0.3 * (t - 40.0), 0.0), 0.0)
     log = run(ladder, 50.0, obs)
     # 30 s까지는 대기로 빼고, 그 뒤 3 s에 풀기 (로봇이 아직 앞에 있으면 안전 규칙이 다가가는 후보를 거른다), 8 s에 지우기.
-    # 막힌 자리 표시·넘기기까지는 가지 않는다 (상대가 비키면 진행)
+    # 넘기기까지는 가지 않는다 (상대가 비키면 진행)
     assert first(log, ACT_UNLOCK) == pytest.approx(33.0, abs=0.11)
     assert {a for _, a in actions(log)} == {ACT_UNLOCK, ACT_CLEAR}
 

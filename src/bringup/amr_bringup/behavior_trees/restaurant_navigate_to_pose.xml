@@ -2,7 +2,8 @@
   식당 NavigateToPose BT (nav2.launch.py가 nav2_profile restaurant일 때만 쓴다. 물류센터는 Nav2 기본 BT 그대로).
   바탕: nav2_bt_navigator navigate_to_pose_w_replanning_and_recovery.xml (1 Hz 재계획 + 복구). 바꾼 것은 바깥 복구뿐이다.
 
-  복구 역할 (12/3 설계 v2 ③): ~3 s MPPI 비키기 → 3~20 s 진행 감시 사다리 풀기·지우기 → 20 s 막힌 자리 표시 → 45 s 관제 넘기기.
+  복구 역할 (12/3 설계 v2 ③, 오후 단순화): ~3 s MPPI 비키기 → 3~45 s 진행 감시 사다리 풀기·지우기 → 45 s 관제 넘기기.
+  손님 앞에서는 사다리가 서서 기다리기만 한다 (60 s 넘으면 정지 이유에 직원 호출).
   기본 바깥 복구(지우기 → Spin 1.57 → Wait 5 s → BackUp 0.3 m, 차례로 한 번씩)는 사다리와 겹쳤다:
   - 12/3 stall1 (75ec422, 90 s): spin 9·wait 8·backup 8. 회전·후진은 키운 몸으로 검사해 거의 다 "Collision Ahead"로 바로 실패,
     5 s 대기 동안 재계획이 멈춰 사다리 풀기가 쓸 경로가 낡았다(풀기 절반이 "스캔·경로·자세 없음"). 성공한 회전·후진은 사다리 풀기
