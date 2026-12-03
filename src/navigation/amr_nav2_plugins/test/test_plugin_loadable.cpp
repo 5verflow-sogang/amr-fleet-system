@@ -20,6 +20,18 @@ TEST(DwaControllerPluginTest, LoadableAsNav2CoreController)
   EXPECT_NE(controller, nullptr);
 }
 
+TEST(EscapeShimControllerPluginTest, LoadableAsNav2CoreController)
+{
+  pluginlib::ClassLoader<nav2_core::Controller> loader(
+    "nav2_core", "nav2_core::Controller");
+
+  ASSERT_TRUE(loader.isClassAvailable("amr_nav2_plugins::EscapeShimController"));
+
+  std::shared_ptr<nav2_core::Controller> controller;
+  ASSERT_NO_THROW(controller = loader.createSharedInstance("amr_nav2_plugins::EscapeShimController"));
+  EXPECT_NE(controller, nullptr);
+}
+
 TEST(AStarGlobalPlannerPluginTest, LoadableAsNav2CoreGlobalPlanner)
 {
   pluginlib::ClassLoader<nav2_core::GlobalPlanner> loader(

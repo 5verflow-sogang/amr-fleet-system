@@ -108,6 +108,17 @@ target_include_directories(escape_planner PUBLIC
 target_link_libraries(escape_planner amr_planning_core::amr_planning_core)
 ament_target_dependencies(escape_planner ${dependencies})
 
+# 다른 컨트롤러(식당: 회전 shim + MPPI)를 감싸 DWA와 같은 탈출을 더한다 (escape_shim_controller.hpp)
+add_library(escape_shim_controller SHARED
+  src/escape_shim_controller.cpp
+)
+target_include_directories(escape_shim_controller PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(escape_shim_controller amr_planning_core::amr_planning_core)
+ament_target_dependencies(escape_shim_controller ${dependencies})
+
 add_library(fleet_peer_layer SHARED
   src/fleet_peer_layer.cpp
 )
@@ -158,7 +169,7 @@ install(
 )
 
 install(
-  TARGETS waypoint dwa_controller plan_path astar_planner escape_planner fleet_peer_layer footprint_obstacles_critic
+  TARGETS waypoint dwa_controller plan_path astar_planner escape_planner escape_shim_controller fleet_peer_layer footprint_obstacles_critic
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -166,7 +177,7 @@ install(
 )
 
 ament_export_include_directories(include)
-ament_export_libraries(waypoint dwa_controller plan_path astar_planner escape_planner fleet_peer_layer footprint_obstacles_critic)
+ament_export_libraries(waypoint dwa_controller plan_path astar_planner escape_planner escape_shim_controller fleet_peer_layer footprint_obstacles_critic)
 ament_export_targets(export_${PROJECT_NAME})
 ament_export_dependencies(${dependencies} amr_planning_core)
 
@@ -194,8 +205,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_fleet_peers test/test_fleet_peers.cpp)
   target_include_directories(test_fleet_peers PRIVATE include)
 
+  ament_add_gtest(test_escape_supervisor test/test_escape_supervisor.cpp)
+  target_include_directories(test_escape_supervisor PRIVATE include)
+
   ament_add_gtest(test_plugin_loadable test/test_plugin_loadable.cpp)
-  target_link_libraries(test_plugin_loadable dwa_controller astar_planner escape_planner fleet_peer_layer)
+  target_link_libraries(test_plugin_loadable dwa_controller astar_planner escape_planner escape_shim_controller fleet_peer_layer)
   ament_target_dependencies(test_plugin_loadable pluginlib nav2_core nav2_costmap_2d)
 
   # FootprintObstaclesCritic이 Nav2 ObstaclesCritic과 비트 단위로 같은 비용인지 (식당 정답 지도 + 좁은 통로 궤적)

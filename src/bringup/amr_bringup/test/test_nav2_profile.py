@@ -58,8 +58,9 @@ def test_dwa_escape_stays_off_by_default_and_restaurant_has_no_dwa_overrides(nav
 def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     follow = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
-    # FollowPath = 회전 shim, 길 따라가기는 그 안의 MPPI (MPPI 파라미터는 같은 FollowPath.* 아래)
-    assert follow['plugin'] == 'nav2_rotation_shim_controller::RotationShimController'
+    # FollowPath = 탈출 감싸기 → 회전 shim → MPPI (파라미터는 모두 같은 FollowPath.* 아래)
+    assert follow['plugin'] == 'amr_nav2_plugins::EscapeShimController'
+    assert follow['escape_inner_plugin'] == 'nav2_rotation_shim_controller::RotationShimController'
     assert follow['primary_controller'] == 'nav2_mppi_controller::MPPIController'
     # Nav2 기본 critic 구성(ObstaclesCritic → 같은 비용의 FootprintObstaclesCritic) + 식당 값
     assert follow['critics'] == [
@@ -69,9 +70,10 @@ def test_restaurant_follow_path_is_mppi_without_dwa_settings(nav2_params):
     assert (follow['vx_max'], follow['vx_min'], follow['wz_max']) == pytest.approx((0.8, 0.0, 1.5))
     assert (follow['time_steps'], follow['model_dt']) == (56, pytest.approx(0.05))
     assert follow['prune_distance'] == pytest.approx(2.5)
-    # DWA 전용 키는 식당 FollowPath에 하나도 없다
+    # DWA 전용 키는 식당 FollowPath에 하나도 없다 - 탈출 값만 일부러 같은 이름으로 옮긴다 (아래 escape 테스트)
     dwa = nav2_params['controller_server']['ros__parameters']['DWA']
-    assert not (set(dwa) - {'plugin'}) & set(follow)
+    shared = {key for key in dwa if key.startswith('escape_')}
+    assert not (set(dwa) - {'plugin'} - shared) & set(follow)
     # critic 블록은 일부 키만 덮어써도 나머지(Nav2 기본)는 남는다
     assert follow[RESTAURANT_OBSTACLES_CRITIC]['critical_weight'] == pytest.approx(20.0)
 
@@ -529,3 +531,31 @@ def test_warehouse_follow_path_has_no_shim(nav2_params):
     follow = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
         'ros__parameters']['FollowPath']
     assert 'primary_controller' not in follow and 'rotate_to_goal_heading' not in follow
+
+
+# --- 장애물에 붙었을 때 탈출: DWA(#395)와 같은 값 ---
+
+def test_restaurant_mppi_escape_matches_dwa_escape(nav2_params):
+    # DWA·MPPI 비교에 탈출 유무가 섞이지 않게: 판정·명령 값이 식당 DWA 탈출과 같다
+    follow = _restaurant_follow(nav2_params)
+    dwa = nav2_params['controller_server']['ros__parameters']['DWA']
+    assert follow['escape_after_s'] == nav2_profile.RESTAURANT_ESCAPE_AFTER_S == 3.0
+    for key in ('escape_clear_margin', 'escape_max_s', 'escape_speed', 'escape_turn_rate', 'escape_time',
+                'escape_max_repeats', 'escape_repeat_radius', 'escape_repeat_reset_s'):
+        assert follow[key] == dwa[key], key
+    assert follow['escape_dt'] == dwa['dt']
+    assert follow['escape_lethal_cost_threshold'] == dwa['lethal_cost_threshold']
+    # 탈출 후보는 몸 사각형 그대로 (DWA 식당 footprint와 같다) - 키운 로컬 footprint가 아니다
+    assert (follow['escape_footprint_half_length'], follow['escape_footprint_half_width']) == pytest.approx(
+        (RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH))
+    # 물류센터는 그대로 DWA (탈출 기본 끔)
+    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
+        'ros__parameters']['FollowPath']
+    assert warehouse['plugin'] == 'amr_nav2_plugins::DwaController' and warehouse['escape_after_s'] == 0.0
+
+
+def test_escape_shim_plugin_is_exported():
+    plugins_xml = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'navigation', 'amr_nav2_plugins',
+                               'plugins.xml')
+    with open(plugins_xml) as f:
+        assert 'type="amr_nav2_plugins::EscapeShimController" base_class_type="nav2_core::Controller"' in f.read()

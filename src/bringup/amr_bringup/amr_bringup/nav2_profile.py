@@ -184,6 +184,29 @@ def _restaurant_costmap(obstacle_scan: dict, footprint: str = _RESTAURANT_FOOTPR
 RESTAURANT_OBSTACLES_CRITIC = 'FootprintObstaclesCritic'
 
 
+# --- 장애물에 붙었을 때 탈출 (#395 DWA 탈출과 같은 코드·같은 값, amr_nav2_plugins EscapeShimController) ---
+# 의자·테이블에 2~8 cm로 붙은 로봇이 몇 시간 섰다 (11/30 restaurant_soak). DWA는 컨트롤러 안에서 풀고(#395), MPPI는 감싸기로
+# 같은 판정(장애물 0.20 m 안에서 이 시간 [s] 못 움직임)·같은 명령(±0.05 m/s 후보 6개)을 낸다. DWA·MPPI 비교에 탈출 유무가 섞이지 않게
+RESTAURANT_ESCAPE_AFTER_S = 3.0
+_ESCAPE_SHIM_PLUGIN = 'amr_nav2_plugins::EscapeShimController'
+# DWA 블록에서 같은 이름으로 옮기는 탈출 값
+_ESCAPE_KEYS = ('escape_clear_margin', 'escape_max_s', 'escape_speed', 'escape_turn_rate', 'escape_time',
+                'escape_max_repeats', 'escape_repeat_radius', 'escape_repeat_reset_s')
+
+
+def restaurant_escape_params(dwa: dict) -> dict:
+    """EscapeShimController에 줄 탈출 값. 원본은 nav2_params.yaml DWA 블록(탈출 값·dt·lethal)과 식당 몸 크기."""
+    params = {key: dwa[key] for key in _ESCAPE_KEYS}
+    params.update({
+        'escape_after_s': RESTAURANT_ESCAPE_AFTER_S,
+        'escape_dt': dwa['dt'],
+        'escape_lethal_cost_threshold': dwa['lethal_cost_threshold'],
+        'escape_footprint_half_length': RESTAURANT_HALF_LENGTH,
+        'escape_footprint_half_width': RESTAURANT_HALF_WIDTH,
+    })
+    return params
+
+
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
     """{'global_costmap': {...}, 'local_costmap': {...}, 'MPPI': {...}, 'velocity_smoother': {...}}에 덮어쓸 키만.
 
@@ -217,9 +240,11 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
         'global_costmap': global_costmap,
         'local_costmap': local,
         'MPPI': {
-            # FollowPath = 회전 shim, 그 안의 primary가 MPPI. MPPI 파라미터는 같은 FollowPath.* 이름 아래에서 읽힌다
-            # (shim이 primary를 자기 이름으로 configure한다 - nav2_rotation_shim_controller.cpp configure)
-            'plugin': 'nav2_rotation_shim_controller::RotationShimController',
+            # FollowPath = 탈출 감싸기(EscapeShimController) → 회전 shim → MPPI. 셋 다 같은 FollowPath.* 이름 아래에서 읽는다
+            # (감싸는 쪽이 안쪽을 자기 이름으로 configure한다 - nav2_rotation_shim_controller.cpp configure와 같은 방식)
+            'plugin': _ESCAPE_SHIM_PLUGIN,
+            'escape_inner_plugin': 'nav2_rotation_shim_controller::RotationShimController',
+            **restaurant_escape_params(controller['DWA']),
             'primary_controller': mppi['plugin'],
             'rotate_to_goal_heading': True,
             'rotate_to_heading_angular_vel': goal_rotation_speed(goal_checker['yaw_goal_tolerance']),

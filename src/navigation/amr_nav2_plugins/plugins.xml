@@ -6,6 +6,14 @@
     </description>
   </class>
 </library>
+<library path="escape_shim_controller">
+  <class type="amr_nav2_plugins::EscapeShimController" base_class_type="nav2_core::Controller">
+    <description>
+      다른 컨트롤러(escape_inner_plugin, 식당은 회전 shim + MPPI)를 감싸, 장애물에 붙어 못 움직이면
+      DwaController와 같은 느린 탈출(amr_planning_core DwaPlanner::computeEscapeCommand)을 내는 Nav2 Controller 플러그인.
+    </description>
+  </class>
+</library>
 <library path="astar_planner">
   <class type="amr_nav2_plugins::AStarGlobalPlanner" base_class_type="nav2_core::GlobalPlanner">
     <description>
