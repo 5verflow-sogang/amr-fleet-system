@@ -1,0 +1,90 @@
+# 연속 4시간 운용 (명세서 10장, test-plan I15). 식당 월드 + 서빙 로봇 5대 + 전체 스택(위치추정·Nav2·추적·안전) + 일과 손님 +
+# 자동 충전 + 작업 4시간. 카메라는 뺀다 (RTF). 중단 없이 도는지와 메모리·지연 추이를 본다.
+#   label=soak  params="slot=s1"                              # 시뮬레이션 4시간 (s1: n2-32 일반 VM)
+#   label=soak_smoke  params="duration_s=600 slot=c1"          # 10분 스모크
+# 판정: 기동 뒤 끝까지 outcome completed, 요약 sys.mem_mb_rss.growth(프로세스 RSS 합, 앞뒤 10 % 평균 차. sys.mem_mb는
+#   파일 캐시 포함이라 참고)·mem_procs.csv(프로세스별 처음·마지막 RSS),
+#   fleet.tasks_completed 시간대별 추이(task_outcomes.csv), fleet.response_ms, 충전 교대(robot_states.csv mode)
+# 배터리는 압축하지 않은 실제 소모율(amr_bt 기본: 이동 1 m당 0.05 %, 정지 0.002 %/s)이라 계속 움직이면 1~2시간에
+# 한 번 충전한다. 시작 배터리는 100·85·70·55·40 %로 흩어 첫 충전이 겹치지 않게 한다(amr_bt_battery_soak.yaml).
+# 충전기·대기 자리는 식당 정차 자리 파일(stations_file)에서 고른다 (#336)
+name: restaurant_soak
+packages: amr_bringup
+num_robots: 5
+use_sim_time: true
+seed_base: 1
+# 시뮬레이션 14400 s를 RTF 0.25(16코어 실측)까지 견딘다 (57600 s + 기동). s1 VM 최대 실행 시간 20시간 안
+timeout_s: 64800
+params:
+  num_robots: 5
+  spawn_interval_s: 25
+  delay_ms: 100
+  loss_pct: 0
+  duration_s: 14400
+  guests: dynamic_obstacles_restaurant_routine.yaml
+  guests_on: "true"
+  # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
+  localization: amcl
+  tracking: "true"
+  safety: "true"
+  charging: "true"
+  charge_low_percent: "30.0"
+  min_in_service: "3"
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (Fleet 서버 기본값 그대로, 끄려면 0). 11/30 실행은 이 둘이 없어, 배달 뒤 테이블 앞에
+  # 선 로봇을 같은 테이블로 온 로봇이 밀어 넣어 5시간 넘게 못 나왔다 (완료 94 / 주행 실패 183)
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
+  # 구역 클라이언트 켬 (12/2). 서버의 대치 양보(traffic.standoff, #352)는 구역 클라이언트가 받아 움직이는데 꺼져 있어서,
+  # 12/2 스모크에서 서버가 "대치 해소"를 8번 냈지만 비킨 로봇이 없었다.
+  zone_client: "true"
+  # 구역 파일은 빈 것(구역 없음): 대치 양보만 켜고 구역 허가는 켜지 않는다 (restaurant_headon의 standoff 실행과 같은 방식).
+  # 구역 허가는 11/29 restaurant_permit_tp에서 처리량이 절반이었고(5대 완료 끔 12·12·15건, 켬 4·7·7건) 그 뒤 다시 재지
+  # 않았다. 둘을 같이 켜면 소크에서 무엇 때문에 달라졌는지 가를 수 없다 (#397 리뷰).
+  # 구역 허가까지 켜려면 식당 구역 파일(amr_fleet_manager config/zones_restaurant.yaml의 설치 경로)을 준다
+  zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
+processes:
+  - name: stack
+    cmd: >-
+      ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization}
+      tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
+      delay_ms:={delay_ms} loss_pct:={loss_pct}
+      zone_client:={zone_client} zones_file:={zones_file} zone_stop_margin_m:=1.0
+      robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
+      map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
+      dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
+      stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
+      charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
+    ready_topic: /fleet/heartbeat
+    ready_cmds:
+      - for i in $(seq -f %02g 1 {num_robots}); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done
+      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
+    ready_timeout_s: 600
+    settle_s: 5
+  - name: cpu_monitor
+    cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
+    settle_s: 1
+  - name: rosbag
+    # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다)
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|/amr_[0-9][0-9]/safety/status|/amr_[0-9][0-9]/amcl_pose|/amr_[0-9][0-9]/odom|/clock'
+    settle_s: 3
+  - name: task_generator
+    cmd: >-
+      ros2 launch amr_fleet_manager task_generator.launch.py seed:={seed} schedule_out:={run_dir}/tasks.json use_sim_time:=true
+      map_origin_in_world:="[0.0, 0.0, 0.0]"
+      stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
+      scenario_file:=/repo/tools/harness/tasks/restaurant_soak.yaml
+driver:
+  mode: wait
+  use_sim_time: true
+  duration_s: "{duration_s}"
+postprocess:
+  - name: fleet_metrics
+    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms} --num-robots {num_robots}
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[c]pu_monitor.py" || true
