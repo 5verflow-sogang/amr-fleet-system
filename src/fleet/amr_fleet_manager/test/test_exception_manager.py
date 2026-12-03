@@ -489,3 +489,28 @@ def test_robot_with_no_task_left_closes_its_episode_after_a_grace():
     out = run(m, 5.0, 12.0, task_id='')
     assert [(e, t) for e, _, t in out] == [(EPISODE_END, 10.0)]
     assert m.episode('amr_01') is None
+
+
+def test_overlapping_episodes_on_one_task_count_once_and_call_staff_once():
+    # 12/3 새 눈 검토: 넘기기 뒤 앞 로봇(복귀 중)도 같은 손님에 막혀 에피소드가 열린 채, 받은 로봇도 같은 자리에서 막힘.
+    # 두 시계가 따로 60 s를 세면 같은 작업에 호출 두 번. 장부는 겹친 시간을 한 번만 세고 호출도 한 번
+    m = ExceptionManager(ON)
+    out = []
+    for i in range(0, 23):
+        out += m.update(float(i), [robot_snap('amr_01', (0.0, 0.0), stop_reason='WAIT_GUEST')])
+    assert [a.action for a in out if a.event == DECIDE] == [REQUEUE]
+    for i in range(23, 130):
+        a = robot_snap('amr_01', (0.0, 0.0), task_id='return_amr_01_0001', server_task=True)
+        b = robot_snap('amr_02', (0.3, 0.0), stop_reason='WAIT_GUEST') if i >= 40 else \
+            robot_snap('amr_02', (9.0 - 0.2 * i, 0.0))
+        out += m.update(float(i), [a, b])
+    calls = [x for x in out if x.event == STAFF_CALL]
+    assert len(calls) == 1 and calls[0].task_id == 't1' and calls[0].t == 60.0
+
+
+def test_ledger_cleared_by_task_done_is_not_brought_back_by_a_later_episode_end():
+    m = ExceptionManager(ON)
+    run(m, 0.0, 10.0)
+    m.task_done('t1')
+    run(m, 11.0, 20.0, task_id='')                                       # 일 없어짐 → 5 s 뒤 에피소드 닫힘
+    assert m.episode('amr_01') is None and m.blocked_s('t1') == 0.0

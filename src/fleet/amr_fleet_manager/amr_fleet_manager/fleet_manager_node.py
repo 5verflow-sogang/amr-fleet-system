@@ -590,7 +590,7 @@ class FleetManager(Node):
         self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid) for rid in alive]))
 
     def _adopt_hold(self, robot_id: str):
-        """장부만 붙잡고 예외 관리에 기록이 없는 실은 작업(실패 보고 없이 넘겨받은 작업 등)을 맞춘다: 원인 모름 → 직원 확인."""
+        """장부만 붙잡고 예외 관리에 기록이 없는 실은 작업(실패 보고 없이 넘겨받은 작업 등)을 맞춘다: 간격을 두고 다시 낸다."""
         held = self._dispatcher.held_task(robot_id)
         if held is not None and not self._exceptions.has_hold(robot_id):
             self._run_exceptions(self._exceptions.on_failure(
