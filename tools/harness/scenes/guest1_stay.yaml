@@ -1,0 +1,23 @@
+# (12/3) guest1_block40 변형: 손님이 끝까지 서 있다 (leave 없음). 장면 고정 손님은 로봇에 반응하지 않는다.
+# 묻는 것: 12/3 단순화(손님 앞 기다리기만) 뒤 짐 실은 로봇이 영원히 막히면 무엇을 하나 — 기대: 끝까지 WAIT_GUEST로 기다림
+# (닿지 않음·밀지 않음), 60 s 직원 호출 표시. 도착 못 하므로 expect fail. 운용 일과 손님은 비켜 서므로(obstacle_motion.py) 운용에서
+# 이 상황이 얼마나 생기는지는 운용 판으로 따로 센다.
+note: '확인: guest1과 같은데 손님이 끝까지 안 비킴 — 지금 로봇이 무엇을 하나'
+source: {run: design_1203_lane_map, robot: amr_01, t_sim: 0.0}
+expect: fail
+time_limit_s: 150
+localization: amcl
+robots:
+  - pose: [-8.0, 0.2, 0.0]
+    goal: [1.5, 0.2, 0.0]
+    note: 서쪽에서 동쪽으로 (약 9.5 m)
+guests:
+  - pose: [-2.7, 0.2]
+    mode: fixed
+judge:
+  # 막히지 않으면 25 s 안팎. 손님이 비킬 때까지 기다리면 로봇이 3 m 안에 온 뒤(출발 약 10 s) 40 s + 손님 비키기 5 s + 남은 4 m
+  # → 약 65 s. 다른 길이면 그보다 빠르다
+  arrive_s: 80
+  # 손님 앞에서 기다리면 40 s 안팎 서 있는다 (설계: 30 s 기다린 뒤 다른 길). 45 s 넘게 서면 갇힘
+  # (정지 이유 기록이 없는 옛 실행만. 기록이 있으면 손님 대기 WAIT_GUEST는 빼고 갇힘 합 max_blocked_s 기본 15 s로 본다)
+  max_stuck_s: 45
