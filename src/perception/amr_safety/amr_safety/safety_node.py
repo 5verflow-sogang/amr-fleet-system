@@ -125,6 +125,7 @@ class SafetyNode(Node):
             scan_timeout_s=p('scan_timeout', 0.5).value,
             tracks_timeout_s=p('tracks_timeout', 1.0).value,
             odom_timeout_s=p('odom_timeout', 1.0).value,
+            tracks_fault_speed_limit=p('tracks_fault_speed_limit', 0.0).value,
         )
         self.monitor = SafetyMonitor(self.config)
         self.length = p('robot_length', 0.6).value

@@ -62,6 +62,8 @@
     scan_timeout: 0.5
     tracks_timeout: 1.0
     odom_timeout: 1.0
+    # 추적 끊김(또는 장애물 TF 실패) 때 WARNING 상한 [m/s]. 0이면 warning_speed_limit (물류센터 그대로, 식당 0.3)
+    tracks_fault_speed_limit: 0.0
     # 입력 명령이 이 시간 [s] 동안 없으면 0을 한 번 낸다 (Gazebo DiffDrive는 마지막 명령을 계속 따른다)
     cmd_timeout: 0.5
 

@@ -112,6 +112,9 @@ class SafetyConfig:
     scan_timeout_s: float = 0.5
     tracks_timeout_s: float = 1.0
     odom_timeout_s: float = 1.0
+    # 추적이 끊겼을 때(또는 장애물 TF 실패) WARNING 상한 [m/s]. 0이면 warning_speed_limit (옛 동작).
+    # 사람 위치를 모르면 사람 옆 상한(dynamic_slow_speed_limit)이 사라진다 → 식당은 0.3 (12/3 v3 안전 검토)
+    tracks_fault_speed_limit: float = 0.0
 
     def __post_init__(self):
         for name in ('critical_distance', 'ttc_critical', 'ttc_warning',
@@ -138,6 +141,10 @@ class SafetyConfig:
             raise ValueError('dynamic_slow_distance는 dynamic_warning_distance 이하여야 한다')
         if self.dynamic_slow_speed_limit > self.warning_speed_limit:
             raise ValueError('dynamic_slow_speed_limit은 warning_speed_limit 이하여야 한다')
+        if not (math.isfinite(self.tracks_fault_speed_limit)
+                and 0.0 <= self.tracks_fault_speed_limit <= self.warning_speed_limit):
+            raise ValueError(f'tracks_fault_speed_limit은 0 이상 warning_speed_limit 이하여야 한다: '
+                             f'{self.tracks_fault_speed_limit}')
 
     def front_margin(self, linear_x: float, path_stopped: bool = False) -> float:
         """진행 경로 앞 띠 [m] (collision.path_hazard front_margin).
@@ -253,7 +260,9 @@ class SafetyMonitor:
                                    ('odom', odom_age, c.odom_timeout_s)):
             if _stale(age, timeout):
                 faults.append(f'{name} 끊김')
-                causes.append(_Cause(LEVEL_WARNING, REASON_SENSOR_FAULT, f'{name} 끊김'))
+                limit = (c.tracks_fault_speed_limit
+                         if name == '추적' and c.tracks_fault_speed_limit > 0.0 else None)
+                causes.append(_Cause(LEVEL_WARNING, REASON_SENSOR_FAULT, f'{name} 끊김', speed_limit=limit))
         for obs in obstacles:
             if not obs.is_dynamic:
                 # 동적 확정 전이어도 빠르게 움직이면 바로 옆에서는 저속 (TTC·1.5 m 경고는 동적만)

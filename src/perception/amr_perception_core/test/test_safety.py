@@ -190,6 +190,27 @@ def test_tracks_or_odom_timeout_slows(which):
         LEVEL_WARNING, REASON_SENSOR_FAULT, pytest.approx(0.6))
 
 
+def test_tracks_timeout_uses_tracks_fault_speed_limit():
+    # 사람 추적이 끊기면 사람이 어디 있는지 모른다 → 사람 옆 상한(근접 저속)까지 (12/3 v3 안전 검토: 0.6이면 구멍)
+    monitor = SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.3))
+    state = _update(monitor, tracks_age=1.5)
+    assert (state.level, state.reason, state.speed_limit) == (
+        LEVEL_WARNING, REASON_SENSOR_FAULT, pytest.approx(0.3))
+    never = _update(SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.3)), tracks_age=None)
+    assert never.speed_limit == pytest.approx(0.3)
+
+
+def test_tracks_fault_limit_does_not_touch_odom_fault():
+    state = _update(SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.3)), odom_age=1.5)
+    assert state.speed_limit == pytest.approx(0.6)
+
+
+def test_tracks_fault_limit_zero_keeps_warning_limit():
+    # 0 = 끔 (물류센터 기본, 옛 동작)
+    state = _update(SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.0)), tracks_age=1.5)
+    assert state.speed_limit == pytest.approx(0.6)
+
+
 def test_sensor_fault_noted_in_detail_when_other_reason_wins():
     state = _update(SafetyMonitor(), scan=0.2, path=0.2, odom_age=2.0)
     assert state.reason == REASON_OBSTACLE_PROXIMITY
@@ -274,7 +295,9 @@ def test_min_distance_uses_tracks_and_scan():
                                     dict(ttc_critical=4.0), dict(release_hold_s=-1.0),
                                     dict(dynamic_slow_distance=-0.1), dict(dynamic_slow_distance=2.0),
                                     dict(dynamic_slow_speed_limit=0.0),
-                                    dict(dynamic_slow_speed_limit=0.7), dict(moving_min_speed=-0.1)])
+                                    dict(dynamic_slow_speed_limit=0.7), dict(moving_min_speed=-0.1),
+                                    dict(tracks_fault_speed_limit=-0.1),
+                                    dict(tracks_fault_speed_limit=0.7)])
 def test_config_rejects_bad_values(kwargs):
     with pytest.raises(ValueError):
         SafetyConfig(**kwargs)
