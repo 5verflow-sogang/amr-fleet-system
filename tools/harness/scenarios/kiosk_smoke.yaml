@@ -1,0 +1,18 @@
+# 테이블 키오스크 장면 (12/5): 손님 요청 → 키오스크 노드 → 관제 배정 → 로봇 배달 → 키오스크 화면 완료.
+#   tools/harness/docker_run.sh kiosk_smoke -n 3
+# 시연 설정 그대로(demo_restaurant: 식당 월드, 서빙 로봇 5대, Nav2 MPPI, 추적·안전, 일과 손님 10명, amcl)에 작업만 키오스크가 낸다.
+# 장면 스크립트 자리에 kiosk_scene.py를 넣는다 - 키오스크 노드를 띄우고 손님처럼 /kiosk/requests를 보낸다 (tasks/kiosk_smoke.yaml).
+# 판정: run_dir/scene.json verdict.pass (주문·회수 품목이 모두 키오스크 화면에서 done)
+# 영상은 끈다 (판정만, 카메라 없으면 RTF가 2배 넘게 오른다 - demo_restaurant record_video 주석)
+name: kiosk_smoke
+extends: demo_restaurant
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
+packages: amr_bringup
+timeout_s: 5400
+params:
+  task_generator: "false"
+  scene_script: python3 /repo/tools/harness/kiosk_scene.py
+  scene_file: kiosk_smoke.yaml
+  record_video: "false"
+  # 한식·카페가 같은 테이블이라 차례로 간다 + 회수 1건. 맥 RTF 약 0.3에서 실제 약 17분
+  duration_s: 300

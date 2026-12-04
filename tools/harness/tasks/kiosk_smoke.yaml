@@ -1,0 +1,10 @@
+# 테이블 키오스크 장면 (tools/harness/kiosk_scene.py, 시나리오 kiosk_smoke). 손님이 테이블 화면에서 누르는 것과 같은 요청을 보낸다.
+# at_s: 키오스크 노드가 관제 서버를 찾은 뒤 시뮬레이션 s
+# - 5번 테이블: 한식 + 카페 주문 (매장마다 로봇 한 대, 같은 테이블 정차 자리는 관제가 한 대씩 쓰게 한다)
+# - 11번 테이블: 빈 그릇 회수 (서쪽 퇴식구 return_1)
+# - 5번 테이블: 직원 호출 (로봇 일 아님, 키오스크 상태에만)
+# 통과: 로봇 일 품목 3개(한식·카페·회수)가 키오스크 화면 단계 done
+requests:
+  - {at_s: 0, table: t05, kind: order, stalls: [stall_1, stall_4]}
+  - {at_s: 2, table: t11, kind: collect}
+  - {at_s: 4, table: t05, kind: staff}
