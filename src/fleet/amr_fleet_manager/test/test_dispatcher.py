@@ -1712,6 +1712,21 @@ def test_idle_return_sends_robot_to_wait_station_after_delay():
     assert d.plan_charging(60.0) == []
 
 
+def test_return_waits_while_robot_is_in_error_mode_then_goes():
+    # 12/4 상태표 §8: 고장 모드(MODE_ERROR: 구역 후진 한도·위치 잃음, 스스로 풀림)인 로봇에게 복귀를 내면 거절 → 다시 냄을
+    # tick마다 되풀이했다. 풀릴 때까지 기다렸다가 한 번 낸다
+    from amr_fleet_core.assignment.types import MODE_ERROR
+    d = make(idle_return_s=10.0, wait_stations=WAITS)
+    _delivered(d)
+    d.update_robot(robot('amr_01', (50.0, 50.0), mode=MODE_ERROR), '', 10.0)
+    assert d.plan_charging(10.0) == []
+    d.update_robot(robot('amr_01', (50.0, 50.0), mode=MODE_ERROR), '', 30.0)
+    assert d.plan_charging(30.0) == []
+    d.update_robot(robot('amr_01', (50.0, 50.0)), '', 31.0)
+    ret = d.plan_charging(31.0)
+    assert [(o.robot_id, o.task_type, o.station) for o in ret] == [('amr_01', TYPE_RETURN, 'wait_2')]
+
+
 def test_idle_return_off_by_default_and_without_wait_stations():
     for d in (make(wait_stations=WAITS), make(idle_return_s=10.0)):
         _delivered(d)

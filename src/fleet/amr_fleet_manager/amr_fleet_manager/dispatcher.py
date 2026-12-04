@@ -882,7 +882,9 @@ class Dispatcher:
             if robot is None or robot.task_id:
                 self._return_after.discard(rid)
                 continue
-            if rid in reserved:
+            if rid in reserved or robot.info.mode in (MODE_ERROR, MODE_ESTOP):
+                # 고장 모드(구역 후진 한도·위치 잃음, 스스로 풀림)·비상정지는 할당을 거절한다: 보내면 거절 → 다시 냄을 tick마다
+                # 되풀이했다 (12/4 상태표 §8). 목록에 남겨 풀리면 낸다
                 continue
             taken = {t.station for t in self.tasks.values()
                      if t.for_robot and t.info.task_type == TYPE_RETURN and t.state not in FINISHED}
