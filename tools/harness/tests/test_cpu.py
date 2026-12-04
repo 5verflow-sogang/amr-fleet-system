@@ -32,6 +32,12 @@ def test_parsers():
     ('/ros2_ws/install/amr_bt/lib/amr_bt/amr_bt_node', 'fleet'),
     ('python3 /ros2_ws/install/amr_safety/lib/amr_safety/safety_node', 'perception'),
     ('/opt/ros/humble/lib/robot_state_publisher/robot_state_publisher', 'other'),
+    # 실험이 붙인 위치 평가 노드는 amcl이 이름에 있어도 위치추정 묶음이 아니다 (#408)
+    ('/usr/bin/python3 /tmp/harness_ws/install/amr_localization/lib/amr_localization/eval_node --ros-args -r __ns:=/amr_01 -r __node:=eval_amcl -p estimate_topic:=amcl_pose', 'other'),
+    ('/usr/bin/python3 /opt/ros/humble/bin/ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_02 -r __node:=eval_amcl', 'other'),
+    ('/opt/ros/humble/lib/nav2_amcl/amcl --ros-args -r __ns:=/amr_01', 'localization'),
+    ('/opt/ros/humble/lib/nav2_map_server/map_server --ros-args -r __node:=map_server', 'localization'),
+    ('/opt/ros/humble/lib/rclcpp_components/component_container_isolated --ros-args -r __node:=nav2_container', 'nav2'),
 ])
 def test_classify(cmdline, group):
     assert classify(cmdline) == group
@@ -139,6 +145,9 @@ def test_no_cpu_csv_gives_no_metrics(tmp_path):
     ('controller_server --ros-args -r __node:=controller_server -r __ns:=/amr_03', 'amr_03'),
     ('zone_client --ros-args -r __node:=zone_client -r __ns:=/amr_12', 'amr_12'),
     ('robot_state_publisher --ros-args', 'other'),
+    # 로봇 네임스페이스로 띄워도 위치 평가 노드는 실험 도구다 (로봇 1대 CPU·메모리 KPI에 넣지 않는다, #408)
+    ('/usr/bin/python3 /tmp/harness_ws/install/amr_localization/lib/amr_localization/eval_node --ros-args -r __ns:=/amr_01 -r __node:=eval_amcl -p estimate_topic:=amcl_pose', 'tool'),
+    ('/usr/bin/python3 /opt/ros/humble/bin/ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_02 -r __node:=eval_amcl', 'tool'),
 ])
 def test_role(cmdline, expected):
     assert role(cmdline) == expected
@@ -203,6 +212,34 @@ def test_sampler_memory_by_role_and_per_process(tmp_path):
     top = {name: (first, last, peak) for name, first, last, peak in sampler.top_memory()}
     assert top['amr_01/planner_server'] == (100, 180, 180)
     assert top['fleet_manager'] == (50, 40, 50)
+
+
+def test_sampler_memory_rss_excludes_measurement_nodes(tmp_path):
+    """평가 노드(측정 도구)는 누수 판정 값 mem_mb_rss에서 빠지고 프로세스별 표에는 남는다 (#408 리뷰)."""
+    sampler = Sampler(root=tmp_path, cpu_count=16)
+    sampler.page_size = 1024 * 1024
+    a = 'planner_server --ros-args -r __node:=planner_server -r __ns:=/amr_01'
+    ev = ('/usr/bin/python3 /tmp/harness_ws/install/amr_localization/lib/amr_localization/eval_node --ros-args '
+          '-r __ns:=/amr_01 -r __node:=eval_amcl -p estimate_topic:=amcl_pose')
+
+    def write(usage, rss_eval, cgroup_mb=None):
+        _write_fs(tmp_path, usage, (0, 0), {1: (a, 0), 2: (ev, 0)})
+        for pid, pages in ((1, 200), (2, rss_eval)):
+            (tmp_path / 'proc' / str(pid) / 'statm').write_text(f'9999 {pages} 0 0 0 0 0\n')
+        if cgroup_mb is not None:
+            (tmp_path / 'sys/fs/cgroup/memory.current').write_text(f'{cgroup_mb * 1024 * 1024}\n')
+
+    write(0, 100)
+    sampler.sample(0.0)
+    write(1_000_000, 500)
+    row = sampler.sample(1.0)
+    assert row['mem_mb_rss'] == 200                 # 평가 노드가 400 MB 늘어도 그대로
+    assert row['mem_mb_robot_max'] == 200           # 로봇 1대 메모리에도 없다 (역할 tool)
+    assert row['mem_mb'] == 700                     # cgroup이 없으면 컨테이너 메모리는 전체 프로세스 합
+    top = {name: (first, last, peak) for name, first, last, peak in sampler.top_memory()}
+    assert [v for k, v in top.items() if 'eval' in k] == [(100, 500, 500)]
+    write(2_000_000, 500, cgroup_mb=900)
+    assert sampler.sample(2.0)['mem_mb'] == 900     # cgroup 값에는 평가 노드가 들어 있다
 
 
 def test_cpu_metrics_memory_growth(tmp_path):

@@ -4,7 +4,8 @@
 #   label=soak_smoke  params="duration_s=600 slot=c1"          # 10분 스모크
 # 판정: 기동 뒤 끝까지 outcome completed, 요약 sys.mem_mb_rss.growth(프로세스 RSS 합, 앞뒤 10 % 평균 차. sys.mem_mb는
 #   파일 캐시 포함이라 참고)·mem_procs.csv(프로세스별 처음·마지막 RSS),
-#   fleet.tasks_completed 시간대별 추이(task_outcomes.csv), fleet.response_ms, 충전 교대(robot_states.csv mode)
+#   fleet.tasks_completed 시간대별 추이(task_outcomes.csv), fleet.response_ms, 충전 교대(robot_states.csv mode),
+#   로봇별 위치 오차(amr_0N/eval_amcl/localization_summary.json → 요약 loc.amr_0N.eval_amcl.<구간>.rmse·max, cm)
 # 배터리는 압축하지 않은 실제 소모율(amr_bt 기본: 이동 1 m당 0.05 %, 정지 0.002 %/s)이라 계속 움직이면 1~2시간에
 # 한 번 충전한다. 시작 배터리는 100·85·70·55·40 %로 흩어 첫 충전이 겹치지 않게 한다(amr_bt_battery_soak.yaml).
 # 충전기·대기 자리는 식당 정차 자리 파일(stations_file)에서 고른다 (#336)
@@ -42,6 +43,11 @@ params:
   # 않았다. 둘을 같이 켜면 소크에서 무엇 때문에 달라졌는지 가를 수 없다 (#397 리뷰).
   # 구역 허가까지 켜려면 식당 구역 파일(amr_fleet_manager config/zones_restaurant.yaml의 설치 경로)을 준다
   zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
+  # 위치 오차 기록 (12/4, #403 리뷰): 로봇마다 amcl_pose를 정답(ground_truth/odom)과 견준다. 위치를 잃어 선 로봇을
+  # 주행 문제와 가르려고. 정답 100 Hz를 모두 메모리에 쌓으면 4시간에 로봇당 144만 개라 이 노드가 메모리 누수 판정
+  # (sys.mem_mb_rss.growth)을 흐린다. 0.1 s 간격만 받고(로봇당 약 14만 개) 보간 짝짓기 간격을 그보다 넓힌다
+  loc_gt_interval_s: "0.1"
+  loc_max_gap_s: "0.15"
 processes:
   - name: stack
     cmd: >-
@@ -67,6 +73,48 @@ processes:
   - name: cpu_monitor
     cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
     settle_s: 1
+  # 로봇별 위치 오차 (params loc_gt_interval_s 위). 실행 끝에 SIGINT로 저장한다 (loc_basic eval_amcl과 같은 노드).
+  # 주행 구간 없이 정답 속도로 정지·직진·회전을 나눠 실행 전체를 평가한다 (eval_node). 로봇 수는 5대 고정이라 다섯 줄
+  - name: eval_amcl_amr_01
+    cmd: >-
+      ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_01 -r __node:=eval_amcl
+      -p use_sim_time:=true -p robot:=amr_01 -p estimate_topic:=amcl_pose -p estimate_type:=pose
+      -p "map_origin_in_world:=[0.0, 0.0, 0.0]" -p output_dir:={run_dir}/amr_01/eval_amcl
+      -p gt_min_interval_s:={loc_gt_interval_s} -p max_gap:={loc_max_gap_s}
+    stop_first: true
+    wait_files: ["{run_dir}/amr_01/eval_amcl/localization_summary.json"]
+  - name: eval_amcl_amr_02
+    cmd: >-
+      ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_02 -r __node:=eval_amcl
+      -p use_sim_time:=true -p robot:=amr_02 -p estimate_topic:=amcl_pose -p estimate_type:=pose
+      -p "map_origin_in_world:=[0.0, 0.0, 0.0]" -p output_dir:={run_dir}/amr_02/eval_amcl
+      -p gt_min_interval_s:={loc_gt_interval_s} -p max_gap:={loc_max_gap_s}
+    stop_first: true
+    wait_files: ["{run_dir}/amr_02/eval_amcl/localization_summary.json"]
+  - name: eval_amcl_amr_03
+    cmd: >-
+      ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_03 -r __node:=eval_amcl
+      -p use_sim_time:=true -p robot:=amr_03 -p estimate_topic:=amcl_pose -p estimate_type:=pose
+      -p "map_origin_in_world:=[0.0, 0.0, 0.0]" -p output_dir:={run_dir}/amr_03/eval_amcl
+      -p gt_min_interval_s:={loc_gt_interval_s} -p max_gap:={loc_max_gap_s}
+    stop_first: true
+    wait_files: ["{run_dir}/amr_03/eval_amcl/localization_summary.json"]
+  - name: eval_amcl_amr_04
+    cmd: >-
+      ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_04 -r __node:=eval_amcl
+      -p use_sim_time:=true -p robot:=amr_04 -p estimate_topic:=amcl_pose -p estimate_type:=pose
+      -p "map_origin_in_world:=[0.0, 0.0, 0.0]" -p output_dir:={run_dir}/amr_04/eval_amcl
+      -p gt_min_interval_s:={loc_gt_interval_s} -p max_gap:={loc_max_gap_s}
+    stop_first: true
+    wait_files: ["{run_dir}/amr_04/eval_amcl/localization_summary.json"]
+  - name: eval_amcl_amr_05
+    cmd: >-
+      ros2 run amr_localization eval_node --ros-args -r __ns:=/amr_05 -r __node:=eval_amcl
+      -p use_sim_time:=true -p robot:=amr_05 -p estimate_topic:=amcl_pose -p estimate_type:=pose
+      -p "map_origin_in_world:=[0.0, 0.0, 0.0]" -p output_dir:={run_dir}/amr_05/eval_amcl
+      -p gt_min_interval_s:={loc_gt_interval_s} -p max_gap:={loc_max_gap_s}
+    stop_first: true
+    wait_files: ["{run_dir}/amr_05/eval_amcl/localization_summary.json"]
   - name: rosbag
     # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다)
     cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|/clock'

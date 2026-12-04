@@ -9,7 +9,8 @@
 - 묶음별 코어 수: /proc/<pid>/stat의 utime+stime을 명령줄로 묶는다 (시뮬레이터를 뺀 값을 보고하려고)
 - 메모리 (연속 4시간 운용, I15): 컨테이너 cgroup memory.current(없으면 프로세스 RSS 합), 프로세스 RSS 합(mem_mb_rss),
   역할별 RSS 합 (MB). memory.current에는 파일 캐시(rosbag·로그 쓰기)도 들어가 누수가 없어도 커지므로 누수 판정은 mem_mb_rss로 한다.
-  프로세스별 처음·마지막·최대 RSS는 top_memory()로 본다 (누수는 마지막 − 처음)
+  프로세스별 처음·마지막·최대 RSS는 top_memory()로 본다 (누수는 마지막 − 처음).
+  실험이 붙이는 측정 노드(MEASUREMENT)는 mem_mb_rss에서 빼고 프로세스별 표에만 남긴다. mem_mb(cgroup)에는 들어 있다
 """
 
 from __future__ import annotations
@@ -21,20 +22,25 @@ from typing import Dict, Iterable, Optional, Tuple
 
 CGROUP = Path('/sys/fs/cgroup')
 
-# 명령줄에 이 문자열이 들어가면 그 묶음이다. 위에서부터 처음 맞는 묶음 (sim을 먼저 본다)
+# 명령줄에 이 문자열이 들어가면 그 묶음이다. 위에서부터 처음 맞는 묶음 (sim을 먼저 본다).
+# localization을 nav2보다 먼저 본다: AMCL·지도 서버 실행 파일은 /opt/ros/humble/lib/nav2_amcl/amcl,
+# .../nav2_map_server/map_server라 nav2의 'nav2_'에 먼저 걸려 Nav2로 세졌다 (12/4까지, #408)
 GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     # 시뮬레이터와 그 브리지. 실제 로봇에는 없는 부분이라 따로 센다 (robot_state_publisher는 실제 로봇에도 있어 other)
     ('sim', ('ign gazebo', 'gz sim', 'gazebo', 'parameter_bridge', 'ros_gz', 'ros_ign')),
-    ('nav2', ('planner_server', 'controller_server', 'behavior_server', 'bt_navigator', 'nav2_')),
     ('localization', ('amcl', 'ekf_node', 'robot_localization', 'map_server', 'amr_odometry', 'imu_filter',
                       'scan_filter', 'wheel_odometry')),
+    ('nav2', ('planner_server', 'controller_server', 'behavior_server', 'bt_navigator', 'nav2_')),
     ('fleet', ('fleet_manager', 'fault_injector', 'amr_bt', 'task_generator', 'zone_client', 'task_auction')),
     ('perception', ('tracking_node', 'safety_node', 'detection_node', 'docking_server')),
 )
 GROUP_NAMES = tuple(name for name, _ in GROUPS) + ('other',)
+# 실험이 붙이는 측정 노드: 이름·인자에 위 묶음 문자열이 들어 있어도(eval_amcl, estimate_topic:=amcl_pose) 그 묶음·로봇에
+# 넣지 않는다. 식당 소크는 로봇마다 eval_node를 붙여 로봇 1대 CPU·메모리 KPI에 0.07코어·약 120 MB씩 섞였다 (12/4, #408)
+MEASUREMENT = ('amr_localization eval_node', 'amr_localization/eval_node', 'lib/amr_localization/eval_node')
 # 역할: 실제 운용에서 어느 컴퓨터에 올라가는가. 서버(Fleet 서버), 로봇 N(그 네임스페이스의 노드),
 # 시뮬레이터, 실험 도구(실제 운용에 없음), 그 밖(other). CPU KPI를 서버·로봇 1대 기준으로 따로 보려고 센다
-TOOLS = ('fault_injector', 'task_generator', 'bag record', 'cpu_monitor', 'clock_throttle')
+TOOLS = ('fault_injector', 'task_generator', 'bag record', 'cpu_monitor', 'clock_throttle') + MEASUREMENT
 ROBOT_NS = re.compile(r'__ns:=/?(amr_\d+)')
 # 패키지 이름(amr_fleet_manager)이 아니라 노드 실행 파일·이름으로 서버를 찾는다. 'ros2 launch amr_fleet_manager ...' 같은
 # launch 프로세스는 여러 노드를 띄우는 관리 프로세스라 서버 몫이 아니다(other)
@@ -47,6 +53,8 @@ MB = 1024 * 1024
 
 def classify(cmdline: str) -> str:
     """프로세스 명령줄 → 묶음 이름."""
+    if any(m in cmdline for m in MEASUREMENT):
+        return 'other'
     for name, needles in GROUPS:
         if any(n in cmdline for n in needles):
             return name
@@ -234,9 +242,12 @@ class Sampler:
         by_label: Dict[str, int] = {}
         roles: Dict[str, int] = {}
         sim = 0
+        measurement = 0
         for _, cmd, _, rss in read:
             label = proc_label(cmd)
             by_label[label] = by_label.get(label, 0) + rss
+            if any(m in cmd for m in MEASUREMENT):
+                measurement += rss
             r = role(cmd)
             roles[r] = roles.get(r, 0) + rss
             if classify(cmd) == 'sim':
@@ -245,10 +256,13 @@ class Sampler:
             self.mem_first.setdefault(label, rss)
             self.mem_last[label] = rss
             self.mem_max[label] = max(self.mem_max.get(label, 0), rss)
-        rss = sum(by_label.values())
+        everything = sum(by_label.values())
+        # 누수 판정(mem_mb_rss.growth)에서 측정 노드를 뺀다: 평가 노드는 정답·추정을 쌓아 실행 내내 늘 수 있고, 붙이지 않은
+        # 실행(11/30 4시간)과 같은 프로세스끼리 견줘야 한다. 프로세스별 표(by_label)에는 남아 증가를 따로 볼 수 있다 (#408 리뷰)
+        rss = everything - measurement
         total = self.read_cgroup_memory()
         if total is None:
-            total = rss
+            total = everything
         robots = [v for k, v in roles.items() if k.startswith('amr_')]
         return {'mem_mb': total / MB, 'mem_mb_sim': sim / MB, 'mem_mb_server': roles.get('server', 0) / MB,
                 'mem_mb_robot_max': max(robots, default=0) / MB, 'mem_mb_rss': rss / MB}
