@@ -67,7 +67,9 @@ ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav
     map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' \
     dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_peak.yaml \
     congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
-    fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+    fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml \
+    zone_client:=true zones_file:=/repo/experiments/restaurant_headon/zones_none.yaml
+# zone_client: 관제 대치 해소(멈춘 두 로봇 중 한 대를 0.6 m 비키게)를 받아 움직이는 노드. 끄면 관제가 비키라고 해도 안 비킨다 (12/4)
 
 # 확인
 ros2 param get /fleet_manager charging.policy          # opportunity
