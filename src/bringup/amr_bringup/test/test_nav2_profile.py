@@ -688,8 +688,10 @@ def test_people_layer_numbers_match_tracking_and_safety(nav2_params):
     person = tracking['min_radius_values'][tracking['min_radius_classes'].index('person')]
     assert layer['body_radius'] == pytest.approx(person)
     assert layer['body_radius'] == pytest.approx(tracking['dynamic_min_radius'])
-    # 1 s 앞까지 = 안전 노드 TTC 정지, 늘리는 최소 속력 = 안전 노드 움직임 기준, 오래된 트랙 = 안전 노드 추적 끊김
-    assert layer['predict_time'] == pytest.approx(safety['ttc_critical'])
+    # LETHAL로 늘리는 시간 = 반응 + 지연 t (다음 관측에 반응하기 전까지 사람이 갈 자리), 그보다 먼 앞날은 안전 노드 TTC 정지가
+    # 지킨다 (보호 층이 더 길게 본다). 늘리는 최소 속력 = 안전 노드 움직임 기준, 오래된 트랙 = 안전 노드 추적 끊김
+    assert layer['predict_time'] == pytest.approx(RESTAURANT_REACTION_TIME)
+    assert layer['predict_time'] < safety['ttc_critical']
     assert layer['moving_min_speed'] == pytest.approx(safety['moving_min_speed'])
     assert layer['track_timeout'] == pytest.approx(safety['tracks_timeout'])
     # 두 겹 (12/3 v3): 성능 층(사람 층 경사 끝, 몸 표면에서)이 보호 층(안전 노드 경고·근접 저속 원)보다 바깥이라

@@ -253,9 +253,13 @@ RESTAURANT_PERSONAL_SPACE = 0.10
 # 그 바깥 비용 경사 폭 [m] (252 → 1 선형) = 개인 공간. 넓으면 MPPI가 멀리 비키고 좁으면 천천히 붙어 지나간다.
 # 몸 표면에서 0.6 m까지 = 안전 노드 경고 원(움직이는 트랙 1.0 m, 0.6 m/s 상한) 안쪽
 RESTAURANT_PERSON_RAMP = 0.5
-# 움직이는 사람을 속도 방향으로 늘려 그릴 시간 [s] = 안전 노드 TTC 정지(ttc_critical 1.0 s). 늘릴 최소 속력 = 안전 노드
-# moving_min_speed 0.15 m/s (멈춘 사람의 속도 잡음으로 늘리지 않게)
-RESTAURANT_PERSON_PREDICT_TIME = 1.0
+# 움직이는 사람을 속도 방향으로 늘려 LETHAL로 그릴 시간 [s] = 반응 + 지연 t (0.3 s): 로봇이 사람의 다음 관측에 반응하기 전까지
+# 사람이 갈 자리만 벽이다. 그보다 먼 앞날은 안전 노드 TTC 정지(ttc_critical 1.0 s, 로봇 움직임까지 본 상대 속도)가 지킨다.
+# 1.0 s(= TTC)였을 때 1시간 운용(bv3_3600, 12/4) 컨트롤러 실패(MPPI 모든 궤적 충돌 → follow_path abort) 91번 중 약 2/3가
+# 사람 층이었고, 걷는 손님 34번 중 26번은 손님 지금 몸까지 0.26 m 넘게 남았는데 1 s 뒤 꼬리가 키운 몸에 닿아서였다(13번은
+# 로봇 뒤·옆에서 오는 손님). 꼬리 0.3 s면 0번. costmap은 시간 축이 없어 꼬리 전체를 "지금 벽"으로 본다 - 길수록 로봇이 지금
+# 서 있는 자리까지 막혀 서서 기다리는 대신 실패한다. 늘릴 최소 속력 = 안전 노드 moving_min_speed 0.15 m/s
+RESTAURANT_PERSON_PREDICT_TIME = RESTAURANT_REACTION_TIME
 RESTAURANT_PERSON_MOVING_MIN_SPEED = 0.15
 # 다른 로봇 자리(/fleet/robot_states, FleetPeerLayer와 같은 외삽)에서 이 거리 안 트랙은 로봇 (서빙 로봇은 LiDAR에 가운데 봉 하나)
 RESTAURANT_PERSON_PEER_EXCLUSION = 0.4
