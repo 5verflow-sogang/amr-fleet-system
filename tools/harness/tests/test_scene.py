@@ -45,13 +45,13 @@ def test_scene_files_load(path):
 def test_scenes_and_expectations():
     expect = {p.stem: yaml.safe_load(p.read_text(encoding='utf-8'))['expect'] for p in SCENE_FILES}
     assert set(expect) == {'wait1_goal_angle', 'stall4_pickup_align', 'stall1_bench_gap_stuck',
-                           'aisle1_headon', 'aisle2_zone_queue', 'guest1_block40', 'guest1_stay', 'guest1_stay_task',
+                           'aisle1_headon', 'aisle1_headon_task', 'aisle2_zone_queue', 'guest1_block40', 'guest1_stay', 'guest1_stay_task',
                            'guest1_announce', 'guest1_late_leave_task', 'seated1_aisle', 'seated2_turn_standup'}
     assert expect['wait1_goal_angle'] == 'pass' and expect['stall1_bench_gap_stuck'] == 'pass'
     # 끝까지 안 비키는 손님은 도착 못 함이 기대 (사람 손 = 관제 직원 호출), 나머지 v3 장면은 통과
     # guest1_stay_task는 도착 대신 행동(직원 호출 1·넘기기 0)으로 판정한다 (must_arrive false)
     assert expect['guest1_stay'] == 'fail'
-    assert all(expect[n] == 'pass' for n in ('guest1_block40', 'guest1_announce', 'guest1_stay_task',
+    assert all(expect[n] == 'pass' for n in ('guest1_block40', 'guest1_announce', 'guest1_stay_task', 'aisle1_headon_task',
                                               'guest1_late_leave_task', 'seated1_aisle',
                                               'seated2_turn_standup'))
 
