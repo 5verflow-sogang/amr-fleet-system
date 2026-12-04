@@ -43,6 +43,7 @@ from amr_bringup.nav2_profile import (
 from amr_bringup.planner import PLANNERS, planner_overrides
 from amr_bringup.robots import smoother_topics
 from ament_index_python.packages import get_package_share_directory
+import launch.logging
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -173,9 +174,13 @@ def _nav2(context):
     # 뒤늦게 뜬 노드가 다른 노드를 못 찾았다 (11/6 demo_smoke track: 녹화 하네스가 /clock을 못 받음).
     # costmap 노드는 컴포넌트 파라미터가 아니라 프로세스 --params-file을 읽으므로 컨테이너에 파일을 준다
     # (nav2_bringup과 같은 방식). 파일이 하나라 지도 기준(planner_params)으로 주고 local_costmap은 overrides가 맞춘다
+    env = allocator_env()
+    # 소크 숫자를 비교하려면 어느 할당기로 떴는지 남아야 한다 (이미지에 lib가 없으면 조용히 glibc라서)
+    launch.logging.get_logger('nav2.launch').info(
+        f'{ns} nav2_container 메모리 할당기: ' + (env['LD_PRELOAD'].split(':')[0] if env else 'glibc (jemalloc 없음)'))
     return [ComposableNodeContainer(
         name='nav2_container', namespace=ns, package='rclcpp_components',
-        executable='component_container_isolated', output='screen', additional_env=allocator_env(),
+        executable='component_container_isolated', output='screen', additional_env=env,
         parameters=[planner_params, use_sim_time, overrides_file.name],
         composable_node_descriptions=[
             ComposableNode(package=pkg, plugin=plugin, name=name, namespace=ns, remappings=remaps,
