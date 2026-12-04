@@ -42,6 +42,8 @@ class KioskConfig:
     keep_done_s: float = 300.0              # 끝난 주문을 화면에 남기는 시간
     staff_call_s: float = 120.0             # 직원 호출 표시 시간 (직원 화면이 끄기 전까지의 상한)
     recent_results: int = 20                # 상태에 싣는 최근 요청 결과 수
+    resend_after_s: float = 10.0            # 낸 작업이 이만큼 작업표에 안 보이면 같은 작업을 다시 낸다 (서버 재시작·유실)
+    max_resends: int = 3                    # 그래도 안 보이면 failed (직원이 가져다준다)
 
 
 @dataclass
@@ -56,23 +58,34 @@ class TaskView:
     loaded: bool = False                    # 픽업(싣기)을 지났다 - 그 뒤 docking은 하역 도킹
     ended_at: Optional[float] = None
     stage_since: float = 0.0
+    phase_robot: str = ''                   # phase를 보고한 로봇 (담당이 바뀌면 지난 단계를 지운다)
+    spec: Optional[dict] = None             # 이 노드가 낸 작업 (다시 내기용). 되살린 작업은 None
+    seen_at: Optional[float] = None         # 작업표에서 마지막으로 본 시각
+    sent_at: float = 0.0
+    resends: int = 0
+    lost: bool = False                      # 다시 내도 작업표에 안 나타났다
     _stage: str = 'received'
+
+    def terminal(self) -> bool:
+        return self.state in (STATE_COMPLETED, STATE_FAILED) or self.lost
 
     def stage(self) -> str:
         if self.state == STATE_COMPLETED:
             return 'done'
-        if self.state == STATE_FAILED:
+        if self.state == STATE_FAILED or self.lost:
             return FAILED
         if not self.assignee:
             return 'received'
         p = self.phase
-        if p == 'unloading' or (p == 'docking' and self.loaded):
-            return 'arrived'
-        if p == 'move_to_dropoff':
-            return 'coming'
+        if self.loaded:
+            # 실은 뒤: 같은 로봇이 실은 채로 다시 맡아도(retry_loaded_on_same_robot) 매장으로 돌아간 것처럼 보이지 않게
+            return 'arrived' if p in ('unloading', 'docking') else 'coming'
         if p in ('loading', 'docking'):
             return 'loading'
         return 'assigned'
+
+    def reset_progress(self):
+        self.phase, self.loaded, self.phase_robot = '', False, ''
 
 
 @dataclass
@@ -180,7 +193,8 @@ class Kiosk:
         order = Order(order_id, table, kind, now)
         for task, stall in made:
             order.tasks.append(task['task_id'])
-            self.tasks[task['task_id']] = TaskView(task['task_id'], kind, stall, now, stage_since=now)
+            self.tasks[task['task_id']] = TaskView(task['task_id'], kind, stall, now, stage_since=now, spec=task,
+                                                   sent_at=now)
         self.orders[order_id] = order
 
     def active_collect(self, table: str) -> Optional[str]:
@@ -203,22 +217,39 @@ class Kiosk:
                 continue
             view = self.tasks.get(task_id)
             if view is None:
+                # 끝난 작업은 되살리지 않는다: 서버는 끝난 손님 작업을 작업표에서 지우지 않으므로, 되살리면 오래 끝난
+                # 주문이 지운 뒤 1 s 만에(또는 노드를 다시 띄우면 4시간치가 한꺼번에) 새 주문처럼 다시 뜬다
+                if state in (STATE_COMPLETED, STATE_FAILED):
+                    continue
                 view = self._restore(task_id, parsed, pickup, dropoff, now)
                 if view is None:
                     continue
-            view.assignee = assignee
+            view.seen_at = now
+            if view.terminal():
+                continue          # 끝은 되돌리지 않는다 (로봇 완료 보고가 작업표보다 먼저 와 done → arrived로 깜빡임)
+            if not assignee:
+                view.reset_progress()          # 실패 뒤 다시 큐에
+                view.assignee = ''
+            elif assignee != view.phase_robot and view.phase_robot and state == STATE_PENDING:
+                view.reset_progress()          # 다른 로봇이 새로 맡았고 아직 시작 전 (1 s 사이 재배정)
+                view.assignee = assignee
+            elif not view.phase_robot:
+                view.assignee = assignee
             self._set(view, state=state, now=now)
 
     def on_status(self, task_id: str, robot_id: str, state: int, phase: str, now: float):
         view = self.tasks.get(task_id)
-        if view is None:
+        if view is None or view.terminal():
             return
+        if robot_id and state in (STATE_PENDING, STATE_IN_PROGRESS):
+            if robot_id != view.phase_robot:
+                view.reset_progress()          # 담당이 바뀌었다: 옛 로봇의 '실음'이 새 로봇의 매장 도킹을 '도착'으로 만들지 않게
+                view.phase_robot = robot_id
+            view.assignee = robot_id
         if state == STATE_IN_PROGRESS:
             view.phase = phase
             if phase in ('move_to_dropoff', 'unloading'):
                 view.loaded = True
-        if robot_id and state in (STATE_PENDING, STATE_IN_PROGRESS):
-            view.assignee = robot_id
         # 실패 보고 뒤 서버가 다시 큐에 넣으면 작업표가 PENDING·담당 없음으로 바로잡는다. 여기서는 끝(완료)만 바로 반영한다
         if state == STATE_COMPLETED:
             self._set(view, state=state, now=now)
@@ -231,17 +262,40 @@ class Kiosk:
             return None
         kind = 'collect' if what == 'collect' else 'order'
         stall = dropoff if kind == 'collect' else pickup
+        # 화면에 이름이 나가므로 설정에 있는 매장·퇴식구만 받는다
+        if stall not in (self.config.returns if kind == 'collect' else self.config.stalls):
+            return None
         order = self.orders.setdefault(order_id, Order(order_id, table, kind, now))
         order.tasks.append(task_id)
         view = TaskView(task_id, kind, stall, now, stage_since=now)
         self.tasks[task_id] = view
         return view
 
+    def due_resends(self, now: float) -> list[dict]:
+        """낸 뒤 resend_after_s 넘게 작업표에 안 보이는 작업 (서버가 다시 떠서 장부가 비었거나 처음 Task를 잃었다).
+        같은 task_id로 다시 낸다 - 서버는 이미 받은 task_id를 무시하므로 겹치지 않는다. max_resends 뒤에는 failed.
+        노드가 서버를 찾았을 때만 부른다."""
+        out = []
+        for view in self.tasks.values():
+            if view.spec is None or view.terminal():
+                continue
+            last = max(view.seen_at or 0.0, view.sent_at)
+            if now - last < self.config.resend_after_s:
+                continue
+            if view.resends >= self.config.max_resends:
+                view.lost = True
+                self._set(view, now=now)
+                continue
+            view.resends += 1
+            view.sent_at = now
+            view.reset_progress()
+            view.assignee = ''
+            self._set(view, now=now)
+            out.append(view.spec)
+        return out
+
     def _set(self, view: TaskView, now: float, state: Optional[int] = None):
         if state is not None:
-            if state == STATE_PENDING and view.state == STATE_IN_PROGRESS:
-                # 실패 뒤 다시 큐에: 지난 단계·실은 기록을 지운다
-                view.phase, view.loaded = '', False
             view.state = state
         stage = view.stage()
         if stage != view._stage:

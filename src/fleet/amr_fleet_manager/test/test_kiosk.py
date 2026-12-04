@@ -158,3 +158,83 @@ def test_unknown_station_in_config_fails_early():
     stations = load_stations(str(CONFIG / 'stations_restaurant.yaml'))
     with pytest.raises(ValueError, match='stall_9'):
         Kiosk(load_config({'stalls': {'stall_9': '없음'}}, stations), stations)
+
+
+# ---- 새 눈 검토 (12/5) 고침 ----
+
+def test_forgotten_done_orders_do_not_come_back_from_task_table(kiosk):
+    # 서버는 끝난 손님 작업을 작업표에서 지우지 않는다 - 지운 주문이 다음 작업표로 되살아나면 안 된다
+    _, (task,) = order(kiosk)
+    tid = task['task_id']
+    kiosk.on_status(tid, 'amr_01', STATE_COMPLETED, '', 20.0)
+    kiosk.forget_old(20.0 + 601)
+    kiosk.on_table([(tid, 'amr_01', STATE_COMPLETED, 'stall_1', 't05')], 20.0 + 602)
+    assert not kiosk.tasks and 't05' not in kiosk.snapshot(20.0 + 602)['tables']
+    # 노드를 다시 띄워도 끝난 주문은 안 쏟아진다
+    kiosk.on_table([('kiosk_t03_0123abcd_stall_2', 'amr_02', STATE_FAILED, 'stall_2', 't03')], 700.0)
+    assert not kiosk.orders
+
+
+def test_done_is_not_undone_by_late_task_table(kiosk):
+    _, (task,) = order(kiosk)
+    tid = task['task_id']
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'unloading', 20.0)
+    kiosk.on_status(tid, 'amr_01', STATE_COMPLETED, '', 21.0)
+    kiosk.on_table([(tid, 'amr_01', STATE_IN_PROGRESS, 'stall_1', 't05')], 21.2)   # 서버가 완료를 받기 전 작업표
+    assert kiosk.tasks[tid].stage() == 'done'
+
+
+def test_new_robot_docking_at_stall_is_not_arrived(kiosk):
+    # amr_01이 싣고 가다 실패 → 1 s 안에 amr_02가 다시 맡으면 작업표에서 담당 없음을 못 볼 수 있다
+    _, (task,) = order(kiosk)
+    tid = task['task_id']
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'move_to_dropoff', 20.0)
+    kiosk.on_table([(tid, 'amr_02', STATE_PENDING, 'stall_1', 't05')], 21.0)
+    assert kiosk.tasks[tid].stage() == 'assigned' and kiosk.tasks[tid].assignee == 'amr_02'
+    kiosk.on_status(tid, 'amr_02', STATE_IN_PROGRESS, 'docking', 22.0)
+    assert kiosk.tasks[tid].stage() == 'loading'
+
+
+def test_new_robot_status_before_table_resets_progress(kiosk):
+    _, (task,) = order(kiosk)
+    tid = task['task_id']
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'move_to_dropoff', 20.0)
+    kiosk.on_status(tid, 'amr_02', STATE_IN_PROGRESS, 'docking', 21.0)       # 작업표보다 상태가 먼저
+    assert kiosk.tasks[tid].stage() == 'loading'
+    kiosk.on_table([(tid, 'amr_01', STATE_IN_PROGRESS, 'stall_1', 't05')], 21.1)   # 늦은 작업표가 되돌리지 않는다
+    assert kiosk.tasks[tid].stage() == 'loading' and kiosk.tasks[tid].assignee == 'amr_02'
+
+
+def test_loaded_retry_on_same_robot_stays_coming(kiosk):
+    _, (task,) = order(kiosk)
+    tid = task['task_id']
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'move_to_dropoff', 20.0)
+    kiosk.on_status(tid, 'amr_01', STATE_PENDING, '', 21.0)                  # 같은 로봇이 실은 채 다시 맡음
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'move_to_pickup', 22.0)
+    assert kiosk.tasks[tid].stage() == 'coming'
+
+
+def test_lost_task_is_resent_then_failed(kiosk):
+    _, (task,) = order(kiosk, now=0.0)
+    tid = task['task_id']
+    assert kiosk.due_resends(5.0) == []
+    kiosk.on_table([(tid, 'amr_01', STATE_IN_PROGRESS, 'stall_1', 't05')], 8.0)
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'move_to_dropoff', 8.0)
+    assert kiosk.due_resends(17.0) == []
+    # 서버가 다시 떠서 작업표에서 사라짐 → 같은 작업을 다시 내고 화면은 '접수'로
+    again = kiosk.due_resends(18.5)
+    assert [t['task_id'] for t in again] == [tid] and kiosk.tasks[tid].stage() == 'received'
+    assert kiosk.due_resends(28.0) == []
+    assert len(kiosk.due_resends(29.0)) == 1 and len(kiosk.due_resends(40.0)) == 1
+    assert kiosk.due_resends(51.0) == [] and kiosk.tasks[tid].stage() == FAILED
+    # 잃은 회수는 새 회수를 막지 않는다
+    r, (c,) = kiosk.handle({'request_id': 'c1', 'table': 't02', 'kind': 'collect'}, 0.0)
+    for t in (11.0, 22.0, 33.0, 44.0):
+        kiosk.due_resends(t)
+    assert kiosk.handle({'request_id': 'c2', 'table': 't02', 'kind': 'collect'}, 45.0)[0]['code'] == 'accepted'
+
+
+def test_restore_rejects_unknown_stall_names(kiosk):
+    kiosk.on_table([('kiosk_t05_0123abcd_<img src=x onerror=alert(1)>', '', STATE_PENDING,
+                     '<img src=x onerror=alert(1)>', 't05')], 1.0)
+    assert not kiosk.orders

@@ -123,8 +123,14 @@ class TableKiosk(Node):
 
     def _publish_status(self):
         now = self._now()
+        ready = self._server_ready()
+        if ready:
+            # 서버가 다시 떠서 장부가 비었거나 처음 Task를 잃은 작업을 같은 id로 다시 낸다 (서버는 같은 id를 무시)
+            for spec in self._kiosk.due_resends(now):
+                self.get_logger().warn(f'키오스크 작업 {spec["task_id"]}가 작업표에 안 보여 다시 냄')
+                self._task_pub.publish(self._to_msg(spec))
         self._kiosk.forget_old(now)
-        snap = self._kiosk.snapshot(now, server_ready=self._server_ready())
+        snap = self._kiosk.snapshot(now, server_ready=ready)
         self._status_pub.publish(String(data=json.dumps(snap, ensure_ascii=False)))
 
     def _to_msg(self, spec: dict) -> Task:
