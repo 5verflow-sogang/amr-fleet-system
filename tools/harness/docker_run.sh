@@ -47,6 +47,14 @@ if [ $# -ge 1 ] && [ -f "$REPO/tools/harness/scenarios/$1.yaml" ]; then
 fi
 PACKAGES="${HARNESS_PACKAGES:-${SCENARIO_PACKAGES:-amr_gazebo amr_odometry amr_localization amr_fleet_manager amr_fault_injector}}"
 
+# 코드 버전은 호스트에서 읽어 넘긴다: git worktree(.claude/worktrees/...)는 .git이 호스트 경로를 가리키는 파일이라
+# 컨테이너 안 git이 못 읽어 meta.json git_sha가 unknown이 됐다 (12/4 b-v3·v3-fix1 판 전부)
+HARNESS_GIT_SHA="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)"
+if [ -n "$HARNESS_GIT_SHA" ] && [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+  HARNESS_GIT_SHA="$HARNESS_GIT_SHA-dirty"
+fi
+export HARNESS_GIT_SHA
+
 # $1: 추가 docker 인자(공백 구분), 나머지: run.py 인자
 run_container() {
   local extra="$1"; shift
@@ -54,7 +62,7 @@ run_container() {
   # --shm-size: 기본 64 MB면 로봇 5대 스택이 1회차에 거의 다 써, 반복할수록 Fast DDS가 공유 메모리를 못 잡고 UDP로 돌아가 CPU가 포화된다 (11/1 fleet_stack-kpi)
   # shellcheck disable=SC2086
   docker run --rm --init --shm-size=1g --network "$NETWORK" -e HARNESS_IMAGE="$IMAGE" -e HARNESS_PREP="${HARNESS_PREP:-}" -e HARNESS_DISCORD_WEBHOOK \
-    -e HARNESS_RUNNER_MACHINE -e HARNESS_RUNNER_SLOT -e HARNESS_TRIGGERED_BY -e HARNESS_SKIP_BUILD $extra \
+    -e HARNESS_RUNNER_MACHINE -e HARNESS_RUNNER_SLOT -e HARNESS_TRIGGERED_BY -e HARNESS_SKIP_BUILD -e HARNESS_GIT_SHA $extra \
     -v "$REPO:/repo" -w /repo "$IMAGE" bash -c "
       set -e
       # 이미지의 가장 위 underlay를 source한다 (/opt/teb_ws → /opt/tracing_ws → /opt/ros, Dockerfile 체인).
