@@ -527,6 +527,17 @@ def test_shim_samples_path_down_to_goal_tolerance(nav2_params):
     assert follow['forward_sampling_distance'] == pytest.approx(xy_tol)
 
 
+def test_mppi_turns_toward_path_until_goal_tolerance(nav2_params):
+    # 방향 잡아 주는 것에 빈 띠가 없게: PathAngle(경로 방향)은 goal_checker xy 허용까지, 그 안은 shim·GoalAngle(목표 방향).
+    # 기본 0.5면 0.25~0.5 m에서 꺾어 들어가는 마지막 구간에 아무도 몸을 안 돌려 MPPI가 선다 (12/4 매장 카운터 23번)
+    follow = _restaurant_follow(nav2_params)
+    xy_tol = nav2_params['controller_server']['ros__parameters']['general_goal_checker']['xy_goal_tolerance']
+    assert follow['PathAngleCritic']['threshold_to_consider'] == pytest.approx(xy_tol)
+    assert follow['PathAngleCritic']['enabled'] is True
+    assert follow['PathAngleCritic']['threshold_to_consider'] == pytest.approx(
+        follow['GoalAngleCritic']['threshold_to_consider'])
+
+
 def test_mppi_goal_heading_only_inside_goal_tolerance(nav2_params):
     # 위치 먼저, 방향은 나중: MPPI가 목표 방향을 보는 거리 <= shim이 넘겨받는 거리(goal_checker xy 허용).
     # 더 멀면 들어온 방향과 반대인 자리(대기 wait_1~5: 북쪽으로 들어와 남쪽을 본다)에서 위치에 닿기 전 제자리에서

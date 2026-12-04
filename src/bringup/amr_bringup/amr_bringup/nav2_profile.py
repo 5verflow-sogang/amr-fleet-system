@@ -357,6 +357,11 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             # 위치에 닿기 전 제자리에서 목표 방향부터 맞추고, 들어온 방향과 반대인 자리는 목표가 등 뒤에 남아 뒤로 못 가는
             # MPPI(vx_min 0)가 0만 낸다 (12/3 integ1: amr_01이 wait_1 31 cm 앞에서 약 400 s(벽시계) 섬, 후진 복구로 풀림)
             'GoalAngleCritic': {'threshold_to_consider': goal_checker['xy_goal_tolerance']},
+            # 경로 방향으로 몸을 돌리는 critic도 xy 허용까지 켠다 (Nav2 기본 0.5 m에서 꺼짐). 0.5 ~ 0.25 m 사이에는 방향을 잡아 주는
+            # 것이 없어(PathAngle 꺼짐·shim은 90° 넘을 때만·GoalAngle은 0.25 안) 옆으로 와서 꺾어 들어가는 마지막 구간에서 MPPI가
+            # vx를 0까지 줄이고 섰다 (12/4 소크 근처 멈춤 30번, 매장 카운터 23: jemalloc_charge amr_03 stall_4 — 서쪽으로 오다 0.37 m 남기고
+            # 경로가 북쪽 90°로 꺾이자 몸 175°·경로 90°(85° 차) 그대로 vx 0.02·wz +0.05, 사다리 풀기가 돌려서야 도착)
+            'PathAngleCritic': {'threshold_to_consider': goal_checker['xy_goal_tolerance']},
             # 회전 가속을 실제 각속도(odom)에서 잰다 - 안전 노드가 세웠다 풀어도 0에서 다시 가속 (평활기 CLOSED_LOOP와 같은 이유)
             'closed_loop': True,
             'vx_max': RESTAURANT_MAX_V,
