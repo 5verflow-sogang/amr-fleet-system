@@ -14,8 +14,13 @@ params:
   scene_script: python3 /repo/tools/harness/kiosk_scene.py
   scene_file: kiosk_smoke.yaml
   record_video: "false"
-  # 한식·카페가 같은 테이블이라 차례로 간다 + 회수 1건. 맥 RTF 약 0.3에서 실제 약 17분
+  # 한식·카페가 같은 테이블이라 차례로 간다 + 회수 1건. 맥 RTF 약 0.27에서 실제 약 19분
   duration_s: 300
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리(#394)는 관제 기본값(= 4시간 운용 restaurant_soak)으로 켠다. demo_restaurant는 옛 장면
+  # 배치 때문에 끄는데, 끄면 한식을 내린 1호가 5번 테이블 정차 자리에 그대로 서서 카페를 실은 3호가 0.8 m 앞에서 끝까지 못 들어간다
+  # (12/5 끈 채 3판 모두: 카페 '오는 중'에서 멈춤, 1호 (3.27, 2.95) 그대로). 한 테이블 여러 매장 주문은 같은 자리에 로봇이 차례로 온다
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
 # 정리: demo_restaurant 정리 + 장면이 강제로 죽었을 때 남은 키오스크 노드 (다음 반복에 노드가 둘이면 요청 하나가 주문 둘이 된다).
 # extends는 params만 합치므로 정리 목록 전체를 다시 적는다
 cleanup:
