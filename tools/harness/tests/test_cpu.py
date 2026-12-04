@@ -214,6 +214,34 @@ def test_sampler_memory_by_role_and_per_process(tmp_path):
     assert top['fleet_manager'] == (50, 40, 50)
 
 
+def test_sampler_memory_rss_excludes_measurement_nodes(tmp_path):
+    """평가 노드(측정 도구)는 누수 판정 값 mem_mb_rss에서 빠지고 프로세스별 표에는 남는다 (#408 리뷰)."""
+    sampler = Sampler(root=tmp_path, cpu_count=16)
+    sampler.page_size = 1024 * 1024
+    a = 'planner_server --ros-args -r __node:=planner_server -r __ns:=/amr_01'
+    ev = ('/usr/bin/python3 /tmp/harness_ws/install/amr_localization/lib/amr_localization/eval_node --ros-args '
+          '-r __ns:=/amr_01 -r __node:=eval_amcl -p estimate_topic:=amcl_pose')
+
+    def write(usage, rss_eval, cgroup_mb=None):
+        _write_fs(tmp_path, usage, (0, 0), {1: (a, 0), 2: (ev, 0)})
+        for pid, pages in ((1, 200), (2, rss_eval)):
+            (tmp_path / 'proc' / str(pid) / 'statm').write_text(f'9999 {pages} 0 0 0 0 0\n')
+        if cgroup_mb is not None:
+            (tmp_path / 'sys/fs/cgroup/memory.current').write_text(f'{cgroup_mb * 1024 * 1024}\n')
+
+    write(0, 100)
+    sampler.sample(0.0)
+    write(1_000_000, 500)
+    row = sampler.sample(1.0)
+    assert row['mem_mb_rss'] == 200                 # 평가 노드가 400 MB 늘어도 그대로
+    assert row['mem_mb_robot_max'] == 200           # 로봇 1대 메모리에도 없다 (역할 tool)
+    assert row['mem_mb'] == 700                     # cgroup이 없으면 컨테이너 메모리는 전체 프로세스 합
+    top = {name: (first, last, peak) for name, first, last, peak in sampler.top_memory()}
+    assert [v for k, v in top.items() if 'eval' in k] == [(100, 500, 500)]
+    write(2_000_000, 500, cgroup_mb=900)
+    assert sampler.sample(2.0)['mem_mb'] == 900     # cgroup 값에는 평가 노드가 들어 있다
+
+
 def test_cpu_metrics_memory_growth(tmp_path):
     rows = [{**{k: '' for k in CSV_HEADER}, 'cores': '1', 'cpu_pct': '10', 'allowed_cores': '16',
              'mem_mb': str(1000 + 10 * i), 'mem_mb_rss': '600', 'mem_mb_server': '50', 'mem_mb_robot_max': '200'}

@@ -9,7 +9,8 @@
 - 묶음별 코어 수: /proc/<pid>/stat의 utime+stime을 명령줄로 묶는다 (시뮬레이터를 뺀 값을 보고하려고)
 - 메모리 (연속 4시간 운용, I15): 컨테이너 cgroup memory.current(없으면 프로세스 RSS 합), 프로세스 RSS 합(mem_mb_rss),
   역할별 RSS 합 (MB). memory.current에는 파일 캐시(rosbag·로그 쓰기)도 들어가 누수가 없어도 커지므로 누수 판정은 mem_mb_rss로 한다.
-  프로세스별 처음·마지막·최대 RSS는 top_memory()로 본다 (누수는 마지막 − 처음)
+  프로세스별 처음·마지막·최대 RSS는 top_memory()로 본다 (누수는 마지막 − 처음).
+  실험이 붙이는 측정 노드(MEASUREMENT)는 mem_mb_rss에서 빼고 프로세스별 표에만 남긴다. mem_mb(cgroup)에는 들어 있다
 """
 
 from __future__ import annotations
@@ -241,9 +242,12 @@ class Sampler:
         by_label: Dict[str, int] = {}
         roles: Dict[str, int] = {}
         sim = 0
+        measurement = 0
         for _, cmd, _, rss in read:
             label = proc_label(cmd)
             by_label[label] = by_label.get(label, 0) + rss
+            if any(m in cmd for m in MEASUREMENT):
+                measurement += rss
             r = role(cmd)
             roles[r] = roles.get(r, 0) + rss
             if classify(cmd) == 'sim':
@@ -252,10 +256,13 @@ class Sampler:
             self.mem_first.setdefault(label, rss)
             self.mem_last[label] = rss
             self.mem_max[label] = max(self.mem_max.get(label, 0), rss)
-        rss = sum(by_label.values())
+        everything = sum(by_label.values())
+        # 누수 판정(mem_mb_rss.growth)에서 측정 노드를 뺀다: 평가 노드는 정답·추정을 쌓아 실행 내내 늘 수 있고, 붙이지 않은
+        # 실행(11/30 4시간)과 같은 프로세스끼리 견줘야 한다. 프로세스별 표(by_label)에는 남아 증가를 따로 볼 수 있다 (#408 리뷰)
+        rss = everything - measurement
         total = self.read_cgroup_memory()
         if total is None:
-            total = rss
+            total = everything
         robots = [v for k, v in roles.items() if k.startswith('amr_')]
         return {'mem_mb': total / MB, 'mem_mb_sim': sim / MB, 'mem_mb_server': roles.get('server', 0) / MB,
                 'mem_mb_robot_max': max(robots, default=0) / MB, 'mem_mb_rss': rss / MB}
