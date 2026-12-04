@@ -321,3 +321,11 @@ def test_restaurant_soak_mppi_records_mppi_measurement_topics():
     for topic in ('/amr_01/odom', '/amr_01/camera/image_raw', '/amr_01/cmd_vel_zone_limited',
                   '/amr_01/local_costmap/costmap_updates', '/dynamic_obstacles/g1/ground_truth/odom'):
         assert not pattern.search(topic), topic
+
+
+def test_restaurant_demos_always_run_zone_client_for_standoff_yield():
+    # 12/4: 관제 대치 해소(비키라는 지시)를 받아 움직이는 구역 클라이언트는 허가와 상관없이 늘 켠다. 허가를 끄면 빈 구역 파일
+    for name in ('demo_restaurant', 'demo_smoke', 'demo_s12'):
+        stack = _demo_procs(name)['stack']['cmd']
+        assert 'zone_client:=true' in stack and 'zone_client:=false' not in stack
+        assert 'zones_none.yaml' in stack and 'zones_restaurant.yaml' in stack
