@@ -40,8 +40,11 @@ from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
 
 # 로봇 BT의 기다림 시간 초과 (구역 허가 pause_timeout 60 s, 이동 nav_timeout 300 s): 막힌 게 아니라 아직 기다리는 중이라
-# 짐 실은 작업 실패 중 다시 내도 소용없는 것 (진짜 못 함): 붙잡아 직원 확인을 기다린다. 나머지는 간격을 두고 다시 낸다
-NO_RETRY_CODES = (ErrorInfo.LOCALIZATION_LOST, ErrorInfo.TRAFFIC_BACKING_FAILED)
+# 짐 실은 작업 실패 중 다시 내도 소용없는 것: 없음 (12/4). 전에는 위치 잃음·후진 안전 한도를 붙잡아 직원 확인(staff_ack)을
+# 기다렸는데, 둘 다 로봇 쪽에서 스스로 풀리고(구역 failed 60 s 자동 풀림 U12, 위치 복구가 다시 수렴하면 tracking) staff_ack를
+# 내는 코드가 없어 영원히 붙잡혔다. 이제 모두 간격을 두고 다시 내고, 로봇이 MODE_ERROR인 동안은 dispatcher가 기다린다.
+# 못 풀리면 에피소드 60 s 직원 호출이 한 번 나간다
+NO_RETRY_CODES: tuple = ()
 
 
 def stamp_to_sec(stamp) -> float:
