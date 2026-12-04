@@ -151,6 +151,16 @@ def test_launch_args_fleet_task_and_resolve():
         scene.resolve_tasks(scene.load_scene({'robots': [{'pose': [0, 0, 0], 'task': {'dropoff': 'L01'}}]}), {})
 
 
+def test_task_with_poses_skips_stations():
+    s = scene.load_scene({'robots': [{'pose': [0, 0, 0], 'task': {'pickup': [0, 0, 1.57], 'dropoff': [1, 2, 0]}}]})
+    t = s['robots'][0]['task']
+    assert s['fleet'] and t['pickup'] == '' and t['dropoff'] == ''
+    scene.resolve_tasks(s, {})   # 스테이션 파일에 없어도 된다
+    assert t['pickup_pose'] == [0.0, 0.0, 1.57] and t['dropoff_pose'] == [1.0, 2.0, 0.0]
+    with pytest.raises(ValueError, match='task.dropoff'):
+        scene.load_scene({'robots': [{'pose': [0, 0, 0], 'task': {'dropoff': [1, 2]}}]})
+
+
 def test_launch_args_fleet_without_task_and_zones():
     plain = scene.load_scene(base_scene(fleet=True))
     assert plain['fleet'] and plain['zones'] is None

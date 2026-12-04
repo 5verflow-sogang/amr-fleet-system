@@ -22,6 +22,7 @@ restaurant_scene.yaml이 아래 세 단계를 부른다 (실행은 scenes.py, RE
         goal: [6.9, 5.2, -1.5708]   # Nav2 목표. 없으면 그 자리에 서 있는 로봇(막는 역할)
         goal_at_s: 0                # 시작 뒤 이 시뮬 초에 보낸다
       # 관제 작업 하나: task: {pickup: stall_1, dropoff: L01} (관제·BT를 같이 띄운다. 가까운 로봇이 맡는다)
+      # 스테이션 대신 자리 [x, y, yaw]도 된다 (도킹 없음): task: {pickup: [7.95, -1.8, 1.57], dropoff: [7.95, 4.3, 1.57]}
     guests:
       - pose: [7.2, 0.0]
         mode: fixed             # fixed(움직이지 않음) / stand(서 있다 로봇이 오면 비킴) / path(경로를 한 번 걷는다)
@@ -139,7 +140,16 @@ def load_scene(scene: dict, name: str = '') -> dict:
             t = r['task']
             if not isinstance(t, dict) or 'dropoff' not in t:
                 raise ValueError(f'robots[{i}].task는 {{pickup, dropoff}} 사전: {t!r}')
-            rr['task'] = {'pickup': t.get('pickup', ''), 'dropoff': t['dropoff'], 'type': t.get('type', 'delivery')}
+            rr['task'] = {'type': t.get('type', 'delivery')}
+            for key in ('pickup', 'dropoff'):
+                v = t.get(key, '')
+                if isinstance(v, (list, tuple)):
+                    # 자리만 준 작업: 스테이션 이름이 없어 BT가 도킹을 건너뛴다 (DockWithRetry). 픽업을 그 로봇 출발 자리로
+                    # 두면 가장 가까운 로봇 = 그 로봇이라 장면이 정한 로봇이 맡는다
+                    rr['task'][key] = ''
+                    rr['task'][f'{key}_pose'] = _pose(v, 3, f'robots[{i}].task.{key}')
+                else:
+                    rr['task'][key] = v
             rr['goal_at_s'] = float(r.get('goal_at_s', 0.0))
         out['robots'].append(rr)
     if not any('goal' in r or 'task' in r for r in out['robots']):
@@ -300,6 +310,8 @@ def resolve_tasks(scene: dict, stations: dict) -> None:
         if not t:
             continue
         for key in ('pickup', 'dropoff'):
+            if t.get(f'{key}_pose') is not None and not t[key]:
+                continue   # 자리로 준 작업 (load_scene)
             if t[key] and t[key] not in stations:
                 raise ValueError(f'{r["name"]}: 스테이션 파일에 없는 {key} {t[key]!r}')
             t[f'{key}_pose'] = [float(v) for v in stations[t[key]]] if t[key] else None
