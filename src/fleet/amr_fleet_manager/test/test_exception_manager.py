@@ -669,3 +669,110 @@ def test_unloaded_order_is_never_dropped_and_its_third_failure_calls_staff_once(
         calls += [a.detail for a in acts if a.event == STAFF_CALL]
         d.update_robot(robot(rid, (40.0, 40.0)), '', t + 3.0)     # 실패한 로봇은 멀리 (대기 자리로)
     assert calls == ['repeated_failure']
+
+
+
+# ---- 고장 모드 로봇 (MODE_ERROR) 직원 호출 (12/4 시연 판 5호 Nav2 굳음) ----
+# 고장 로봇은 관제가 일을 안 줘 막힘 에피소드가 안 열린다: 최근 300 s 안 고장 시간이 75 s면 한 번 부른다
+
+def calls(out):
+    return [t for e, a, t in out if e == STAFF_CALL and a == CALL]
+
+
+def test_robot_staying_in_fault_mode_calls_staff_once_and_touches_no_task():
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 400.0, task_id='', fault=True)
+    assert calls(out) == [75.0]
+    assert kinds(out) == [(STAFF_CALL, CALL)]          # 에피소드·판단·넘기기 없음 (작업을 건드리지 않는다)
+    assert m.staff_calls == 1
+
+
+def test_one_self_releasing_fault_of_sixty_seconds_does_not_call():
+    # 구역 후진 실패 자동 해제·Nav2 응답 없음 붙잡기 (각 60 s) 한 번은 스스로 풀린다
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 60.0, task_id='', fault=True)
+    out += run(m, 61.0, 400.0, task_id='', fault=False)
+    assert calls(out) == []
+
+
+def test_repeating_fault_cycles_add_up_in_the_window_and_call_once():
+    # 굳은 Nav2: 60 s 고장 → 다시 시도(일 들고 20 s) → 또 60 s 고장 … 같은 자리에서 되풀이돼도 호출은 한 번
+    m = ExceptionManager(ON)
+    out, t = [], 0.0
+    for _ in range(6):
+        out += run(m, t, t + 59.0, task_id='', fault=True)
+        out += run(m, t + 60.0, t + 79.0, task_id='t1', moving_phase=False)
+        t += 80.0
+    assert calls(out) == [96.0]                        # 첫 구간 59 s(0~59 표본) + (96 - 80) = 75
+    assert m.staff_calls == 1
+
+
+def test_robot_fault_after_its_stuck_call_at_the_same_spot_is_the_same_incident():
+    # 실제 순서: 일을 든 채 굳어 60 s에 막힘 호출 → 실패로 일이 없어짐 → 고장 (amr_bt는 일이 없을 때만 MODE_ERROR)
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 70.0, task_id='t1')
+    out += run(m, 71.0, 300.0, task_id='', fault=True)
+    assert calls(out) == [60.0]
+
+
+def test_fault_called_again_only_after_staff_ack_or_a_new_spot():
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 100.0, task_id='', fault=True)
+    m.staff_ack(101.0, snap(task_id='', fault=True))   # 직원이 봤다: 새로 센다
+    out += run(m, 102.0, 200.0, task_id='', fault=True)
+    assert calls(out) == [75.0, 177.0]
+
+
+def test_disconnection_gap_is_not_counted_as_fault_time():
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 40.0, task_id='', fault=True)
+    out += run(m, 640.0, 660.0, task_id='', fault=True)  # 10분 끊겼다 돌아옴: 끊긴 시간은 안 셈 (창 밖 고장도 버림)
+    assert calls(out) == []
+    assert m.fault_s('amr_01', 660.0) == pytest.approx(20.0)
+
+
+def test_fault_call_can_be_turned_off_and_window_must_cover_the_threshold():
+    m = ExceptionManager(ExceptionConfig(enabled=True, fault_call_s=0.0))
+    assert calls(run(m, 0.0, 400.0, task_id='', fault=True)) == []
+    with pytest.raises(ValueError):
+        ExceptionConfig(fault_call_s=100.0, fault_window_s=50.0)
+
+
+def test_robot_that_moved_away_and_froze_again_at_the_old_spot_is_a_new_incident():
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 100.0, task_id='', fault=True)             # 75 s 호출 (직원 확인 없이 풀림)
+    out += run(m, 101.0, 110.0, xy=(5.0, 0.0), task_id='t1')      # 일을 하러 멀리 갔다
+    out += run(m, 111.0, 250.0, task_id='', fault=True)           # 같은 자리로 돌아와 또 굳음
+    assert calls(out) == [75.0, 186.0]
+
+
+def test_stuck_call_after_a_fault_call_at_the_same_spot_is_the_same_incident():
+    # 굳은 Nav2: 고장 75 s 호출 → 같은 자리에서 다시 시도한 일을 든 채 또 섬 → 막힘 60 s 시계로 또 부르지 않는다
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 80.0, task_id='', fault=True)
+    out += run(m, 81.0, 300.0, task_id='t1', loaded=True)
+    assert calls(out) == [75.0]
+
+
+def test_repeated_failure_call_after_a_fault_call_at_the_same_spot_is_the_same_incident():
+    m = ExceptionManager(ON)
+    out = run(m, 0.0, 80.0, task_id='', fault=True)
+    for i in range(4):
+        out += [(a.event, a.action, a.t) for a in m.on_failure(90.0 + i, snap(task_id='t1'), 't1', loaded=False)]
+    assert calls(out) == [75.0]
+
+
+def test_jumping_position_during_a_fault_still_calls_once():
+    # 위치 잃음: 고장 중 추정 위치가 1 m 넘게 튀어도 같은 사건으로 센다
+    m = ExceptionManager(ON)
+    out = []
+    for t in range(0, 300):
+        out += [(a.event, a.action, a.t) for a in m.update(float(t), [snap(xy=(2.0 * (t % 2), 0.0), task_id='', fault=True)])]
+    assert calls(out) == [75.0]
+
+
+def test_short_disconnection_inside_the_window_is_not_counted():
+    m = ExceptionManager(ON)
+    run(m, 0.0, 40.0, task_id='', fault=True)
+    run(m, 60.0, 70.0, task_id='', fault=True)          # 20 s 끊겼다 돌아옴
+    assert m.fault_s('amr_01', 70.0) == pytest.approx(50.0)

@@ -19,6 +19,7 @@ import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, has_pickup
+from amr_fleet_core.assignment.types import MODE_ERROR
 from amr_fleet_core.charging import ChargeConfig, Station
 from amr_fleet_core.energy import EnergyModel
 from amr_fleet_core.deadlock import BACK, StandoffConfig, StandoffDetector
@@ -252,7 +253,9 @@ class FleetManager(Node):
                 low_battery_percent=self.declare_parameter('exception_manager.low_battery_percent', 15.0).value,
                 retry_first_s=self.declare_parameter('exception_manager.retry_first_s', 10.0).value,
                 retry_max_s=self.declare_parameter('exception_manager.retry_max_s', 60.0).value,
-                done_grace_s=self.declare_parameter('exception_manager.done_grace_s', 5.0).value))
+                done_grace_s=self.declare_parameter('exception_manager.done_grace_s', 5.0).value,
+                fault_call_s=self.declare_parameter('exception_manager.fault_call_s', 75.0).value,
+                fault_window_s=self.declare_parameter('exception_manager.fault_window_s', 300.0).value))
             low = self._exceptions.config.low_battery_percent
             charge_low = self._dispatcher.config.charge.low_percent
             if self._dispatcher.config.charging_enabled and low > 0 and low >= charge_low:
@@ -580,7 +583,8 @@ class FleetManager(Node):
             held=bool(held),
             battery_percent=robot.info.battery_percent,
             stop_reason=reason,
-            zone_waiting=robot_id in self._dispatcher.zone_waiting)
+            zone_waiting=robot_id in self._dispatcher.zone_waiting,
+            fault=robot.info.mode == MODE_ERROR)
 
     def _on_staff_ack(self, msg: String):
         robot_id = msg.data.strip()

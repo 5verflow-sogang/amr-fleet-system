@@ -94,6 +94,13 @@ class ExceptionConfig:
     loaded_fail_call_n: int = 3
     # 일이 없어진 로봇의 에피소드를 닫기까지 [s] (넘기기 취소 → 서버 복귀 사이 잠깐 빈 것은 같은 에피소드)
     done_grace_s: float = 5.0
+    # 고장 모드(RobotState.MODE_ERROR) 직원 호출: 최근 fault_window_s 안에 고장이었던 시간이 fault_call_s 이상이면 한 번.
+    # 고장 로봇은 관제가 일을 안 줘 막힘 에피소드가 안 열리므로 따로 본다 (12/4 시연 판 5호 Nav2 굳음: 호출 없이 영영 섬).
+    # 막힘 에피소드·작업 장부는 건드리지 않는다 (12/4 새 눈 검토 2번: 끼워 넣으면 회복한 로봇의 새 일을 빼앗음).
+    # 75 s = 스스로 풀리는 고장 한 번(구역 후진 실패 자동 해제 60 s, Nav2 응답 없음 붙잡기 60 s)보다 길게. 되풀이되면 창 안에서
+    # 쌓여 부른다. 0이면 끈다
+    fault_call_s: float = 75.0
+    fault_window_s: float = 300.0
 
     def __post_init__(self):
         if not 0 < self.still_m < self.release_m:
@@ -108,6 +115,8 @@ class ExceptionConfig:
             raise ValueError(f'loaded_fail_call_n는 0 이상: {self.loaded_fail_call_n}')
         if self.done_grace_s < 0:
             raise ValueError(f'done_grace_s는 0 이상: {self.done_grace_s}')
+        if self.fault_call_s < 0 or (self.fault_call_s > 0 and self.fault_window_s < self.fault_call_s):
+            raise ValueError(f'0 <= fault_call_s({self.fault_call_s}) <= fault_window_s({self.fault_window_s})이어야 한다')
 
 
 @dataclass(frozen=True)
@@ -130,6 +139,8 @@ class RobotSnapshot:
     stop_reason: str = ''
     # 구역 허가 대기열에 서 있나
     zone_waiting: bool = False
+    # 로봇이 고장 모드인가 (RobotState.MODE_ERROR: Nav2 응답 없음·위치 잃음·구역 후진 실패, 일을 안 받는다)
+    fault: bool = False
 
 
 @dataclass(frozen=True)
@@ -208,6 +219,13 @@ class ExceptionManager:
         self._called_tasks: set[str] = set()
         self._fail_called: set[str] = set()
         self._holds: dict[str, _Hold] = {}
+        # 고장 모드: 로봇 → 최근 고장 구간 [(시작, 끝)] (창 밖은 버림), 마지막 본 시각, 직원을 부른 (시각, 자리)
+        self._fault_spans: dict[str, list[list[float]]] = {}
+        self._fault_seen: dict[str, float] = {}
+        self._fault_xy: dict[str, tuple[float, float]] = {}
+        # 로봇이 직원을 부른 (시각, 자리) - 막힘·실패 수·고장 세 경로가 함께 본다: 그 자리에서 직원 확인 전이면 같은 사건이라
+        # 어느 경로로도 또 부르지 않는다. 고장이 아닐 때 1 m 넘게 떠나면(풀려 일을 했다) 지운다
+        self._spot_call: dict[str, tuple[float, tuple[float, float]]] = {}
         self.staff_calls = 0
 
     def episode(self, robot_id: str) -> Optional[_Episode]:
@@ -225,7 +243,55 @@ class ExceptionManager:
         for snap in robots:
             out += self._update_one(now, snap)
             out += self._check_hold(now, snap)
+            out += self._check_fault(now, snap)
         return out
+
+    def fault_s(self, robot_id: str, now: float) -> float:
+        """최근 fault_window_s 안에 고장이었던 시간 [s]."""
+        lo = now - self.config.fault_window_s
+        return sum(max(0.0, b - max(a, lo)) for a, b in self._fault_spans.get(robot_id, []))
+
+    def _check_fault(self, now: float, snap: RobotSnapshot) -> list[Action]:
+        cfg = self.config
+        if cfg.fault_call_s <= 0:
+            return []
+        rid = snap.robot_id
+        if not snap.fault:
+            # 고장이 아닌 동안 1 m 넘게 움직였다 (풀려 일을 했다): 그 자리 호출·쌓인 고장 시간은 지난 사건 몫이다.
+            # 고장 중에는 지우지 않는다 - 위치 잃음이면 추정 위치가 튀어도 같은 사건 (12/4 새 눈 검토 3차)
+            prev = self._spot_call.get(rid)
+            if prev is not None and math.dist(snap.xy, prev[1]) > cfg.release_m:
+                self._spot_call.pop(rid)
+            anchor = self._fault_xy.get(rid)
+            if anchor is not None and math.dist(snap.xy, anchor) > cfg.release_m:
+                self._fault_spans.pop(rid, None)
+                self._fault_xy.pop(rid, None)
+        spans = self._fault_spans.setdefault(rid, [])
+        seen = self._fault_seen.get(rid)
+        self._fault_seen[rid] = now
+        if snap.fault:
+            # 이어진 고장이면 구간을 늘린다. 끊김(로봇 소식 없음)이 길면 그 사이는 고장으로 세지 않는다
+            if spans and seen is not None and spans[-1][1] == seen and now - seen <= cfg.still_s:
+                spans[-1][1] = now
+            else:
+                spans.append([now, now])
+                self._fault_xy.setdefault(rid, snap.xy)
+        lo = now - cfg.fault_window_s
+        spans[:] = [sp for sp in spans if sp[1] > lo]
+        if not snap.fault:
+            return []
+        if rid in self._spot_call:
+            return []                     # 이 사건으로 이미 불렀고 직원 확인 전이다 (고장·막힘·실패 수 어느 쪽이든): 한 번만
+        if self.fault_s(rid, now) < cfg.fault_call_s:
+            return []
+        self._spot_call[rid] = (now, snap.xy)
+        self.staff_calls += 1
+        return [Action(robot_id=rid, event=STAFF_CALL, action=CALL, episode_start=spans[0][0], t=now,
+                       reason=snap.stop_reason, task_id=snap.task_id, detail='robot_fault',
+                       numbers={'elapsed_s': round(now - spans[0][0], 2), 'moved_m': 0.0,
+                                'fault_s': round(self.fault_s(rid, now), 2),
+                                'battery_percent': round(snap.battery_percent, 1), 'loaded': snap.loaded,
+                                'staff_calls': self.staff_calls})]
 
     def has_hold(self, robot_id: str) -> bool:
         return robot_id in self._holds
@@ -263,6 +329,10 @@ class ExceptionManager:
             self._forget_fails(hold.task_id)
         if snap.task_id:
             self._forget_fails(snap.task_id)
+        # 직원이 봤다: 고장도 새로 센다 (또 오래 고장이면 다시 부른다)
+        self._fault_spans.pop(snap.robot_id, None)
+        self._fault_xy.pop(snap.robot_id, None)
+        self._spot_call.pop(snap.robot_id, None)
         return out
 
     def _forget_fails(self, task_id: str) -> None:
@@ -340,12 +410,13 @@ class ExceptionManager:
         out += self._maybe_call(now, snap, ep, task_id=task_id)
         if (cfg.loaded_fail_call_n > 0 and total >= cfg.loaded_fail_call_n
                 and task_id not in self._fail_called and task_id not in self._called_tasks and not ep.called
-                and not (self._blocks.get(task_id) and self._blocks[task_id].called)):
+                and not (self._blocks.get(task_id) and self._blocks[task_id].called) and not self._called_here(snap)):
             self._fail_called.add(task_id)
             self._called_tasks.add(task_id)
             ep.called = True
             if task_id in self._blocks:
                 self._blocks[task_id].called = True
+            self._spot_call[snap.robot_id] = (now, snap.xy)
             self.staff_calls += 1
             out.append(self._action(snap, ep, now, STAFF_CALL, CALL, task_id=task_id, detail='repeated_failure'))
         return out
@@ -458,6 +529,8 @@ class ExceptionManager:
         if (block is not None and block.called) or (ep.task_id and ep.task_id in self._called_tasks):
             ep.called = True              # 이 작업은 이미 직원을 불렀다 (다른 로봇 에피소드·지워진 장부): 또 부르지 않는다
             return []
+        if self._called_here(snap):
+            return []                     # 이 로봇이 이 자리에서 이미 불렀다 (고장 호출 등, 직원 확인 전): 같은 사건
         low = cfg.low_battery_percent > 0 and snap.battery_percent <= cfg.low_battery_percent
         blocked = self._blocked(ep, now)  # 이 작업이 막힌 시간 (넘기기 앞 로봇들 포함, 겹친 시간은 한 번)
         if blocked < cfg.call_s and not low:
@@ -467,9 +540,14 @@ class ExceptionManager:
             block.called = True
         if ep.task_id:
             self._called_tasks.add(ep.task_id)
+        self._spot_call[snap.robot_id] = (now, snap.xy)
         self.staff_calls += 1
         return [self._action(snap, ep, now, STAFF_CALL, CALL, task_id=task_id,
                              detail='battery_low' if blocked < cfg.call_s else 'timeout')]
+
+    def _called_here(self, snap: RobotSnapshot) -> bool:
+        prev = self._spot_call.get(snap.robot_id)
+        return prev is not None and math.dist(snap.xy, prev[1]) <= self.config.release_m
 
     def _blocked(self, ep: _Episode, now: float) -> float:
         block = self._blocks.get(ep.task_id) if ep.task_id else None
