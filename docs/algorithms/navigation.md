@@ -229,9 +229,10 @@ DWA는 254(실제 장애물)만 충돌로 봐서 갈 수 있는데, 경로가 �
 **대응:** `amr_nav2_plugins::EscapeGlobalPlanner`가 원래 planner(`inner_plugin`, NavFn)를 감싼다. 출발 칸 비용이
 `escape_blocked_cost`(253) 이상일 때만 `amr_planning_core::findEscapeCell`로 가장 가까운 지나갈 수 있는 칸(253 미만)을 찾는다
 (8방향으로 가까운 순, 254·미지 칸은 건너지 않음, `escape_max_distance` 0.5 m 안). 그 칸에서 NavFn으로 계획하고, 지금 위치 →
-그 칸 직선을 경로 앞에 붙인다. 0.5 m 안에 없으면 NavFn을 그대로 불러 지금처럼 실패한다. 출발이 팽창 밖이면 NavFn 결과 그대로다.
+그 칸 직선을 경로 앞에 붙인다. 0.5 m 안에 없거나 그 칸에서 목표까지 경로가 없으면 원래 출발에서 NavFn을 그대로 부른다(지금과 같은 결과). 출발이 팽창 밖이면 NavFn 결과 그대로다.
 
 - DWA는 254(실제 장애물)만 충돌로 봐서 그 직선을 따라 나온다
+- 가구뿐 아니라 전역 costmap에 찍힌 손님·로봇 팽창 안에서 출발해도 켜진다 (그 칸도 253 이상이다)
 - 식당 프로필만 켠다: `nav2_params.yaml` `planner_server.EscapePlanner` 블록(planner_plugins에는 없음)을 `nav2_profile`이
   식당일 때 `GridBased` 자리에 얹는다. `planner:=astar`면 우리 A*가 inner다. 물류센터 스택은 그대로다
 - inner는 같은 `GridBased` 이름으로 configure해 자기 파라미터(`tolerance` 등)를 그대로 읽는다

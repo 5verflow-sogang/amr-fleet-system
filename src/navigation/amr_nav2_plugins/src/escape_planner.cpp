@@ -117,7 +117,8 @@ nav_msgs::msg::Path EscapeGlobalPlanner::createPlan(
 
   nav_msgs::msg::Path rest = inner_->createPlan(exit, goal);
   if (rest.poses.empty()) {
-    return rest;
+    // 빠져나간 칸에서 목표까지 경로가 없으면 원래 출발에서 한 번 더 - 탈출을 안 했을 때와 같은 결과를 돌려준다
+    return inner_->createPlan(start, goal);
   }
   ++escape_count_;
   const double dx = exit.pose.position.x - start.pose.position.x;
