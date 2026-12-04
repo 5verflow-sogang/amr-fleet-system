@@ -274,6 +274,13 @@ class ExceptionManager:
         """작업 실패 수 하나 더. 다른 로봇이 맡은 뒤의 실패면 처음부터 센다 (그 로봇은 픽업부터 다시 했다)."""
         rid, n = book.get(task_id, (robot_id, 0))
         n = n + 1 if rid == robot_id else 1
+        if rid != robot_id:
+            # 다른 로봇이 픽업부터 다시 했다: 앞 로봇 때 부른 기억도 지운다 (안 그러면 새 로봇이 막혀도 못 부른다)
+            self._called_tasks.discard(task_id)
+            self._fail_called.discard(task_id)
+            block = self._blocks.get(task_id)
+            if block is not None:
+                block.called = False
         book[task_id] = (robot_id, n)
         return n
 
@@ -403,8 +410,9 @@ class ExceptionManager:
             self._anchor[rid] = (snap.xy, now)
             ep = None
         if ep is None:
-            # 에피소드를 열 후보: 작업을 들고 이동 단계인데, 구역 줄서기가 아닌 로봇
-            eligible = (bool(snap.task_id) and snap.moving_phase and not snap.zone_waiting
+            # 에피소드를 열 후보: 작업을 들고 이동 단계인데, 구역 줄서기가 아닌 로봇. 짐을 든 채 붙잡혀 서 있는 로봇도
+            # (직원 확인·1 m 옮겨진 뒤 다시 내려는데 로봇이 고장 모드라 못 받으면, 안 열면 호출 없이 영영 선다, 12/4 검토)
+            eligible = (bool(snap.task_id) and (snap.moving_phase or snap.held) and not snap.zone_waiting
                         and snap.stop_reason != WAIT_ZONE)
             anchor = self._anchor.get(rid)
             if not eligible:

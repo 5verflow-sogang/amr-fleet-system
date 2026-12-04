@@ -623,3 +623,28 @@ def test_staff_is_called_once_per_task_whether_by_time_or_by_failures_until_ack(
         acts += m.on_failure(t, IDLE, 't1', loaded=True)
         m.update(t + 1.0, [at])
     assert [a.detail for a in acts if a.event == STAFF_CALL] == ['repeated_failure']
+
+
+def test_held_robot_that_cannot_take_its_resend_after_staff_ack_opens_a_new_episode_and_calls():
+    # 12/4 검토: 직원 확인(또는 1 m 옮겨짐)으로 에피소드를 닫고 다시 내려는데 로봇이 고장 모드라 못 받는다.
+    # 붙잡힌 로봇(held)은 이동 단계가 아니어서 새 에피소드가 안 열리고 호출 없이 영영 서 있었다
+    m = ExceptionManager(ON)
+    held = robot_snap('amr_01', (0.0, 0.0), loaded=True, held=True, moving_phase=False)
+    m.on_failure(0.0, held, 't1', loaded=True)
+    m.staff_ack(5.0, held)
+    acts = []
+    for now in range(6, 80):
+        acts += m.update(float(now), [held])
+    assert [a.detail for a in acts if a.event == STAFF_CALL] == ['timeout']
+
+
+def test_another_robot_that_keeps_failing_the_task_can_call_staff_again():
+    # 12/4 검토: A가 실패 수로 불렀고 작업이 B에게 갔다(A 격리). B도 같은 자리에서 계속 실패하면 B 몫으로 다시 부른다
+    m = ExceptionManager(ON)
+    calls = []
+    for t in (0.0, 5.0, 10.0):
+        calls += _fail_at(m, t, (0.0, 0.0))[1]
+    assert calls == ['repeated_failure']
+    for t in (50.0, 55.0, 60.0):
+        calls += _fail_at(m, t, (0.0, 0.0), rid='amr_02')[1]
+    assert len(calls) == 2                                         # B 몫 호출 (작업이 60 s 넘게 막혀 timeout으로 나감)
