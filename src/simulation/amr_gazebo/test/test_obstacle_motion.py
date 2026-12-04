@@ -334,8 +334,10 @@ def test_customer_yields_to_serving_robot_size():
     assert any(w for _, _, w in log)
 
 
-# 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명. 모두 일과(routine)가 있다
-RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20}
+# 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명, 시연 각본(_demo)은
+# peak와 같은 20명. 모두 일과(routine)가 있다
+RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
+                     'dynamic_obstacles_restaurant_routine_demo.yaml': 20}
 
 
 def _restaurant_guests(name):
@@ -368,7 +370,8 @@ def test_restaurant_has_no_scripted_walkers_or_standing_guests_left():
 
 def test_peak_guests_are_the_default_guests_plus_a_crowd_that_holds_the_west_aisle():
     # 몰림 파일 = 식당 기본 손님 10명(일과 그대로) + 몰림 손님 10명. 한 파일이라 20명 모두 혼잡도에 센다
-    base, peak = (_restaurant_guests(n) for n in sorted(RESTAURANT_GUESTS))
+    base, peak = (_restaurant_guests(n) for n in ('dynamic_obstacles_restaurant_routine.yaml',
+                                                   'dynamic_obstacles_restaurant_routine_peak.yaml'))
     assert [g['id'] for g in peak[:10]] == [g['id'] for g in base]
     for b, p in zip(base, peak):
         assert [(s['name'], s['wait_s']) for s in b['steps']] == [(s['name'], s['wait_s']) for s in p['steps']]
@@ -1036,7 +1039,8 @@ def test_rejects_bad_routine():
 
 @pytest.mark.parametrize('spec_name, out_name', [
     ('guest_routines_restaurant.yaml', 'dynamic_obstacles_restaurant_routine.yaml'),
-    ('guest_routines_restaurant_peak.yaml', 'dynamic_obstacles_restaurant_routine_peak.yaml')])
+    ('guest_routines_restaurant_peak.yaml', 'dynamic_obstacles_restaurant_routine_peak.yaml'),
+    ('guest_routines_restaurant_demo.yaml', 'dynamic_obstacles_restaurant_routine_demo.yaml')])
 def test_restaurant_routine_files_are_up_to_date_and_valid(spec_name, out_name):
     # 생성 파일이 설정·지도와 맞는지 (설정을 고치고 다시 안 만든 것을 잡는다), 경유점 사이가 몸 여유를 지키는지
     from amr_gazebo.guest_routes import GridMap, build_obstacles, load_spec

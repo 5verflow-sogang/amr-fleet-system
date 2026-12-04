@@ -1,0 +1,615 @@
+# 생성 파일: guest_routines_restaurant_demo.yaml 에서 scripts/gen_guest_routines.py로 만들었다 (지도 restaurant_gt.yaml). 손으로 고치지 말고 설정을 고쳐 다시 만든다.
+#
+# 손님 20명, 모두 pattern routine (amr_gazebo/obstacle_motion.py): steps를 차례로 - path를 따라 걸어 마지막 점에서 wait_s 동안
+# 머물고, 마지막 단계 뒤에는 loop_from 단계부터 되풀이한다. 걷는 동안은 로봇·다른 손님 앞에서 서고, 머무는 동안 로봇이 오면
+# evade_dirs 쪽으로 비켰다가 돌아온다. 손님 파일(dynamic_obstacles_file)로 띄워 모두 혼잡도에 센다.
+
+obstacles:
+- id: routine_01
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -0.27
+    y: 2.0
+    yaw: 0.0
+  steps:
+  - name: t04_w2
+    path: [[-0.825, 1.925], [-0.27, 2.0]]
+    wait_s: [150.0, 150.0]
+    evade_dirs: []
+    seated: true
+  - name: return_cart
+    path: [[-0.825, 1.925], [-0.825, 0.725], [-0.625, 0.525], [-0.575, 0.075], [-0.725, -0.125], [-1.375, -0.775], [-1.475, -1.225], [-1.175, -4.025], [-1.175, -4.875], [-2.875, -6.625], [-2.875, -6.925]]
+    wait_s: [8.0, 8.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: t04_w2
+    path: [[-2.825, -6.575], [-1.175, -4.375], [-1.175, -2.125], [-1.425, -1.775], [-1.425, -0.875], [-1.275, -0.675], [-0.625, -0.025], [-0.575, 0.425], [-0.975, 1.675], [-0.825, 1.925], [-0.27, 2.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  loop_from: 1
+  note: '[커플 A-1] 4번 테이블에서 먹다가 150 s에 빈 그릇을 퇴식구에 반납하고 돌아와 앉는다 (가운데·아래 통로를 가로지름)'
+- id: routine_02
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: 0.97
+    y: 2.0
+    yaw: 0.0
+  steps:
+  - name: t04_e2
+    path: [[1.475, 2.225], [0.97, 2.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: water_2
+    path: [[1.475, 2.225], [1.825, 2.625], [1.975, 2.775], [2.275, 2.875], [4.825, 2.425], [4.525, -5.575], [3.9, -6.95]]
+    wait_s: [10.0, 10.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: t04_e2
+    path: [[4.925, -3.575], [4.525, 2.775], [2.325, 2.825], [2.075, 2.825], [1.875, 2.675], [1.575, 2.375], [1.475, 2.225], [0.97, 2.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  loop_from: 1
+  note: '[커플 A-2] 4번 테이블 맞은편에 계속 앉아 있다 (배달 t04 3건을 받는 자리). 900 s 뒤 물 (시연 밖)'
+- id: routine_03
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.65, 0.65]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -0.27
+    y: -4.0
+    yaw: 0.0
+  steps:
+  - name: t14_w2
+    path: [[-0.825, -4.075], [-0.27, -4.0]]
+    wait_s: [200.0, 200.0]
+    evade_dirs: []
+    seated: true
+  - name: return_cart
+    path: [[-0.825, -4.075], [-1.625, -5.425], [-2.675, -6.425], [-2.875, -6.625], [-2.875, -6.925]]
+    wait_s: [6.0, 6.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: entrance_a
+    path: [[-9.225, -5.675], [-11.3, -5.5]]
+    wait_s: [3.0, 3.0]
+    evade_dirs: [[1, 0], [0, 1], [0, -1], [1, 1], [1, -1]]
+  - name: entrance_a
+    path: [[-11.3, -5.5]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: [[1, 0], [0, 1], [0, -1], [1, 1], [1, -1]]
+  loop_from: 3
+  note: '[커플 B-1] 14번 테이블. 200 s에 식사를 마치고 그릇 반납 → 입구로 나간다'
+- id: routine_04
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.65, 0.65]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: 0.97
+    y: -4.0
+    yaw: 0.0
+  steps:
+  - name: t14_e2
+    path: [[1.475, -3.775], [0.97, -4.0]]
+    wait_s: [201.5, 201.5]
+    evade_dirs: []
+    seated: true
+  - name: return_cart_b
+    path: [[1.475, -3.775], [1.425, -3.375], [-0.975, -3.375], [-1.175, -3.925], [-1.175, -4.875], [-2.25, -6.85]]
+    wait_s: [5.0, 5.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: entrance_b
+    path: [[-2.375, -6.575], [-2.575, -6.375], [-3.025, -6.275], [-8.175, -6.175], [-8.325, -6.025], [-9.125, -5.675], [-11.275, -6.025], [-11.3, -6.1]]
+    wait_s: [3.0, 3.0]
+    evade_dirs: [[1, 0], [0, 1], [1, 1], [1, -1]]
+  - name: entrance_b
+    path: [[-11.3, -6.1]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: [[1, 0], [0, 1], [1, 1], [1, -1]]
+  loop_from: 3
+  note: '[커플 B-2] B-1과 같이 일어나 1.5 s 뒤에 따라간다 (나란히 반납 → 퇴장)'
+- id: routine_05
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.8, 0.8]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: 2.78
+    y: 2.0
+    yaw: 0.0
+  steps:
+  - name: t05_w2
+    path: [[2.275, 2.225], [2.78, 2.0]]
+    wait_s: [120.0, 120.0]
+    evade_dirs: []
+    seated: true
+  - name: entrance_c
+    path: [[2.275, 2.225], [1.925, 2.625], [1.775, 2.775], [1.325, 2.875], [-6.625, 2.825], [-7.425, -1.225], [-7.825, -5.375], [-10.8, -5.8]]
+    wait_s: [50.0, 50.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1]]
+  - name: t05_w2
+    path: [[-7.375, -4.925], [-6.725, 2.775], [0.775, 2.975], [1.675, 2.825], [1.875, 2.675], [2.175, 2.375], [2.275, 2.225], [2.78, 2.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  loop_from: 1
+  note: '[혼자 C] 5번 테이블. 120 s에 화장실(입구 밖) 다녀온다 - 홀을 동→서로 가로질러 50 s 뒤 돌아옴'
+- id: routine_06
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -3.32
+    y: 2.0
+    yaw: 0.0
+  steps:
+  - name: t03_w2
+    path: [[-3.825, 2.225], [-3.32, 2.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: return_cart
+    path: [[-3.825, 2.225], [-4.175, 2.625], [-4.325, 2.775], [-4.775, 2.875], [-7.025, 2.425], [-6.725, -5.475], [-6.525, -5.925], [-6.275, -6.175], [-2.875, -6.925]]
+    wait_s: [8.0, 8.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: t03_w2
+    path: [[-6.275, -6.175], [-6.575, -5.875], [-7.125, -2.475], [-6.725, 2.775], [-4.625, 2.875], [-4.325, 2.775], [-3.925, 2.375], [-3.825, 2.225], [-3.32, 2.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  loop_from: 1
+  note: '[친구 D-1] 3번 테이블에 앉아 일행(D-2)을 기다린다. 900 s 뒤 반납 (시연 밖)'
+- id: routine_07
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  yield_on: announce
+  stubborn_s: 15
+  spawn:
+    x: -2.08
+    y: 2.0
+    yaw: 0.0
+  steps:
+  - name: t03_e2
+    path: [[-1.525, 1.925], [-2.08, 2.0]]
+    wait_s: [55.0, 55.0]
+    evade_dirs: []
+    seated: true
+  - name: phone_spot
+    path: [[-1.525, 1.925], [-1.2, 0.25]]
+    wait_s: [45.0, 45.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t03_e2
+    path: [[-1.525, 1.925], [-2.08, 2.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  loop_from: 1
+  note: '[친구 D-2 · 비켜 주는 손님] 55 s에 전화를 받으며 일어나 통로 교차점에 45 s 선다. 로봇이 다가와도 통화하느라 버티다가, 로봇 알림(''잠시 길을 비켜 주시겠어요?'')을 들으면 옆 세로 통로로 비킨다 (알림이 안 오면 15 s 뒤 비킴). 통화 끝나면 자리로'
+- id: routine_08
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -11.3
+    y: -6.1
+    yaw: 0.0
+  steps:
+  - name: entrance_b
+    path: [[-11.3, -6.1]]
+    wait_s: [5.0, 5.0]
+    evade_dirs: [[1, 0], [0, 1], [1, 1], [1, -1]]
+  - name: kiosk_2
+    path: [[-10.325, -6.375], [-9.325, -6.925], [-9.2, -6.95]]
+    wait_s: [25.0, 25.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: t13_e2
+    path: [[-9.525, -6.825], [-9.775, -6.575], [-9.825, -6.175], [-9.675, -5.925], [-9.475, -5.725], [-9.025, -5.675], [-5.925, -6.225], [-2.875, -6.225], [-2.625, -6.075], [-1.225, -4.675], [-1.525, -4.075],
+      [-2.08, -4.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: kiosk_2
+    path: [[-1.525, -4.075], [-1.525, -5.325], [-2.775, -6.175], [-3.125, -6.225], [-8.125, -6.225], [-8.325, -6.025], [-9.125, -5.675], [-9.475, -5.725], [-9.775, -6.025], [-9.825, -6.425], [-9.675, -6.675],
+      [-9.475, -6.875], [-9.2, -6.95]]
+    wait_s: [20.0, 20.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  loop_from: 2
+  note: '[가족 E-1 엄마] 입구에서 6 s 둘러보고 키오스크 2에서 25 s 주문, 13번 테이블 동쪽에 앉는다 (배달 t13 3건)'
+- id: routine_09
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -11.3
+    y: -5.5
+    yaw: 0.0
+  steps:
+  - name: entrance_a
+    path: [[-11.3, -5.5]]
+    wait_s: [7.0, 7.0]
+    evade_dirs: [[1, 0], [0, 1], [0, -1], [1, 1], [1, -1]]
+  - name: kiosk_2b
+    path: [[-9.2, -6.3]]
+    wait_s: [25.0, 25.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t13_w2
+    path: [[-7.125, -4.225], [-6.275, -3.075], [-4.425, -3.175], [-4.225, -3.325], [-3.925, -3.625], [-3.825, -3.775], [-3.32, -4.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: kiosk_2b
+    path: [[-3.825, -3.775], [-4.175, -3.375], [-4.325, -3.225], [-4.775, -3.125], [-7.075, -3.575], [-8.375, -5.925], [-8.875, -6.025], [-9.2, -6.3]]
+    wait_s: [20.0, 20.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  loop_from: 2
+  note: '[가족 E-2 아빠] 엄마 뒤에서 기다리다 1.5 s 뒤 따라가 13번 서쪽에 앉는다'
+- id: routine_10
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -10.8
+    y: -5.8
+    yaw: 0.0
+  steps:
+  - name: entrance_c
+    path: [[-10.8, -5.8]]
+    wait_s: [10.0, 10.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1]]
+  - name: kiosk_kid
+    path: [[-9.075, -5.675], [-8.825, -5.825], [-8.625, -6.025], [-8.575, -6.475], [-8.6, -6.6]]
+    wait_s: [24.0, 24.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [-1, -1]]
+  - name: t13_w1
+    path: [[-7.225, -6.225], [-4.375, -6.225], [-4.125, -6.075], [-3.925, -5.875], [-3.875, -5.425], [-3.825, -4.825], [-3.32, -4.6]]
+    wait_s: [100.0, 100.0]
+    evade_dirs: []
+    seated: true
+  - name: water_1
+    path: [[-3.825, -4.825], [-3.725, -5.425], [-3.525, -5.925], [-3.275, -6.175], [-2.825, -6.225], [1.625, -6.375], [2.9, -6.95]]
+    wait_s: [10.0, 10.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: t13_w1
+    path: [[-2.375, -6.225], [-3.125, -6.225], [-3.375, -6.075], [-3.575, -5.875], [-3.825, -4.875], [-3.825, -4.825], [-3.32, -4.6]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  loop_from: 3
+  note: '[가족 E-3 아이] 키오스크 옆에서 기다리다 부모를 따라 앉고, 앉은 뒤 100 s에 혼자 정수대로 물을 뜨러 간다 (아래 통로를 가로지름)'
+- id: routine_11
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.65, 0.65]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -4.5
+    y: -5.6
+    yaw: 0.0
+  steps:
+  - name: south_w
+    path: [[-4.5, -5.6]]
+    wait_s: [60.5, 60.5]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t09_w2
+    path: [[-3.075, -6.225], [-2.725, -6.175], [-1.175, -4.625], [-1.175, -1.425], [-0.825, -1.075], [-0.27, -1.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: south_w
+    path: [[-0.825, -1.075], [-1.175, -4.025], [-1.175, -4.875], [-2.725, -6.175], [-3.125, -6.225], [-4.5, -5.6]]
+    wait_s: [20.0, 20.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  loop_from: 1
+  note: '[친구 F-1] 남쪽 통로에서 일행과 이야기하다 가족이 지나간 뒤 F-3을 따라 9번 테이블로 간다 (배달 t09 3건)'
+- id: routine_12
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.65, 0.65]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -6.0
+    y: -5.6
+    yaw: 0.0
+  steps:
+  - name: south_k
+    path: [[-6.0, -5.6]]
+    wait_s: [63.0, 63.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, -1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t09_w1
+    path: [[-7.125, -4.575], [-6.475, -3.125], [-4.075, -3.075], [-1.025, -1.775], [-0.825, -1.575], [-0.27, -1.6]]
+    wait_s: [95.0, 95.0]
+    evade_dirs: []
+    seated: true
+  - name: water_2
+    path: [[-0.825, -1.575], [-0.775, -2.375], [4.875, -3.625], [4.075, -6.525], [3.9, -6.95]]
+    wait_s: [10.0, 10.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: t09_w1
+    path: [[4.925, -3.725], [2.825, -3.025], [-1.025, -1.975], [-0.825, -1.575], [-0.27, -1.6]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  loop_from: 2
+  note: '[친구 F-2] F-1을 따라 앉고, 앉은 뒤 95 s에 물을 떠 온다'
+- id: routine_13
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.65, 0.65]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -3.0
+    y: -5.6
+    yaw: 0.0
+  steps:
+  - name: south_m
+    path: [[-3.0, -5.6]]
+    wait_s: [58.0, 58.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, -1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t09_e2
+    path: [[-1.175, -4.825], [-1.175, -3.575], [1.825, -1.775], [1.525, -1.075], [0.97, -1.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: south_m
+    path: [[1.525, -1.075], [1.525, -2.325], [-1.175, -3.575], [-1.175, -4.875], [-3.0, -5.6]]
+    wait_s: [20.0, 20.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, -1], [1, -1], [-1, 1], [-1, -1]]
+  loop_from: 1
+  note: '[친구 F-3] 가장 동쪽에 서 있다가 58 s에 앞장서 9번 동쪽에 앉는다'
+- id: routine_14
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -7.6
+    y: -6.95
+    yaw: 0.0
+  steps:
+  - name: vending
+    path: [[-7.6, -6.95]]
+    wait_s: [100.0, 100.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: kiosk_1
+    path: [[-8.125, -6.225], [-8.325, -6.025], [-9.125, -5.675], [-9.475, -5.725], [-10.575, -6.825], [-10.6, -6.95]]
+    wait_s: [15.0, 15.0]
+    evade_dirs: [[1, 0], [0, 1], [1, 1], [-1, 1]]
+  - name: t07_e2
+    path: [[-9.625, -5.875], [-9.325, -5.575], [-7.225, -4.775], [-6.325, -2.825], [-4.675, -2.025], [-4.425, -1.325], [-4.575, -1.075], [-5.13, -1.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: kiosk_1
+    path: [[-4.575, -1.075], [-4.575, -1.925], [-7.425, -4.175], [-8.175, -5.575], [-9.475, -5.725], [-10.575, -6.825], [-10.6, -6.95]]
+    wait_s: [20.0, 20.0]
+    evade_dirs: [[1, 0], [0, 1], [1, 1], [-1, 1]]
+  loop_from: 2
+  note: '[혼자 G 늦게 온 손님] 자판기에서 음료를 고르다(100 s) 키오스크 1에서 주문하고 7번 테이블에 앉는다 (배달 t07)'
+- id: crowd_07
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  yield_on: never
+  stubborn_s: 90
+  spawn:
+    x: -4.225
+    y: -2.45
+    yaw: 0.0
+  steps:
+  - name: hall_cross
+    path: [[-4.225, -2.45]]
+    wait_s: [95.0, 95.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, -1]]
+  - name: stay_spot
+    path: [[-4.225, -0.575], [-3.025, -0.025], [-2.7, 0.05]]
+    wait_s: [150.0, 150.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t08_w2
+    path: [[-3.975, -0.675], [-3.875, -1.075], [-3.32, -1.0]]
+    wait_s: [900.0, 900.0]
+    evade_dirs: []
+    seated: true
+  - name: hall_cross
+    path: [[-3.875, -1.075], [-4.225, -2.45]]
+    wait_s: [20.0, 20.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, -1]]
+  loop_from: 1
+  note: '[안 비키는 손님 H] 통로 교차점에서 자리를 찾다가 95 s에 가운데 통로 한가운데 서서 일행을 기다린다(150 s). 이어폰 - 로봇 알림에도 안 비킨다. 짐 실은 로봇이 60 s 막히면 관제가 직원을 부르고, 직원이 와서 안내하면(guide) 비킨다 (직원 인물이 없는 판이면 로봇 앞 90 s에 비킴 = 직원이 온 셈). 그 뒤 8번 테이블에
+    앉는다'
+- id: crowd_01
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: 2.6
+    y: 3.45
+    yaw: 0.0
+  steps:
+  - name: stall_3_east
+    path: [[2.6, 3.45]]
+    wait_s: [540.0, 600.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t10_w2
+    path: [[4.925, 2.175], [4.225, 0.325], [2.125, -0.675], [2.225, -1.075], [2.78, -1.0]]
+    wait_s: [60.0, 120.0]
+    evade_dirs: []
+    seated: true
+  - name: stall_3_east
+    path: [[2.225, -1.075], [2.275, -0.275], [4.925, 1.225], [4.325, 2.875], [2.6, 3.45]]
+    wait_s: [30.0, 60.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  loop_from: 1
+  note: '[I 매장 3 앞] 음식이 나오기를 기다린다 (peak 그대로, 혼잡 구역 stall_east)'
+- id: crowd_04
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -10.5
+    y: 0.55
+    yaw: 0.0
+  steps:
+  - name: west_mid
+    path: [[-10.5, 0.55]]
+    wait_s: [540.0, 600.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1]]
+  - name: t02_e2
+    path: [[-7.575, 0.875], [-6.425, 2.875], [-4.625, 2.475], [-4.625, 2.225], [-5.13, 2.0]]
+    wait_s: [60.0, 120.0]
+    evade_dirs: []
+    seated: true
+  - name: west_mid
+    path: [[-4.625, 2.225], [-4.675, 2.625], [-6.875, 2.625], [-8.175, 0.525], [-10.5, 0.55]]
+    wait_s: [30.0, 60.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1]]
+  loop_from: 1
+  note: '[J-1 셀프 코너 줄] 서쪽 통로 (peak 그대로, 혼잡 구역 west_aisle)'
+- id: crowd_08
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -10.45
+    y: -4.6
+    yaw: 0.0
+  steps:
+  - name: west_south
+    path: [[-10.45, -4.6]]
+    wait_s: [540.0, 600.0]
+    evade_dirs: [[-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: t12_e2
+    path: [[-9.525, -3.025], [-4.625, -3.425], [-4.625, -3.775], [-5.13, -4.0]]
+    wait_s: [60.0, 120.0]
+    evade_dirs: []
+    seated: true
+  - name: west_south
+    path: [[-4.625, -3.775], [-4.675, -3.375], [-10.075, -3.375], [-10.45, -4.6]]
+    wait_s: [30.0, 60.0]
+    evade_dirs: [[-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  loop_from: 1
+  note: '[J-2 셀프 코너 줄 끝] (peak 그대로)'
+- id: crowd_09
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -10.0
+    y: 1.7
+    yaw: 0.0
+  steps:
+  - name: west_north
+    path: [[-10.0, 1.7]]
+    wait_s: [540.0, 600.0]
+    evade_dirs: [[-1, 0], [0, 1], [0, -1], [-1, 1], [-1, -1]]
+  - name: self_corner_n
+    path: [[-10.95, 1.2]]
+    wait_s: [10.0, 20.0]
+    evade_dirs: [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: west_north
+    path: [[-10.0, 1.7]]
+    wait_s: [40.0, 80.0]
+    evade_dirs: [[-1, 0], [0, 1], [0, -1], [-1, 1], [-1, -1]]
+  loop_from: 1
+  note: '[J-3 수저 챙기는 아이] (peak 자리 그대로, 몸만 아이)'
+- id: crowd_10
+  type: customer
+  pattern: routine
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -11.1
+    y: -3.1
+    yaw: 0.0
+  steps:
+  - name: west_corner
+    path: [[-11.1, -3.1]]
+    wait_s: [540.0, 600.0]
+    evade_dirs: [[1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  - name: self_corner_s
+    path: [[-10.875, -2.025], [-10.95, -2.0]]
+    wait_s: [10.0, 20.0]
+    evade_dirs: [[1, 0], [0, 1], [0, -1], [1, 1], [1, -1]]
+  - name: west_corner
+    path: [[-10.925, -2.775], [-11.1, -3.1]]
+    wait_s: [40.0, 80.0]
+    evade_dirs: [[1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  loop_from: 1
+  note: '[J-4 반찬 담는 손님] (peak 그대로)'

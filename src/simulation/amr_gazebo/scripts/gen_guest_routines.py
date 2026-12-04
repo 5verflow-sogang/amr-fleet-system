@@ -6,6 +6,8 @@
         --map $M --out $C/dynamic_obstacles_restaurant_routine.yaml          # 식당 기본 손님 10명
     python3 src/simulation/amr_gazebo/scripts/gen_guest_routines.py $C/guest_routines_restaurant_peak.yaml \\
         --map $M --out $C/dynamic_obstacles_restaurant_routine_peak.yaml     # 기본 10명 + 몰림 10명 (시연 1-1·1-2)
+    python3 src/simulation/amr_gazebo/scripts/gen_guest_routines.py $C/guest_routines_restaurant_demo.yaml \\
+        --map $M --out $C/dynamic_obstacles_restaurant_routine_demo.yaml     # 시연 각본 20명 (시연 판 전용)
 
 ROS 없이 돈다 (저장소 루트에서). 지도·자리를 바꾸면 둘 다 다시 돌려 결과 파일을 같이 커밋한다 (몰림 설정이 기본 설정을
 include한다).

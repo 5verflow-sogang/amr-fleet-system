@@ -1,0 +1,279 @@
+# 식당 시연 각본 손님 20명 (12/4 연우 "사람마다 경로·행동을 시연 영상에 맞춰 다 짜 놓기") → dynamic_obstacles_restaurant_routine_demo.yaml
+# 만들기: scripts/gen_guest_routines.py 머리말 (이 파일 → --out dynamic_obstacles_restaurant_routine_demo.yaml).
+# 시연 판과 시연 측정 판이 같은 파일을 쓴다. 4시간 운용 판은 지금 무작위 일과(_routine·_peak)를 그대로 쓴다 (각본은 시연 전용).
+#
+# 지키는 것
+# - 로봇 반응은 진짜: 손님은 사람처럼 움직이기만 한다 (obstacle_motion 규칙 그대로: 로봇 1.2 m 안이면 서기·비키기, 손님끼리 보기).
+#   누가 어느 로봇과 언제 만나는지는 정하지 않는다 - 로봇이 많이 지나는 곳·때에 사람을 둘 뿐. 로봇 시각에 묶은 출발 신호 없음.
+# - 시각은 손님 노드가 뜬 때부터 [s]. 시연 판 기록(accept_demo_rb)에서 로봇 첫 출발 약 30 s, 첫 배달 도착 약 80 s, 판 300 s.
+# - 머무는 시간은 [a, a]로 고정 (판마다 같은 각본). 걷기 속도도 사람마다 하나 (일행은 같은 속도라 한 줄로 걷는다).
+# - 혼잡 구역 시연(1-1·1-2)이 쓰는 서쪽 통로 몰림 4명(crowd_04·08·09·10)과 매장 3 앞(crowd_01)은 peak 자리·시간 그대로.
+#   1-2 우회 통로(x -7.275, aisle_1)와 첫 열 의자는 계속 비운다 (guest_routines_restaurant.yaml 머리말).
+# - 사람 수 20명 = peak와 같다 (판 부하·혼잡도 세기 같게).
+#
+# 자리 이름: tNN_w2 = 테이블 NN 서쪽 북쪽 의자, _w1 = 서쪽 남쪽 의자, _e2 = 동쪽 북쪽 의자. 의자 좌표는 restaurant.sdf *_chair_*.
+places:
+  # 들어오는 곳·주문
+  entrance_a: [-11.3, -5.5]
+  entrance_b: [-11.3, -6.1]
+  entrance_c: [-10.8, -5.8]
+  kiosk_1: [-10.6, -6.95]
+  kiosk_1b: [-10.6, -6.3]
+  kiosk_2: [-9.2, -6.95]
+  kiosk_2b: [-9.2, -6.3]
+  kiosk_kid: [-8.6, -6.6]
+  vending: [-7.6, -6.95]
+  # 퇴식·물
+  return_cart: [-2.85, -6.95]
+  return_cart_b: [-2.25, -6.85]
+  water_1: [2.9, -6.95]
+  water_2: [3.9, -6.95]
+  # 통로에 서는 사람 (로봇이 자주 지나는 가운데 가로 통로 y≈0.2)
+  phone_spot: [-1.2, 0.25]         # 세로 통로(x -1.2)와 가운데 통로가 만나는 곳: 통화하며 선다
+  stay_spot: [-2.7, 0.05]          # 가운데 통로 한가운데 (장면 staff_guide_task와 같은 자리): 안 비키는 손님
+  hall_cross: [-4.225, -2.45]
+  south_k: [-6.0, -5.6]
+  south_w: [-4.5, -5.6]
+  south_m: [-3.0, -5.6]
+  # 몰림 (peak 그대로)
+  stall_3_east: [2.6, 3.45]
+  west_mid: [-10.5, 0.55]
+  west_south: [-10.45, -4.6]
+  west_north: [-10.0, 1.7]
+  west_corner: [-11.1, -3.1]
+  self_corner_n: [-10.95, 1.2]
+  self_corner_s: [-10.95, -2.0]
+  # 좌석 {at: 다가갈 점, seat: 의자}
+  t03_w2: {at: [-3.75, 1.95], seat: [-3.32, 2.0]}
+  t03_e2: {at: [-1.65, 1.95], seat: [-2.08, 2.0]}
+  t04_w2: {at: [-0.7, 1.95], seat: [-0.27, 2.0]}
+  t04_e2: {at: [1.4, 1.95], seat: [0.97, 2.0]}
+  t05_w2: {at: [2.35, 1.95], seat: [2.78, 2.0]}
+  t07_e2: {at: [-4.7, -1.05], seat: [-5.13, -1.0]}
+  t08_w2: {at: [-3.75, -1.05], seat: [-3.32, -1.0]}
+  t09_w2: {at: [-0.7, -1.05], seat: [-0.27, -1.0]}
+  t09_w1: {at: [-0.7, -1.55], seat: [-0.27, -1.6]}
+  t09_e2: {at: [1.4, -1.05], seat: [0.97, -1.0]}
+  t13_w2: {at: [-3.75, -4.05], seat: [-3.32, -4.0]}
+  t13_w1: {at: [-3.75, -4.55], seat: [-3.32, -4.6]}
+  t13_e2: {at: [-1.65, -4.05], seat: [-2.08, -4.0]}
+  t14_w2: {at: [-0.7, -4.05], seat: [-0.27, -4.0]}
+  t14_e2: {at: [1.4, -4.05], seat: [0.97, -4.0]}
+  # 몰림 손님이 540 s 뒤에 가는 자리 (시연 300 s 안에는 안 씀)
+  t02_e2: {at: [-4.7, 1.95], seat: [-5.13, 2.0]}
+  t10_w2: {at: [2.35, -1.05], seat: [2.78, -1.0]}
+  t12_e2: {at: [-4.7, -4.05], seat: [-5.13, -4.0]}
+
+defaults:
+  speed_range_mps: [0.7, 0.7]
+  yield_to_robots: [amr_01, amr_02, amr_03, amr_04, amr_05]
+  yield_robot_size: [0.565, 0.537]
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+
+guests:
+  # ---------------------------------------------------------------- 처음부터 앉아 있는 손님 (먹는 중)
+  - id: routine_01
+    start: t04_w2
+    steps:
+      - {go: t04_w2, wait_s: [150, 150]}
+      - {go: return_cart, wait_s: [8, 8]}
+      - {go: t04_w2, wait_s: [900, 900]}
+    loop_from: 1
+    note: "[커플 A-1] 4번 테이블에서 먹다가 150 s에 빈 그릇을 퇴식구에 반납하고 돌아와 앉는다 (가운데·아래 통로를 가로지름)"
+
+  - id: routine_02
+    start: t04_e2
+    steps:
+      - {go: t04_e2, wait_s: [900, 900]}
+      - {go: water_2, wait_s: [10, 10]}
+      - {go: t04_e2, wait_s: [900, 900]}
+    loop_from: 1
+    note: "[커플 A-2] 4번 테이블 맞은편에 계속 앉아 있다 (배달 t04 3건을 받는 자리). 900 s 뒤 물 (시연 밖)"
+
+  - id: routine_03
+    start: t14_w2
+    speed_range_mps: [0.65, 0.65]
+    steps:
+      - {go: t14_w2, wait_s: [200, 200]}
+      - {go: return_cart, wait_s: [6, 6]}
+      - {go: entrance_a, wait_s: [3, 3]}
+      - {go: entrance_a, wait_s: [900, 900]}
+    loop_from: 3
+    note: "[커플 B-1] 14번 테이블. 200 s에 식사를 마치고 그릇 반납 → 입구로 나간다"
+
+  - id: routine_04
+    start: t14_e2
+    speed_range_mps: [0.65, 0.65]
+    steps:
+      - {go: t14_e2, wait_s: [201.5, 201.5]}
+      - {go: return_cart_b, wait_s: [5, 5]}
+      - {go: entrance_b, wait_s: [3, 3]}
+      - {go: entrance_b, wait_s: [900, 900]}
+    loop_from: 3
+    note: "[커플 B-2] B-1과 같이 일어나 1.5 s 뒤에 따라간다 (나란히 반납 → 퇴장)"
+
+  - id: routine_05
+    start: t05_w2
+    speed_range_mps: [0.8, 0.8]
+    steps:
+      - {go: t05_w2, wait_s: [120, 120]}
+      - {go: entrance_c, wait_s: [50, 50]}
+      - {go: t05_w2, wait_s: [900, 900]}
+    loop_from: 1
+    note: "[혼자 C] 5번 테이블. 120 s에 화장실(입구 밖) 다녀온다 - 홀을 동→서로 가로질러 50 s 뒤 돌아옴"
+
+  - id: routine_06
+    start: t03_w2
+    steps:
+      - {go: t03_w2, wait_s: [900, 900]}
+      - {go: return_cart, wait_s: [8, 8]}
+      - {go: t03_w2, wait_s: [900, 900]}
+    loop_from: 1
+    note: "[친구 D-1] 3번 테이블에 앉아 일행(D-2)을 기다린다. 900 s 뒤 반납 (시연 밖)"
+
+  - id: routine_07
+    start: t03_e2
+    yield_on: announce
+    stubborn_s: 15
+    steps:
+      - {go: t03_e2, wait_s: [55, 55]}
+      - {go: phone_spot, wait_s: [45, 45]}
+      - {go: t03_e2, wait_s: [900, 900]}
+    loop_from: 1
+    note: "[친구 D-2 · 비켜 주는 손님] 55 s에 전화를 받으며 일어나 통로 교차점에 45 s 선다. 로봇이 다가와도 통화하느라
+      버티다가, 로봇 알림('잠시 길을 비켜 주시겠어요?')을 들으면 옆 세로 통로로 비킨다 (알림이 안 오면 15 s 뒤 비킴). 통화 끝나면 자리로"
+
+  # ---------------------------------------------------------------- 가족 (입구 → 키오스크 → 13번 테이블)
+  - id: routine_08
+    start: entrance_b
+    steps:
+      - {go: entrance_b, wait_s: [5, 5]}
+      - {go: kiosk_2, wait_s: [25, 25]}
+      - {go: t13_e2, wait_s: [900, 900]}
+      - {go: kiosk_2, wait_s: [20, 20]}
+    loop_from: 2
+    note: "[가족 E-1 엄마] 입구에서 6 s 둘러보고 키오스크 2에서 25 s 주문, 13번 테이블 동쪽에 앉는다 (배달 t13 3건)"
+
+  - id: routine_09
+    start: entrance_a
+    steps:
+      - {go: entrance_a, wait_s: [7, 7]}
+      - {go: kiosk_2b, wait_s: [25, 25]}
+      - {go: t13_w2, wait_s: [900, 900]}
+      - {go: kiosk_2b, wait_s: [20, 20]}
+    loop_from: 2
+    note: "[가족 E-2 아빠] 엄마 뒤에서 기다리다 1.5 s 뒤 따라가 13번 서쪽에 앉는다"
+
+  - id: routine_10
+    start: entrance_c
+    steps:
+      - {go: entrance_c, wait_s: [10, 10]}
+      - {go: kiosk_kid, wait_s: [24, 24]}
+      - {go: t13_w1, wait_s: [100, 100]}
+      - {go: water_1, wait_s: [10, 10]}
+      - {go: t13_w1, wait_s: [900, 900]}
+    loop_from: 3
+    note: "[가족 E-3 아이] 키오스크 옆에서 기다리다 부모를 따라 앉고, 앉은 뒤 100 s에 혼자 정수대로 물을 뜨러 간다 (아래 통로를 가로지름)"
+
+  # ---------------------------------------------------------------- 친구 셋 (남쪽 통로에서 만나 9번 테이블로)
+  - id: routine_11
+    start: south_w
+    speed_range_mps: [0.65, 0.65]
+    steps:
+      - {go: south_w, wait_s: [60.5, 60.5]}
+      - {go: t09_w2, wait_s: [900, 900]}
+      - {go: south_w, wait_s: [20, 20]}
+    loop_from: 1
+    note: "[친구 F-1] 남쪽 통로에서 일행과 이야기하다 가족이 지나간 뒤 F-3을 따라 9번 테이블로 간다 (배달 t09 3건)"
+
+  - id: routine_12
+    start: south_k
+    speed_range_mps: [0.65, 0.65]
+    steps:
+      - {go: south_k, wait_s: [63, 63]}
+      - {go: t09_w1, wait_s: [95, 95]}
+      - {go: water_2, wait_s: [10, 10]}
+      - {go: t09_w1, wait_s: [900, 900]}
+    loop_from: 2
+    note: "[친구 F-2] F-1을 따라 앉고, 앉은 뒤 95 s에 물을 떠 온다"
+
+  - id: routine_13
+    start: south_m
+    speed_range_mps: [0.65, 0.65]
+    steps:
+      - {go: south_m, wait_s: [58, 58]}
+      - {go: t09_e2, wait_s: [900, 900]}
+      - {go: south_m, wait_s: [20, 20]}
+    loop_from: 1
+    note: "[친구 F-3] 가장 동쪽에 서 있다가 58 s에 앞장서 9번 동쪽에 앉는다"
+
+  - id: routine_14
+    start: vending
+    steps:
+      - {go: vending, wait_s: [100, 100]}
+      - {go: kiosk_1, wait_s: [15, 15]}
+      - {go: t07_e2, wait_s: [900, 900]}
+      - {go: kiosk_1, wait_s: [20, 20]}
+    loop_from: 2
+    note: "[혼자 G 늦게 온 손님] 자판기에서 음료를 고르다(100 s) 키오스크 1에서 주문하고 7번 테이블에 앉는다 (배달 t07)"
+
+  # ---------------------------------------------------------------- 서 있는 손님
+  - id: crowd_07
+    start: hall_cross
+    yield_on: never
+    stubborn_s: 90
+    steps:
+      - {go: hall_cross, wait_s: [95, 95]}
+      - {go: stay_spot, wait_s: [150, 150]}
+      - {go: t08_w2, wait_s: [900, 900]}
+      - {go: hall_cross, wait_s: [20, 20]}
+    loop_from: 1
+    note: "[안 비키는 손님 H] 통로 교차점에서 자리를 찾다가 95 s에 가운데 통로 한가운데 서서 일행을 기다린다(150 s). 이어폰 -
+      로봇 알림에도 안 비킨다. 짐 실은 로봇이 60 s 막히면 관제가 직원을 부르고, 직원이 와서 안내하면(guide) 비킨다
+      (직원 인물이 없는 판이면 로봇 앞 90 s에 비킴 = 직원이 온 셈). 그 뒤 8번 테이블에 앉는다"
+
+  - id: crowd_01
+    start: stall_3_east
+    steps:
+      - {go: stall_3_east, wait_s: [540, 600]}
+      - {go: t10_w2, wait_s: [60, 120]}
+      - {go: stall_3_east, wait_s: [30, 60]}
+    loop_from: 1
+    note: "[I 매장 3 앞] 음식이 나오기를 기다린다 (peak 그대로, 혼잡 구역 stall_east)"
+
+  - id: crowd_04
+    start: west_mid
+    steps:
+      - {go: west_mid, wait_s: [540, 600]}
+      - {go: t02_e2, wait_s: [60, 120]}
+      - {go: west_mid, wait_s: [30, 60]}
+    loop_from: 1
+    note: "[J-1 셀프 코너 줄] 서쪽 통로 (peak 그대로, 혼잡 구역 west_aisle)"
+
+  - id: crowd_08
+    start: west_south
+    steps:
+      - {go: west_south, wait_s: [540, 600]}
+      - {go: t12_e2, wait_s: [60, 120]}
+      - {go: west_south, wait_s: [30, 60]}
+    loop_from: 1
+    note: "[J-2 셀프 코너 줄 끝] (peak 그대로)"
+
+  - id: crowd_09
+    start: west_north
+    steps:
+      - {go: west_north, wait_s: [540, 600]}
+      - {go: self_corner_n, wait_s: [10, 20]}
+      - {go: west_north, wait_s: [40, 80]}
+    loop_from: 1
+    note: "[J-3 수저 챙기는 아이] (peak 자리 그대로, 몸만 아이)"
+
+  - id: crowd_10
+    start: west_corner
+    steps:
+      - {go: west_corner, wait_s: [540, 600]}
+      - {go: self_corner_s, wait_s: [10, 20]}
+      - {go: west_corner, wait_s: [40, 80]}
+    loop_from: 1
+    note: "[J-4 반찬 담는 손님] (peak 그대로)"
