@@ -2378,6 +2378,20 @@ def test_loaded_retry_falls_back_to_the_queue_when_its_robot_is_gone_or_rejects(
     assert [(c.robot_id, c.task_id) for c in d.assign(4.0)[0]] == [('amr_02', 't1')]
 
 
+def test_loaded_retry_waits_while_its_robot_cannot_take_work_and_goes_once_it_recovers():
+    # 12/4: 구역 후진 한도(60 s 뒤 스스로 풀림)·위치 잃음 동안 로봇은 MODE_ERROR로 할당을 거절한다. 그때 보내면 거절 → 큐로 →
+    # 다른 로봇이 픽업부터 다시 한다. 실은 재시도는 그 동안 기다렸다가, 로봇이 돌아오면 같은 로봇에 낸다
+    from amr_fleet_core.assignment.types import MODE_ERROR
+    d = make()
+    _loaded_failure(d)
+    d.update_robot(robot('amr_01', (40.0, 40.0), mode=MODE_ERROR), '', 3.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == []
+    assert d.tasks['t1'].loaded and d.tasks['t1'].retry_robot == 'amr_01'
+    d.update_robot(robot('amr_01', (40.0, 40.0)), '', 70.0)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 70.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(70.0)[0]] == [('amr_01', 't1')]
+
+
 def test_loaded_retry_can_be_turned_off():
     d = make(retry_loaded_on_same_robot=False)
     _loaded_failure(d)

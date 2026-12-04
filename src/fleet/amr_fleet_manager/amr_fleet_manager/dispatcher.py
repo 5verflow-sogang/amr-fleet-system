@@ -1948,6 +1948,10 @@ class Dispatcher:
                 continue
             if t.held or not self._free(robot, now) or t.retry_robot in reserved:
                 continue
+            if robot.info.mode in (MODE_ERROR, MODE_ESTOP):
+                # 로봇이 스스로 못 받는 동안(구역 후진 한도·위치 잃음·비상정지)은 보내지 않고 기다린다: 보내면 거절 →
+                # 큐로 → 다른 로봇이 픽업부터 다시 한다(음식 두 번). 그 상태가 풀리면(구역 60 s 자동 풀림, 위치 다시 잡음) 다시 낸다
+                continue
             assignment_id = self._next_assignment_id
             self._next_assignment_id += 1
             call_id = self._next_call_id
