@@ -63,16 +63,44 @@ public:
   using GoalHandle = rclcpp_action::ClientGoalHandle<ActionT>;
   using ToStatus = std::function<ActionStatus(const typename GoalHandle::WrappedResult &)>;
 
+  // progress_timeout_s > 0: 보낸 목표에 수락·피드백·결과가 이 시간(노드 시계) 넘게 하나도 안 오면 서버가 멈춘 것으로 본다
+  // (아래 check_server_alive). 피드백을 촘촘히 내는 서버(Nav2 navigate_to_pose: BT 한 바퀴마다)에만 켠다. 0이면 끔
   ActionClientPort(
-    rclcpp::Node * node, const std::string & name, double server_wait_s, ToStatus to_status)
+    rclcpp::Node * node, const std::string & name, double server_wait_s, ToStatus to_status,
+    double progress_timeout_s = 0.0)
   : node_(node), name_(name), server_wait_s_(server_wait_s), to_status_(std::move(to_status)),
+    progress_timeout_s_(progress_timeout_s),
     client_(rclcpp_action::create_client<ActionT>(node, name)) {}
+
+  // 응답 없음으로 끝난 마지막 시각(노드 시계 s). 없으면 음수. 그 뒤 서버가 응답하면(수락·피드백·결과) 지운다
+  double unresponsive_at() const {return unresponsive_at_;}
+  // 응답이 오지 않은 채 잇따른 응답 없음 수 (응답이 오면 0). 관제 쉬는 시간을 늘리는 데 쓴다 (12/4 23:35 v2a: 60 s마다 풀려
+  // 굳은 로봇이 또 일을 받았다)
+  int fault_streak() const {return fault_streak_;}
+  bool seen_ready() const {return seen_ready_;}
+  // 서버가 그래프에 보이면 "한 번 보였다"로 적는다. 목표를 한 번도 안 보낸 채 굳은 로봇(12/4 v2a amr_05)도 그 뒤
+  // "server not available"을 응답 없음으로 치게 한다
+  void note_ready_if_visible()
+  {
+    if (!seen_ready_ && client_->action_server_is_ready()) {
+      seen_ready_ = true;
+    }
+  }
 
   void start(const Goal & goal)
   {
     cancel();
+    const double now = node_->now().seconds();
+    if (unresponsive_at_ >= 0.0 && now - unresponsive_at_ < progress_timeout_s_) {
+      // 방금 응답 없음으로 끝난 서버에 바로 다시 보내면(MoveTo 재시도) 같은 시간을 또 기다린다. 바로 실패로 돌려준다.
+      // 그 뒤(작업 실패 → MODE_ERROR 쉬는 동안 nav_fault_hold_s)가 지나 다시 받은 작업은 그대로 보내 서버를 다시 본다
+      status_.state = ActionStatus::kFailed;
+      status_.code = ErrorInfo::NAV_TIMEOUT;
+      status_.message = name_ + " server not responding";
+      return;
+    }
     pending_ = goal;
-    wait_since_ = node_->now().seconds();
+    wait_since_ = now;
     try_send();
   }
 
@@ -85,6 +113,9 @@ public:
     }
     return status_;
   }
+
+  // 서버가 그래프에 보이나 (목표와 상관없이). 쉬는 로봇의 Nav2가 사라졌는지 보는 데 쓴다
+  bool server_ready() const {return client_->action_server_is_ready();}
 
   void cancel()
   {
@@ -107,9 +138,11 @@ private:
         pending_.reset();
         status_.state = ActionStatus::kFailed;
         status_.message = name_ + " server not available";
+        mark_down_if_seen();
       }
       return;
     }
+    seen_ready_ = true;
     typename rclcpp_action::Client<ActionT>::SendGoalOptions options;
     const uint64_t gen = gen_;
     options.goal_response_callback = [this, gen](typename GoalHandle::SharedPtr handle) {
@@ -125,28 +158,87 @@ private:
           return;
         }
         handle_ = handle;
+        // 수락만으로는 회복으로 치지 않는다: 목표는 받지만 BT가 돌지 않는 Nav2(피드백 없음)면 수락 때마다 잇따름이
+        // 0으로 돌아가 쉬는 시간이 안 늘어난다 (12/4 23:40 새 눈 검토). 진행 시계만 새로 잰다. 피드백·결과가 와야 회복
+        last_progress_ = node_->now().seconds();
+      };
+    options.feedback_callback = [this, gen](
+      typename GoalHandle::SharedPtr, const std::shared_ptr<const typename ActionT::Feedback>) {
+        if (gen == gen_) {
+          mark_progress();
+        }
       };
     options.result_callback = [this, gen](const typename GoalHandle::WrappedResult & result) {
         if (gen != gen_) {
           return;
         }
         handle_.reset();
+        mark_progress();
         status_ = to_status_(result);
       };
     client_->async_send_goal(*pending_, options);
     pending_.reset();
     sent_ = true;
     lost_since_ = -1.0;
+    last_progress_ = node_->now().seconds();
+  }
+
+  // 한 번 보였던 서버가 server_wait_s 넘게 안 보임 = 굳어서 그래프에서 빠짐(12/4 21:56 sigstop_r1 amr_05: 쉬다 굳은 뒤 받은
+  // 일이 "server not available"로만 끝나 MODE_ERROR가 안 돼 관제가 또 맡겼다). 진행 감시가 켜져 있을 때만 응답 없음으로 친다.
+  // 기동 직후(한 번도 안 보임)는 Nav2가 아직 안 뜬 것이라 치지 않는다
+  void mark_down_if_seen()
+  {
+    if (progress_timeout_s_ > 0.0 && seen_ready_) {
+      unresponsive_at_ = node_->now().seconds();
+      ++fault_streak_;
+      status_.code = ErrorInfo::NAV_TIMEOUT;
+    }
+  }
+
+  void mark_progress()
+  {
+    last_progress_ = node_->now().seconds();
+    unresponsive_at_ = -1.0;
+    no_response_count_ = 0;
+    fault_streak_ = 0;
   }
 
   // 보낸 목표를 수행하던 서버가 사라짐: 서버 프로세스가 죽으면(Nav2 bt_navigator·도킹 서버) 수락·결과 콜백이 영영 오지
   // 않아, 전에는 작업 전체 시간 상한(task_timeout_s 1800 s)까지 "진행 중"으로 섰다 (12/3 생존 감시 점검). 서버가 그래프에서
   // server_wait_s 넘게 안 보이면 실패로 끝내 작업을 FAILED로 보고하게 한다 (서버가 큐로 되돌려 다시 맡긴다). 그사이 바퀴는
   // 안전 노드가 입력 끊김으로 세운다 (cmd_timeout). 서버가 다시 뜨면(launch respawn) 다음 목표는 그대로 보낼 수 있다
+  //
+  // 서버 프로세스가 죽지 않고 굳으면(12/4 시연 판 amr_05 nav2_container: 모든 Nav2 로그가 끊기고 CPU 0.04 코어) DDS는
+  // 한동안 살아 있어 그래프에는 서버가 보인다. 그래서 위 검사로는 시뮬 45 s 넘게 "진행 중"으로 섰고, 관제는 그동안 이 로봇에
+  // 일을 맡기고 다른 로봇을 비키게 했다. progress_timeout_s가 켜져 있으면 수락·피드백·결과가 그만큼 안 올 때도 실패로 끝낸다
   void check_server_alive()
   {
     const double now = node_->now().seconds();
+    if (progress_timeout_s_ > 0.0 && now - last_progress_ > progress_timeout_s_) {
+      // 수락 뒤 피드백이 끊김 = 굳음, 바로 응답 없음으로 친다. 수락 전 = 디스커버리 경합으로 첫 목표가 사라졌을 수 있다
+      // (그래프에 보여도 목표 요청 reader가 아직 안 붙음). 그래서 수락 전 응답 없음은 두 번 잇따라야 친다
+      // (한 번이면 MoveTo 재시도가 다시 보낸다)
+      const bool accepted = static_cast<bool>(handle_);
+      ++no_response_count_;
+      ++gen_;
+      if (handle_) {
+        client_->async_cancel_goal(handle_);
+        handle_.reset();
+      }
+      sent_ = false;
+      lost_since_ = -1.0;
+      if (accepted || no_response_count_ >= 2) {
+        unresponsive_at_ = now;
+        ++fault_streak_;
+      }
+      status_.state = ActionStatus::kFailed;
+      status_.code = ErrorInfo::NAV_TIMEOUT;
+      status_.message = name_ + " server not responding (no feedback for " +
+        std::to_string(static_cast<int>(now - last_progress_)) + " s)";
+      return;
+    }
     if (client_->action_server_is_ready()) {
+      seen_ready_ = true;
       lost_since_ = -1.0;
       return;
     }
@@ -161,6 +253,7 @@ private:
       lost_since_ = -1.0;
       status_.state = ActionStatus::kFailed;
       status_.message = name_ + " server lost during goal";
+      mark_down_if_seen();
     }
   }
 
@@ -168,12 +261,18 @@ private:
   std::string name_;
   double server_wait_s_;
   ToStatus to_status_;
+  double progress_timeout_s_;
+  double last_progress_ = 0.0;
+  double unresponsive_at_ = -1.0;
+  int no_response_count_ = 0;   // 응답 없음으로 끝난 목표가 잇따른 수 (응답이 오면 0)
+  int fault_streak_ = 0;        // 응답 없음으로 친 횟수, 응답이 오면 0
   typename rclcpp_action::Client<ActionT>::SharedPtr client_;
   typename GoalHandle::SharedPtr handle_;
   std::optional<Goal> pending_;
   double wait_since_ = 0.0;
   // 목표를 보냈고 아직 결과가 없다 / 서버가 그래프에서 처음 안 보인 시각 (음수면 보임)
   bool sent_ = false;
+  bool seen_ready_ = false;     // 서버가 한 번이라도 보였나 (기동 전 "없음"과 굳어 빠진 "없음"을 가른다)
   double lost_since_ = -1.0;
   uint64_t gen_ = 0;
   ActionStatus status_;
@@ -233,6 +332,8 @@ public:
     ctx_->task_timeout_s = declare_parameter<double>("task_timeout_s", 1800.0);
     ctx_->resume_hold_s = declare_parameter<double>("resume_hold_s", 0.3);
     kidnap_stale_s_ = declare_parameter<double>("kidnap_state_stale_s", 5.0);
+    // 0이면 끔 (쉬는 중 주기 감시는 시험 없음 → amr_bt.yaml도 0. 일 받을 때 사라짐은 ActionClientPort::mark_down_if_seen, 12/4)
+    nav_down_s_ = declare_parameter<double>("nav_down_s", 0.0);
     ctx_->charge_target = declare_parameter<double>("battery.charge_target_percent", 100.0);
     ctx_->charge_timeout_s = declare_parameter<double>("battery.charge_timeout_s", 600.0);
     ctx_->battery_percent = battery_.percent();
@@ -312,6 +413,11 @@ private:
     const auto nav_action = declare_parameter<std::string>("nav_action", "navigate_to_pose");
     const auto dock_action = declare_parameter<std::string>("dock_action", "docking/dock");
     const double server_wait_s = declare_parameter<double>("server_wait_s", 10.0);
+    // Nav2가 굳었는지: 보낸 목표에 수락·피드백·결과가 이 시간(s, 노드 시계) 넘게 안 오면 실패로 끝낸다. 0이면 끔 (ActionClientPort)
+    const double nav_progress_timeout_s = declare_parameter<double>("nav_progress_timeout_s", 0.0);
+    // 그렇게 끝난 뒤 이 시간(s) 동안 MODE_ERROR로 할당에서 빠진다. 지나면 다음 작업으로 서버를 다시 본다
+    nav_fault_hold_s_ = declare_parameter<double>("nav_fault_hold_s", 60.0);
+    nav_fault_hold_max_s_ = declare_parameter<double>("nav_fault_hold_max_s", 300.0);
     const double stub_move_s = declare_parameter<double>("stub_move_s", 5.0);
     const double stub_dock_s = declare_parameter<double>("stub_dock_s", 1.0);
 
@@ -330,7 +436,7 @@ private:
           s.message = result.code == rclcpp_action::ResultCode::ABORTED ?
             "navigate_to_pose aborted" : "navigate_to_pose canceled";
           return s;
-        });
+        }, nav_progress_timeout_s);
       ctx_->nav.start = [this](const geometry_msgs::msg::Pose & pose) {
           NavigateToPose::Goal goal;
           goal.pose.header.frame_id = global_frame_;
@@ -377,7 +483,10 @@ private:
     }
     RCLCPP_INFO(
       get_logger(), "이동 %s, 도킹 %s", use_nav2 ? nav_action.c_str() : "자리채움",
-      use_docking ? dock_action.c_str() : "자리채움");
+      use_docking ? dock_action.c_str() : "자리채움");    // 판마다 켜졌는지 로그 한 줄로 확인한다 (12/4: 켜는 값이 안 실린 채 도는 판을 막기)
+    RCLCPP_INFO(
+      get_logger(), "Nav2 굳음 감시: nav_progress_timeout_s=%.1f nav_fault_hold_s=%.1f nav_fault_hold_max_s=%.1f nav_down_s=%.1f (0 = 끔)",
+      nav_progress_timeout_s, nav_fault_hold_s_, nav_fault_hold_max_s_, nav_down_s_);
   }
 
   // 작업을 받아도 움직일 수 없는 상태: 이유(오류 코드, 설명). 없으면 nullopt.
@@ -390,10 +499,25 @@ private:
       // 상태가 failed에서 벗어나면 다시 받는다 (12/3 최종설계 U12, 전에는 사람이 확인할 때까지 무기한)
       return std::make_pair(ErrorInfo::TRAFFIC_BACKING_FAILED, std::string("zone_client failed, auto release pending"));
     }
+    if (nav_client_ && nav_fault_hold_s_ > 0.0) {
+      // Nav2가 응답 없음으로 작업을 끝냈다 (ActionClientPort progress_timeout_s). 그대로 IDLE을 내면 관제가 또 맡기고,
+      // 대치 해소가 이 로봇을 비킬 수 있는 로봇으로 묶는다(12/4 시연 판: 굳은 amr_05에 할당 6번, 양보 지시 10번).
+      // MODE_ERROR면 관제는 맡기지 않고 대치 묶음에서도 뺀다 (비킬 쪽 장애물로만 본다)
+      const double at = nav_client_->unresponsive_at();
+      if (at >= 0.0 && now().seconds() - at < fault_hold_s()) {
+        return std::make_pair(ErrorInfo::NAV_TIMEOUT, std::string("navigate_to_pose not responding"));
+      }
+    }
     if (ctx_->kidnap_state == "failed") {
       // 위치 복구가 실패한 상태(#79). 복구 노드가 failed에서도 수렴하면 tracking으로 돌아오고 그때 다시 받는다.
       // 위치 잃음용 ErrorInfo 코드가 없어 MoveTo 멈춤 초과와 같은 NAV_TIMEOUT을 쓴다 (#148)
       return std::make_pair(ErrorInfo::LOCALIZATION_LOST, std::string("localization lost (kidnap_recovery failed)"));
+    }
+    if (nav_down_) {
+      // 한 번 보였던 navigate_to_pose 서버가 nav_down_s 넘게 안 보임 (12/4 시연 판 amr_05: nav2_container가 죽지 않고
+      // 통째로 멈춰 응답이 없었는데(서버가 그래프에서 사라졌는지는 미확인), IDLE로 돌아온 이 로봇에 작업을 6번 더 맡겨 매번 실패했다).
+      // 서버가 다시 보이면(재시작·회복) 바로 다시 받는다. 전용 코드가 없어 NAV_TIMEOUT을 쓴다
+      return std::make_pair(ErrorInfo::NAV_TIMEOUT, std::string("navigate_to_pose server not available (Nav2 down)"));
     }
     return std::nullopt;
   }
@@ -557,8 +681,42 @@ private:
         << (end - start) << ',' << msg.distance_traveled << ',' << battery_.percent() << '\n';
   }
 
+  // 쉬는 동안에도 Nav2 서버가 살아 있나 본다. 기동 중(아직 한 번도 안 보임)은 세지 않는다:
+  // 기동 실패는 판 합격 기준(Nav2 5/5 active)이 따로 잡고, 여기서 세면 모든 로봇이 기동마다 MODE_ERROR를 낸다
+  void update_nav_down()
+  {
+    if (nav_client_ && !nav_client_->seen_ready()) {
+      nav_client_->note_ready_if_visible();
+    }
+    if (!nav_client_ || nav_down_s_ <= 0.0) {
+      return;
+    }
+    const bool ready = nav_client_->server_ready();
+    if (ready) {
+      nav_seen_ready_ = true;
+      nav_lost_since_.reset();
+      if (nav_down_) {
+        RCLCPP_INFO(get_logger(), "navigate_to_pose 서버 다시 보임, 작업 다시 받음");
+      }
+      nav_down_ = false;
+      return;
+    }
+    if (!nav_seen_ready_) {
+      return;
+    }
+    if (!nav_lost_since_) {
+      nav_lost_since_ = now();
+    }
+    const double lost = (now() - *nav_lost_since_).seconds();
+    if (!nav_down_ && lost > nav_down_s_) {
+      nav_down_ = true;
+      RCLCPP_WARN(get_logger(), "navigate_to_pose 서버 %.1f s 동안 안 보임: Nav2 멈춤으로 보고 할당에서 뺌", lost);
+    }
+  }
+
   void publish_state()
   {
+    update_nav_down();
     RobotState msg;
     msg.header.stamp = now();
     double step = 0.0;   // 지난 주기 뒤 이동 거리 (배터리 모델)
@@ -639,6 +797,24 @@ private:
   double kidnap_stale_s_ = 5.0;
   std::optional<rclcpp::Time> kidnap_stamp_;   // kidnap_recovery/state 마지막 수신 시각
   std::optional<rclcpp::Time> error_since_;    // MODE_ERROR로 들어간 시각
+  double nav_fault_hold_s_ = 60.0;             // Nav2 응답 없음 뒤 MODE_ERROR로 쉬는 시간 (첫 번째)
+  double nav_fault_hold_max_s_ = 300.0;        // 잇따른 응답 없음마다 두 배로 늘리는 상한
+
+  // 응답 없음이 잇따르면 쉬는 시간을 두 배씩 늘린다 (60 → 120 → 240 → … 상한). 굳은 채인 로봇이 60 s마다 풀려 일을 받고
+  // 그 일을 늦게 하던 것(12/4 v2a amr_01: 일반 작업 1건·비키기 지시 1건). 응답이 한 번 오면 처음으로 돌아간다
+  double fault_hold_s() const
+  {
+    const int streak = std::max(1, nav_client_ ? nav_client_->fault_streak() : 1);
+    double hold = nav_fault_hold_s_;
+    for (int i = 1; i < streak && hold < nav_fault_hold_max_s_; ++i) {
+      hold *= 2.0;
+    }
+    return std::min(hold, std::max(nav_fault_hold_s_, nav_fault_hold_max_s_));
+  }
+  double nav_down_s_ = 0.0;                    // 한 번 보였던 Nav2 서버가 이만큼 안 보이면 할당에서 뺀다
+  bool nav_seen_ready_ = false;                // 기동 뒤 서버를 한 번이라도 봤나
+  bool nav_down_ = false;
+  std::optional<rclcpp::Time> nav_lost_since_;
 
   AssignmentFilter filter_;
   std::shared_ptr<TaskContext> ctx_;
