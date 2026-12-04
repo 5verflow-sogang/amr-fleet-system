@@ -11,6 +11,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
     && rm -rf /var/lib/apt/lists/*
 
+# jemalloc: nav2.launch.py가 nav2 컨테이너에만 LD_PRELOAD로 싣는다. glibc malloc으로는 MPPI 임시 배열 때문에
+# 메모리가 조각나 15분에 로봇당 최대 +1.4 GB 늘었다 (12/4 B-v3 소크, jemalloc이면 +82 MB). rosdep 키가 없어 여기 둔다
+RUN apt-get update && apt-get install -y --no-install-recommends libjemalloc2 \
+    && rm -rf /var/lib/apt/lists/*
+
 # TODO: rosdep 외 의존성
 
 # ros2_tracing (연구 1 측정 도구). 사용자 공간(UST) 트레이싱만 쓴다.
