@@ -90,6 +90,8 @@ DEFAULT_JUDGE = {
 # 구역 클라이언트 상태 중 "허가를 기다리며 선" 것 (amr_zone_client zone_client/state)
 ZONE_WAIT_STATES = ('waiting', 'blocked')
 MODES = ('fixed', 'stand', 'path')
+# stand 손님이 제자리에서 오가는 길이 [m]. obstacle_motion REACH_TOLERANCE(0.15)의 2배보다 길어야 한다 (가운데서 두 점이 다 "닿음"이면 같은 고리)
+STAND_SWAY_M = 0.4
 # 탈출 노드(amr_safety escape_node: 탈출·진행 감시 사다리)가 stack.log에 남기는 줄: "[시각] [amr_01.….]: 탈출 …"
 ESCAPE_LOG = re.compile(r'\[(\d+\.\d+)\] \[(amr_\d\d)\.[\w.]+\]: (탈출 .*)$')
 # 움직이지 않는 손님: stand 패턴에 결코 안 오는 출발 신호를 걸면 신호 전까지 비키지도 않고 그 자리에 선다 (obstacle_motion)
@@ -223,10 +225,14 @@ def guests_yaml(scene: dict) -> dict:
         spec = {'id': g['id'], 'type': 'customer', 'spawn': {'x': x, 'y': y, 'yaw': yaw},
                 'yield_to_robots': names, 'yield_robot_size': [0.565, 0.537],
                 'yield_patience_s': 3.0, 'yield_progress_m': 0.1}
-        if g['mode'] in ('fixed', 'stand'):
-            spec.update({'pattern': 'stand', 'speed_range_mps': [0.5, 0.5], 'waypoints': [{'x': x, 'y': y}] * 2})
-            if g['mode'] == 'fixed':
-                spec['start_trigger'] = {'robot': names[0], **NEVER}
+        if g['mode'] == 'fixed':
+            spec.update({'pattern': 'stand', 'speed_range_mps': [0.5, 0.5], 'waypoints': [{'x': x, 'y': y}] * 2,
+                         'start_trigger': {'robot': names[0], **NEVER}})
+        elif g['mode'] == 'stand':
+            # 제자리에서 STAND_SWAY_M 오가며 선다. 두 점이 같으면 로봇이 안 보일 때 obstacle_motion 제자리 왕복이
+            # 다음 목표를 끝없이 찾는다 (12/4 확인: 5 s 안에 안 끝남. fixed는 출발 신호 전이라 그 줄에 안 간다)
+            spec.update({'pattern': 'stand', 'speed_range_mps': [0.15, 0.15],
+                         'waypoints': [{'x': x, 'y': y}, {'x': x, 'y': y + STAND_SWAY_M}]})
         else:
             spec.update({'pattern': 'straight', 'once': True, 'speed_range_mps': [g['speed'], g['speed']],
                          'waypoints': [{'x': p[0], 'y': p[1]} for p in g['path']]})

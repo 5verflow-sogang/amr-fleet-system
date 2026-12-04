@@ -432,3 +432,25 @@ def test_must_arrive_false_judges_behaviour_not_arrival():
     assert res['passed'] and 'amr_01 도착' not in {c['name'] for c in res['checks']}
     d['fleet_events'] = []
     assert not scene.judge(s, d, _metrics())['passed']      # 호출이 안 나가면 실패
+
+
+def test_stand_guest_sways_in_place_and_step_returns():
+    """stand 손님: 두 점이 같으면 로봇이 안 보일 때 obstacle_motion이 끝없이 돌았다 (12/4). 0.4 m 오가며 매 걸음 돌아온다."""
+    import signal
+    s = scene.load_scene(base_scene(guests=[{'pose': [2, 1], 'mode': 'stand'}]))
+    spec = scene.guests_yaml(s)['obstacles'][0]
+    a, b = spec['waypoints']
+    assert math.dist((a['x'], a['y']), (b['x'], b['y'])) > 2 * 0.15
+    m = ObstacleMotion(spec, random.Random(1))
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError('stand 손님 step이 안 끝남')))
+    signal.alarm(5)
+    try:
+        xy, ys = [2.0, 1.0], []
+        for i in range(400):
+            vx, vy = m.step(tuple(xy), robots={}, t=i * 0.1)
+            xy[0] += vx * 0.1
+            xy[1] += vy * 0.1
+            ys.append(xy[1])
+    finally:
+        signal.alarm(0)
+    assert max(ys) - min(ys) <= scene.STAND_SWAY_M + 0.05 and abs(xy[0] - 2.0) < 0.05
