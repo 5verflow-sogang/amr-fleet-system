@@ -1,0 +1,9 @@
+# 식당 위치추정 지도: 보이는 메시를 LiDAR 높이(0.37~0.39 m)에서 자른 단면 - AMCL 전용, 경로는 restaurant_gt
+# (amr_mapping tools/restaurant_loc_map.py, SLAM 아님). map = world, map_origin_in_world [0, 0, 0]
+image: restaurant_loc.pgm
+mode: trinary
+resolution: 0.025
+origin: [-12.5, -8.5, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
