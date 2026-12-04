@@ -45,6 +45,13 @@ RESTAURANT_ANGULAR_ACCEL = 3.2
 # 식당 순항 속도 [m/s]. 물류센터 DWA max_v(0.5)는 Nav KPI 기준 속도라 그대로 두고 식당만 올린다.
 # 사람이 가까우면 안전 노드가 따로 묶는다(amr_safety config/safety.yaml warning_speed_limit)
 RESTAURANT_MAX_V = 0.8
+# MPPI 선속도 샘플 잡음 vx_std [m/s]. 0.2(yaml)면 순항이 0.58 m/s에서 멈춘다 (12/5 시연 3 GCP 판 gt: 달릴 때 중앙 0.50·0.7 넘은 적 없음,
+# 벤치 mppi_cycle_bench 넓은 길 vx p50 0.58 - vx_max 1.0으로 올려도 0.59). 원인은 MPPI 제어 비용 항 gamma/σ²(0.015/0.04)이
+# 빠른 샘플을 깎는 힘이 PathFollowCritic이 앞으로 당기는 힘과 0.58에서 맞서는 것 (σ 0.1이면 0.14로 더 느려짐).
+# 0.3이면 곧은 길(넓은 길·1.0 m 통로·손님 곁 1.5 m 통로) 모두 0.80, 몸–장애물 최소 간격·모퉁이 경로 오차 p95(0.085 m)는 0.2와 같다.
+# PathFollow 가중치를 올려도 0.8에 닿지만 모퉁이를 깎는다(8이면 경로 오차 p95 0.18 m > 길 따라가기 예산 RESTAURANT_LANE_TRACKING).
+# 사람 곁 속도는 이 값이 아니라 안전 노드(0.4 m 원 0.3 m/s·TTC·옆 0.3 m 근접 0.6 m/s)와 사람 층이 묶는다
+RESTAURANT_VX_STD = 0.3
 # 식당 전역 costmap 팽창 반경 [m] (#392). 공통값 0.55는 식당 넓은 통로(테이블 열 사이 의자~의자 1.65 m)에서 가운데 ±0.27 m가
 # 전부 비용 0이라 planner가 그 띠의 아무 끝으로 경로를 붙였다(11/30 1-2 켬: 의자 몇 cm 옆에서 105 s 정지). 0.85면 통로
 # 반폭(0.825)까지 비용이 남아 가운데가 가장 싸다. 층 순서: 전역 팽창 0.85 > MPPI 몸 여유 e+s 0.10 > 안전선 s 0.05
@@ -369,6 +376,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
             # 회전 가속을 실제 각속도(odom)에서 잰다 - 안전 노드가 세웠다 풀어도 0에서 다시 가속 (평활기 CLOSED_LOOP와 같은 이유)
             'closed_loop': True,
             'vx_max': RESTAURANT_MAX_V,
+            'vx_std': RESTAURANT_VX_STD,
             'prune_distance': window['prune_distance'],
             # Nav2 기본 critic 구성. 물류센터(DWA)는 그대로. SafetyBandCritic은 넣지 않는다(#404와 같게): 효과 측정이 없고
             # 제어 주기 CPU를 쓴다 (점수판 12/3 14시). 켜 볼 때는 safety_band_critic()을 그대로 쓴다

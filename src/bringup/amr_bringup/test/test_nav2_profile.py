@@ -10,6 +10,7 @@ import yaml
 
 from amr_bringup import nav2_profile
 from amr_bringup.nav2_profile import (
+    RESTAURANT_VX_STD,
     RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BAND_HYSTERESIS, RESTAURANT_BAND_MINIMUM,
     RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_PATH_HORIZON_MIN,
     RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
@@ -49,6 +50,17 @@ def test_restaurant_profile_matches_serving_robot_footprint(nav2_params):
     # 순항 속도는 식당만 0.8 (물류센터 DWA 0.5는 Nav KPI 기준이라 그대로)
     assert overrides['MPPI']['vx_max'] == pytest.approx(0.8)
     assert nav2_params['controller_server']['ros__parameters']['DWA']['max_v'] == pytest.approx(0.5)
+
+
+def test_restaurant_mppi_noise_lets_cruise_reach_max_speed(nav2_params):
+    # 12/5: vx_std 0.2면 MPPI 제어 비용(gamma/σ²)이 순항을 0.58 m/s에 묶었다 (벤치·GCP 판). 식당만 0.3으로 넓히고
+    # 평형 순항 ∝ σ²/gamma (벤치 실측 σ 0.2·gamma 0.015 → 0.58, σ 0.1 → 0.14 ≈ 0.58/4). 예측 평형이 최고 속도 이상이어야 닿는다
+    over = profile_overrides(nav2_params, 'restaurant')['MPPI']
+    base = nav2_params['controller_server']['ros__parameters']['MPPI']
+    assert over['vx_std'] == pytest.approx(RESTAURANT_VX_STD) == pytest.approx(0.3)
+    assert 0.58 * (over['vx_std'] / 0.2) ** 2 * (0.015 / base['gamma']) >= over['vx_max']
+    # 샘플 잡음은 최고 속도보다 작다 (잡음이 순항보다 크면 정지·후진 쪽 샘플이 절반을 넘는다)
+    assert over['vx_std'] < over['vx_max']
 
 
 def test_dwa_escape_stays_off_by_default_and_restaurant_has_no_dwa_overrides(nav2_params):
