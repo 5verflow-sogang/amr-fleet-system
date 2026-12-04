@@ -17,12 +17,12 @@
 html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
   font-family:"Pretendard","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif; -webkit-tap-highlight-color:transparent; }
 button { font:inherit; color:inherit; cursor:pointer; border:0; background:none; }
-.app { display:grid; grid-template-rows:auto 1fr auto; height:100%; max-width:1280px; margin:0 auto; }
+.app { display:flex; flex-direction:column; height:100%; max-width:1280px; margin:0 auto; }
 header { display:flex; align-items:center; justify-content:space-between; padding:18px 24px 8px; }
 header h1 { margin:0; font-size:28px; letter-spacing:-0.5px; }
 header .conn { font-size:15px; color:var(--sub); }
 header .conn.bad { color:var(--warn); font-weight:700; }
-main { display:grid; grid-template-columns:1.25fr 1fr; gap:20px; padding:8px 24px; min-height:0; }
+main { flex:1; display:grid; grid-template-columns:1.25fr 1fr; gap:20px; padding:8px 24px; min-height:0; }
 section { background:var(--card); border-radius:20px; padding:20px; display:flex; flex-direction:column; min-height:0;
   box-shadow:0 1px 2px rgba(0,0,0,.05); }
 h2 { margin:0 0 14px; font-size:21px; display:flex; justify-content:space-between; align-items:baseline; }
@@ -65,7 +65,11 @@ footer button:disabled { color:var(--sub); cursor:default; }
 .toast.bad { background:var(--warn); }
 .toast[hidden] { display:none; }
 @media (max-width:760px) {
-  main { grid-template-columns:1fr; overflow:auto; padding:8px 16px; }
+  /* 폰(QR 주문처럼)은 한 줄로 쌓고 페이지 전체가 내려간다 */
+  .app { height:auto; min-height:100%; }
+  main { flex:none; grid-template-columns:1fr; padding:8px 16px; }
+  section { min-height:auto; }
+  .order-btn { margin-top:4px; }
   header, footer { padding-left:16px; padding-right:16px; }
   .banner { margin:0 16px; }
   .menu { grid-template-columns:repeat(2, 1fr); }
