@@ -1,12 +1,13 @@
 # 식당 좁은 통로 정면 대치 (experiments/restaurant_headon). 서빙 로봇 2대를 중앙 통로(폭 1.0 m) 양 끝에 두고
-# 서로 반대쪽으로 배달을 동시에 맡긴다. 식당 시연은 대치 양보·구역 클라이언트를 모두 끈 채 녹화했다 - 그대로 두면 풀리는지 본다.
+# 서로 반대쪽으로 배달을 동시에 맡긴다. 11월 식당 시연은 대치 양보·구역 클라이언트를 모두 끈 채 녹화했다 - 그대로 두면 풀리는지 본다.
+# (12/4부터 식당 설정 fleet_manager_restaurant.yaml도 대치 양보를 켠다. 아래 off·auto의 '식당 설정'은 그 전 값(양보 끔)으로 잰 기록)
 # 조건 (같은 seed, 슬롯마다 동시에). Z = /repo/experiments/restaurant_headon, C = /repo/src/fleet/amr_fleet_manager/config
-#   label=off       params="slot=b1"                                                                지금 식당 설정
+#   label=off       params="slot=b1"                                                                식당 설정 (12/4부터 지시는 켜지만 zone_client 끔이라 아무도 안 비킴 = 효과는 끔)
 #   label=standoff  params="zone_client=true fleet_params=fleet_manager.yaml slot=b2"                 대치 양보만 (#352)
 #   label=zone      params="zone_client=true fleet_params=fleet_manager.yaml zones_file=Z/zones_aisle.yaml slot=b3"
 #                   손으로 그린 중앙 통로 구역(한 대씩) + 대치 양보 (11/16)
 #   label=auto      params="zone_client=true zones_file=C/zones_restaurant.yaml stop_margin_m=1.0 slot=b4"
-#                   지도에서 자동으로 찾은 구역 (amr_fleet_core.traffic.permit_zones), 식당 서버 설정 그대로(양보 끔).
+#                   지도에서 자동으로 찾은 구역 (amr_fleet_core.traffic.permit_zones), 식당 서버 설정 그대로(11월 기록은 양보 끔, 12/4부터 켬).
 #                   정지선 1.0 m: 0.5면 기다리는 로봇이 남쪽 출구 길목(7.0, -2.3)에 서서 0/6 완료였다 (11/28)
 # 한 대 통과 시험 (정면 대치 off 2회에서 한 대도 좁은 통로를 못 지나감 - DWA 궤적 없음·안전 정지·추적 오탐):
 #   params="num_robots=1 robots=robots_solo.yaml scene=scene_solo.yaml [tracking=false] [safety=false]"
@@ -29,7 +30,8 @@ params:
   zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
   # 허가 없이 서는 자리 (구역 경계 앞 m). 손 구역(11/16)은 0.5로 쟀다
   stop_margin_m: "0.5"
-  # 식당 서버 설정: 대치 양보 끔 (fleet_manager_restaurant.yaml). fleet_manager.yaml이면 기본(양보 켬). 워크플로는 빈 값을 못 받는다
+  # 식당 서버 설정 (fleet_manager_restaurant.yaml, 12/4부터 대치 양보 켬 - 그 전 기록은 끔). 워크플로는 빈 값을 못 받는다.
+  # off 조건은 zone_client가 꺼져 있어 지시(standoff_yields)는 기록돼도 실제로 비키는 로봇은 없다
   fleet_params: fleet_manager_restaurant.yaml
   localization: ground_truth
   robots: robots.yaml
