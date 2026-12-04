@@ -16,6 +16,8 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from amr_gazebo import realism_world
+
 
 def _launch_gazebo(context):
     pkg_share = get_package_share_directory('amr_gazebo')
@@ -24,11 +26,21 @@ def _launch_gazebo(context):
     if not os.path.isabs(world):
         world = os.path.join(pkg_share, 'worlds', world)
 
+    # realism:=handoff,staff,... — 꾸민 월드를 /tmp에 만들어 띄운다 (amr_gazebo/realism_world.py, 기본 off = 원래 월드)
+    realism = LaunchConfiguration('realism').perform(context)
+    opts = realism_world.parse(realism)
+    robots = [r for r in LaunchConfiguration('realism_robots').perform(context).split(',') if r]
+    world = realism_world.write(world, realism, robots, '/tmp/amr_realism')
+
     gz_args = f'{world} -r -v {LaunchConfiguration("verbosity").perform(context)}'
     if LaunchConfiguration('gui').perform(context).lower() != 'true':
         gz_args += ' -s'
 
-    return [
+    extra = []
+    if opts.get('follow'):                       # 따라가는 카메라 사진을 ROS로 (녹화용)
+        extra.append(Node(package='ros_gz_bridge', executable='parameter_bridge', name='realism_follow_bridge',
+                          arguments=[f'{realism_world.FOLLOW_TOPIC}@sensor_msgs/msg/Image[ignition.msgs.Image'], output='screen'))
+    return extra + [
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(
                 get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')),
@@ -48,6 +60,13 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'verbosity', default_value='2',
             description='Gazebo 로그 레벨 (0~4)'),
+        DeclareLaunchArgument(
+            'realism', default_value='off',
+            description='판 월드 스위치 층 (쉼표): handoff,staff,follow=<로봇>. off면 원래 월드. '
+                        '항목별 라이다·RTF·판 연동 영향은 amr_gazebo/realism_world.py 머리말'),
+        DeclareLaunchArgument(
+            'realism_robots', default_value='amr_01,amr_02,amr_03,amr_04,amr_05',
+            description='realism handoff: 쟁반 음식을 붙일 로봇 이름'),
         OpaqueFunction(function=_launch_gazebo),
         DeclareLaunchArgument(
             'clock_rate_hz', default_value='200.0',
