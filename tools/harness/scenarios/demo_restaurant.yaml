@@ -81,10 +81,13 @@ params:
   # 좁은 통로 구역 허가: 지도에서 찾은 구역(amr_fleet_manager config/zones_restaurant.yaml)에 한 대씩 들어간다.
   # 기본 끔 - 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 (포스터 수치는 끔으로 쟀다)
   permit_zones: "false"
-  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (#394)는 시연에서 끈다. 켜면 시작 작업을 마친 로봇이 북동쪽 대기 구역으로 가서
-  # 장면 배치가 달라진다 (1-1·1-2·2a·2b 수치는 이 둘 없이 쟀다). 4시간 운용(restaurant_soak)은 켠다
-  idle_return_s: "0"
-  standing_radius_m: "0"
+  # 구역 클라이언트는 늘 켠다: 서버 대치 양보(fleet_manager_restaurant.yaml standoff)를 로봇이 실행한다. 구역 허가를 끄면
+  # 빈 구역 파일(구역 없음)을 준다 (restaurant_soak과 같은 방식, 12/4)
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (#394)를 시연에서도 켠다 (12/4 연우 결정, 4시간 운용과 같게). 끄면 배달을 마친
+  # 로봇이 테이블 앞에 남고 같은 테이블로 온 로봇이 밀어 넣는다 (11/30 소크 5시간 갇힘). 켜면 시작 작업을 마친 로봇이 북동쪽
+  # 대기 구역으로 가서 장면 배치가 달라진다 (1-1·1-2·2a·2b·포스터 수치는 이 둘 없이 쟀다 — 옛 수치를 다시 내려면 0)
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
   # 안 움직이는 로봇 판정(120 s 서 있으면 픽업 전 작업을 다른 로봇에게)도 시연에서 끈다: 1-2 켬은 로봇이 혼잡 구역 앞에서
   # 오래 서는 장면이 있어, 켜면 핵심 주문이 다른 로봇으로 넘어간다
   stall_s: "0"
@@ -105,7 +108,8 @@ processes:
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
       enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
-      zone_client:={permit_zones} zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml
+      zone_client:=true zones_file:=$(test "{permit_zones}" = true && echo $(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml || echo /repo/experiments/restaurant_headon/zones_none.yaml)
+      stations_file:=stations_restaurant.yaml
       zone_stop_margin_m:=1.0
       idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m} stall_s:={stall_s}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
