@@ -114,7 +114,8 @@ def _system(context):
 
     obstacles = gazebo_config(arg('dynamic_obstacles_file'))
 
-    actions = [_launch('amr_gazebo', 'world.launch.py', gui=arg('gui'), world=arg('world'))]
+    actions = [_launch('amr_gazebo', 'world.launch.py', gui=arg('gui'), world=arg('world'),
+                       realism=arg('realism'), realism_robots=','.join(r.name for r in robots))]
     if opt.localization != 'off':
         # world → map 정적 TF. 지도 원점(map_origin_in_world)을 여기 한 곳에서만 발행하고, world 좌표 설정
         # (zones.yaml 등)을 쓰는 노드는 이 TF로 바꾼다. 원점 값을 노드마다 복사하지 않기 위해서다
@@ -236,6 +237,9 @@ def generate_launch_description():
          '손님·직원끼리 서로 본다: 앞에 다른 손님이 있으면 서고, 다른 손님 자리로 비키지 않는다 (식당 시연 true). false면 서로 겹쳐 지나간다'),
         ('guest_natural_facing', 'false',
          '손님 몸 방향을 사람처럼: 걸을 때 빨리 돌고, 서 있으면 로봇·옆 손님·카운터를 본다 (궤적은 그대로). 기본 false: gpu_lidar는 메시 겉모습을 보므로 몸을 돌리면 라이다 모양이 바뀐다 → 관문 판 뒤에 켠다'),
+        ('realism', 'off',
+         '판 월드 스위치 층 (amr_gazebo world.launch.py): handoff(쟁반 음식, /fleet/task_status 연동)·staff(카운터 직원)·'
+         'follow=<로봇>(따라가는 카메라). off면 원래 월드. 장식·그림자는 식당 월드에 늘 켜짐'),
         ('guest_look', 'mesh',
          '손님 겉모습: mesh(예전 서 있는 메시) / actor(걷기·서기·앉기 하는 사람 8가지, 움직임은 같다)'),
         ('guest_map', '',
