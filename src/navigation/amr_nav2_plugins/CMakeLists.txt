@@ -94,6 +94,16 @@ target_link_libraries(astar_planner
 )
 ament_target_dependencies(astar_planner ${dependencies})
 
+add_library(escape_planner SHARED
+  src/escape_planner.cpp
+)
+target_include_directories(escape_planner PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(escape_planner amr_planning_core::amr_planning_core)
+ament_target_dependencies(escape_planner ${dependencies})
+
 add_library(fleet_peer_layer SHARED
   src/fleet_peer_layer.cpp
 )
@@ -112,7 +122,7 @@ install(
 )
 
 install(
-  TARGETS waypoint dwa_controller plan_path astar_planner fleet_peer_layer
+  TARGETS waypoint dwa_controller plan_path astar_planner escape_planner fleet_peer_layer
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -120,7 +130,7 @@ install(
 )
 
 ament_export_include_directories(include)
-ament_export_libraries(waypoint dwa_controller plan_path astar_planner fleet_peer_layer)
+ament_export_libraries(waypoint dwa_controller plan_path astar_planner escape_planner fleet_peer_layer)
 ament_export_targets(export_${PROJECT_NAME})
 ament_export_dependencies(${dependencies} amr_planning_core)
 
@@ -149,7 +159,7 @@ if(BUILD_TESTING)
   target_include_directories(test_fleet_peers PRIVATE include)
 
   ament_add_gtest(test_plugin_loadable test/test_plugin_loadable.cpp)
-  target_link_libraries(test_plugin_loadable dwa_controller astar_planner fleet_peer_layer)
+  target_link_libraries(test_plugin_loadable dwa_controller astar_planner escape_planner fleet_peer_layer)
   ament_target_dependencies(test_plugin_loadable pluginlib nav2_core nav2_costmap_2d)
 endif()
 
