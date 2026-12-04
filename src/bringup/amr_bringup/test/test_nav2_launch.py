@@ -60,3 +60,14 @@ def test_nav2_composition_puts_servers_and_restaurant_smoother_in_one_container(
     assert plugins == ['nav2_planner::PlannerServer', 'nav2_controller::ControllerServer',
                        'nav2_velocity_smoother::VelocitySmoother', 'behavior_server::BehaviorServer', 'nav2_bt_navigator::BtNavigator',
                        'nav2_lifecycle_manager::LifecycleManager']
+
+
+def test_allocator_env_preloads_the_first_jemalloc_found_and_keeps_an_existing_preload(monkeypatch):
+    # 이미지에 jemalloc이 있으면 nav2 컨테이너에만 미리 싣고, 없으면 glibc 그대로 (12/4 메모리 조각남)
+    module = load_module()
+    paths = ('/a/libjemalloc.so.2', '/b/libjemalloc.so.2')
+    monkeypatch.delenv('LD_PRELOAD', raising=False)
+    assert module.allocator_env(paths, exists=lambda p: p.startswith('/b')) == {'LD_PRELOAD': '/b/libjemalloc.so.2'}
+    assert module.allocator_env(paths, exists=lambda p: False) == {}
+    monkeypatch.setenv('LD_PRELOAD', '/x.so')
+    assert module.allocator_env(paths, exists=lambda p: True) == {'LD_PRELOAD': '/a/libjemalloc.so.2:/x.so'}

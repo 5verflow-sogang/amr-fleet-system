@@ -57,6 +57,22 @@ LIFECYCLE_NODES = ['planner_server', 'controller_server', 'behavior_server', 'bt
 BOND_TIMEOUT_S = 30.0
 
 
+# nav2 컨테이너 메모리 할당기 (12/4 B-v3 소크). glibc malloc으로는 MPPI가 제어 주기마다 만드는 큰 임시 배열 때문에
+# 메모리가 조각나 15분에 로봇당 +291~1359 MB(경로 받음 1번당 0.24~1.0 MB) 늘었고, 같은 판을 jemalloc으로 돌리면
+# +56~82 MB였다(점수판 12/4). 4시간 운용에서 수 GB가 되지 않게 이미지에 깔린 jemalloc을 이 프로세스에만 미리 싣는다.
+# 없으면(이미지를 다시 안 만든 곳) 그대로 glibc로 뜬다
+JEMALLOC_PATHS = ('/usr/lib/aarch64-linux-gnu/libjemalloc.so.2', '/usr/lib/x86_64-linux-gnu/libjemalloc.so.2')
+
+
+def allocator_env(paths=JEMALLOC_PATHS, exists=os.path.exists):
+    """nav2 컨테이너에 줄 환경 변수: 처음 있는 jemalloc을 LD_PRELOAD 앞에 붙인다 (없으면 빈 dict)."""
+    lib = next((p for p in paths if exists(p)), None)
+    if lib is None:
+        return {}
+    pre = os.environ.get('LD_PRELOAD', '')
+    return {'LD_PRELOAD': f'{lib}:{pre}' if pre else lib}
+
+
 def _nav2(context):
     def arg(name):
         return LaunchConfiguration(name).perform(context)
@@ -159,7 +175,7 @@ def _nav2(context):
     # (nav2_bringup과 같은 방식). 파일이 하나라 지도 기준(planner_params)으로 주고 local_costmap은 overrides가 맞춘다
     return [ComposableNodeContainer(
         name='nav2_container', namespace=ns, package='rclcpp_components',
-        executable='component_container_isolated', output='screen',
+        executable='component_container_isolated', output='screen', additional_env=allocator_env(),
         parameters=[planner_params, use_sim_time, overrides_file.name],
         composable_node_descriptions=[
             ComposableNode(package=pkg, plugin=plugin, name=name, namespace=ns, remappings=remaps,
