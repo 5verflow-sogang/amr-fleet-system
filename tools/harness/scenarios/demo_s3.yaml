@@ -4,7 +4,8 @@
 # 켬 = 수시 충전(opportunity: 놀 때 85 % 밑이면 충전기에서 채우고, 주문이 밀리면 취소해 업무로), 끔 = 예전(legacy: 30 % 밑에서 놀 때만).
 # 둘 다 자동 충전 켬·필수 기준 30 %·최소 운영 2대, 식당 설정(aging·대치 양보) 같음. 장면·기대는 tasks/demo_s3.yaml 머리말.
 # 시작 배터리 1·2호 30.8 %, 3·4·5호 90 % 이상 (amr_bt amr_bt_battery_demo_s3.yaml). 손님은 식당 기본 일과 10명.
-# 길이: 한가 90 s + 몰림 81 s + 뒤 60 s + 4건 → 시뮬레이션 330 s. RTF 약 0.08(녹화 켬)이면 약 4100 s + 기동
+# 길이: 기동·안정 약 5 s + 한가 90 s + 몰림 10건 → 시뮬레이션 400 s (t0 뒤 약 305 s). 끔의 몰림 끝(약 t0+246 s)과
+#   1·2호 충전 뒤 복귀까지 담는다 (12/5 새 눈: 330이면 끔 끝이 영상 밖). n2-16 RTF 약 0.11이면 약 3600 s + 기동
 name: demo_s3
 extends: demo_restaurant
 # docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
@@ -23,5 +24,5 @@ params:
   charge_low_percent: "30.0"
   cameras: top
   robot_camera: "false"
-  duration_s: 330
+  duration_s: 400
   record_video: "true"
