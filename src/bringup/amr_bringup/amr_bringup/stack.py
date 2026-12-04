@@ -158,10 +158,13 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
             use_nav2='true' if opt.nav2 else 'false', use_docking='true' if opt.docking else 'false',
             params_file=opt.bt_params_file)))
     if opt.nav2:
+        # keepout은 로봇별 필터 정보 (system.launch가 혼잡도 노드에 로봇 이름을 넘긴다): 그 로봇이 이미 들어가 있는 구역과
+        # 목적지 구역은 그 로봇에게만 풀린다 (금지 구역 안에서 출발해 테이블에 붙어 갇히던 것, 11/30 1-2 켬)
+        keepout_info = f'/{name}/congestion_keepout_info' if opt.congestion_filter == 'keepout' else ''
         stack.append(Include('amr_bringup', 'nav2.launch.py', dict(
             namespace=name, cmd_vel_topic=chain['nav_out'], nav2_profile=NAV2_PROFILE[opt.body],
-            congestion_filter=opt.congestion_filter, use_composition=str(opt.nav2_composition).lower(),
-            use_sim_time='true')))
+            congestion_filter=opt.congestion_filter, keepout_info_topic=keepout_info,
+            use_composition=str(opt.nav2_composition).lower(), use_sim_time='true')))
     if opt.zone_client:
         # 서버와 같은 구역 목록. zones.yaml은 world 좌표라 TF map ← world(system.launch가 발행)로
         # 바꿔 쓰게 한다 (구역 1.5 m 어긋남 수정). 로봇 위치는 네임스페이스 안 상대 토픽

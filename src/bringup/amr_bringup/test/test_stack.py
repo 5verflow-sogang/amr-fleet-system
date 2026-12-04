@@ -245,6 +245,14 @@ def test_congestion_filter_reaches_nav2():
     assert args(stack(nav2=True, congestion_filter='keepout'), 'nav2.launch.py')['congestion_filter'] == 'keepout'
 
 
+def test_keepout_uses_per_robot_info_topic():
+    # keepout이면 로봇별 필터 정보 (그 로봇이 들어가 있는 구역·목적지 구역은 그 로봇에게만 풀린다)
+    nav2 = args(stack(nav2=True, congestion_filter='keepout'), 'nav2.launch.py')
+    assert nav2['keepout_info_topic'] == f"/{nav2['namespace']}/congestion_keepout_info"
+    for choice in ('none', 'speed'):
+        assert args(stack(nav2=True, congestion_filter=choice), 'nav2.launch.py')['keepout_info_topic'] == ''
+
+
 def test_nav2_composition_reaches_nav2():
     assert args(stack(nav2=True), 'nav2.launch.py')['use_composition'] == 'false'
     assert args(stack(nav2=True, nav2_composition=True), 'nav2.launch.py')['use_composition'] == 'true'

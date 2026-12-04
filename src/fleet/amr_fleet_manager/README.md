@@ -62,6 +62,8 @@
 | Publish | `/fleet/congestion` | `amr_msgs/msg/ZoneCongestionArray` | `rate_hz`(2 Hz)마다 모든 구역 |
 | Publish | `/fleet/congestion_mask` | `nav_msgs/msg/OccupancyGrid` | 같은 주기, transient local |
 | Publish | `/fleet/congestion_keepout_info`, `/fleet/congestion_speed_info` | `nav2_msgs/msg/CostmapFilterInfo` | 시작할 때 한 번, transient local |
+| Subscribe | `/fleet/robot_states`, `/<로봇>/plan` | `amr_msgs/msg/RobotState`, `nav_msgs/msg/Path` | `robots`를 줄 때만. 로봇 위치·계획 경로 첫 점(지금 있는 구역)과 끝 점(목적지 구역) |
+| Publish | `/<로봇>/congestion_mask`, `/<로봇>/congestion_keepout_info` | `nav_msgs/msg/OccupancyGrid`, `nav2_msgs/msg/CostmapFilterInfo` | `robots`를 줄 때만. 그 로봇이 있는 구역·목적지 구역을 0으로 푼 keepout 마스크와 그 필터 정보 (transient local) |
 
 계산식·마스크 값·필터 정보 값은 [api.md 4-5절](../../../docs/api.md#4-5-혼잡도-d1-115-민지-제안)이 기준이다. 계산은 `amr_fleet_core.congestion`(ROS 비의존)에 있다.
 

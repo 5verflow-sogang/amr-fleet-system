@@ -2,7 +2,8 @@
 
 import pytest
 
-from amr_fleet_core.congestion import CongestionTracker, CongestionZone, count_people, make_mask, zones_from_dict
+from amr_fleet_core.congestion import (CongestionTracker, CongestionZone, count_people, make_mask, release_zones,
+                                       zones_from_dict)
 
 LINE = CongestionZone('buffet_line', (2.0, 6.0, 1.0, 2.5), 4)
 HALL = CongestionZone('hall_east', (6.0, 9.0, 1.0, 5.0), 2)
@@ -80,6 +81,21 @@ def test_mask_fine_resolution_size():
     m = make_mask([LINE], [1.0], resolution=0.1)
     assert (m.width, m.height) == (40, 15)
     assert sum(1 for c in m.data if c == 90) == 40 * 15
+
+
+def test_release_zones_frees_only_zones_holding_a_point():
+    # 로봇이 들어가 있는 구역(start)과 목적지 구역(goal)만 그 로봇 마스크에서 0. 겹친 구역은 둘 다 푼다
+    zones = [CongestionZone('south', (0.0, 4.0, 0.0, 1.0), 2), CongestionZone('west', (0.0, 1.0, 1.0, 5.0), 2),
+             CongestionZone('hall', (1.0, 4.0, 1.0, 5.0), 2)]
+    values = [1.0, 1.0, 0.5]
+    assert release_zones(zones, values, [(2.0, 0.5)]) == [0.0, 1.0, 0.5]
+    assert release_zones(zones, values, [(2.0, 0.5), (3.0, 4.0)]) == [0.0, 1.0, 0.0]
+    assert release_zones(zones, values, [(0.5, 1.0)]) == [0.0, 0.0, 0.5]       # 경계는 양쪽 구역 다
+    assert release_zones(zones, values, []) == values
+    assert release_zones(zones, values, [(9.0, 9.0)]) == values
+    # 풀린 값으로 만든 마스크는 그 구역 칸이 0이다
+    mask = make_mask(zones, release_zones(zones, values, [(2.0, 0.5)]), resolution=0.5)
+    assert max(mask.data[:mask.width * 2]) == 0 and max(mask.data) == 90
 
 
 # ---- CCTV 입력: 관측 불가 구역 (BT03, BT04) ----
