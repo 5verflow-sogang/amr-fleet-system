@@ -1,0 +1,19 @@
+# 테이블 키오스크 설정 (table_kiosk 노드 kiosk_file, amr_fleet_manager/kiosk.py). 식당 월드 stations_restaurant.yaml 이름을 쓴다.
+# 매장 이름은 stations_restaurant.yaml 머리말(1 한식, 2 분식, 3 양식, 4 카페, 5 일식, 6 중식)·대시보드 STORES와 같다.
+# 키오스크가 놓인 자리 (* 패턴): 4인 테이블 t01~t15, 6인 L01~L04, 부스 b02·b03, 2인 c01·c02.
+# 'c*'로 쓰면 충전소 charger_*까지 걸리므로 숫자까지 쓴다
+tables: ['t[0-9]*', 'L[0-9]*', 'b[0-9]*', 'c[0-9]*']
+returns: 'return_*'
+# 화면에 보이는 차례 (서 → 동, 대시보드와 같다)
+stalls:
+  stall_6: 중식
+  stall_5: 일식
+  stall_1: 한식
+  stall_2: 분식
+  stall_3: 양식
+  stall_4: 카페
+deliver_priority: 100   # 대시보드 서빙 호출과 같다
+collect_priority: 200   # 대시보드 회수 호출과 같다 (회수 우선)
+max_stalls: 3           # 한 주문의 매장 수 상한 (오조작으로 로봇을 여러 대 부르지 않게)
+keep_done_s: 300.0      # 끝난 주문을 테이블 화면에 남기는 시간
+staff_call_s: 120.0     # 직원 호출 표시 시간
