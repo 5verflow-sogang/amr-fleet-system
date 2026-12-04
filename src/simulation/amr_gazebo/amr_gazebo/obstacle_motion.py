@@ -984,7 +984,7 @@ def _segment_meets_box(ax: float, ay: float, bx: float, by: float, hl: float, hw
 
 
 def height_hold(z: float, z_ref: float, gain: float = 2.0, max_rate: float = 0.3) -> float:
-    """몸체 높이를 처음 높이로 되돌리는 위아래 속도 (m/s, 몸체 기준 = 월드 기준: 기울기 관성이 커 거의 안 기운다).
+    """몸체 높이를 기준 높이(바닥 0)로 되돌리는 위아래 속도 (m/s, 몸체 기준 = 월드 기준: 기울기 관성이 커 거의 안 기운다).
 
     동적 장애물은 중력을 꺼 둬서, 구 충돌체끼리 높이가 조금 다르게 부딪히면 한쪽은 뜨고 한쪽은 가라앉은 채 남는다
     (12/4 섞은 손님 v3 판: routine_02가 손님끼리 부딪힐 때마다 올라 +0.40 m — 발바닥이 LiDAR 면 0.38 m 위로 떠

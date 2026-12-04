@@ -84,9 +84,9 @@ class DynamicObstacles(Node):
         master = random.Random(seed or None)
         self._motions = {}
         self._pose = {}
-        # 높이 (odometry dimensions 3): 처음 받은 높이를 기준으로 붙잡는다 (height_hold)
+        # 높이 (odometry dimensions 3): 모델 원점(발바닥)을 바닥 0에 붙잡는다 (height_hold). 처음 받은 높이를 기준으로 하면
+        # 노드가 늦게·다시 떴을 때 이미 뜬 높이가 굳는다. 스폰은 늘 z 0 (dynamic_obstacles.launch.py)
         self._z = {}
-        self._z0 = {}
         self._pose_ns = {}     # id → 마지막으로 받은 시각 [ns] (다른 노드 장애물이 사라지면 빼려고)
         self._cmd_pub = {}
         for spec in specs:
@@ -137,7 +137,6 @@ class DynamicObstacles(Node):
         p = msg.pose.pose
         self._pose[oid] = (p.position.x, p.position.y, _yaw(p.orientation))
         self._z[oid] = p.position.z
-        self._z0.setdefault(oid, p.position.z)
         self._pose_ns[oid] = self.get_clock().now().nanoseconds
 
     def _discover_peers(self):
@@ -203,7 +202,7 @@ class DynamicObstacles(Node):
             bx, by, wz = body_twist(vx, vy, yaw)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
-            t.linear.z = height_hold(self._z.get(oid, 0.0), self._z0.get(oid, 0.0))
+            t.linear.z = height_hold(self._z.get(oid, 0.0), 0.0)
             self._cmd_pub[oid].publish(t)
 
     def stop_all(self):
