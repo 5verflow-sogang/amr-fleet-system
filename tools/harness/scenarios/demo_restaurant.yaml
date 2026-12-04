@@ -84,6 +84,12 @@ params:
   # 명령과 같게): 식당(aging 1.667·대치 양보) 위에 수시 충전(opportunity, 85 % 밑 유휴면 충전, 최소 운영 2대).
   # 옛 장면 수치(1-1·1-2·2a·2b·포스터, aging 0·legacy 충전)를 다시 내려면 --set fleet_params=fleet_manager.yaml
   fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+  # 충전 장면(demo_s3)용. 비우면 launch에 넘기지 않는다 (= 지금까지의 시연 장면 그대로): 로봇 시작 배터리 파일(amr_bt config/),
+  # 자동 충전 켬(true), 최소 운영 대수, 필수 충전 기준 %
+  bt_params: ""
+  charging: ""
+  min_in_service: ""
+  charge_low_percent: ""
   # 좁은 통로 구역 허가: 지도에서 찾은 구역(amr_fleet_manager config/zones_restaurant.yaml)에 한 대씩 들어간다.
   # 기본 끔 - 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 (포스터 수치는 끔으로 쟀다)
   permit_zones: "false"
@@ -112,6 +118,8 @@ processes:
       congestion_source:={congestion_source}
       cost_fn:={cost_fn} congestion_weight:={congestion_weight} congestion_filter:={congestion_filter} nav2_composition:=true
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
+      $(test -n "{bt_params}" && echo bt_params_file:={bt_params}) $(test -n "{charging}" && echo charging:={charging})
+      $(test -n "{min_in_service}" && echo min_in_service:={min_in_service}) $(test -n "{charge_low_percent}" && echo charge_low_percent:={charge_low_percent})
       enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing} guest_look:={guest_look}
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       zone_client:=true zones_file:=$(test "{permit_zones}" = true && echo $(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml || echo /repo/experiments/restaurant_headon/zones_none.yaml)
