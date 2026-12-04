@@ -691,10 +691,16 @@ class Dispatcher:
                 self._stuck_at[robot_id] = robot.info.xy
                 self.quarantine.add(robot_id)
 
-    def held_task(self, robot_id: str) -> Optional[TaskEntry]:
-        """예외 관리가 그 로봇에게 붙잡아 둔 짐 실은 작업 (없으면 None)."""
+    def held_task(self, robot_id: str, waiting: bool = False) -> Optional[TaskEntry]:
+        """예외 관리가 그 로봇에게 붙잡아 둔 짐 실은 작업 (없으면 None).
+
+        waiting이면 붙잡기를 풀었지만 아직 못 보낸 작업도 (로봇이 MODE_ERROR·비상정지·충전 예약이라 기다리는 중).
+        로봇은 짐을 든 채 그 자리에 서 있으니 예외 관리에는 붙잡힌 로봇으로 보여야 에피소드가 이어지고 60 s 직원 호출이 난다
+        (안 그러면 일 없는 로봇으로 보여 5 s 뒤 에피소드가 닫히고, 로봇이 안 돌아오면 아무도 모른 채 멈춘다, 12/4 검토)
+        """
         for t in self.tasks.values():
-            if t.held and t.retry_robot == robot_id and not t.assignee and t.state == STATE_PENDING:
+            if ((t.held or waiting) and t.retry_robot == robot_id and not t.assignee
+                    and t.state == STATE_PENDING):
                 return t
         return None
 

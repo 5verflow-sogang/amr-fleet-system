@@ -565,7 +565,7 @@ class FleetManager(Node):
         """예외 관리에 넣을 로봇 한 대의 모습 (장부·정지 이유·구역 대기열)."""
         robot = self._dispatcher.robots[robot_id]
         task: TaskEntry | None = self._dispatcher.tasks.get(robot.task_id) if robot.task_id else None
-        held = task is None and self._dispatcher.held_task(robot_id)
+        held = task is None and self._dispatcher.held_task(robot_id, waiting=True)
         if held:
             task = held
         entry = self._stop_reasons.get(robot_id)

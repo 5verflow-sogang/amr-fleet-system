@@ -544,3 +544,33 @@ def test_loaded_task_that_keeps_failing_at_its_station_calls_staff_once_and_back
     m.task_done('t1')
     acts = m.on_failure(100.0, IDLE, 't1', loaded=True)
     assert [a.detail for a in acts if a.event == FAILURE] == ['retry_in_10s']
+
+
+def test_loaded_retry_that_cannot_be_sent_because_its_robot_is_in_error_still_calls_staff():
+    # 12/4 검토: 다시 내기 간격이 되어 붙잡기를 풀었는데 로봇이 MODE_ERROR(구역 후진 한도·위치 잃음)라 못 보낸다.
+    # 그동안 로봇은 짐을 든 채 서 있다. 일 없는 로봇으로 보이면 에피소드가 닫혀, 로봇이 안 돌아오면 아무도 모른 채 멈춘다
+    from amr_fleet_core.assignment.types import MODE_ERROR
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS))
+    m = ExceptionManager(ON)
+    _loaded_failure(d)
+    xy = (40.0, 40.0)
+
+    def snapshot():
+        held = d.held_task('amr_01', waiting=True)              # 노드 _snapshot과 같은 규칙
+        return RobotSnapshot(robot_id='amr_01', xy=xy, task_id=held.info.task_id if held else '',
+                             moving_phase=False, loaded=held is not None, held=held is not None)
+
+    out = m.on_failure(3.0, snapshot(), 't1', loaded=True)
+    now = 3.0
+    while now < 200.0:
+        now += 1.0
+        d.update_robot(robot('amr_01', xy, mode=MODE_ERROR), '', now)
+        acts = m.update(now, [snapshot()])
+        out += acts
+        if any(a.action == RESEND for a in acts):
+            assert d.release_hold('amr_01')
+        assert d.assign(now)[0] == []                              # MODE_ERROR 동안은 보내지 않는다
+    assert [a.detail for a in out if a.event == STAFF_CALL] == ['timeout']
+    assert m.episode('amr_01') is not None                         # 에피소드는 닫히지 않았다
+    d.update_robot(robot('amr_01', xy), '', 201.0)                 # 로봇이 돌아오면 같은 로봇에 낸다
+    assert [(c.robot_id, c.task_id) for c in d.assign(201.0)[0]] == [('amr_01', 't1')]
