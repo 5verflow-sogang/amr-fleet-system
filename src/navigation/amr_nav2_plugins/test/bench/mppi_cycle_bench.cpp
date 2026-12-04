@@ -449,6 +449,13 @@ int main(int argc, char ** argv)
   std::vector<double> clearance;
   std::vector<double> path_error;
   std::vector<double> vx;
+  // 명령 떨림: 주기 사이 명령 변화 |Δv|·|Δw| (평활기 앞, MPPI가 낸 그대로), wz 부호 바뀜 (|wz| 0.05 넘는 것끼리)
+  std::vector<double> dv;
+  std::vector<double> dw;
+  int wz_flips = 0;
+  double last_cmd_v = 0.0;
+  double last_cmd_w = 0.0;
+  int last_w_sign = 0;
   double measured_travel = 0.0;
 
   sensor_msgs::msg::LaserScan scan;
@@ -531,6 +538,19 @@ int main(int argc, char ** argv)
     }
     // 명령을 그대로 적분한 가짜 odom (평활기·지연 없음)
     const double v_prev = speed.linear.x;
+    if (i >= warmup && since_start > 0) {
+      dv.push_back(std::abs(cmd.twist.linear.x - last_cmd_v));
+      dw.push_back(std::abs(cmd.twist.angular.z - last_cmd_w));
+      const int sign = cmd.twist.angular.z > 0.05 ? 1 : (cmd.twist.angular.z < -0.05 ? -1 : 0);
+      if (sign != 0 && last_w_sign != 0 && sign != last_w_sign) {
+        ++wz_flips;
+      }
+      if (sign != 0) {
+        last_w_sign = sign;
+      }
+    }
+    last_cmd_v = cmd.twist.linear.x;
+    last_cmd_w = cmd.twist.angular.z;
     speed = cmd.twist;
     if (accel > 0.0) {
       speed.linear.x = std::clamp(speed.linear.x, v_prev - accel * dt, v_prev + accel * dt);
@@ -573,11 +593,12 @@ int main(int argc, char ** argv)
     "{\"scene\": \"%s\", \"controller\": \"%s\", \"cycles\": %d, \"dt\": %.4f, \"wall_ms\": %s, "
     "\"cpu_ms\": %s, \"scan_cb_ms\": %s, \"fails\": %d, \"goals\": %d, \"restarts\": %d, \"travelled_m\": %.2f, "
     "\"mean_speed\": %.3f, \"clearance_min\": %.3f, \"clearance_p5\": %.3f, \"below_margin_frac\": %.4f, "
-    "\"path_error\": %s, \"vx\": %s}\n",
+    "\"path_error\": %s, \"vx\": %s, \"dv\": %s, \"dw\": %s, \"wz_flips_per_min\": %.1f}\n",
     scene_name.c_str(), controller_type.c_str(), cycles, dt, statsJson(stats(wall)).c_str(),
     statsJson(stats(cpu)).c_str(), statsJson(stats(scan_cb)).c_str(), fails, goals, restarts, travelled,
     measured_travel / (cycles * dt), clear_min, clear_p5, below_margin, statsJson(stats(path_error)).c_str(),
-    statsJson(stats(vx)).c_str());
+    statsJson(stats(vx)).c_str(), statsJson(stats(dv)).c_str(), statsJson(stats(dw)).c_str(),
+    wz_flips / (cycles * dt / 60.0));
   std::fflush(stdout);
 
   controller->deactivate();

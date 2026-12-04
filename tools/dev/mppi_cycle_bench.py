@@ -157,6 +157,7 @@ VARIANTS = {
                                                               _no_safety_band)),
     # 순항 속도 (12/5 영상 느림): 최고 0.8인데 0.5~0.6에서 머무는 원인 나누기. --accel 1.0 --vcap 0.8로 평활기를 흉내 낸다
     'gamma0': ('MPPI gamma 0 (제어 비용 항 끔)', _set(['gamma'], 0.0)),
+    'gamma0.01': ('MPPI gamma 0.01 (σ 0.2 그대로, 제어 비용 세기 σ 0.3과 비슷)', _set(['gamma'], 0.01)),
     'std0.1': ('vx_std 0.1 (샘플 잡음 절반)', _set(['vx_std'], 0.1)),
     'std0.3': ('vx_std 0.3 (샘플 잡음 1.5배)', _set(['vx_std'], 0.3)),
     'pf7': ('PathFollowCritic 가중치 7', _set(['PathFollowCritic', 'cost_weight'], 7.0)),
