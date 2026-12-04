@@ -182,6 +182,7 @@ planner_server:
     # 식당 프로필(amr_bringup nav2_profile.py)만 이 블록을 GridBased 자리에 얹고, 원래 GridBased(NavFn)는 inner_plugin으로
     # 감싼다. 출발 칸이 내접 팽창(escape_blocked_cost) 이상이면 escape_max_distance(m) 안의 가장 가까운 지나갈 수 있는 칸에서
     # NavFn으로 계획하고, 지금 위치 → 그 칸 직선을 앞에 붙인다. 없으면 NavFn 그대로(실패). 그 밖에는 NavFn 결과 그대로.
+    # 가구뿐 아니라 전역 costmap에 찍힌 손님·로봇 팽창 안에서 출발해도 켜진다
     # 11/30 식당 4시간 운용에서 추정 위치가 테이블·벤치 팽창 안에 들어간 amr_04·amr_05가 끝까지 경로를 못 받았다(13,657번)
     EscapePlanner:
       plugin: "amr_nav2_plugins::EscapeGlobalPlanner"

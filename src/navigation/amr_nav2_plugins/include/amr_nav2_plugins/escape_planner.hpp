@@ -20,7 +20,8 @@ namespace amr_nav2_plugins
 // 다른 전역 planner(inner_plugin, 기본 NavFn)를 감싼다. 출발 칸이 팽창 안(비용 escape_blocked_cost 이상)이면
 // 가장 가까운 지나갈 수 있는 칸(amr_planning_core::findEscapeCell, escape_max_distance 안)에서 inner로 계획하고,
 // 지금 위치 → 그 칸 직선을 경로 앞에 붙인다. 그 밖에는 inner를 그대로 부른다 - 출발이 팽창 밖이면 결과가 inner와
-// 완전히 같고, 반경 안에 빈 칸이 없으면 지금처럼 실패한다. 컨트롤러(DWA)는 254(실제 장애물)만 충돌로 보므로 그
+// 완전히 같고, 반경 안에 빈 칸이 없거나 그 칸에서 경로가 없으면 원래 출발에서 inner를 부른다(탈출 안 한 것과 같은
+// 결과). 컨트롤러(DWA)는 254(실제 장애물)만 충돌로 보므로 그
 // 직선을 따라 나온다. docs/algorithms/navigation.md 3-8절.
 // 파라미터 (planner 이름 아래): inner_plugin, escape_max_distance(m), escape_blocked_cost. 나머지는 inner가 같은 이름
 // 아래에서 읽는다 (예: GridBased.tolerance).
