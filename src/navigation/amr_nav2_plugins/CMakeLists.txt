@@ -161,6 +161,19 @@ target_include_directories(safety_band PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 
+# Nav2 nav2_mppi_controller 1.1.20 CMakeLists와 같은 SIMD 옵션 - x86은 AVX2(정렬 32)·FMA, AVX-512는 끔.
+# arm은 이 옵션이 없고 NEON이 이미 정렬 32. 안 붙이면 x86(CI·GCP)은 SSE 정렬 16이라 텐서 타입이 Nav2 바이너리와 달라진다
+# (6034acab와 같은 고침 - 이 갈래에는 빠져 12/5 GCP 이미지 빌드가 static_assert로 실패했다)
+include(CheckCXXCompilerFlag)
+set(MPPI_SIMD_OPTIONS "")
+foreach(_flag -mno-avx512f -msse4.2 -mavx2 -mfma)
+  string(MAKE_C_IDENTIFIER "HAS${_flag}" _var)
+  check_cxx_compiler_flag("${_flag}" ${_var})
+  if(${_var})
+    list(APPEND MPPI_SIMD_OPTIONS ${_flag})
+  endif()
+endforeach()
+
 # MPPI critic: 안전 노드가 막을 궤적에 비용 (식당 critics 목록, amr_bringup nav2_profile.py)
 add_library(safety_band_critic SHARED
   src/safety_band_critic.cpp
@@ -175,7 +188,7 @@ target_link_libraries(safety_band_critic safety_band xtensor xtensor::use_xsimd)
 # critic은 매 주기 샘플 2000 × 스텝 × 점 × 시각을 돈다. 빌드 종류를 안 줘도(-O 없음) 최적화한다
 # (nav2_mppi_controller도 자기 CMakeLists에서 -O3를 강제한다)
 target_compile_options(safety_band PRIVATE -O2)
-target_compile_options(safety_band_critic PRIVATE -O2)
+target_compile_options(safety_band_critic PRIVATE -O2 ${MPPI_SIMD_OPTIONS})
 ament_target_dependencies(safety_band_critic
   rclcpp rclcpp_lifecycle pluginlib nav2_core nav2_costmap_2d nav2_mppi_controller sensor_msgs tf2 tf2_ros
   geometry_msgs)
@@ -191,7 +204,7 @@ target_include_directories(footprint_obstacles_critic PUBLIC
 )
 # safety_band_critic과 같은 이유: 텐서 할당자 타입을 libmppi_critics.so에 맞추고, 빌드 종류와 상관없이 최적화
 target_link_libraries(footprint_obstacles_critic xtensor xtensor::use_xsimd)
-target_compile_options(footprint_obstacles_critic PRIVATE -O2)
+target_compile_options(footprint_obstacles_critic PRIVATE -O2 ${MPPI_SIMD_OPTIONS})
 # 비용 계산(score)은 Nav2 nav2_mppi_controller 1.1.20 CMakeLists와 같은 옵션 - 같은 식이 같은 반올림을 내게
 # (몸 둘레 칸 footprint_cost.cpp는 nav2_costmap_2d처럼 빠른 수학 없이 -O2 그대로)
 set_source_files_properties(src/footprint_obstacles_critic.cpp PROPERTIES
@@ -262,13 +275,14 @@ if(BUILD_TESTING)
   ament_add_gtest(test_plugin_loadable test/test_plugin_loadable.cpp)
   target_link_libraries(test_plugin_loadable dwa_controller astar_planner escape_planner fleet_peer_layer people_layer safety_band_critic
     lane_cost_layer xtensor xtensor::use_xsimd)
+  target_compile_options(test_plugin_loadable PRIVATE ${MPPI_SIMD_OPTIONS})
   ament_target_dependencies(test_plugin_loadable pluginlib nav2_core nav2_costmap_2d nav2_mppi_controller)
 
   # FootprintObstaclesCritic이 Nav2 ObstaclesCritic과 비트 단위로 같은 비용인지 (식당 정답 지도 + 좁은 통로 궤적)
   ament_add_gtest(test_footprint_obstacles_critic test/test_footprint_obstacles_critic.cpp TIMEOUT 300)
   target_include_directories(test_footprint_obstacles_critic PRIVATE include)
   target_link_libraries(test_footprint_obstacles_critic footprint_obstacles_critic xtensor xtensor::use_xsimd)
-  target_compile_options(test_footprint_obstacles_critic PRIVATE -O2)
+  target_compile_options(test_footprint_obstacles_critic PRIVATE -O2 ${MPPI_SIMD_OPTIONS})
   target_compile_definitions(test_footprint_obstacles_critic PRIVATE
     RESTAURANT_MAP_PGM="${CMAKE_CURRENT_SOURCE_DIR}/../../localization/amr_mapping/maps/restaurant_gt.pgm")
   ament_target_dependencies(test_footprint_obstacles_critic
