@@ -37,7 +37,8 @@ params:
   # 충전 정책 (12/4 설계 ~/Downloads/주행설계_1202/충전정책_식당_1204.md): 놀 때 충전기에서 채우는 수시 충전(opportunity)
   # 프로필을 얹는다. 그 전 판들은 이 줄이 없어 기본값 legacy(30 % 밑 놀 때만)로 돌았다 — 고른 게 아니라 물려받은 값.
   # legacy 기준선은 --set fleet_params= --set min_in_service=3
-  fleet_params: fleet_manager_foodcourt.yaml
+  # 식당 시연 설정(우선순위 aging·대치 양보)을 먼저, 그 위에 수시 충전 — 측정 조건 = 시연·운용 조건
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
   # 비우면 프로필 값(2, 수요 추정 + 예비 1대가 올림). legacy 판은 3
   min_in_service: ""
   # 로봇별 시작 배터리 (amr_bt config 파일). 충전 흐름 확인은 amr_bt_battery_charge_check.yaml (12/3)
