@@ -125,7 +125,7 @@ def _system(context):
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
                                config=obstacles, keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
                                avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map'),
-                               yield_overrides=arg('guest_yield')))
+                               yield_overrides=arg('guest_yield'), natural_facing=arg('guest_natural_facing')))
     if arg('staff_file') not in ('', 'none'):
         # 직원은 손님 파일과 따로 띄워 혼잡도 노드가 세지 않게 한다. 이동 노드·브리지 이름이 겹치지 않게 name을 바꾼다
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
@@ -233,6 +233,8 @@ def generate_launch_description():
          '손님·직원이 로봇 중심 이 반경 [m] 안에서 로봇 쪽으로 걷지 않고 선다 (식당 시연 1.2). 0이면 끔(물류센터 회피 시험 조건)'),
         ('guest_avoid_peers', 'false',
          '손님·직원끼리 서로 본다: 앞에 다른 손님이 있으면 서고, 다른 손님 자리로 비키지 않는다 (식당 시연 true). false면 서로 겹쳐 지나간다'),
+        ('guest_natural_facing', 'true',
+         '손님 몸 방향을 사람처럼: 걸을 때 빨리 돌고, 서 있으면 로봇·옆 손님·카운터를 본다 (궤적은 그대로). false면 예전'),
         ('guest_map', '',
          '손님·직원이 움직이는 로봇에 길을 비킬 때 비킬 쪽이 비었는지 볼 지도 yaml (map = world인 지도만, 식당 restaurant_gt). '
          '막혔으면 비키지 않고 선다. 비우면 안 본다'),

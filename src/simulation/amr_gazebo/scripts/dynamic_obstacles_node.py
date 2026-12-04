@@ -23,6 +23,7 @@ from std_msgs.msg import String
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
+from amr_gazebo.guest_facing import GuestFacing
 from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
 from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, height_hold, parse_yield_overrides
 
@@ -57,6 +58,8 @@ class DynamicObstacles(Node):
         self._avoid_peers = bool(self.declare_parameter('avoid_peers', False).value)
         # 손님 몇 명의 비키기를 바꾼다 (obstacle_motion yield_on): 'routine_03=announce,routine_07=never:120'. 비우면 yaml 그대로
         yield_overrides = parse_yield_overrides(self.declare_parameter('yield_overrides', '').value)
+        # 손님(type customer) 몸 방향을 사람처럼 (amr_gazebo.guest_facing: 겉모습만, 궤적은 그대로). 끄면 예전 body_twist
+        natural_facing = bool(self.declare_parameter('natural_facing', True).value)
 
         # 지도 yaml (map_server 형식, map = world인 지도만: 식당 restaurant_gt). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이
         # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
@@ -89,12 +92,17 @@ class DynamicObstacles(Node):
         self._z = {}
         self._pose_ns = {}     # id → 마지막으로 받은 시각 [ns] (다른 노드 장애물이 사라지면 빼려고)
         self._cmd_pub = {}
+        self._facing = {}      # id → GuestFacing (손님만)
+        self._last_v = {}      # id → 마지막으로 낸 월드 속도 (서 있는 손님 찾기)
+        self._dt = 1.0 / rate
         for spec in specs:
             oid = spec['id']
             self._motions[oid] = ObstacleMotion(spec, random.Random(master.random()),
                                                 keep_away_m=keep_away_m if keep_away_robots else 0.0,
                                                 side_clear=side_clear)
             self._cmd_pub[oid] = self.create_publisher(Twist, f'/dynamic_obstacles/{oid}/cmd_vel', 10)
+            if natural_facing and spec.get('type') == 'customer':
+                self._facing[oid] = GuestFacing(oid)
             self.create_subscription(
                 Odometry, f'/dynamic_obstacles/{oid}/ground_truth/odom',
                 lambda msg, oid=oid: self._on_odom(oid, msg), 10)
@@ -199,7 +207,16 @@ class DynamicObstacles(Node):
             elif motion.waiting != waiting:
                 self.get_logger().info(
                     f'{oid}: ' + ('멈춘 로봇이 앞길을 막아 선다' if motion.waiting else '앞길이 비어 다시 걷는다'))
-            bx, by, wz = body_twist(vx, vy, yaw)
+            facing = self._facing.get(oid)
+            if facing is None:
+                bx, by, wz = body_twist(vx, vy, yaw)
+            else:
+                # 서 있는(걷지도 앉지도 않은) 다른 손님: 이야기 상대 후보 (이 노드 손님만 속도를 안다)
+                idle = [self._pose[o][:2] for o, m in self._motions.items()
+                        if o != oid and o in self._pose and not m.seated
+                        and math.hypot(*self._last_v.get(o, (0.0, 0.0))) < 0.05]
+                bx, by, wz = facing.twist((x, y), yaw, (vx, vy), now * 1e-9, motion.seated, robots, idle, self._dt)
+            self._last_v[oid] = (vx, vy)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
             t.linear.z = height_hold(self._z.get(oid, 0.0), 0.0)

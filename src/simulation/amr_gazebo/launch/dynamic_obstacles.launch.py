@@ -85,6 +85,7 @@ def _obstacles(context):
                 'avoid_peers': LaunchConfiguration('avoid_peers').perform(context).lower() == 'true',
                 'free_map': LaunchConfiguration('free_map').perform(context),
                 'yield_overrides': LaunchConfiguration('yield_overrides').perform(context),
+                'natural_facing': LaunchConfiguration('natural_facing').perform(context).lower() == 'true',
                 'use_sim_time': use_sim_time,
             }],
             output='screen',
@@ -120,6 +121,9 @@ def generate_launch_description():
             'yield_overrides', default_value='',
             description='손님 몇 명의 비키기를 바꾼다: id=patience|announce|never[:stubborn_s], 쉼표로 구분 '
                         '(예: routine_03=announce,routine_07=never:120). 비우면 yaml 그대로'),
+        DeclareLaunchArgument(
+            'natural_facing', default_value='true',
+            description='손님(type customer) 몸 방향을 사람처럼 (amr_gazebo.guest_facing, 궤적은 그대로). false면 예전 body_twist'),
         DeclareLaunchArgument(
             'name', default_value='dynamic_obstacles',
             description='이동 노드 이름 (브리지는 <name>_bridge). 파일 두 개(손님·직원)를 같이 띄울 때 하나를 바꾼다'),

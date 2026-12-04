@@ -603,6 +603,11 @@ class ObstacleMotion:
 
     # ---------------------------------------------------------------- routine: 정해진 일과
     @property
+    def seated(self) -> bool:
+        """routine: 의자에 앉아 머무는 중 (겉모습용, guest_facing)."""
+        return self.dwelling and self._seated
+
+    @property
     def step_name(self) -> str:
         return self._steps[self.step_index]['name'] if self._steps else ''
 
