@@ -1,0 +1,10 @@
+<class_libraries>
+  <library path="footprint_obstacles_critic">
+    <class type="mppi::critics::FootprintObstaclesCritic" base_class_type="mppi::critics::CriticFunction">
+      <description>
+        Nav2 Humble ObstaclesCritic과 같은 비용(파라미터 이름도 같다). consider_footprint 몸 모양 검사를
+        자세마다 vector 복사·할당 없이 한다 - 식당 좁은 통로에서 한 주기 계산 시간을 줄이려고.
+      </description>
+    </class>
+  </library>
+</class_libraries>

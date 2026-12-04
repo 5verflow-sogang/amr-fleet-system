@@ -2,8 +2,9 @@
 #
 # 범위: global/local costmap 3레이어(Static/Obstacle/Inflation) + planner_server(NavFn) +
 # controller_server(DWB 기준선 + 3주차 amr_nav2_plugins::DwaController)만 포함한다.
-# bt_navigator·behavior_server·waypoint_follower·velocity_smoother 등은 범위 밖이며
-# amr_bringup 담당자가 추가한다.
+# bt_navigator·behavior_server·waypoint_follower 등은 범위 밖이며 amr_bringup 담당자가 추가한다.
+# 식당(nav2_profile:=restaurant)은 controller_server.MPPI를 FollowPath로 쓰고 velocity_smoother를 띄운다
+# (amr_bringup nav2_profile.py).
 #
 # 로봇 스펙(원 명세서): 600x400x300mm, 최대 2.0m/s, 가속 1.0m/s^2, 회전 1.5rad/s
 # 좁은 통로 요구: 로봇 폭(0.4m) + 20cm = 0.6m 이상에서 통과 가능해야 한다.
@@ -70,7 +71,8 @@ global_costmap:
       # 다른 로봇 (amr_nav2_plugins::FleetPeerLayer). LiDAR 스캔면(지면 0.38 m)이 다른 로봇 차체(0.03~0.33 m) 위를
       # 지나가 obstacle_layer에는 다른 로봇이 LiDAR 원통 한 점으로만 찍힌다 - 로봇끼리 부딪혀 밀다 서는 교착이 났다
       # (11/13 fleet_stack resp50). /fleet/robot_states 위치를 외삽해 차체를 그린다. inflation_layer 앞이라 팽창된다.
-      # 식당 서빙 로봇(1.16 m)은 LiDAR로 서로 보이므로 restaurant 프로필은 끈다 (amr_bringup nav2_profile.py)
+      # 식당 서빙 로봇(1.16 m)도 LiDAR에는 지름 8 cm 원통 하나로만 보여(12/2 실측) restaurant 프로필도 켜고 크기만
+      # 서빙 로봇 몸으로 바꾼다 (amr_bringup nav2_profile.py)
       fleet_peer_layer:
         plugin: "amr_nav2_plugins::FleetPeerLayer"
         enabled: True
@@ -145,7 +147,8 @@ local_costmap:
       # 다른 로봇 (amr_nav2_plugins::FleetPeerLayer). LiDAR 스캔면(지면 0.38 m)이 다른 로봇 차체(0.03~0.33 m) 위를
       # 지나가 obstacle_layer에는 다른 로봇이 LiDAR 원통 한 점으로만 찍힌다 - 로봇끼리 부딪혀 밀다 서는 교착이 났다
       # (11/13 fleet_stack resp50). /fleet/robot_states 위치를 외삽해 차체를 그린다. inflation_layer 앞이라 팽창된다.
-      # 식당 서빙 로봇(1.16 m)은 LiDAR로 서로 보이므로 restaurant 프로필은 끈다 (amr_bringup nav2_profile.py)
+      # 식당 서빙 로봇(1.16 m)도 LiDAR에는 지름 8 cm 원통 하나로만 보여(12/2 실측) restaurant 프로필도 켜고 크기만
+      # 서빙 로봇 몸으로 바꾼다 (amr_bringup nav2_profile.py)
       fleet_peer_layer:
         plugin: "amr_nav2_plugins::FleetPeerLayer"
         enabled: True
@@ -312,8 +315,8 @@ controller_server:
       heading_weight: 0.8
       clearance_weight: 0.1
       # True면 움직이는 샘플의 clearance를 이번 주기 가장 빠른 샘플이 가는 길이로 맞춰 잰다(짧은 궤적은 끝 방향으로 곧게 늘임).
-      # False(물류센터 그대로)면 각 궤적이 간 만큼. 식당 프로필은 True (amr_bringup nav2_profile.py - 폭 1.0 m 빈틈 입구 앞에
-      # 서 있다 출발하면 빠른 샘플만 내접 팽창에 닿아 손해를 봐 1.25 cm/s로 기어갔다, navigation.md 4-13)
+      # False(물류센터 그대로)면 각 궤적이 간 만큼. 식당 프로필이 DWA를 쓸 때 True로 켰다 (폭 1.0 m 빈틈 입구 앞에
+      # 서 있다 출발하면 빠른 샘플만 내접 팽창에 닿아 손해를 봐 1.25 cm/s로 기어갔다, navigation.md 4-13). 12/2부터 식당은 MPPI
       clearance_common_length: False
       velocity_weight: 0.1
       goal_tolerance: 0.15
@@ -406,6 +409,84 @@ controller_server:
       passing_threat_memory: 2.5
       passing_heading_time: 0.8
       passing_lookahead: 0.2
+
+# --- MPPI (식당 로컬 플래너, nav2_mppi_controller) ---
+# 12/2 팀 결정: 식당은 DWA 대신 Nav2 MPPI 하나로 간다 (docs/algorithms/driving-budget.md 4절). controller_plugins에는 넣지
+# 않는다 - nav2_profile:=restaurant일 때만 nav2.launch.py가 이 블록을 FollowPath 이름으로 등록한다(DWA와 같은 방식).
+# 값은 Nav2 Humble 기본(nav2_bringup nav2_params.yaml) critic 구성 그대로이고, 로봇에 맞춘 것은 vx_min·wz_max뿐이다.
+# vx_max·prune_distance·ObstaclesCritic 팽창 값·consider_footprint·collision_margin_distance는 여기 적지 않는다 - amr_bringup
+# nav2_profile.py가 식당 기준 원본(몸·위치 오차 e·안전선 s·최고 속도)과 이 블록의 time_steps·model_dt, local_costmap 팽창에서
+# 계산해 넣는다 (H = vx_max x time_steps x model_dt = 2.24 m). 식당 FollowPath는 이 블록을 primary로 품은
+# nav2_rotation_shim_controller다(목표 xy 허용 안에서 제자리 회전) - shim 값도 nav2_profile.py가 넣는다.
+# vx_std·wz_std·temperature·gamma는 Nav2 기본 그대로다. Humble 1.1.20 MPPI에는 가속 제한 파라미터가 없다(ax_max는 Jazzy부터).
+# 12/2 측정에서 평활기가 자른 명령 중 MPPI 자신의 한 주기 가속 초과는 0.7~1.5 %뿐이고, 나머지는 정지 중(안전 노드가 세움)
+# 29~70 %·뒤 단계가 속도를 더 낮춤 20~53 %·가속 따라잡기 7~16 %라 샘플 분산을 줄여도 잘림이 거의 안 준다 (driving-budget.md 4-1절)
+    MPPI:
+      plugin: "nav2_mppi_controller::MPPIController"
+      time_steps: 56            # x model_dt = 예측 2.8 s
+      model_dt: 0.05            # controller_frequency 20 Hz와 같은 간격
+      batch_size: 2000
+      vx_std: 0.2
+      vy_std: 0.2
+      wz_std: 0.4
+      vx_min: 0.0               # 뒤로 가지 않는다 (서빙 로봇 뒤에는 LiDAR 사각이 있다)
+      wz_max: 1.5               # 로봇 스펙: 최대 각속도 1.5 rad/s
+      iteration_count: 1
+      transform_tolerance: 0.1
+      temperature: 0.3
+      gamma: 0.015
+      motion_model: "DiffDrive"
+      visualize: false
+      reset_period: 1.0
+      critics: ["ConstraintCritic", "ObstaclesCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5  # 식당은 nav2_profile.py가 goal_checker xy 허용(0.25)으로 바꾼다 (shim 회전과 같은 시작점)
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      ObstaclesCritic:
+        enabled: true
+        cost_power: 1
+        repulsion_weight: 1.5
+        critical_weight: 20.0
+        collision_cost: 10000.0
+        near_goal_distance: 0.5
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 3
+        threshold_to_consider: 0.5
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 1.0
 
 # --- TEB (DWA 비교 대상, #110 underlay·(10) 작업) ---
 # 원 명세 "DWA 직접구현 vs TEB" 비교. teb_local_planner는 apt에 없어 /opt/teb_ws에 소스로
@@ -513,3 +594,21 @@ controller_server:
       oscillation_omega_eps: 0.1
       oscillation_recovery_min_duration: 10.0
       oscillation_filter_duration: 10.0
+
+# --- 속도 평활기 (nav2_velocity_smoother, 식당만) ---
+# nav2_profile:=restaurant일 때만 뜬다: controller_server(MPPI) → cmd_vel_controller → 평활기 → cmd_vel_nav(기존 사슬 시작:
+# 구역 클라이언트 → 안전 노드 → cmd_vel). MPPI는 샘플 평균이라 주기마다 명령이 튈 수 있어 가속을 로봇 스펙 안으로 묶는다.
+# max_velocity·min_velocity·odom_topic은 amr_bringup nav2_profile.py가 MPPI 한계와 같게 넣는다.
+# CLOSED_LOOP: 뒤의 안전 노드가 로봇을 세웠다 풀면, 열린 고리(OPEN_LOOP)는 "아직 0.8 m/s로 간다"고 믿어 0에서 바로 0.8을
+# 내보낸다. 실제 속도(odom)에서 가속을 재야 풀린 뒤에도 1.0 m/s²로 다시 출발한다
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: True
+    smoothing_frequency: 20.0     # controller_frequency와 같게
+    scale_velocities: False
+    feedback: "CLOSED_LOOP"
+    max_accel: [1.0, 0.0, 3.2]    # 로봇 스펙: 가속 1.0 m/s^2 (회전 3.2 rad/s^2는 DWB·DWA와 같은 값)
+    max_decel: [-1.0, 0.0, -3.2]
+    odom_duration: 0.1
+    deadband_velocity: [0.0, 0.0, 0.0]
+    velocity_timeout: 1.0         # 명령이 끊기면 감속해 0으로 세운 뒤 더 내지 않는다 (복구 행동·도킹이 같은 토픽을 쓴다)
