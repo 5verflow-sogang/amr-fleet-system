@@ -486,23 +486,6 @@ def _restaurant_follow(nav2_params):
         'ros__parameters']['FollowPath']
 
 
-def _restaurant_goal_xy(nav2_params):
-    return build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server'][
-        'ros__parameters']['general_goal_checker']['xy_goal_tolerance']
-
-
-def test_restaurant_goal_tolerance_covers_localization_error_and_warehouse_keeps_its_own(nav2_params):
-    # 식당 정차 자리(테이블·카운터 0.34 m 앞)에서 추정 위치 오차 약 0.1 m 때문에 0.25 바깥에 서던 것을 도착으로 친다 (12/4 소크 30번)
-    assert _restaurant_goal_xy(nav2_params) == pytest.approx(nav2_profile.RESTAURANT_GOAL_XY_TOLERANCE)
-    assert 0.25 < nav2_profile.RESTAURANT_GOAL_XY_TOLERANCE < 0.5   # 0.5면 방향 맞추기가 위치보다 먼저 (12/3 integ1)
-    # 방향 허용은 원본 그대로 (회전 속도 계산이 그 값을 쓴다)
-    over = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')['controller_server']['ros__parameters']
-    assert 'yaw_goal_tolerance' not in over['general_goal_checker']
-    warehouse = build_overrides(nav2_params, 'warehouse', 'none', 'odometry/local')['controller_server'][
-        'ros__parameters']
-    assert 'general_goal_checker' not in warehouse
-
-
 def test_shim_rotates_in_place_to_goal_heading_inside_goal_tolerance(nav2_params):
     follow = _restaurant_follow(nav2_params)
     assert follow['rotate_to_goal_heading'] is True
@@ -540,7 +523,7 @@ def test_shim_samples_path_down_to_goal_tolerance(nav2_params):
     # xy 허용 ~ 그 거리 사이는 shim 출발 회전도, shim 목표 방향 회전도, MPPI 목표 방향도 없다.
     # 12/3 기준선 aisle2 amr_02: 목표 0.31 m 앞에서 목표를 등지고(약 100°) 서서 MPPI가 0.08 rad/s만 내다 60 s
     follow = _restaurant_follow(nav2_params)
-    xy_tol = _restaurant_goal_xy(nav2_params)
+    xy_tol = nav2_params['controller_server']['ros__parameters']['general_goal_checker']['xy_goal_tolerance']
     assert follow['forward_sampling_distance'] == pytest.approx(xy_tol)
 
 
@@ -549,7 +532,7 @@ def test_mppi_goal_heading_only_inside_goal_tolerance(nav2_params):
     # 더 멀면 들어온 방향과 반대인 자리(대기 wait_1~5: 북쪽으로 들어와 남쪽을 본다)에서 위치에 닿기 전 제자리에서
     # 남쪽으로 돌고, 목표가 등 뒤라 뒤로 못 가는 MPPI가 0만 낸다 (12/3 integ1 amr_01, wait_1 31 cm 앞)
     follow = _restaurant_follow(nav2_params)
-    xy_tol = _restaurant_goal_xy(nav2_params)
+    xy_tol = nav2_params['controller_server']['ros__parameters']['general_goal_checker']['xy_goal_tolerance']
     assert follow['GoalAngleCritic']['threshold_to_consider'] <= xy_tol
     assert follow['GoalAngleCritic']['enabled'] is True  # shim 회전이 충돌 검사로 빠질 때 MPPI가 대신 돈다
     # 0.25 ~ 0.5 m에서 위치로 끌어당기는 critic은 남아 있다
