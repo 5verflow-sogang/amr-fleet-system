@@ -88,6 +88,9 @@ class ExceptionConfig:
     # 짐 실은 작업 실패 뒤 다시 내기 간격 [s]: 처음 retry_first_s, 그 뒤 두 배씩 retry_max_s까지
     retry_first_s: float = 10.0
     retry_max_s: float = 60.0
+    # 같은 짐 실은 작업이 이만큼 실패하면 직원 호출 한 번 (자리에 닿아 장부가 지워져도 세는 수). 0이면 끈다.
+    # 하역 자리에서 빨리 실패를 되풀이하면 막힌 시간(call_s)이 쌓이지 않아 호출 없이 10 s마다 조용히 다시 내던 고리 (12/4)
+    loaded_fail_call_n: int = 3
     # 일이 없어진 로봇의 에피소드를 닫기까지 [s] (넘기기 취소 → 서버 복귀 사이 잠깐 빈 것은 같은 에피소드)
     done_grace_s: float = 5.0
 
@@ -100,6 +103,8 @@ class ExceptionConfig:
             raise ValueError(f'0 < decide_s({self.decide_s}) <= call_s({self.call_s})이어야 한다')
         if not 0 < self.retry_first_s <= self.retry_max_s:
             raise ValueError(f'0 < retry_first_s({self.retry_first_s}) <= retry_max_s({self.retry_max_s})이어야 한다')
+        if self.loaded_fail_call_n < 0:
+            raise ValueError(f'loaded_fail_call_n는 0 이상: {self.loaded_fail_call_n}')
         if self.done_grace_s < 0:
             raise ValueError(f'done_grace_s는 0 이상: {self.done_grace_s}')
 
@@ -193,6 +198,9 @@ class ExceptionManager:
         self._anchor: dict[str, tuple[tuple[float, float], float]] = {}
         self._episodes: dict[str, _Episode] = {}
         self._blocks: dict[str, _Block] = {}
+        # 짐 실은 작업별 실패 수 (작업이 끝날 때까지 지우지 않는다) · 그 수로 직원을 부른 작업
+        self._loaded_fails: dict[str, int] = {}
+        self._fail_called: set[str] = set()
         self._holds: dict[str, _Hold] = {}
         self.staff_calls = 0
 
@@ -219,6 +227,8 @@ class ExceptionManager:
     def task_done(self, task_id: str) -> None:
         """작업이 끝났다 (완료·마지막 실패, 노드가 알린다): 작업 장부를 지운다."""
         self._blocks.pop(task_id, None)
+        self._loaded_fails.pop(task_id, None)
+        self._fail_called.discard(task_id)
 
     def staff_ack(self, now: float, snap: RobotSnapshot) -> list[Action]:
         """직원 확인 (관제 화면·버튼). 붙잡은 작업이 있으면 새 번호로 다시 내고, 에피소드와 작업 장부를 새로 시작한다
@@ -273,8 +283,10 @@ class ExceptionManager:
         ep.decided = True
         if loaded:
             block = self._blocks.setdefault(task_id, _Block())
+            fails = self._loaded_fails[task_id] = self._loaded_fails.get(task_id, 0) + 1
             if retry:
-                delay = min(cfg.retry_first_s * 2 ** block.retries, cfg.retry_max_s)
+                # 간격은 작업 실패 수로 (자리에 닿아 장부가 새로 열려도 10 s로 돌아가지 않게)
+                delay = min(cfg.retry_first_s * 2 ** max(block.retries, fails - 1), cfg.retry_max_s)
                 block.retries += 1
                 self._holds[snap.robot_id] = _Hold(task_id, retry_at=now + delay)
                 out.append(self._action(snap, ep, now, FAILURE, HOLD, task_id=task_id,
@@ -285,6 +297,14 @@ class ExceptionManager:
         else:
             out.append(self._action(snap, ep, now, FAILURE, REQUEUE, task_id=task_id, detail='unloaded'))
         out += self._maybe_call(now, snap, ep, task_id=task_id)
+        if (loaded and cfg.loaded_fail_call_n > 0 and self._loaded_fails[task_id] >= cfg.loaded_fail_call_n
+                and task_id not in self._fail_called and not ep.called
+                and not (self._blocks.get(task_id) and self._blocks[task_id].called)):
+            self._fail_called.add(task_id)
+            ep.called = True
+            self._blocks[task_id].called = True
+            self.staff_calls += 1
+            out.append(self._action(snap, ep, now, STAFF_CALL, CALL, task_id=task_id, detail='repeated_failure'))
         return out
 
     # ---- 안쪽 ----
@@ -308,6 +328,10 @@ class ExceptionManager:
         if block is not None:
             if progress and snap.task_id == ep.task_id:
                 del self._blocks[ep.task_id]
+                if detail == 'advanced':
+                    # 정말 나아갔다(1 m): 실패 수도 처음부터. 자리에 닿기만 한 것(station)은 그 자리 실패 고리라 세기를 이어 간다
+                    self._loaded_fails.pop(ep.task_id, None)
+                    self._fail_called.discard(ep.task_id)
             else:
                 block.open_n = max(block.open_n - 1, 0)
                 if block.open_n == 0:

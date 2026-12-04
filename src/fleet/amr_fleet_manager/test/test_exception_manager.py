@@ -523,3 +523,24 @@ def test_ledger_cleared_by_task_done_is_not_brought_back_by_a_later_episode_end(
     m.task_done('t1')
     run(m, 11.0, 20.0, task_id='')                                       # 일 없어짐 → 5 s 뒤 에피소드 닫힘
     assert m.episode('amr_01') is None and m.blocked_s('t1') == 0.0
+
+
+def test_loaded_task_that_keeps_failing_at_its_station_calls_staff_once_and_backs_off():
+    # 12/4: 하역 자리에 닿으면(station) 작업 장부가 지워져 막힌 시간이 쌓이지 않는다. 그 자리에서 빨리 실패를 되풀이하면
+    # 호출 없이 10 s마다 다시 내던 고리 → 같은 작업 3번째 실패에 직원 호출 한 번, 간격은 실패 수로 늘림
+    m = ExceptionManager(ON)
+    at = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='t1', loaded=True, moving_phase=False,
+                       stop_reason='IDLE')
+    delays, calls = [], []
+    t = 0.0
+    for _ in range(5):
+        acts = m.on_failure(t, IDLE, 't1', loaded=True)
+        delays += [a.detail for a in acts if a.event == FAILURE]
+        calls += [(a.t, a.detail) for a in acts if a.event == STAFF_CALL]
+        m.update(t + 1.0, [at])                       # 다시 받아 하역 자리에 닿음 → 장부 지워짐
+        t += 5.0
+    assert delays == ['retry_in_10s', 'retry_in_20s', 'retry_in_40s', 'retry_in_60s', 'retry_in_60s']
+    assert calls == [(10.0, 'repeated_failure')]
+    m.task_done('t1')
+    acts = m.on_failure(100.0, IDLE, 't1', loaded=True)
+    assert [a.detail for a in acts if a.event == FAILURE] == ['retry_in_10s']
