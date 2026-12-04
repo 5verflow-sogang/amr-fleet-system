@@ -90,6 +90,7 @@ class ExceptionConfig:
     retry_max_s: float = 60.0
     # 같은 짐 실은 작업이 이만큼 실패하면 직원 호출 한 번 (자리에 닿아 장부가 지워져도 세는 수). 0이면 끈다.
     # 하역 자리에서 빨리 실패를 되풀이하면 막힌 시간(call_s)이 쌓이지 않아 호출 없이 10 s마다 조용히 다시 내던 고리 (12/4)
+    # 짐을 안 실은 주문도 같은 수로 센다 (로봇이 바뀌어도 이어 셈: 빈 주문은 버리지 않고 큐로 돌기 때문)
     loaded_fail_call_n: int = 3
     # 일이 없어진 로봇의 에피소드를 닫기까지 [s] (넘기기 취소 → 서버 복귀 사이 잠깐 빈 것은 같은 에피소드)
     done_grace_s: float = 5.0
@@ -334,14 +335,17 @@ class ExceptionManager:
                 out.append(self._action(snap, ep, now, FAILURE, HOLD, task_id=task_id, detail='needs_staff'))
         else:
             out.append(self._action(snap, ep, now, FAILURE, REQUEUE, task_id=task_id, detail='unloaded'))
+            # 빈 주문은 로봇이 바뀌며 큐로 돈다: 로봇과 상관없이 작업 실패 수로 센다 (실은 작업의 total과 같은 장부, 로봇 '')
+            total = self._count_fail(self._total_fails, task_id, '')
         out += self._maybe_call(now, snap, ep, task_id=task_id)
-        if (loaded and cfg.loaded_fail_call_n > 0 and total >= cfg.loaded_fail_call_n
+        if (cfg.loaded_fail_call_n > 0 and total >= cfg.loaded_fail_call_n
                 and task_id not in self._fail_called and task_id not in self._called_tasks and not ep.called
                 and not (self._blocks.get(task_id) and self._blocks[task_id].called)):
             self._fail_called.add(task_id)
             self._called_tasks.add(task_id)
             ep.called = True
-            self._blocks[task_id].called = True
+            if task_id in self._blocks:
+                self._blocks[task_id].called = True
             self.staff_calls += 1
             out.append(self._action(snap, ep, now, STAFF_CALL, CALL, task_id=task_id, detail='repeated_failure'))
         return out

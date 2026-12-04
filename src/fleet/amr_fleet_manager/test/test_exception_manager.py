@@ -648,3 +648,24 @@ def test_another_robot_that_keeps_failing_the_task_can_call_staff_again():
     for t in (50.0, 55.0, 60.0):
         calls += _fail_at(m, t, (0.0, 0.0), rid='amr_02')[1]
     assert len(calls) == 2                                         # B 몫 호출 (작업이 60 s 넘게 막혀 timeout으로 나감)
+
+
+def test_unloaded_order_is_never_dropped_and_its_third_failure_calls_staff_once():
+    # 12/4 §8: 짐 안 실은 주문이 두 번 실패하면 FAILED로 사라졌다 (손님이 주문한 음식이 안 감, 사람이 다시 넣어야 함).
+    # 주문은 큐로 계속 돌고, 로봇이 바뀌어도 이어 센 3번째 실패에 직원을 한 번 부른다
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, failed_retries=1))
+    m = ExceptionManager(ON)
+    d.add_task(task('t1', (5.0, 0.0)))
+    calls = []
+    for i, rid in enumerate(['amr_01', 'amr_02', 'amr_03', 'amr_04']):
+        t = 10.0 * i
+        d.update_robot(robot(rid, (4.0, 0.0)), '', t)
+        [c] = [c for c in d.assign(t)[0] if c.task_id == 't1']
+        assert c.robot_id == rid
+        d.on_status('t1', rid, STATE_IN_PROGRESS, now=t + 1.0, phase='move_to_pickup')
+        d.on_status('t1', rid, STATE_FAILED, now=t + 2.0, phase='move_to_pickup')
+        assert d.tasks['t1'].state == STATE_PENDING                # 주문은 사라지지 않는다
+        acts = m.on_failure(t + 2.0, robot_snap(rid, (4.0, 0.0), task_id=''), 't1', loaded=False)
+        calls += [a.detail for a in acts if a.event == STAFF_CALL]
+        d.update_robot(robot(rid, (40.0, 40.0)), '', t + 3.0)     # 실패한 로봇은 멀리 (대기 자리로)
+    assert calls == ['repeated_failure']

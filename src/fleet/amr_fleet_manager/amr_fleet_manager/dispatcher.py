@@ -661,8 +661,9 @@ class Dispatcher:
         - 서버가 낸 충전·복귀: 다시 내지 않고 실패로 남긴다 (복귀 실패는 아래 갇힘 격리로 이어진다)
         - 짐을 실은 작업: 그 로봇에게 붙잡아 둔다(retry_robot + held). 로봇은 다른 일을 받지 않고 그 자리에서 기다린다.
           예외 관리가 다시 내기 간격(10→60 s)·직원 확인·로봇 옮겨짐에 release_hold로 풀면 같은 로봇에게 새 번호로 다시 간다
-        - 짐을 안 실은 작업: failed_retries 안이면 큐로 되돌리고, 그 로봇은 움직일 때까지 일반 작업을 주지 않는다
-          (안 움직이는 로봇 취소와 같은 _proving·대기 자리 복귀, 대기 자리가 없으면 격리). 넘으면 실패로 남긴다
+        - 짐을 안 실은 작업: 큐로 되돌리고(손님 주문은 버리지 않는다, failed_retries는 예외 관리를 끈 때만), 그 로봇은
+          움직일 때까지 일반 작업을 주지 않는다 (안 움직이는 로봇 취소와 같은 _proving·대기 자리 복귀, 대기 자리가 없으면
+          격리). 같은 주문이 되풀이 실패하면 예외 관리가 직원을 한 번 부른다 (12/4: 두 번째 실패에 FAILED로 주문이 사라졌다)
         """
         if task.for_robot:
             task.state = STATE_FAILED
@@ -675,12 +676,9 @@ class Dispatcher:
             task.retry_robot = robot_id
             task.held = True
             return
-        if task.failures <= self.config.failed_retries:
-            task.state = STATE_PENDING
-            task.assignee = ''
-            task.assignment_id = 0
-        else:
-            task.state = STATE_FAILED
+        task.state = STATE_PENDING
+        task.assignee = ''
+        task.assignment_id = 0
         robot = self.robots.get(robot_id)
         if robot is not None:
             self._still.pop(robot_id, None)
