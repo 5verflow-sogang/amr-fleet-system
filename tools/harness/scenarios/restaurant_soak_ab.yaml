@@ -30,7 +30,9 @@ params:
   # 안 비키는 손님 섞기 (12/3 v3 목표 문장: 직원 호출 수를 잰다). 비우면 손님 파일 그대로(모두 3 s 기다리다 비킴).
   # 예: params="guest_yield=routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
   #   announce = 로봇 알림을 3 m 안에서 들어야 비킴, never:150 = 로봇 앞에서 150 s 버팀 (60 s 직원 호출 뒤 직원이 와 안내한 셈)
-  guest_yield: ""
+  # 12/5 기본 = 12/3 목표 문장 섞기 (B-v3 맥 운용판 900 s에서 돎): 알림 들어야 비킴 3명, 150 s 버팀 2명, 나머지 5명 3 s 뒤 비킴.
+  # 값에 '='가 있어 GCP 워크플로 params로는 못 넘긴다(값 정규식) → 기본값으로 둔다. 끄려면 로컬에서 --set guest_yield=
+  guest_yield: "routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
   # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
   localization: amcl
   tracking: "true"
