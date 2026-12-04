@@ -135,7 +135,7 @@ def generate_launch_description():
             description='손님 몇 명의 비키기를 바꾼다: id=patience|announce|never[:stubborn_s], 쉼표로 구분 '
                         '(예: routine_03=announce,routine_07=never:120). 비우면 yaml 그대로'),
         DeclareLaunchArgument(
-            'natural_facing', default_value='true',
+            'natural_facing', default_value='false',
             description='손님(type customer) 몸 방향을 사람처럼 (amr_gazebo.guest_facing, 궤적은 그대로). false면 예전 body_twist'),
         DeclareLaunchArgument(
             'guest_look', default_value='mesh',

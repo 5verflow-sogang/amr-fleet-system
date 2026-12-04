@@ -59,7 +59,7 @@ class DynamicObstacles(Node):
         # 손님 몇 명의 비키기를 바꾼다 (obstacle_motion yield_on): 'routine_03=announce,routine_07=never:120'. 비우면 yaml 그대로
         yield_overrides = parse_yield_overrides(self.declare_parameter('yield_overrides', '').value)
         # 손님(type customer) 몸 방향을 사람처럼 (amr_gazebo.guest_facing: 겉모습만, 궤적은 그대로). 끄면 예전 body_twist
-        natural_facing = bool(self.declare_parameter('natural_facing', True).value)
+        natural_facing = bool(self.declare_parameter('natural_facing', False).value)
         # 앉은 손님 몸을 이만큼 [m] 내린다 (guest_look actor: actor 시스템이 앉음을 안다). 0이면 안 내림
         self._seated_dip = float(self.declare_parameter('seated_dip_m', 0.0).value)
 
