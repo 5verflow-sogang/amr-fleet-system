@@ -106,7 +106,10 @@ const WS = query.get('ws') || `ws://${location.hostname || 'localhost'}:${locati
 // 매장 (amr_fleet_manager/config/kiosk_restaurant.yaml stalls와 같은 차례·이름)
 const STALLS = [['stall_6', '중식'], ['stall_5', '일식'], ['stall_1', '한식'], ['stall_2', '분식'], ['stall_3', '양식'], ['stall_4', '카페']];
 const MAX_STALLS = 3;
+const STALE_MS = 3500;     // 상태가 이만큼 안 오면 노드가 없는 것으로 본다 (마지막 상태는 rosbridge에 남아 있어 '주문 가능'으로 속는다)
+const REPLY_MS = 5000;     // 주문 결과가 이만큼 안 오면 실패로 알린다
 const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const tableName = id => {
   if (/^t\d\d$/.test(id)) return `${Number(id.slice(1))}번 테이블`;
   if (/^L\d\d$/.test(id)) return `6인석 L${Number(id.slice(1))}`;
@@ -139,7 +142,8 @@ const RESULT = {
   invalid: '요청을 보낼 수 없어요 · 직원을 불러 주세요',
 };
 
-let sock = null, connected = false, status = null, picked = [], toast = null;
+let sock = null, connected = false, status = null, statusAt = 0, picked = [], toast = null;
+let waitingOrder = null;         // { rid, at } 주문 결과를 기다리는 중 (장바구니는 accepted 뒤에 비운다)
 const mine = new Set();          // 이 화면이 보낸 request_id (결과 알림)
 const shown = new Set();
 const sent = [];
@@ -154,15 +158,20 @@ function request(kind, extra = {}) {
   const rid = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
   mine.add(rid);
   publish({ request_id: rid, table: TABLE, kind, ...extra });
-  return true;
+  return rid;
 }
 function showToast(text, bad = false) { toast = { text, bad, until: Date.now() + 3500 }; render(); }
 
 function onStatus(s) {
   status = s;
+  statusAt = Date.now();
   for (const r of s.results || []) {
     if (!mine.has(r.request_id) || shown.has(r.request_id)) continue;
     shown.add(r.request_id);
+    if (waitingOrder?.rid === r.request_id) {
+      if (r.code === 'accepted' || r.code === 'duplicate') picked = [];
+      waitingOrder = null;
+    }
     const t = RESULT[r.code];
     showToast(typeof t === 'string' ? t : (t?.[r.kind]?.(r) ?? r.code), r.code !== 'accepted' && r.code !== 'duplicate');
   }
@@ -171,7 +180,12 @@ function onStatus(s) {
 
 function render() {
   $('title').textContent = tableName(TABLE);
-  const serverOk = connected && status?.server !== false;
+  if (waitingOrder && Date.now() - waitingOrder.at > REPLY_MS) {
+    waitingOrder = null;
+    toast = { text: '주문이 전달되지 않았어요 · 다시 눌러 주세요', bad: true, until: Date.now() + 5000 };
+  }
+  const fresh = Date.now() - statusAt < STALE_MS;
+  const serverOk = connected && fresh && status?.server === true;
   $('conn').textContent = !connected ? '연결 끊김 · 다시 연결 중' : serverOk ? '주문 가능' : '주문 준비 중';
   $('conn').className = 'conn' + (serverOk ? '' : ' bad');
   $('menu').innerHTML = STALLS.map(([id, name]) => {
@@ -181,7 +195,8 @@ function render() {
   $('cart').textContent = picked.length
     ? `${picked.map(id => STALLS.find(s => s[0] === id)[1]).join(' + ')} · 매장마다 로봇이 따로 와요`
     : `최대 ${MAX_STALLS}곳까지 고를 수 있어요`;
-  $('order').disabled = !picked.length || !serverOk;
+  $('order').disabled = !picked.length || !serverOk || !!waitingOrder;
+  $('order').textContent = waitingOrder ? '주문 보내는 중…' : '주문하기';
 
   const mineT = status?.tables?.[TABLE] || { orders: [], staff_call: null };
   const orders = [...mineT.orders].reverse();
@@ -192,10 +207,10 @@ function render() {
       const [text, cls] = say(o.kind, it) || [it.stage, ''];
       const n = STEP[it.stage] ?? 0;
       const bars = [1, 2, 3, 4, 5].map(k => `<i class="${n >= k ? 'on' : ''}"></i>`).join('');
-      return `<div class="item"><div class="row"><span class="name">${o.kind === 'collect' ? '빈 그릇 회수' : it.name}</span>
-        <span class="msg ${cls}">${text}</span></div>${it.stage === 'failed' ? '' : `<div class="steps${it.stage === 'done' ? ' done' : ''}">${bars}</div>`}</div>`;
+      return `<div class="item"><div class="row"><span class="name">${o.kind === 'collect' ? '빈 그릇 회수' : esc(it.name)}</span>
+        <span class="msg ${cls}">${esc(text)}</span></div>${it.stage === 'failed' ? '' : `<div class="steps${it.stage === 'done' ? ' done' : ''}">${bars}</div>`}</div>`;
     }).join('');
-    return `<div class="order" data-order="${o.order_id}"><div class="top"><span>${o.kind === 'collect' ? '회수' : '주문'} ${o.order_id.slice(0, 4).toUpperCase()}</span></div>${items}</div>`;
+    return `<div class="order"><div class="top"><span>${o.kind === 'collect' ? '회수' : '주문'} ${esc(String(o.order_id).slice(0, 4).toUpperCase())}</span></div>${items}</div>`;
   }).join('') : '<div class="empty">아직 주문이 없어요</div>';
 
   // 손님이 지금 해야 할 일 하나 (도착한 음식 꺼내기, 회수 로봇에 그릇 올리기)
@@ -211,7 +226,7 @@ function render() {
   $('collect').disabled = !serverOk;
   $('staff').className = mineT.staff_call ? 'on' : '';
   $('staff').textContent = mineT.staff_call ? '직원을 불렀어요' : '직원 호출';
-  $('staff').disabled = !connected;
+  $('staff').disabled = !connected || !fresh;
 
   if (toast && Date.now() > toast.until) toast = null;
   $('toast').hidden = !toast;
@@ -229,7 +244,9 @@ $('menu').addEventListener('click', e => {
 });
 $('order').addEventListener('click', () => {
   if (!picked.length) return;
-  if (request('order', { stalls: picked })) { picked = []; render(); }
+  if (waitingOrder) return;
+  const rid = request('order', { stalls: picked });
+  if (rid) { waitingOrder = { rid, at: Date.now() }; render(); }
 });
 $('collect').addEventListener('click', () => request('collect'));
 $('staff').addEventListener('click', () => request('staff'));
@@ -251,7 +268,8 @@ function connect() {
   };
 }
 
-window.kioskTest = { feed: s => onStatus(s), sent, connect: () => { connected = true; render(); }, mine };
+window.kioskTest = { feed: s => onStatus(s), sent, connect: () => { connected = true; render(); }, mine,
+  pick: ids => { picked = [...ids]; render(); }, state: () => ({ picked: [...picked], waiting: !!waitingOrder }) };
 setInterval(render, 1000);
 render();
 connect();
