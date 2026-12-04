@@ -16,7 +16,7 @@
       - {at_s: 4, table: t05, kind: staff}
 
 scene.json: 요청 결과, 품목별 단계가 바뀐 시각(시뮬레이션 s, 키오스크가 서버를 찾은 때가 0), 판정
-(pass = 받은 주문·회수 품목이 모두 done, 실패 0). 하네스가 멈출 때까지 계속 남긴다.
+(pass = 받은 주문·회수 품목이 모두 done, 손님 화면 단계가 뒤로 간 적 0). 하네스가 멈출 때까지 계속 남긴다.
 """
 
 from __future__ import annotations
@@ -33,6 +33,13 @@ from pathlib import Path
 import yaml
 
 ROBOT_KINDS = ('order', 'collect')
+STAGES = ('received', 'assigned', 'loading', 'coming', 'arrived', 'done')   # amr_fleet_manager/kiosk.py
+
+
+def backward_steps(history: list) -> int:
+    """[[t, stage, robot], ...]에서 손님 화면 단계가 뒤로 간 횟수 (failed는 따로 센다)."""
+    ranks = [STAGES.index(h[1]) for h in history if h[1] in STAGES]
+    return sum(1 for a, b in zip(ranks, ranks[1:]) if b < a)
 
 
 def judge(requests: list[dict], results: dict, stages: dict) -> dict:
@@ -42,10 +49,12 @@ def judge(requests: list[dict], results: dict, stages: dict) -> dict:
     items = stages
     done = [t for t, s in items.items() if s['stage'] == 'done']
     failed = [t for t, s in items.items() if s['stage'] == 'failed']
+    backward = sum(backward_steps(s['history']) for s in items.values())
     return {
         'requests': len(robot_reqs), 'accepted': len(accepted), 'items': len(items), 'done': len(done),
-        'failed': len(failed),
-        'pass': bool(robot_reqs) and len(accepted) == len(robot_reqs) and bool(items) and len(done) == len(items),
+        'failed': len(failed), 'backward_steps': backward,
+        'pass': (bool(robot_reqs) and len(accepted) == len(robot_reqs) and bool(items) and len(done) == len(items)
+                 and backward == 0),
         'done_at_s': {t: s['history'][-1][0] for t, s in items.items() if s['stage'] == 'done'},
     }
 

@@ -16,3 +16,10 @@ params:
   record_video: "false"
   # 한식·카페가 같은 테이블이라 차례로 간다 + 회수 1건. 맥 RTF 약 0.3에서 실제 약 17분
   duration_s: 300
+# 정리: demo_restaurant 정리 + 장면이 강제로 죽었을 때 남은 키오스크 노드 (다음 반복에 노드가 둘이면 요청 하나가 주문 둘이 된다).
+# extends는 params만 합치므로 정리 목록 전체를 다시 적는다
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[c]pu_monitor.py" || true
+  - pkill -9 -f "[t]able_kiosk" || true
