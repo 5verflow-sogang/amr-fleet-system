@@ -27,6 +27,9 @@ params:
   localization: amcl
   tracking: "true"
   safety: "true"
+  # Nav2 서버를 로봇마다 프로세스 하나로 (5대에 추적·안전까지 켜면 프로세스가 많아 DDS 탐색이 실패해 켠다).
+  # false는 누수 진단용: 서버마다 프로세스가 나뉘어 mem_procs.csv에 planner·controller·bt_navigator가 따로 남는다 (2대로)
+  nav2_composition: "true"
   charging: "true"
   charge_low_percent: "30.0"
   min_in_service: "3"
@@ -51,7 +54,7 @@ processes:
       zone_client:={zone_client} zones_file:={zones_file} zone_stop_margin_m:=1.0
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
-      dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
+      dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:={nav2_composition}
       guest_keep_away_m:=1.2 guest_avoid_peers:=true
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
