@@ -79,6 +79,7 @@ ros2 topic echo /fleet/cctv_status --once              # 카메라별 프레임 
 tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set load=rush --label o_rush
 ```
 
+- 대치 양보(`traffic.standoff`, 12/4부터 식당에서도 켬)는 로봇 쪽 구역 클라이언트가 실행한다. 위 명령에 `zone_client:=true`와 구역 파일을 붙인다: 구역 허가 없이 쓰려면 빈 구역 파일(`experiments/restaurant_headon/zones_none.yaml`), 좁은 통로 허가까지 쓰려면 `config/zones_restaurant.yaml`. 안 붙이면 서버 양보 지시를 아무도 따르지 않는다.
 - 천장 CCTV는 녹화 카메라(`demo_cameras`)와 다른 모델(`cctv_cameras`)로 스폰해 녹화 하네스와 같이 써도 겹치지 않는다. 카메라마다 RTF가 떨어진다.
 - 카메라·인식이 끊기면 혼잡도는 그 구역을 unknown(보수 값 0.7)으로 계속 낸다. `congestion_source:=ground_truth`(기본)로 돌리면 예전 시연과 같다.
 - 탑뷰 카메라로는 사람이 거의 안 잡힌다 (amr_cctv_perception README 측정).
