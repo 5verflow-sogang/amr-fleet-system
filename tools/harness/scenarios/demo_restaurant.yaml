@@ -75,9 +75,10 @@ params:
   scene_script: ""
   scene_file: ""                                 # tools/harness/tasks/ 아래 장면 파일
   collect_priority: "200"
-  # Fleet 서버 설정 덮어쓰기 (system.launch fleet_params_file, #333). 비우면 fleet_manager.yaml 그대로 (aging 0.0).
-  # 장면 2 2막 켬: fleet_manager_restaurant.yaml (aging 1.667)
-  fleet_params: ""
+  # Fleet 서버 설정 덮어쓰기 (system.launch fleet_params_file, #333). 기본 = 시연 설정 (12/4 연우 결정, docs/runbook.md 푸드코트
+  # 명령과 같게): 식당(aging 1.667·대치 양보) 위에 수시 충전(opportunity, 85 % 밑 유휴면 충전, 최소 운영 2대).
+  # 옛 장면 수치(1-1·1-2·2a·2b·포스터, aging 0·legacy 충전)를 다시 내려면 --set fleet_params=fleet_manager.yaml
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
   # 좁은 통로 구역 허가: 지도에서 찾은 구역(amr_fleet_manager config/zones_restaurant.yaml)에 한 대씩 들어간다.
   # 기본 끔 - 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 (포스터 수치는 끔으로 쟀다)
   permit_zones: "false"

@@ -293,7 +293,8 @@ def test_scene11_runs_its_scene_script_and_on_off_is_cost_fn_only():
 def test_other_demo_scenes_keep_the_task_generator(name):
     procs = _demo_procs(name)
     assert 'task_generator' in procs and 'scene' not in procs
-    assert not any(arg.startswith('fleet_params_file:=') for arg in _stack_launch_args(procs))
+    # 시연 설정 그대로 (12/4 연우 결정, docs/runbook.md 푸드코트 명령과 같게): 식당 aging·대치 양보 + 수시 충전
+    assert 'fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml' in _stack_launch_args(procs)
 
 
 def test_restaurant_soak_mppi_records_mppi_measurement_topics():
