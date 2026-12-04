@@ -62,6 +62,12 @@ RESTAURANT_BAND_HYSTERESIS = 0.03
 # 취소(최대 3 s × 2 = 6 s)보다 뒤로 미룬다 - 사다리가 안 돌 때의 마지막 받침. 관제 갇힘(stall_s 60 s)보다는 먼저.
 # 이 시계는 정상 대기(손님 앞 등)도 세어 55 s마다 BT가 지역 costmap을 한 번 지울 수 있다 (사람 층은 다음 트랙으로 바로 다시 그린다)
 RESTAURANT_PROGRESS_TIME_ALLOWANCE = 55.0
+# 식당 도착 허용 거리 [m] (goal_checker xy_goal_tolerance, 원본 0.25). 12/4 소크 6판 근처 멈춤 30번: 매장 카운터·테이블 앞
+# 0.25~0.40 m(추정 위치)에서 MPPI가 더 못 다가가 사다리가 3 s마다 풀기를 냈다(한 번에 약 20 s, L04는 370 s 서서 직원 호출 —
+# 실제 거리 0.245 m인데 추정 위치로 0.31 m). 정차 자리는 테이블·카운터에서 0.34 m라 키운 몸 여유를 쓰며 마지막을 기어 들어가야 한다.
+# 0.35면 30번 중 26번을 그 자리에서 도착으로 친다. 더 넓히면(0.5) 목표 방향 맞추기가 위치보다 먼저 와 등 뒤 목표에서 섰다(12/3 integ1).
+# shim forward_sampling_distance·GoalAngleCritic 시작 거리도 이 값을 쓴다 (위치 먼저, 방향은 나중이 같은 거리에서 바뀐다)
+RESTAURANT_GOAL_XY_TOLERANCE = 0.35
 # 식당 NavigateToPose BT (amr_bringup share/behavior_trees). 바깥 복구는 지역 costmap 지우기 + 1 s 대기뿐: 회전·후진·5 s 대기는
 # 사다리 풀기와 겹쳐 뺐다 (파일 머리말). 그래서 progress checker 55 s가 사다리 중에 와도 움직임 명령이 끼어들지 않는다
 RESTAURANT_BT_XML = 'restaurant_navigate_to_pose.xml'
@@ -113,7 +119,7 @@ def restaurant_local_inflation_radius(resolution: float) -> float:
 
 # --- 목표 방향 맞추기 (nav2_rotation_shim_controller, Humble 1.1.20에 rotate_to_goal_heading 있음) ---
 # 12/2 측정: 정지 시간 90 %가 매장 픽업 자리에서 마지막 방향 맞추기 중 MPPI가 조금씩 전진해 안전 띠에 막힌 것.
-# MPPI는 vx_min 0이라 제자리 회전 대신 앞으로 조금 가며 돈다. shim은 xy 허용(goal_checker 0.25 m) 안에 들면 선속도 0으로
+# MPPI는 vx_min 0이라 제자리 회전 대신 앞으로 조금 가며 돈다. shim은 xy 허용(goal_checker, 식당 0.35 m) 안에 들면 선속도 0으로
 # 목표 방향까지 돈다(나머지는 MPPI 그대로). 그래서 MPPI GoalAngleCritic도 그 안에서만 켠다(위치 먼저, 방향은 나중).
 # 회전 속도 w: 도착 판정(yaw 허용 안) 뒤에도 반응 t 동안 돌고, 평활기가 회전 가속으로 세우며 더 돈다.
 #   더 돈 각 = w·t + w²/(2·회전 가속). 허용 끝(+tol)에서 판정돼도 반대편 끝(−tol) 안에 멈추려면 더 돈 각 ≤ 2·tol
@@ -299,7 +305,7 @@ def restaurant_people_layer(base_plugins: list) -> dict:
 
 
 def profile_overrides(nav2_params: dict, profile: str) -> dict:
-    """{'global_costmap', 'local_costmap', 'MPPI', 'progress_checker', 'velocity_smoother'}에 덮어쓸 키만.
+    """{'global_costmap', 'local_costmap', 'MPPI', 'progress_checker', 'general_goal_checker', 'velocity_smoother'}에 덮어쓸 키만.
 
     warehouse면 빈 dict. 식당 값 중 창·장애물 거리·prune_distance는 restaurant_mppi_window()가 원본에서 계산한다.
     """
@@ -334,7 +340,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     # critic 팽창 값은 실제로 뜨는 local_costmap 값(원본 yaml + 이 프로필 오버레이를 합친 것)에서 읽는다.
     # 원본만 읽으면 프로필이 inflation_layer를 바꿀 때 critic이 옛 값으로 비용을 거리로 되돌린다
     local_inflation = _deep_update(base_local['inflation_layer'], local.get('inflation_layer', {}))
-    goal_checker = controller['general_goal_checker']
+    goal_checker = {**controller['general_goal_checker'], 'xy_goal_tolerance': RESTAURANT_GOAL_XY_TOLERANCE}
     return {
         # 전역 costmap은 지도 전체라 창·거리는 그대로 둔다
         'global_costmap': global_costmap,
@@ -381,6 +387,7 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
         },
         # 진행 실패는 진행 감시 사다리 뒤 (RESTAURANT_PROGRESS_TIME_ALLOWANCE). 반경 0.5 m는 원본 그대로
         'progress_checker': {'movement_time_allowance': RESTAURANT_PROGRESS_TIME_ALLOWANCE},
+        'general_goal_checker': {'xy_goal_tolerance': RESTAURANT_GOAL_XY_TOLERANCE},
         # 평활기 속도 한계 = MPPI 한계 (평활기가 MPPI보다 빠듯하면 MPPI가 낸 궤적과 실제 움직임이 어긋난다), 가속 = 원본 a·회전 가속
         'velocity_smoother': {
             'max_velocity': [RESTAURANT_MAX_V, 0.0, float(mppi['wz_max'])],
@@ -543,8 +550,9 @@ def build_overrides(
         'FollowPath': controller_config,
         'odom_topic': odom_topic,
     }
-    if 'progress_checker' in profile_over:
-        controller_over['progress_checker'] = profile_over['progress_checker']
+    for key in ('progress_checker', 'general_goal_checker'):
+        if key in profile_over:
+            controller_over[key] = profile_over[key]
     overrides = {
         'controller_server': {'ros__parameters': controller_over},
         'planner_server': {'ros__parameters': planner_profile_overrides(nav2_params, profile, planner)},

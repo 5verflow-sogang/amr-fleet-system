@@ -462,7 +462,7 @@ controller_server:
         enabled: true
         cost_power: 1
         cost_weight: 3.0
-        threshold_to_consider: 0.5  # 식당은 nav2_profile.py가 goal_checker xy 허용(0.25)으로 바꾼다 (shim 회전과 같은 시작점)
+        threshold_to_consider: 0.5  # 식당은 nav2_profile.py가 goal_checker xy 허용(식당 RESTAURANT_GOAL_XY_TOLERANCE 0.35)으로 바꾼다 (shim 회전과 같은 시작점)
       PreferForwardCritic:
         enabled: true
         cost_power: 1
