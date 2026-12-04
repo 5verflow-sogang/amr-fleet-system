@@ -1720,6 +1720,9 @@ class Dispatcher:
             return {}
         leaving = self._return_after | {t.for_robot for t in self.tasks.values()
                                         if t.for_robot and not t.assignee and t.state == STATE_PENDING}
+        # 짐 실은 재시도를 기다리는 로봇은 비키지 않는다(복귀를 안 낸다, _reserved): 실패 보고가 _return_after에 넣어도
+        # "곧 비킬 로봇"으로 빼면 그 자리(테이블 앞)로 다른 작업이 와 앞 로봇을 민다 (상태표 §7-3, 12/4)
+        leaving -= self._loaded_retry_robots()
         return {rid: r.info.xy for rid, r in self.robots.items()
                 if not r.task_id and now - r.last_seen <= self.config.robot_timeout_s
                 and (rid in self._stuck_at or rid not in leaving)}
@@ -1825,6 +1828,11 @@ class Dispatcher:
         """
         return self._charge_reserved() | {t.retry_robot for t in self.tasks.values()
                                           if t.retry_robot and not t.assignee and t.state == STATE_PENDING}
+
+    def _loaded_retry_robots(self) -> set[str]:
+        """짐을 실은 채 실패해 같은 작업의 재시도를 기다리는 로봇."""
+        return {t.retry_robot for t in self.tasks.values()
+                if t.retry_robot and not t.assignee and t.state == STATE_PENDING}
 
     def _charge_reserved(self) -> set[str]:
         """아직 보내지 않은 충전 작업이 기다리는 로봇, 인터럽트로 충전하러 갈 로봇.
@@ -1979,6 +1987,10 @@ class Dispatcher:
             return queued
         taken = [xy for t in self.tasks.values() if t.assignee and t.state not in FINISHED
                  for xy in self._held_stations(t)]
+        # 짐 실은 재시도를 기다리는 작업도 하역 자리를 쥔다: 실패와 다시 내기 사이(10~60 s)에 같은 테이블 주문이
+        # 다른 로봇에 나가 그 앞에 선 로봇과 겹치지 않게 (상태표 §7-5, 12/4)
+        taken += [t.info.dropoff_xy for t in self.tasks.values()
+                  if t.retry_robot and not t.assignee and t.state == STATE_PENDING and t.info.dropoff_xy is not None]
         allowed = set()
         for info in sort_by_priority(queued, aging):
             mine = _stations(info)

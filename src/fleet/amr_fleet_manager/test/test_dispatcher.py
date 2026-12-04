@@ -2392,6 +2392,17 @@ def test_loaded_retry_waits_while_its_robot_cannot_take_work_and_goes_once_it_re
     assert [(c.robot_id, c.task_id) for c in d.assign(70.0)[0]] == [('amr_01', 't1')]
 
 
+def test_robot_waiting_for_its_loaded_retry_keeps_its_table_and_its_spot():
+    # 12/4 상태표 §7-3·7-5: 짐 실은 로봇이 실패하고 다시 내기를 기다리는 동안(10~60 s) 그 테이블 주문을 다른 로봇에
+    # 주거나, 그 로봇을 "곧 비킬 로봇"으로 봐 그 자리로 다른 작업을 보내면 앞 로봇을 민다
+    d = make(station_clearance_m=1.0, standing_radius_m=0.5)
+    _loaded_failure(d)
+    d._return_after.add('amr_01')                                  # 실패 보고가 복귀 대상으로 넣은 상태
+    assert 'amr_01' in d._standing(3.0)
+    d.add_task(task('t2', (0.0, 1.5), created=3.0))
+    assert 't2' not in [i.task_id for i in d._station_free([d.tasks['t2'].info])]
+
+
 def test_loaded_retry_can_be_turned_off():
     d = make(retry_loaded_on_same_robot=False)
     _loaded_failure(d)
