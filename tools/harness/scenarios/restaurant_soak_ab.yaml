@@ -34,7 +34,12 @@ params:
   safety: "true"
   charging: "true"
   charge_low_percent: "30.0"
-  min_in_service: "3"
+  # 충전 정책 (12/4 설계 ~/Downloads/주행설계_1202/충전정책_식당_1204.md): 놀 때 충전기에서 채우는 수시 충전(opportunity)
+  # 프로필을 얹는다. 그 전 판들은 이 줄이 없어 기본값 legacy(30 % 밑 놀 때만)로 돌았다 — 고른 게 아니라 물려받은 값.
+  # legacy 기준선은 --set fleet_params= --set min_in_service=3
+  fleet_params: fleet_manager_foodcourt.yaml
+  # 비우면 프로필 값(2, 수요 추정 + 예비 1대가 올림). legacy 판은 3
+  min_in_service: ""
   # 로봇별 시작 배터리 (amr_bt config 파일). 충전 흐름 확인은 amr_bt_battery_charge_check.yaml (12/3)
   bt_params: amr_bt_battery_soak.yaml
   # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (Fleet 서버 기본값 그대로, 끄려면 0). 11/30 실행은 이 둘이 없어, 배달 뒤 테이블 앞에
@@ -63,6 +68,7 @@ processes:
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml bt_params_file:={bt_params}
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
+      fleet_params_file:={fleet_params}
       idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
