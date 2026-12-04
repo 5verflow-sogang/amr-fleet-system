@@ -16,6 +16,10 @@
 //  - aisle: 테이블 열 사이 폭 1.0 m 통로 x 7.95, y 3.6 → -2.6 (모든 자세가 몸 모양 검사)
 //  - crowd: 폭 1.5 m 통로 x 5.0, y 3.6 → -2.6 + 통로 가장자리에 손님 3명(반지름 0.2 m 원)
 //  - goal : aisle 통로를 y 1.0에서 멈추고 목표 방향이 경로와 90° (shim 제자리 회전 + MPPI 목표 근처)
+//  - route: 매장 앞 넓은 길 x 1.5 → -1.18 (y 3.7)에서 90° 꺾어 앉은 손님 열 사이 1.37 m 세로 통로로 y -2.6까지 (속도 측정)
+//
+// 속도(12/5): vx = 잰 주기마다 실제로 낸 선속도 분포. --accel a면 평활기처럼 실제 속도가 명령으로 가속 a [m/s²]까지만 따라가고,
+// --vcap v면 실제 속도를 v에서 자른다 (평활기 max_velocity). 둘 다 없으면(0) 명령을 그대로 적분한다(이전과 같음)
 
 #include <algorithm>
 #include <array>
@@ -130,11 +134,13 @@ Scene makeScene(const std::string & name)
   } else if (name == "crowd") {
     s.waypoints = {{5.0, 3.6}, {5.0, -2.6}};
     s.people = {{5.55, 1.8, 0.2}, {4.45, 0.2, 0.2}, {5.55, -1.4, 0.2}};
+  } else if (name == "route") {
+    s.waypoints = {{1.5, 3.7}, {-1.18, 3.7}, {-1.18, -2.6}};
   } else if (name == "goal") {
     s.waypoints = {{7.95, 3.6}, {7.95, 1.0}};
     s.goal_yaw_offset = M_PI / 2;
   } else {
-    throw std::runtime_error("장면 이름: open|aisle|crowd|goal - " + name);
+    throw std::runtime_error("장면 이름: open|aisle|crowd|goal|route - " + name);
   }
   return s;
 }
@@ -344,6 +350,8 @@ int main(int argc, char ** argv)
   bool scan_on = true;
   // 한 주기 시간 = 명령을 적분하는 간격 (controller_frequency의 역수, 드라이버가 넘긴다)
   double dt = 0.05;
+  double accel = 0.0;
+  double vcap = 0.0;
   for (std::size_t i = 1; i + 1 < args.size(); i += 2) {
     const std::string & k = args[i];
     const std::string & v = args[i + 1];
@@ -357,7 +365,7 @@ int main(int argc, char ** argv)
       k == "--dt")
     {
       dt = std::stod(v);
-    } else {
+    } else if (k == "--accel") {accel = std::stod(v);} else if (k == "--vcap") {vcap = std::stod(v);} else {
       std::cerr << "모르는 인자: " << k << "\n";
       return 2;
     }
@@ -440,6 +448,7 @@ int main(int argc, char ** argv)
   const double half_width = 0.2685;
   std::vector<double> clearance;
   std::vector<double> path_error;
+  std::vector<double> vx;
   double measured_travel = 0.0;
 
   sensor_msgs::msg::LaserScan scan;
@@ -521,13 +530,21 @@ int main(int argc, char ** argv)
       continue;
     }
     // 명령을 그대로 적분한 가짜 odom (평활기·지연 없음)
+    const double v_prev = speed.linear.x;
     speed = cmd.twist;
+    if (accel > 0.0) {
+      speed.linear.x = std::clamp(speed.linear.x, v_prev - accel * dt, v_prev + accel * dt);
+    }
+    if (vcap > 0.0) {
+      speed.linear.x = std::min(speed.linear.x, vcap);
+    }
     yaw += speed.angular.z * dt;
     x += speed.linear.x * std::cos(yaw) * dt;
     y += speed.linear.x * std::sin(yaw) * dt;
     travelled += std::abs(speed.linear.x) * dt;
     if (i >= warmup) {
       measured_travel += std::abs(speed.linear.x) * dt;
+      vx.push_back(speed.linear.x);
       clearance.push_back(bodyClearance(grid, x, y, yaw, half_length, half_width));
       path_error.push_back(pathError(path, x, y));
     }
@@ -556,10 +573,11 @@ int main(int argc, char ** argv)
     "{\"scene\": \"%s\", \"controller\": \"%s\", \"cycles\": %d, \"dt\": %.4f, \"wall_ms\": %s, "
     "\"cpu_ms\": %s, \"scan_cb_ms\": %s, \"fails\": %d, \"goals\": %d, \"restarts\": %d, \"travelled_m\": %.2f, "
     "\"mean_speed\": %.3f, \"clearance_min\": %.3f, \"clearance_p5\": %.3f, \"below_margin_frac\": %.4f, "
-    "\"path_error\": %s}\n",
+    "\"path_error\": %s, \"vx\": %s}\n",
     scene_name.c_str(), controller_type.c_str(), cycles, dt, statsJson(stats(wall)).c_str(),
     statsJson(stats(cpu)).c_str(), statsJson(stats(scan_cb)).c_str(), fails, goals, restarts, travelled,
-    measured_travel / (cycles * dt), clear_min, clear_p5, below_margin, statsJson(stats(path_error)).c_str());
+    measured_travel / (cycles * dt), clear_min, clear_p5, below_margin, statsJson(stats(path_error)).c_str(),
+    statsJson(stats(vx)).c_str());
   std::fflush(stdout);
 
   controller->deactivate();

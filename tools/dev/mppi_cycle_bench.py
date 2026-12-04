@@ -155,6 +155,15 @@ VARIANTS = {
     'no_shim': ('회전 shim 없이 MPPI만', _no_shim),
     'before_1202': ('12/2 측정 때 (shim·몸 검사·SafetyBand 없음)', _all(_no_shim, _nav2_obstacles, _circle,
                                                               _no_safety_band)),
+    # 순항 속도 (12/5 영상 느림): 최고 0.8인데 0.5~0.6에서 머무는 원인 나누기. --accel 1.0 --vcap 0.8로 평활기를 흉내 낸다
+    'gamma0': ('MPPI gamma 0 (제어 비용 항 끔)', _set(['gamma'], 0.0)),
+    'std0.1': ('vx_std 0.1 (샘플 잡음 절반)', _set(['vx_std'], 0.1)),
+    'std0.3': ('vx_std 0.3 (샘플 잡음 1.5배)', _set(['vx_std'], 0.3)),
+    'pf7': ('PathFollowCritic 가중치 7', _set(['PathFollowCritic', 'cost_weight'], 7.0)),
+    'pf8': ('PathFollowCritic 가중치 8', _set(['PathFollowCritic', 'cost_weight'], 8.0)),
+    'pf10': ('PathFollowCritic 가중치 10', _set(['PathFollowCritic', 'cost_weight'], 10.0)),
+    'align7': ('PathAlignCritic 가중치 7', _set(['PathAlignCritic', 'cost_weight'], 7.0)),
+    'vx1.0': ('MPPI vx_max 1.0 (실제 상한은 --vcap)', _set(['vx_max'], 1.0)),
 }
 
 
@@ -200,7 +209,7 @@ def map_info():
     }
 
 
-def run_one(bench, variant, scene, cycles, warmup, info):
+def run_one(bench, variant, scene, cycles, warmup, info, accel=0.0, vcap=0.0):
     cfg = base_config()
     VARIANTS[variant][1](cfg)
     with tempfile.NamedTemporaryFile('w', suffix='.yaml', delete=False) as tmp:
@@ -209,6 +218,7 @@ def run_one(bench, variant, scene, cycles, warmup, info):
     cmd = [bench, '--scene', scene, '--map', info['pgm'], '--resolution', str(info['resolution']),
            '--origin-x', str(info['origin'][0]), '--origin-y', str(info['origin'][1]),
            '--cycles', str(cycles), '--warmup', str(warmup), '--dt', repr(1.0 / cfg['controller_frequency']),
+           '--accel', repr(accel), '--vcap', repr(vcap),
            '--ros-args', '--params-file', params, '--log-level', 'error']
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
@@ -225,14 +235,15 @@ def run_one(bench, variant, scene, cycles, warmup, info):
 def table(results):
     """CPU 코어 % = 한 주기 CPU 평균 × 주기 수(초당) - 로봇 하나의 제어 스레드가 코어 하나를 얼마나 쓰는가"""
     rows = ['| 변형 | 장면 | CPU 평균 ms | CPU p95 ms | 벽시계 p95 ms | 코어 % | 평균 속도 m/s | 몸–장애물 최소 m '
-            '| 여유 0.10 안 비율 | 경로 오차 평균 m | 도착/실패 |',
-            '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |']
+            '| 여유 0.10 안 비율 | 경로 오차 평균 m | 도착/실패 | vx p50 / p95 m/s |',
+            '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |']
     for r in results:
         core = r['cpu_ms']['mean'] / (r['dt'] * 1000.0) * 100.0
         rows.append(
             f"| {r['variant']} | {r['scene']} | {r['cpu_ms']['mean']:.1f} | {r['cpu_ms']['p95']:.1f} | "
             f"{r['wall_ms']['p95']:.1f} | {core:.0f} | {r['mean_speed']:.2f} | {r['clearance_min']:.3f} | "
-            f"{r['below_margin_frac']:.3f} | {r['path_error']['mean']:.3f} | {r['goals']}/{r['fails']} |")
+            f"{r['below_margin_frac']:.3f} | {r['path_error']['mean']:.3f} | {r['goals']}/{r['fails']} | "
+            f"{r.get('vx', {}).get('p50', 0):.2f} / {r.get('vx', {}).get('p95', 0):.2f} |")
     return '\n'.join(rows)
 
 
@@ -240,10 +251,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--bench', default=os.path.join(REPO, 'build', 'amr_nav2_plugins', 'mppi_cycle_bench'))
     ap.add_argument('--variants', default='base', help='쉼표로, 또는 all. 이름: ' + ', '.join(VARIANTS))
-    ap.add_argument('--scenes', default='aisle', help='open,aisle,crowd,goal')
+    ap.add_argument('--scenes', default='aisle', help='open,aisle,crowd,goal,route')
     ap.add_argument('--cycles', type=int, default=300)
     ap.add_argument('--warmup', type=int, default=30)
     ap.add_argument('--out', help='JSON 줄을 덧붙일 파일')
+    ap.add_argument('--accel', type=float, default=0.0, help='실제 속도 가속 한계 [m/s²] (평활기 흉내, 0이면 명령 그대로)')
+    ap.add_argument('--vcap', type=float, default=0.0, help='실제 속도 상한 [m/s] (평활기 max_velocity 흉내, 0이면 없음)')
     args = ap.parse_args()
     variants = list(VARIANTS) if args.variants == 'all' else args.variants.split(',')
     for v in variants:
@@ -253,7 +266,7 @@ def main():
     results = []
     for v in variants:
         for scene in args.scenes.split(','):
-            r = run_one(args.bench, v, scene, args.cycles, args.warmup, info)
+            r = run_one(args.bench, v, scene, args.cycles, args.warmup, info, args.accel, args.vcap)
             results.append(r)
             print(json.dumps(r, ensure_ascii=False), flush=True)
             if args.out:
