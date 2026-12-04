@@ -1,0 +1,38 @@
+# 식당 시연 3 충전 스케줄링 (tools/harness/demo_scene.py 장면 파일, 하네스 demo_s3). 12/5 지금 스택으로 다시 짬.
+# 이야기: 한가한 때(처음 90 s, 작업 없음) → 점심 몰림(0초부터 배달 10건, 9 s 간격) → 몰림 뒤 4건.
+# 시작 배터리 1·2호 30.8 %, 3·4·5호 90 % 이상 (amr_bt_battery_demo_s3.yaml). 요청 시각·작업·자리는 켬/끔 같다. 배정은 실제 Fleet 서버.
+# 기대:
+#   켬 (수시 충전 opportunity, fleet_manager_foodcourt.yaml): 한가할 때 1·2호가 85 % 밑이라 충전기로 가서 0.5 %/s로 채운다.
+#       몰림 주문이 대기하면 수시 충전을 취소하고(35 % 이상) 5대가 모두 배달 → 몰림 내내 홀 5대.
+#   끔 (예전 legacy, 30 % 밑에서 놀 때만): 한가할 때 아무도 충전 안 함. 몰림에서 1·2호가 배달 두세 건 뒤 30 % 밑 →
+#       몰림 한가운데 필수 충전으로 빠져 약 140 s(30 → 100 %) 동안 홀 3대 → 주문 대기가 길어진다.
+# 자리: 손님이 자주 지나는 테이블(t06·t07·t08·t11·t12·t13)과 부스는 안 쓴다 (demo_s2a 머리말 11/9 녹화). 매장이 6곳이라 같은
+#   매장을 다시 쓰고, 앞 작업이 안 끝났으면 서버 큐에서 기다리는 것이 의도라 시작할 때 자리 겹침 확인을 끈다
+station_check: false
+steps:
+  # 한가한 90 s: 작업 없음 (가장 가까운 1호가 배달을 받아 배터리를 미리 쓰면 끔에서도 몰림 전에 30 % 밑 → 차이 사라짐)
+  - name: rush
+    t0: true
+    gap_s: 9.0
+    after:
+      delay_s: 90
+    tasks:
+      - {id: s3_r01, type: delivery, pickup: stall_3, dropoff: t04}
+      - {id: s3_r02, type: delivery, pickup: stall_1, dropoff: t02}
+      - {id: s3_r03, type: delivery, pickup: stall_4, dropoff: t10}
+      - {id: s3_r04, type: delivery, pickup: stall_2, dropoff: t09}
+      - {id: s3_r05, type: delivery, pickup: stall_5, dropoff: t01}
+      - {id: s3_r06, type: delivery, pickup: stall_3, dropoff: t15}
+      - {id: s3_r07, type: delivery, pickup: stall_1, dropoff: t03}
+      - {id: s3_r08, type: delivery, pickup: stall_4, dropoff: t14}
+      - {id: s3_r09, type: delivery, pickup: stall_2, dropoff: t05}
+      - {id: s3_r10, type: delivery, pickup: stall_6, dropoff: t02}
+  - name: after_rush
+    gap_s: 10.0
+    after:
+      delay_s: 60
+    tasks:
+      - {id: s3_a1, type: delivery, pickup: stall_3, dropoff: t09}
+      - {id: s3_a2, type: delivery, pickup: stall_1, dropoff: t04}
+      - {id: s3_a3, type: delivery, pickup: stall_4, dropoff: t15}
+      - {id: s3_a4, type: delivery, pickup: stall_2, dropoff: t10}

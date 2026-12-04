@@ -1,0 +1,27 @@
+# 식당 시연 3 충전 스케줄링 (12/5 지금 스택으로 다시 짬, 연우 결정). 켬/끔은 충전 정책 하나만 다르다. 같은 seed로 같은 기종 슬롯 둘에서:
+#   tools/harness/gcp_run.sh demo_s3 -n 1 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml --label s3_on  --slot b1
+#   tools/harness/gcp_run.sh demo_s3 -n 1 --set fleet_params=fleet_manager_restaurant.yaml --label s3_off --slot b2
+# 켬 = 수시 충전(opportunity: 놀 때 85 % 밑이면 충전기에서 채우고, 주문이 밀리면 취소해 업무로), 끔 = 예전(legacy: 30 % 밑에서 놀 때만).
+# 둘 다 자동 충전 켬·필수 기준 30 %·최소 운영 2대, 식당 설정(aging·대치 양보) 같음. 장면·기대는 tasks/demo_s3.yaml 머리말.
+# 시작 배터리 1·2호 30.8 %, 3·4·5호 90 % 이상 (amr_bt amr_bt_battery_demo_s3.yaml). 손님은 식당 기본 일과 10명.
+# 길이: 한가 90 s + 몰림 81 s + 뒤 60 s + 4건 → 시뮬레이션 330 s. RTF 약 0.08(녹화 켬)이면 약 4100 s + 기동
+name: demo_s3
+extends: demo_restaurant
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
+packages: amr_bringup
+timeout_s: 7200
+params:
+  guests: dynamic_obstacles_restaurant_routine.yaml
+  task_generator: "false"
+  scene_script: python3 /repo/tools/harness/demo_scene.py
+  scene_file: demo_s3.yaml
+  # 켬: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml / 끔: fleet_manager_restaurant.yaml (워크플로는 이 파일 params만 받는다)
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+  bt_params: amr_bt_battery_demo_s3.yaml
+  charging: "true"
+  min_in_service: "2"
+  charge_low_percent: "30.0"
+  cameras: top
+  robot_camera: "false"
+  duration_s: 330
+  record_video: "true"

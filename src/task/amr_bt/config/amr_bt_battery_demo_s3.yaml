@@ -1,0 +1,26 @@
+# 식당 시연 3 충전 스케줄링 켬/끔 (하네스 demo_s3)용 시작 배터리 (amr_bt.yaml 위에 얹는다). 소모·충전 속도는 기본값 그대로
+# (이동 1 m당 0.05 %, 정지 0.002 %/s, 충전 0.5 %/s). 켬/끔 같다.
+# 1·2호는 필수 충전 기준(30 %) 바로 위 30.8 %: 기동·한가한 90 s 정지 소모(약 0.25 %) 뒤 몰림 시작 약 30.5 %, 몰림 첫 배달
+# (9~19 m, 0.5~1 %) 뒤 30 % 밑 → 끔은 몰림 한가운데 필수 충전. 33 %면 끔에서 몰림이 끝나도 30 % 위에 남아 차이가 사라진다
+# (12/5 새 눈 검토: 거리 추정 1호 몰림 2~3건 뒤에야 30 %, 2호는 못 넘음).
+# 3·4·5호는 수시 충전 기준(85 %) 위라 한가할 때도 충전하지 않는다 → 켬/끔 차이는 1·2호가 언제 충전하느냐 하나.
+/amr_01/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 30.8
+/amr_02/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 30.8
+/amr_03/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 95.0
+/amr_04/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 92.0
+/amr_05/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 90.0
