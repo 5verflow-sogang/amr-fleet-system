@@ -65,7 +65,7 @@ docker compose exec fleet bash -c 'source /ros2_ws/install/setup.bash && ros2 to
 ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
     robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml \
     map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' \
-    dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_peak.yaml \
+    dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_routine_peak.yaml \
     congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
     fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml \
     zone_client:=true zones_file:=/repo/experiments/restaurant_headon/zones_none.yaml
