@@ -198,8 +198,13 @@ class ExceptionManager:
         self._anchor: dict[str, tuple[tuple[float, float], float]] = {}
         self._episodes: dict[str, _Episode] = {}
         self._blocks: dict[str, _Block] = {}
-        # 짐 실은 작업별 실패 수 (작업이 끝날 때까지 지우지 않는다) · 그 수로 직원을 부른 작업
-        self._loaded_fails: dict[str, int] = {}
+        # 짐 실은 작업별 (로봇, 실패 수). gap은 다시 내기 간격용(정말 나아가면 처음부터), total은 직원 호출용(나아가도
+        # 이어 센다: 1 m 넘게 갔다 실패하는 고리도 잡는다). 작업 끝·직원 확인·다른 로봇이 맡으면 지운다
+        self._gap_fails: dict[str, tuple[str, int]] = {}
+        self._total_fails: dict[str, tuple[str, int]] = {}
+        # 이번 막힘에서 직원을 이미 부른 작업 (시간·실패 수 어느 쪽이든): 자리에 닿아 장부가 지워져도 또 부르지 않는다.
+        # 정말 나아가면(1 m) 새 막힘이라 지운다. 실패 수 호출은 작업당 한 번(_fail_called). 둘 다 직원 확인·작업 끝에 지운다
+        self._called_tasks: set[str] = set()
         self._fail_called: set[str] = set()
         self._holds: dict[str, _Hold] = {}
         self.staff_calls = 0
@@ -227,8 +232,7 @@ class ExceptionManager:
     def task_done(self, task_id: str) -> None:
         """작업이 끝났다 (완료·마지막 실패, 노드가 알린다): 작업 장부를 지운다."""
         self._blocks.pop(task_id, None)
-        self._loaded_fails.pop(task_id, None)
-        self._fail_called.discard(task_id)
+        self._forget_fails(task_id)
 
     def staff_ack(self, now: float, snap: RobotSnapshot) -> list[Action]:
         """직원 확인 (관제 화면·버튼). 붙잡은 작업이 있으면 새 번호로 다시 내고, 에피소드와 작업 장부를 새로 시작한다
@@ -245,7 +249,33 @@ class ExceptionManager:
             self._episodes.pop(snap.robot_id, None)
             self._anchor.pop(snap.robot_id, None)
             self._blocks.pop(hold.task_id, None)
+        elif ep is not None:
+            # 붙잡기 없이 막힌 로봇: 직원이 봤다. 에피소드를 닫아 또 막히면 새 시계로 다시 잰다
+            out.append(self._action(snap, ep, now, EPISODE_END, NONE, detail='staff_ack'))
+            self._episodes.pop(snap.robot_id, None)
+            self._anchor.pop(snap.robot_id, None)
+            if ep.task_id:
+                self._blocks.pop(ep.task_id, None)
+        if ep is not None and ep.task_id:
+            self._forget_fails(ep.task_id)          # 직원이 보고 처리했다: 실패 수·호출도 새로
+        if hold is not None:
+            self._forget_fails(hold.task_id)
+        if snap.task_id:
+            self._forget_fails(snap.task_id)
         return out
+
+    def _forget_fails(self, task_id: str) -> None:
+        self._gap_fails.pop(task_id, None)
+        self._total_fails.pop(task_id, None)
+        self._called_tasks.discard(task_id)
+        self._fail_called.discard(task_id)
+
+    def _count_fail(self, book: dict, task_id: str, robot_id: str) -> int:
+        """작업 실패 수 하나 더. 다른 로봇이 맡은 뒤의 실패면 처음부터 센다 (그 로봇은 픽업부터 다시 했다)."""
+        rid, n = book.get(task_id, (robot_id, 0))
+        n = n + 1 if rid == robot_id else 1
+        book[task_id] = (robot_id, n)
+        return n
 
     def _check_hold(self, now: float, snap: RobotSnapshot) -> list[Action]:
         hold = self._holds.get(snap.robot_id)
@@ -283,10 +313,11 @@ class ExceptionManager:
         ep.decided = True
         if loaded:
             block = self._blocks.setdefault(task_id, _Block())
-            fails = self._loaded_fails[task_id] = self._loaded_fails.get(task_id, 0) + 1
+            fails = self._count_fail(self._gap_fails, task_id, snap.robot_id)
+            total = self._count_fail(self._total_fails, task_id, snap.robot_id)
             if retry:
                 # 간격은 작업 실패 수로 (자리에 닿아 장부가 새로 열려도 10 s로 돌아가지 않게)
-                delay = min(cfg.retry_first_s * 2 ** max(block.retries, fails - 1), cfg.retry_max_s)
+                delay = min(cfg.retry_first_s * 2 ** (fails - 1), cfg.retry_max_s)
                 block.retries += 1
                 self._holds[snap.robot_id] = _Hold(task_id, retry_at=now + delay)
                 out.append(self._action(snap, ep, now, FAILURE, HOLD, task_id=task_id,
@@ -297,10 +328,11 @@ class ExceptionManager:
         else:
             out.append(self._action(snap, ep, now, FAILURE, REQUEUE, task_id=task_id, detail='unloaded'))
         out += self._maybe_call(now, snap, ep, task_id=task_id)
-        if (loaded and cfg.loaded_fail_call_n > 0 and self._loaded_fails[task_id] >= cfg.loaded_fail_call_n
-                and task_id not in self._fail_called and not ep.called
+        if (loaded and cfg.loaded_fail_call_n > 0 and total >= cfg.loaded_fail_call_n
+                and task_id not in self._fail_called and task_id not in self._called_tasks and not ep.called
                 and not (self._blocks.get(task_id) and self._blocks[task_id].called)):
             self._fail_called.add(task_id)
+            self._called_tasks.add(task_id)
             ep.called = True
             self._blocks[task_id].called = True
             self.staff_calls += 1
@@ -329,9 +361,10 @@ class ExceptionManager:
             if progress and snap.task_id == ep.task_id:
                 del self._blocks[ep.task_id]
                 if detail == 'advanced':
-                    # 정말 나아갔다(1 m): 실패 수도 처음부터. 자리에 닿기만 한 것(station)은 그 자리 실패 고리라 세기를 이어 간다
-                    self._loaded_fails.pop(ep.task_id, None)
-                    self._fail_called.discard(ep.task_id)
+                    # 정말 나아갔다(1 m): 다시 내기 간격은 처음부터. 자리에 닿기만 한 것(station)은 그 자리 실패 고리라
+                    # 간격을 이어 간다. 직원 호출용 실패 수는 어느 쪽이든 이어 센다
+                    self._gap_fails.pop(ep.task_id, None)
+                    self._called_tasks.discard(ep.task_id)
             else:
                 block.open_n = max(block.open_n - 1, 0)
                 if block.open_n == 0:
@@ -410,8 +443,8 @@ class ExceptionManager:
         if ep.called or not (snap.task_id or task_id or snap.held):
             return []
         block = self._blocks.get(ep.task_id) if ep.task_id else None
-        if block is not None and block.called:
-            ep.called = True              # 이 작업은 이미 직원을 불렀다 (다른 로봇 에피소드에서): 또 부르지 않는다
+        if (block is not None and block.called) or (ep.task_id and ep.task_id in self._called_tasks):
+            ep.called = True              # 이 작업은 이미 직원을 불렀다 (다른 로봇 에피소드·지워진 장부): 또 부르지 않는다
             return []
         low = cfg.low_battery_percent > 0 and snap.battery_percent <= cfg.low_battery_percent
         blocked = self._blocked(ep, now)  # 이 작업이 막힌 시간 (넘기기 앞 로봇들 포함, 겹친 시간은 한 번)
@@ -420,6 +453,8 @@ class ExceptionManager:
         ep.called = True
         if block is not None:
             block.called = True
+        if ep.task_id:
+            self._called_tasks.add(ep.task_id)
         self.staff_calls += 1
         return [self._action(snap, ep, now, STAFF_CALL, CALL, task_id=task_id,
                              detail='battery_low' if blocked < cfg.call_s else 'timeout')]

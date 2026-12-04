@@ -574,3 +574,52 @@ def test_loaded_retry_that_cannot_be_sent_because_its_robot_is_in_error_still_ca
     assert m.episode('amr_01') is not None                         # 에피소드는 닫히지 않았다
     d.update_robot(robot('amr_01', xy), '', 201.0)                 # 로봇이 돌아오면 같은 로봇에 낸다
     assert [(c.robot_id, c.task_id) for c in d.assign(201.0)[0]] == [('amr_01', 't1')]
+
+
+def _fail_at(m, t, xy, rid='amr_01'):
+    acts = m.on_failure(t, RobotSnapshot(robot_id=rid, xy=xy, task_id='', stop_reason='IDLE'), 't1', loaded=True)
+    return ([a.detail for a in acts if a.event == FAILURE], [a.detail for a in acts if a.event == STAFF_CALL])
+
+
+def test_loaded_task_that_moves_a_meter_then_fails_again_and_again_still_calls_staff_once():
+    # 12/4 검토 2: 1 m 넘게 나아갔다 또 실패하는 고리. 간격은 매번 처음부터(나아갔다)지만 직원 호출 실패 수는 이어 센다
+    m = ExceptionManager(ON)
+    gaps, calls = [], []
+    for i in range(5):
+        g, c = _fail_at(m, 30.0 * i, (2.0 * i, 0.0))
+        gaps += g
+        calls += c
+        # 다시 받아 짐을 든 채 2 m 나아감 (에피소드 'advanced')
+        m.update(30.0 * i + 20.0, [robot_snap('amr_01', (2.0 * i + 2.0, 0.0), loaded=True)])
+    assert gaps == ['retry_in_10s'] * 5
+    assert calls == ['repeated_failure']
+
+
+def test_failure_count_starts_over_when_another_robot_takes_the_task():
+    # 12/4 검토 3: 로봇이 죽어 작업이 다른 로봇에게 가면(dispatcher gone, task_done 없음) 그 로봇은 픽업부터 다시 했다
+    m = ExceptionManager(ON)
+    _fail_at(m, 0.0, (0.0, 0.0))
+    _fail_at(m, 5.0, (0.0, 0.0))
+    gaps, calls = _fail_at(m, 50.0, (10.0, 0.0), rid='amr_02')
+    assert gaps == ['retry_in_10s'] and calls == []
+
+
+def test_staff_is_called_once_per_task_whether_by_time_or_by_failures_until_ack():
+    # 12/4 검토 4: 60 s 막힘으로 이미 불렀는데, 하역 자리에서 장부가 지워진 뒤 실패 수로 또 부르지 않는다. 직원 확인 뒤엔 새로
+    m = ExceptionManager(ON)
+    at = RobotSnapshot(robot_id='amr_01', xy=(0.0, 0.0), task_id='t1', loaded=True, moving_phase=False)
+    acts = []
+    for now in range(0, 70):
+        acts += m.update(float(now), [snap()])                    # 이동 단계에서 70 s 막힘 → 시간 호출
+    m.update(71.0, [at])                                          # 하역 자리에 닿음 → 장부 지워짐
+    for t in (80.0, 85.0, 90.0, 95.0):
+        acts += m.on_failure(t, IDLE, 't1', loaded=True)
+        m.update(t + 1.0, [at])
+    calls = [a.detail for a in acts if a.event == STAFF_CALL]
+    assert calls == ['timeout']
+    m.staff_ack(100.0, at)                                        # 직원이 짐 든 로봇을 확인
+    acts = []
+    for t in (110.0, 115.0, 120.0):
+        acts += m.on_failure(t, IDLE, 't1', loaded=True)
+        m.update(t + 1.0, [at])
+    assert [a.detail for a in acts if a.event == STAFF_CALL] == ['repeated_failure']
