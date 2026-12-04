@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<!--
+  손님 몸 (guest_look:=actor). dynamic_customer에서 겉모습(메시)과 라벨만 뺐다: 충돌체(구, 마찰 0)·중력 끔·VelocityControl·
+  OdometryPublisher는 같아 손님 움직임(dynamic_obstacles_node)과 정답 위치는 그대로다. 보이는 사람은 같은 이름 + _look actor
+  (models/guest_actor, 시스템 amr_guest_actor)가 이 몸을 따라다닌다. 라이다·카메라도 그 actor를 본다.
+-->
+<sdf version="1.8">
+  <model name="dynamic_customer_body">
+    <link name="link">
+      <!-- 중력을 끄고 바닥에서 띄운다 (바닥 마찰로 넘어지지 않게) -->
+      <gravity>false</gravity>
+      <pose>0 0 0.85 0 0 0</pose>
+      <inertial>
+        <mass>60</mass>
+        <inertia><ixx>10000</ixx><iyy>10000</iyy><izz>1.9</izz></inertia>
+      </inertial>
+      <collision name="collision">
+        <geometry><sphere><radius>0.25</radius></sphere></geometry>
+        <!-- collide_bitmask 0x02: 의자(0x01)와는 안 부딪혀 의자 위에 앉는다 (일과 seat, 12/3 v3). 로봇·테이블·다른 손님(0xffff·0x02)과는 부딪힌다 -->
+        <surface><friction><ode><mu>0</mu><mu2>0</mu2></ode></friction><contact><collide_bitmask>0x02</collide_bitmask></contact></surface>
+      </collision>
+    </link>
+    <plugin filename="ignition-gazebo-velocity-control-system"
+            name="ignition::gazebo::systems::VelocityControl"/>
+    <plugin filename="ignition-gazebo-odometry-publisher-system"
+            name="ignition::gazebo::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <!-- 3: 높이도 낸다 — 이동 노드가 중력 없는 몸체의 높이를 붙잡는다 (obstacle_motion.height_hold) -->
+      <dimensions>3</dimensions>
+    </plugin>
+  </model>
+</sdf>

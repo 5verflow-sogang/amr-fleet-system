@@ -60,6 +60,8 @@ class DynamicObstacles(Node):
         yield_overrides = parse_yield_overrides(self.declare_parameter('yield_overrides', '').value)
         # 손님(type customer) 몸 방향을 사람처럼 (amr_gazebo.guest_facing: 겉모습만, 궤적은 그대로). 끄면 예전 body_twist
         natural_facing = bool(self.declare_parameter('natural_facing', True).value)
+        # 앉은 손님 몸을 이만큼 [m] 내린다 (guest_look actor: actor 시스템이 앉음을 안다). 0이면 안 내림
+        self._seated_dip = float(self.declare_parameter('seated_dip_m', 0.0).value)
 
         # 지도 yaml (map_server 형식, map = world인 지도만: 식당 restaurant_gt). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이
         # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
@@ -219,7 +221,7 @@ class DynamicObstacles(Node):
             self._last_v[oid] = (vx, vy)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
-            t.linear.z = height_hold(self._z.get(oid, 0.0), 0.0)
+            t.linear.z = height_hold(self._z.get(oid, 0.0), -self._seated_dip if motion.seated else 0.0)
             self._cmd_pub[oid].publish(t)
 
     def stop_all(self):

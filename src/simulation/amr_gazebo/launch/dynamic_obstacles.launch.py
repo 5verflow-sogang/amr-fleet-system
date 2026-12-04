@@ -19,6 +19,8 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from amr_gazebo.guest_actor_sdf import actor_sdf
+
 # yaml의 type → models/ 안의 모델
 MODELS = {'worker': 'dynamic_worker', 'forklift': 'dynamic_forklift', 'robot': 'dynamic_robot',
           'customer': 'dynamic_customer'}
@@ -31,6 +33,10 @@ def _obstacles(context):
     only = [s.strip() for s in LaunchConfiguration('only').perform(context).split(',') if s.strip()]
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context).lower() == 'true'
     name = LaunchConfiguration('name').perform(context)
+    # actor: 손님(type customer)을 보이지 않는 몸 + 걷고 앉는 사람(actor)으로 (models/guest_actor, 궤적은 그대로)
+    look = LaunchConfiguration('guest_look').perform(context)
+    if look not in ('mesh', 'actor'):
+        raise ValueError(f'guest_look은 mesh 또는 actor: {look!r}')
 
     with open(config, encoding='utf-8') as f:
         specs = yaml.safe_load(f)['obstacles']
@@ -40,11 +46,16 @@ def _obstacles(context):
     actions, bridge_args, remappings = [], [], []
     for spec in specs:
         oid, spawn = spec['id'], spec['spawn']
+        model = MODELS[spec['type']]
+        if look == 'actor' and spec['type'] == 'customer':
+            model = 'dynamic_customer_body'
+            actions.append(Node(package='ros_gz_sim', executable='create',
+                                arguments=['-string', actor_sdf(oid), '-name', f'{oid}_look'], output='screen'))
         actions.append(Node(
             package='ros_gz_sim',
             executable='create',
             arguments=[
-                '-file', os.path.join(share, 'models', MODELS[spec['type']], 'model.sdf'),
+                '-file', os.path.join(share, 'models', model, 'model.sdf'),
                 '-name', oid,
                 '-x', str(spawn['x']), '-y', str(spawn['y']), '-z', '0.0',
                 '-Y', str(spawn.get('yaw', 0.0)),
@@ -86,6 +97,8 @@ def _obstacles(context):
                 'free_map': LaunchConfiguration('free_map').perform(context),
                 'yield_overrides': LaunchConfiguration('yield_overrides').perform(context),
                 'natural_facing': LaunchConfiguration('natural_facing').perform(context).lower() == 'true',
+                # actor 손님: 앉은 손님 몸을 이만큼 내려 actor 시스템에 앉음을 알린다 (amr_guest_actor seated_z -0.015)
+                'seated_dip_m': 0.03 if look == 'actor' else 0.0,
                 'use_sim_time': use_sim_time,
             }],
             output='screen',
@@ -124,6 +137,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'natural_facing', default_value='true',
             description='손님(type customer) 몸 방향을 사람처럼 (amr_gazebo.guest_facing, 궤적은 그대로). false면 예전 body_twist'),
+        DeclareLaunchArgument(
+            'guest_look', default_value='mesh',
+            description='손님 겉모습: mesh(서 있는 메시 하나, 예전) / actor(걷기·서기·앉기 애니메이션 사람 8가지, '
+                        '몸 충돌체·움직임은 같다. models/guest_actor)'),
         DeclareLaunchArgument(
             'name', default_value='dynamic_obstacles',
             description='이동 노드 이름 (브리지는 <name>_bridge). 파일 두 개(손님·직원)를 같이 띄울 때 하나를 바꾼다'),

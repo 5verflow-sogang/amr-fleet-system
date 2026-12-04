@@ -1,0 +1,47 @@
+"""식당 손님 겉모습 actor의 SDF (guest_look:=actor). rclpy를 import하지 않는다 (단위 테스트용).
+
+손님 몸(models/dynamic_customer_body, 보이지 않음) 하나마다 이 actor 하나를 띄운다. 시스템 amr_guest_actor
+(src/guest_actor_system.cpp)가 actor를 몸에 붙이고 걷기·서기·앉기 애니메이션을 고른다.
+옷·피부·머리 색은 손님 id로 고른다 (같은 id는 늘 같은 사람, models/guest_actor/meshes/guest_<k>.dae).
+"""
+
+import zlib
+
+VARIANTS = 8
+ANIMATIONS = ('walk', 'idle', 'sit', 'sit_down', 'stand_up')
+SUFFIX = '_look'
+
+
+def variant_of(oid: str) -> int:
+    return zlib.crc32(oid.encode()) % VARIANTS
+
+
+def actor_sdf(oid: str, variant: int = None) -> str:
+    k = variant_of(oid) if variant is None else variant
+    anims = ''.join(
+        f'<animation name="{a}"><filename>model://guest_actor/meshes/anim_{a}.dae</filename>'
+        f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS)
+    return (
+        '<?xml version="1.0"?><sdf version="1.8">'
+        f'<actor name="{oid}{SUFFIX}"><pose>0 0 0 0 0 0</pose>'
+        f'<skin><filename>model://guest_actor/meshes/guest_{k}.dae</filename><scale>1.0</scale></skin>'
+        f'{anims}'
+        f'<plugin filename="amr_guest_actor" name="amr_gazebo::GuestActor"><target>{oid}</target></plugin>'
+        # YOLO 라벨 1 = 사람 (dynamic_customer와 같은 라벨)
+        '<plugin filename="ignition-gazebo-label-system" name="ignition::gazebo::systems::Label"><label>1</label></plugin>'
+        '</actor></sdf>')
+
+
+def actor_element(oid: str, variant: int = None) -> str:
+    """월드 SDF 안에 바로 넣을 <actor> 요소 (xml·sdf 머리 없이)."""
+    s = actor_sdf(oid, variant)
+    return s[s.index('<actor'):s.rindex('</sdf>')]
+
+
+def replay_guest_elements(oid: str, variant: int = None) -> str:
+    """재생 월드용 손님 하나: 보이지 않는 static 몸 모델(이름 = 손님 id, 재생 도구가 set_pose로 옮김) + actor.
+    actor 플러그인이 몸 자세를 따라가고, 몸이 움직인 거리로 걷기 박자를, 몸 z < -0.015면 앉기를 고른다
+    (scripts/guest_replay_track.py가 앉은 손님 z를 -0.03으로 써 준다)."""
+    body = (f'<model name="{oid}"><static>true</static><pose>0 0 0 0 0 0</pose>'
+            '<link name="link"/></model>')
+    return body + actor_element(oid, variant)

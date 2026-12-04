@@ -20,6 +20,19 @@ target_compile_features(joint_state_throttle PRIVATE cxx_std_17)
 ament_target_dependencies(joint_state_throttle rclcpp sensor_msgs)
 install(TARGETS joint_state_throttle DESTINATION lib/${PROJECT_NAME})
 
+# 식당 손님 겉모습: actor를 손님 몸에 붙이는 Gazebo 시스템 (src/guest_actor_system.cpp, guest_look:=actor).
+# Gazebo 개발 헤더가 없는 곳(로봇만 빌드)에서는 건너뛴다
+find_package(ignition-gazebo6 QUIET)
+find_package(ignition-plugin1 QUIET COMPONENTS register)
+if(ignition-gazebo6_FOUND AND ignition-plugin1_FOUND)
+  add_library(amr_guest_actor SHARED src/guest_actor_system.cpp)
+  target_compile_features(amr_guest_actor PRIVATE cxx_std_17)
+  target_link_libraries(amr_guest_actor ignition-gazebo6::ignition-gazebo6 ignition-plugin1::register)
+  install(TARGETS amr_guest_actor LIBRARY DESTINATION lib)
+else()
+  message(STATUS "ignition-gazebo6 없음: amr_guest_actor (손님 actor 시스템)를 건너뛴다")
+endif()
+
 # OPTIONAL: 비어 있거나 없는 폴더는 건너뛴다
 install(DIRECTORY launch config worlds models
   DESTINATION share/${PROJECT_NAME}
@@ -30,6 +43,7 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_obstacle_motion test/test_obstacle_motion.py)
   ament_add_pytest_test(test_guest_facing test/test_guest_facing.py)
+  ament_add_pytest_test(test_guest_actor test/test_guest_actor.py)
   ament_add_pytest_test(test_guest_routes test/test_guest_routes.py)
   ament_add_pytest_test(test_cargo test/test_cargo.py)
   ament_add_pytest_test(test_rl_eval test/test_rl_eval.py)

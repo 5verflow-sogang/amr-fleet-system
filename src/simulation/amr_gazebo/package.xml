@@ -40,6 +40,7 @@
   <export>
     <build_type>ament_cmake</build_type>
     <!-- ros_gz_sim이 models/를 리소스 경로에 추가해 월드에서 model://<이름>으로 쓸 수 있게 한다 -->
-    <gazebo_ros gazebo_model_path="${prefix}/models"/>
+    <!-- plugin_path: 손님 actor 시스템(libamr_guest_actor.so)을 Gazebo가 찾게 한다 -->
+    <gazebo_ros gazebo_model_path="${prefix}/models" plugin_path="${prefix}/lib"/>
   </export>
 </package>

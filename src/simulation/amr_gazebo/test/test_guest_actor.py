@@ -1,0 +1,85 @@
+import os
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import pytest
+
+from amr_gazebo.guest_actor_pose import Skel, idle, sit
+from amr_gazebo.guest_actor_sdf import ANIMATIONS, VARIANTS, actor_sdf, variant_of
+
+PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MESHES = os.path.join(PKG, 'models', 'guest_actor', 'meshes')
+
+
+def test_actor_sdf_follows_its_body_and_has_all_animations():
+    root = ET.fromstring(actor_sdf('routine_01'))
+    actor = root.find('actor')
+    assert actor.get('name') == 'routine_01_look'
+    assert actor.find("plugin[@name='amr_gazebo::GuestActor']/target").text == 'routine_01'
+    assert [a.get('name') for a in actor.findall('animation')] == list(ANIMATIONS)
+    # 같은 손님은 늘 같은 옷, 20명이면 여러 가지가 섞인다
+    assert variant_of('routine_01') == variant_of('routine_01')
+    assert len({variant_of(f'routine_{i:02d}') for i in range(1, 11)} | {variant_of(f'crowd_{i:02d}') for i in range(1, 11)}) >= 5
+
+
+def test_generated_files_exist():
+    for a in ANIMATIONS:
+        assert os.path.isfile(os.path.join(MESHES, f'anim_{a}.dae'))
+    for k in range(VARIANTS):
+        assert os.path.isfile(os.path.join(MESHES, f'guest_{k}.dae'))
+        assert os.path.isfile(os.path.join(PKG, 'models', 'guest_actor', 'materials', 'textures', f'guest_{k}.png'))
+
+
+@pytest.fixture(scope='module')
+def skel():
+    return Skel(os.path.join(MESHES, 'anim_walk.dae'))
+
+
+def test_standing_feet_on_floor_and_sitting_on_a_chair(skel):
+    v = skel.skin(idle(skel, 2.0))
+    assert v[:, 2].min() == pytest.approx(0.0, abs=1e-6) and v[:, 2].max() > 1.7
+    v = skel.skin(sit(skel, 1.0))
+    assert v[:, 2].min() == pytest.approx(0.0, abs=1e-6)
+    # 앉으면 키가 1.3 m 남짓, 허벅지·무릎은 앞(+x, 테이블 쪽)으로 0.4 m 넘게 나간다
+    assert 1.2 < v[:, 2].max() < 1.45
+    assert v[:, 0].max() > 0.4
+
+
+def test_generated_sit_loop_matches_pose(skel):
+    s = Skel(os.path.join(MESHES, 'anim_sit.dae'))
+    assert s.T == pytest.approx(12.0)
+    np.testing.assert_allclose(s.skin(s.locals_at(0.0)), skel.skin(sit(skel, 1.0, 0.0)), atol=1e-4)
+
+
+def test_replay_elements_body_named_like_guest():
+    import xml.dom.minidom
+    from amr_gazebo.guest_actor_sdf import replay_guest_elements
+    s = replay_guest_elements('routine_01')
+    doc = xml.dom.minidom.parseString('<w>' + s + '</w>')
+    models = doc.getElementsByTagName('model')
+    actors = doc.getElementsByTagName('actor')
+    assert [m.getAttribute('name') for m in models] == ['routine_01']
+    assert [a.getAttribute('name') for a in actors] == ['routine_01_look']
+    # 몸은 보이지 않는다 (라이다·카메라에 이중으로 안 잡히게)
+    assert not models[0].getElementsByTagName('visual')
+
+
+def test_replay_track_faces_heading_and_marks_seated():
+    import importlib.util
+    import math
+    import os
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location('grt', os.path.join(here, 'scripts', 'guest_replay_track.py'))
+    grt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(grt)
+    rows = []
+    for i in range(60):          # 0~3 s 북쪽으로 걷기(0.6 m/s), 3~6 s 의자 끝점에 멈춤
+        t = i * 0.1
+        y = min(t, 3.0) * 0.6
+        rows.append({'t': t, 'robots': {}, 'guests': {'routine_01': [0.0, y, 0.0, t, 0.0], 'staff_01': [5, 5, 1.0, t, 0]}})
+    out = grt.rewrite(rows, {'routine_01': [(0.0, 1.8)]})
+    walk = out[20]['guests']['routine_01']
+    assert abs(math.remainder(walk[2] - math.pi / 2, 2 * math.pi)) < math.radians(10)
+    assert walk[5] == 0.0
+    assert out[-1]['guests']['routine_01'][5] == grt.SEATED_Z
+    assert out[-1]['guests']['staff_01'] == [5, 5, 1.0, 5.9, 0]   # 직원은 그대로

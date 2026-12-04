@@ -45,6 +45,8 @@ params:
   staff: none
   # 손님 몸 방향을 사람처럼 (amr_gazebo.guest_facing, 궤적은 그대로). "false"면 예전 (전후 비교용)
   guest_natural_facing: "true"
+  # 손님 겉모습: mesh(예전) / actor(걷기·서기·앉기 하는 사람 8가지, 움직임은 같다)
+  guest_look: mesh
   cost_fn: euclidean                             # 1-1 켬: congestion
   # 혼잡도 사람 입력 (system.launch congestion_source): ground_truth(기본, 지금 시연) / cctv(천장 CCTV 인식).
   # cctv면 스택이 천장 CCTV 다섯 대를 녹화 카메라와 다른 모델(cctv_cameras)로 띄운다 (카메라마다 RTF가 더 떨어진다)
@@ -109,7 +111,7 @@ processes:
       congestion_source:={congestion_source}
       cost_fn:={cost_fn} congestion_weight:={congestion_weight} congestion_filter:={congestion_filter} nav2_composition:=true
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
-      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing}
+      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing} guest_look:={guest_look}
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       zone_client:=true zones_file:=$(test "{permit_zones}" = true && echo $(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml || echo /repo/experiments/restaurant_headon/zones_none.yaml)
       stations_file:=stations_restaurant.yaml
