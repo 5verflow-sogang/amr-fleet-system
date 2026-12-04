@@ -33,7 +33,11 @@ fleet_manager:
       target_utilization: 0.8
       min_idle_s: 5.0
       min_charge_s: 10.0
-      cooldown_s: 15.0
+      # 회수된 로봇이 다시 기회 충전을 받기까지 [s]. 15 s면 주문이 30 s 이하로 몰릴 때 "보냄 → 일 생겨 회수 → 15 s 뒤 또 보냄"
+      # 고리로 4시간 왕복 80~170번(한 번 이득 0~7 %p)이었다 — 왕복마다 출입구·도킹을 지나 갇힘 위험만 는다. 180 s면 왕복 35~42번,
+      # 이득 15~16 %p, 주문 완료·응답 같음 (12/4 오프라인 모의 charge_offline_sim.py, soak_je 보정, 시드 5; 충전_오프라인모의_1204.md).
+      # 기회 충전 회수 뒤에만 걸리고 필수 충전(30 % 밑)에는 안 걸린다 (dispatcher _recall·기회 후보 조건)
+      cooldown_s: 180.0
       min_net_gain_percent: 2.0
       plan_period_s: 1.0
       # 순이득 계산용 (실측 전 추정값). 식당은 도킹 장치가 없어 충전기 자세까지 주행 후 충전한다
