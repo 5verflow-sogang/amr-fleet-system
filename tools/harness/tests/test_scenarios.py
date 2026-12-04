@@ -20,8 +20,14 @@ def test_every_scenario_loads_and_renders(name):
     s = run.load_scenario(name)
     params = apply_param_sets(s, {**(s.get('params') or {}), 'run_dir': '/tmp/r', 'seed': 1, 'repeat': 0, 'label': ''})
     # 명령 안의 {이름}이 모두 params로 채워져야 한다 (오타면 KeyError)
-    render(s['processes'], params)
+    procs = render(s['processes'], params)
     render(s['driver'], params)
+    # 기본값으로 "이름:="(빈 값)이 나오면 ros2 launch가 기동을 거절한다 (12/4 bv3_long 첫 시도 min_in_service:=)
+    import re
+    for p in procs:
+        cmd = p.get('cmd') or ''
+        empty = re.findall(r'(?:^|\s)([A-Za-z_][\w.]*):=(?=\s|$)', cmd)
+        assert not empty, f"{name}/{p['name']}: 빈 launch 인자 {empty}"
 
 
 @pytest.mark.parametrize('name, origin', [('loc_kpi_b0025', '[-0.0562, 1.5317, 0.00009]'),
