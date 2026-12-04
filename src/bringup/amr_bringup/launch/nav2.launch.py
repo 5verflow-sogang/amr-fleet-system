@@ -62,6 +62,11 @@ BOND_TIMEOUT_S = 30.0
 # 메모리가 조각나 15분에 로봇당 +291~1359 MB(경로 받음 1번당 0.24~1.0 MB) 늘었고, 같은 판을 jemalloc으로 돌리면
 # +56~82 MB였다(점수판 12/4). 4시간 운용에서 수 GB가 되지 않게 이미지에 깔린 jemalloc을 이 프로세스에만 미리 싣는다.
 # 없으면(이미지를 다시 안 만든 곳) 그대로 glibc로 뜬다
+# BT 노드가 서버(계획·따라가기 action, costmap 지우기 service)의 응답을 기다리는 시간 [ms] (Humble 기본 20 ms).
+# 5대 통합 실행(RTF 0.2, 제어 주기 놓침)에서 20 ms 안에 수락이 안 와 BT가 실패로 치고, 3번이면 목표 abort(code 201)였다:
+# 12/4 bv3_soak_je 수락 타임아웃 31·service 타임아웃 20·Goal failed 9 — 4호 복귀가 wait_3 0.55 m 앞에서 NO_PATH로 실패해 300 s 격리.
+# 경로·장애물 때문이 아니라 응답이 늦은 것뿐이다. 1.1.20은 수락을 틱마다 확인하므로 길게 둬도 BT 틱을 막지 않는다
+BT_SERVER_TIMEOUT_MS = 1000
 JEMALLOC_PATHS = ('/usr/lib/aarch64-linux-gnu/libjemalloc.so.2', '/usr/lib/x86_64-linux-gnu/libjemalloc.so.2')
 
 
@@ -147,7 +152,8 @@ def _nav2(context):
         # (정면 접근 복귀 5초, #292)
         ('nav2_bt_navigator', 'bt_navigator', 'nav2_bt_navigator::BtNavigator', 'bt_navigator',
          [{'global_frame': 'map', 'robot_base_frame': base_footprint,
-           'odom_topic': odom_topic, 'bt_loop_duration': 50, **use_sim_time,
+           'odom_topic': odom_topic, 'bt_loop_duration': 50, 'default_server_timeout': BT_SERVER_TIMEOUT_MS,
+           **use_sim_time,
            'default_nav_to_pose_bt_xml': PathJoinSubstitution([
                FindPackageShare('nav2_bt_navigator'), 'behavior_trees',
                'navigate_w_recovery_and_replanning_only_if_path_becomes_invalid.xml'])},

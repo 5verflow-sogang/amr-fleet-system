@@ -71,3 +71,24 @@ def test_allocator_env_preloads_the_first_jemalloc_found_and_keeps_an_existing_p
     assert module.allocator_env(paths, exists=lambda p: False) == {}
     monkeypatch.setenv('LD_PRELOAD', '/x.so')
     assert module.allocator_env(paths, exists=lambda p: True) == {'LD_PRELOAD': '/a/libjemalloc.so.2:/x.so'}
+
+
+def test_bt_navigator_waits_long_enough_for_server_acknowledgement():
+    # Humble 기본 20 ms는 5대 통합 실행에서 수락이 늦으면 BT가 실패로 쳐 목표가 abort됐다 (12/4 bv3_soak_je Goal failed 9)
+    from launch_ros.actions import ComposableNodeContainer
+
+    module = load_module()
+    assert module.BT_SERVER_TIMEOUT_MS >= 500
+    actions = module._nav2(context_with_defaults(module, nav2_profile='restaurant', use_composition='true'))
+    assert isinstance(actions[0], ComposableNodeContainer)
+    descriptions = actions[0]._ComposableNodeContainer__composable_node_descriptions
+    bt = [d for d in descriptions
+          if perform_substitutions(LaunchContext(), d.node_plugin) == 'nav2_bt_navigator::BtNavigator'][0]
+    # 파라미터 dict의 키는 launch_ros가 Substitution 튜플로 바꿔 둔다
+    flat = {}
+    for p in bt.parameters:
+        if isinstance(p, dict):
+            for k, v in p.items():
+                key = k if isinstance(k, str) else perform_substitutions(LaunchContext(), list(k))
+                flat[key] = v
+    assert flat['default_server_timeout'] == module.BT_SERVER_TIMEOUT_MS
