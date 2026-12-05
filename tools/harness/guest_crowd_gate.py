@@ -19,13 +19,14 @@
   freeze       머무는 자리가 아닌 곳에서 FREEZE_S 넘게 서 있음 (로봇·손님 앞 기다림 포함. 사람은 2~5 s 뒤 돌아가거나 다른 일).
                로봇 2 m 안이면 freeze_robot, 1 m 안 다른 손님이 자기 머무는 자리에 있으면 줄 서기 freeze_queue(관문 아님).
                freeze_3s = 3 s 넘게 선 모든 횟수(참고)
-  start_turn   걷기 시작할 때(서 있다 0.5 s 안) 몸과 진행 방향 차이 > 45° (사람은 몸을 먼저 돌리고 걷는다)
+  start_turn   걷기 시작할 때(서 있다 0.5 s 안) 몸과 진행 방향 차이 > 45° (사람은 몸을 먼저 돌리고 걷는다).
+               자기 자리 HANDOFF_REACH_M 안에서 시작한 것(음식 받고 의자로 물러나기, handoff_story 대본)은 start_turn_handoff로 따로
   robot_min_m  손님 중심 ↔ 로봇 중심 가장 가까운 거리 (모든 손님·로봇, 앉은 손님 옆에 로봇이 오는 것 포함 — 참고)
   robot_close  손님이 로봇 쪽으로 걸어(로봇 방향 속도 > WALK_V) 중심 거리 < ROBOT_CLOSE_M(0.39 로봇 반 길이 + 0.25 몸 + 0.15)
                안에 든 사건 수 (12/5 총괄 안전 검토: 옆·뒤로 비키다 멈춘 로봇에 닿음). 로봇이 다가온 것, 머무는 자리
                HANDOFF_REACH_M 안(앉은 손님이 음식 받으러 로봇 쪽으로 다가감, handoff_story 정한 동작)은 세지 않는다
 관문: overlap 0 · deadlock 0 · jitter 0 · crab 0 · flicker 0 · freeze 0 · freeze_robot 0 · start_turn 0
-(pass·jitter_robot·freeze_queue·freeze_3s·robot_min_m·robot_close는 숫자만 낸다 — 켬/끔 비교용).
+(pass·jitter_robot·freeze_queue·freeze_3s·start_turn_handoff·robot_min_m·robot_close는 숫자만 낸다 — 켬/끔 비교용).
 """
 
 import argparse
@@ -222,7 +223,9 @@ def analyse(rows, ids, dwell):
                         if sp[g][m] > WALK_V and math.hypot(wx, wy) > 0.02:
                             worst = max(worst, abs(_wrap(math.atan2(wy, wx) - T[g][m][3])))
                     if worst > START_TURN:
-                        ev['start_turn'].append({'t': round(tt[k], 1), 'a': g, 'deg': round(math.degrees(worst)),
+                        # 자리 HANDOFF_REACH_M 안 = 음식 받고 의자로 물러남 (handoff_story GUEST step_back, 로봇을 보며
+                        # 뒤로 반걸음 — 걷기 규칙이 아니라 주고받기 대본) → 따로 센다
+                        ev['start_turn_handoff' if near_home(g, k) else 'start_turn'].append({'t': round(tt[k], 1), 'a': g, 'deg': round(math.degrees(worst)),
                                                  'xy': [round(T[g][k][1], 2), round(T[g][k][2], 2)]})
                 i = k + 1
                 continue
@@ -319,6 +322,7 @@ def summary(ev):
         'freeze_queue': len(ev.get('freeze_queue', [])),
         'freeze_3s': sum(len(ev.get(k, [])) for k in ('freeze_3s', 'freeze', 'freeze_robot', 'freeze_queue')),
         'start_turn': len(ev.get('start_turn', [])),
+        'start_turn_handoff': len(ev.get('start_turn_handoff', [])),
         'robot_min_m': (ev.get('robot_min_m') or [None])[0],
         'robot_close': len(ev.get('robot_close', [])),
         'pass': len(passes),
@@ -350,7 +354,7 @@ def main():
     print(json.dumps(s, ensure_ascii=False))
     if a.events:
         for k in ('overlap', 'deadlock', 'jitter', 'jitter_robot', 'crab_side', 'crab_back', 'flicker', 'freeze', 'freeze_robot', 'freeze_queue', 'freeze_3s',
-                  'start_turn', 'robot_close', 'pass'):
+                  'start_turn', 'start_turn_handoff', 'robot_close', 'pass'):
             for e in sorted(ev.get(k, []), key=lambda e: e['t']):
                 print(k, json.dumps(e, ensure_ascii=False))
     if a.json:
