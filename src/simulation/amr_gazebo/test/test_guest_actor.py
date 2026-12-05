@@ -45,6 +45,22 @@ def test_standing_feet_on_floor_and_sitting_on_a_chair(skel):
     assert v[:, 0].max() > 0.4
 
 
+
+def test_sit_fits_the_restaurant_chair_and_table(skel):
+    # 12/5: 발을 바닥에 맞추면 허벅지가 의자 앉는 면(0.435 m) 6.5 cm 아래로 꺼지고 아래팔이 식탁 위판을 뚫었다.
+    # 앉은 동작 한 바퀴 내내: 허벅지 밑 = 앉는 면, 발 = 바닥, 무릎 < 위판 밑, 팔은 위판(가장자리부터) 안에 없다
+    from amr_gazebo.guest_actor_pose import (SEAT_TOP_Z, TABLE_EDGE_X, TABLE_TOP_Z, _mask, seat_thigh_bottom)
+    arm = _mask(skel, 'UpperArm', 'LowerArm', 'Hand', 'Fingers', 'Thumb')
+    leg = _mask(skel, 'UpperLeg', 'LowerLeg')
+    for t in np.linspace(0.0, 12.0, 7):
+        loc = sit(skel, 1.0, t)
+        v = skel.skin(loc)
+        assert seat_thigh_bottom(skel, loc) == pytest.approx(SEAT_TOP_Z, abs=0.005)
+        assert v[:, 2].min() == pytest.approx(0.0, abs=0.005)
+        assert v[leg, 2].max() < TABLE_TOP_Z[0] - 0.05
+        a = v[arm]
+        assert not ((a[:, 0] > TABLE_EDGE_X) & (a[:, 2] > TABLE_TOP_Z[0]) & (a[:, 2] < TABLE_TOP_Z[1])).any()   # 가까운 의자(0.5 m)도
+
 def test_generated_sit_loop_matches_pose(skel):
     s = Skel(os.path.join(MESHES, 'anim_sit.dae'))
     assert s.T == pytest.approx(12.0)
