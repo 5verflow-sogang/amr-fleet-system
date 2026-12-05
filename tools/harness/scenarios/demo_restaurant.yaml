@@ -50,6 +50,11 @@ params:
   guest_natural_facing: "true"
   # 손님 겉모습: mesh(예전) / actor(걷기·서기·앉기 하는 사람 8가지, 움직임은 같다). 12/5 actor (운용 판과 같게)
   guest_look: actor
+  # 로봇 겉모습 (amr_description look): classic(지금) / realistic(실제 서빙 로봇처럼 흰 둥근 몸·앞 탑 화면·얼굴 머리, 시각만 바뀜).
+  # 로봇 위 상태 표시 (amr_gazebo robot_status, 머리 위·앞 화면 글·몸 LED 색·바닥 빛·쟁반 불, 관제 토픽만 읽음).
+  # 둘 다 기본 끔: 시연 이야기 시나리오(demo_s3_story)가 켠다. 12/5 Gazebo만 RTF 끔 0.112 / 켬 0.106 (×3, 0.95배)
+  look: classic
+  robot_status: "false"
   cost_fn: euclidean                             # 1-1 켬: congestion
   # 혼잡도 사람 입력 (system.launch congestion_source): ground_truth(기본, 지금 시연) / cctv(천장 CCTV 인식).
   # cctv면 스택이 천장 CCTV 다섯 대를 녹화 카메라와 다른 모델(cctv_cameras)로 띄운다 (카메라마다 RTF가 더 떨어진다)
@@ -122,7 +127,7 @@ processes:
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
       $(test -n "{bt_params}" && echo bt_params_file:={bt_params}) $(test -n "{charging}" && echo charging:={charging})
       $(test -n "{min_in_service}" && echo min_in_service:={min_in_service}) $(test -n "{charge_low_percent}" && echo charge_low_percent:={charge_low_percent})
-      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing} guest_look:={guest_look}
+      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing} guest_look:={guest_look} look:={look} robot_status:={robot_status}
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       zone_client:=true zones_file:=$(test "{permit_zones}" = true && echo $(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml || echo /repo/experiments/restaurant_headon/zones_none.yaml)
       stations_file:=stations_restaurant.yaml
