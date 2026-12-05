@@ -2,7 +2,7 @@
 # 식당 월드 + 서빙 로봇 5대 + Nav2·추적·안전 + 손님·직원 + 혼잡도 노드 + 고정 카메라(+ 로봇 시점 카메라) + 작업.
 # 결과:
 #   video/<카메라>.mp4 + video.json  카메라마다 영상(시뮬레이션 시각 15 fps)과 첫 프레임 시각. /demo/t0에 맞춰 자른다
-#   rosbag/                          측정 토픽(task_status·robot_states·task_table·congestion·/demo/t0), 로봇별 Nav2 계획 경로
+#   rosbag/                          측정 토픽(task_status·robot_states·task_table·congestion·/demo/t0), 로봇별 Nav2 계획 경로, 주고받기·사건·배정·멈춤 이유(12/5 가까운 카메라 재생용)
 #                                    (/amr_NN/plan, 편집 영상의 관제 경로 표시), 로봇 시점 인식 결과(perception/objects)만
 #   gt_poses.jsonl                   손님·로봇 실제 위치(Gazebo GT) 10 Hz. 영상 편집 키트가 녹화를 Gazebo에 다시 놓을 때 쓴다
 #                                    (tools/harness/record_gt_poses.py)
@@ -161,7 +161,7 @@ processes:
     cmd: ros2 bag record -o {run_dir}/camera_bag -e '/demo_cam/.*|/amr_[0-9][0-9]/camera/color/image_raw'
     settle_s: 1
   - name: rosbag
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/perception/objects'
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/handoff_done|/fleet/events|/fleet/task_assignments|/amr_[0-9][0-9]/stop_reason|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/perception/objects'
     settle_s: 3
   # 손님·로봇 실제 위치 (영상 재생용, rosbag에는 손님 위치가 없다). 장면 0초 전부터 남기려고 scene보다 앞에 둔다
   - name: gt_poses
