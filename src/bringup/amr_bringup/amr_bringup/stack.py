@@ -90,6 +90,8 @@ class Options:
     # 식당 좌석 띠 속도 (amr_zone_client seat_speed.py, 12/5 시연 스위치). 좌석 옆을 앉은 손님 손발이 닿기 전에 설 속도로.
     # zone_client가 Nav2 speed_limit으로 낸다 - 혼잡도 SpeedFilter(congestion_filter:=speed)와 같은 토픽이라 같이 못 켠다
     seat_speed: bool = False
+    # 식당 전역 costmap 다른 로봇 (nav2_profile FLEET_PEER_MODES): wall = 모두 곧바로 벽(기본), state = 머무는 상태만 벽(비교용)
+    fleet_peer_mode: str = 'wall'
     # RViz E-Stop 버튼 노드 (로봇마다 프로세스 하나 = DDS 참가자 하나). 화면 없는 실행에서는 끈다 (설계 L, 5대 참가자 약 111/112)
     estop_button: bool = True
     body: str = 'amr'
@@ -191,7 +193,8 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
         stack.append(Include('amr_bringup', 'nav2.launch.py', dict(
             namespace=name, cmd_vel_topic=chain['nav_out'], nav2_profile=NAV2_PROFILE[opt.body],
             congestion_filter=opt.congestion_filter, keepout_info_topic=keepout_info,
-            use_composition=str(opt.nav2_composition).lower(), use_sim_time='true')))
+            use_composition=str(opt.nav2_composition).lower(), fleet_peer_mode=opt.fleet_peer_mode,
+            use_sim_time='true')))
     if opt.zone_client:
         # 서버와 같은 구역 목록. zones.yaml은 world 좌표라 TF map ← world(system.launch가 발행)로
         # 바꿔 쓰게 한다 (구역 1.5 m 어긋남 수정). 로봇 위치는 네임스페이스 안 상대 토픽

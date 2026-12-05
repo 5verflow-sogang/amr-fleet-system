@@ -46,6 +46,9 @@ params:
   # 않았다. 둘을 같이 켜면 소크에서 무엇 때문에 달라졌는지 가를 수 없다 (#397 리뷰).
   # 구역 허가까지 켜려면 식당 구역 파일(amr_fleet_manager config/zones_restaurant.yaml의 설치 경로)을 준다
   zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
+  # 식당 전역 costmap 다른 로봇 (system.launch fleet_peer_mode, 12/5): wall = 모두 곧바로 벽(기본, 그 앞과 같음) /
+  # state = 머무는 상태만 벽(U턴 고침 후보). 같은 SHA로 켬/끔을 잴 때: params="fleet_peer_mode=state"
+  fleet_peer_mode: wall
 processes:
   - name: stack
     cmd: >-
@@ -60,7 +63,7 @@ processes:
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
-      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m} fleet_peer_mode:={fleet_peer_mode}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:

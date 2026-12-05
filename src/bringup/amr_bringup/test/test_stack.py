@@ -70,6 +70,13 @@ def test_zone_client_uses_server_zones():
     assert zone['zones_frame'] == 'world'
 
 
+def test_fleet_peer_mode_defaults_to_wall_and_passed_to_nav2():
+    items = robot_stack(Options(nav2=True), 0, 'amr_01', POSE, MAP_POSE)
+    assert args(items, 'nav2.launch.py')['fleet_peer_mode'] == 'wall'
+    items = robot_stack(Options(nav2=True, fleet_peer_mode='state'), 0, 'amr_01', POSE, MAP_POSE)
+    assert args(items, 'nav2.launch.py')['fleet_peer_mode'] == 'state'
+
+
 def test_seat_speed_is_off_by_default_and_passed_to_zone_client():
     items = robot_stack(Options(nav2=True, zone_client=True), 0, 'amr_02', POSE, MAP_POSE)
     assert args(items, 'zone_client.launch.py')['seat_speed'] == 'false'
