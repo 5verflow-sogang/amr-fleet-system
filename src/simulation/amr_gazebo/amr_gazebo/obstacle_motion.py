@@ -171,6 +171,12 @@ MAKE_WAY_M = 0.8
 MAKE_WAY_LOOK_M = 0.1
 # routine이 로봇에게서 물러날 때 물러나는 길을 이 간격 [m]으로 보며 로봇에서 충분히 먼 첫 점에서 멈춘다
 RETREAT_SAMPLE_M = 0.1
+# robot_detour: 멈춘 로봇(속력 < ROBOT_STOPPED_V)이 이만큼 [s] 넘게 길을 막으면 돌아간다. 돌아가는 길은 모든 로봇 중심에서
+# ROBOT_CLEAR_M 밖, 경유점은 막은 로봇 중심에서 진행 방향 옆으로 ROBOT_PASS_M들
+ROBOT_DETOUR_S = 3.0
+ROBOT_STOPPED_V = 0.05
+ROBOT_CLEAR_M = 0.8
+ROBOT_PASS_M = (0.9, 1.2)
 # 로봇 차체 [m] (amr_description, avoidance_eval robot_length·width). yield_robot_size가 없을 때 쓴다
 ROBOT_LENGTH = 0.6
 ROBOT_WIDTH = 0.4
@@ -205,13 +211,20 @@ class ObstacleMotion:
 
     def __init__(self, spec: dict, rng: random.Random, keep_away_m: float = 0.0,
                  side_clear: Optional[Callable[[Point, Point], bool]] = None, peer_steer: bool = False,
-                 keep_away_hold: bool = False):
+                 keep_away_hold: bool = False, robot_detour: bool = False):
         self.id = spec['id']
         self.peer_steer = bool(peer_steer)
         # keep_away 여유 간격: 로봇 때문에 섰으면 KEEP_AWAY_RELEASE_M 더 멀어지거나 앞에서 비켜야 다시 걷고, 다시 걸은 뒤
         # KEEP_AWAY_REARM_S 안에는 반경 경계에서 다시 서지 않는다 (경계에서 0.1~0.2 s마다 섰다 걸었다 떨던 것: 12/5 GCP 10~14번)
         self.keep_away_hold = bool(keep_away_hold)
         self._keep_released: Optional[float] = None
+        # robot_detour (기본 끔): 물러난 뒤 멈춰 선 로봇이 길을 ROBOT_DETOUR_S 넘게 막으면 로봇 옆을 ROBOT_CLEAR_M 띄워 돌아간다.
+        # 끄면 예전처럼 로봇이 떠날 때까지 기다린다 (12/5 GCP: 하역 중인 로봇 앞에 31 s·23 s 서 있음). 로봇 주변 사람 배치가
+        # 바뀌므로(① 영향) 켬/끔 비교 뒤 켠다
+        self.robot_detour = bool(robot_detour)
+        self._inway_since: Optional[float] = None
+        self._around: Tuple[str, ...] = ()       # 돌아가는 중인 멈춘 로봇들 (지나서 뒤에 둘 때까지 keep_away에서 뺀다)
+        self.robot_detours = 0
         self.peer_steering = False                # peer_steer: 다른 손님을 비켜 트는 중
         self._steer_h: Optional[float] = None      # peer_steer: 지난 주기에 고른 진행 방향 (좌우로 떨지 않게)
         self._peer_seen: Optional[Tuple[float, List[Point]]] = None   # 지난 주기 손님 위치 (속도 어림)
@@ -419,6 +432,16 @@ class ObstacleMotion:
             else:
                 seen = {n: r for n, r in robots.items() if n not in self._passing}
         ux, uy = self._goal[0] - xy[0], self._goal[1] - xy[1]
+        if self._around:
+            # 멈춘 로봇을 돌아가는 중: 돌아가기 경유점을 지나 그 로봇들이 뒤에 있거나 멀어지면 끝, 움직이기 시작하면 끝
+            if self._detour is None and all(
+                    n not in robots or (robots[n][0] - xy[0]) * ux + (robots[n][1] - xy[1]) * uy < 0.0
+                    or math.hypot(robots[n][0] - xy[0], robots[n][1] - xy[1]) > self.keep_away_m + KEEP_AWAY_CLEAR_M
+                    for n in self._around) \
+                    or any(n in robots and robots[n][3] > ROBOT_STOPPED_V for n in self._around):
+                self._around = ()
+            else:
+                seen = {n: r for n, r in seen.items() if n not in self._around}
         radius = self.keep_away_m
         if self.keep_away_hold:
             if self.keeping_away:
@@ -545,6 +568,45 @@ class ObstacleMotion:
             self._stuck_since = None
             return True
         return False
+
+    def _try_detour(self, xy: Point, robots: Mapping[str, RobotState], target: Point,
+                    blockers: Mapping[str, RobotState], t: Optional[float]) -> bool:
+        """robot_detour: 막은 로봇이 다 멈춰 있고 ROBOT_DETOUR_S 넘게 기다렸으면 로봇 옆 경유점으로 돌아간다 (True)."""
+        if t is None or any(r[3] > ROBOT_STOPPED_V for r in blockers.values()):
+            self._inway_since = None
+            return False
+        if self._inway_since is None:
+            self._inway_since = t
+        if t - self._inway_since < ROBOT_DETOUR_S:
+            return False
+        dx, dy = target[0] - xy[0], target[1] - xy[1]
+        d = math.hypot(dx, dy)
+        if d < 1e-6:
+            return False
+        nx, ny = -dy / d, dx / d
+        best = None
+        for r in blockers.values():
+            for side in (-1.0, 1.0):          # 오른쪽 먼저 (같으면 오른쪽)
+                for off in ROBOT_PASS_M:
+                    w = (r[0] + side * nx * off, r[1] + side * ny * off)
+                    if any(min(_segment_point_distance(xy, w, q[:2]), _segment_point_distance(w, target, q[:2]))
+                           < ROBOT_CLEAR_M for q in robots.values()):
+                        continue
+                    if self._side_clear is not None and not (self._side_clear(xy, w) and self._side_clear(w, target)):
+                        continue
+                    length = math.dist(xy, w) + math.dist(w, target)
+                    if best is None or length < best[0] - 1e-6:
+                        best = (length, w)
+        if best is None:
+            self._inway_since = t          # 돌아갈 길이 없다: 다시 기다렸다 본다
+            return False
+        self._pi = self._retreat_pi
+        self._detour = self._goal = best[1]
+        self._retreat_from = ()
+        self._around = tuple(sorted(blockers))
+        self._inway_since = None
+        self.robot_detours += 1
+        return True
 
     def _make_way(self, xy: Point, robots: Mapping[str, RobotState],
                   t: Optional[float] = None) -> Optional[Tuple[float, float]]:
@@ -699,8 +761,10 @@ class ObstacleMotion:
                 in_way = any(min(_segment_point_distance(a, b, r[:2]) for a, b in zip(ahead, ahead[1:]))
                              < self.keep_away_m for r in gone.values())
                 if self._retreat(xy, gone, self.keep_away_m + KEEP_AWAY_CLEAR_M):
-                    pass
+                    self._inway_since = None
                 elif in_way:
+                    if self.robot_detour and self._try_detour(xy, robots, path[self._retreat_pi], gone, t):
+                        return _toward(xy, self._goal, self.speed)
                     return 0.0, 0.0
                 else:
                     self._pi = self._retreat_j + 1

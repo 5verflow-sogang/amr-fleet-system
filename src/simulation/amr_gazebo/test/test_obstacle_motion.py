@@ -1464,3 +1464,23 @@ def test_keep_away_hold_does_not_flicker_at_the_radius():
         return flips
     assert run(True) <= 2
     assert run(False) >= 10
+
+
+def test_robot_detour_walks_around_a_robot_that_stays_stopped_in_the_way():
+    # 하역 중인 로봇이 통로에 오래 멈춰 있다: 끄면(기본) 물러난 뒤 로봇이 떠날 때까지 서 있고, 켜면 3 s 기다린 뒤 로봇 옆을
+    # 0.8 m 넘게 띄워 돌아가 목표에 닿는다
+    def run(detour):
+        m = ObstacleMotion(_walker('g', (0.0, 0.0), (6.0, 0.0)), random.Random(0), keep_away_m=1.2, robot_detour=detour)
+        robot = (2.5, 0.0, 0.0, 0.0)
+        xy, t, closest = (0.0, 0.0), 0.0, 9.0
+        for _ in range(int(40 / DT)):
+            v = m.step(xy, {'amr_01': robot}, t, [])
+            xy = (xy[0] + v[0] * DT, xy[1] + v[1] * DT)
+            closest = min(closest, math.dist(xy, robot[:2]))
+            t += DT
+        return xy, closest, m
+    xy, _, m = run(False)
+    assert xy[0] < 2.0 and m.robot_detours == 0
+    xy, closest, m = run(True)
+    assert math.dist(xy, (6.0, 0.0)) < 0.3 and m.robot_detours >= 1
+    assert closest >= 0.75
