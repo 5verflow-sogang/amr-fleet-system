@@ -353,11 +353,14 @@ def test_loaded_failure_is_not_counted_toward_quarantine_so_the_hold_survives():
     assert d.assign(3.0)[0] == []
 
 
-def test_held_task_goes_to_the_queue_if_its_robot_dies():
+def test_held_task_stays_bound_while_silent_then_goes_to_the_queue():
+    # 12/5 묶어 두기 하나로: 소식이 끊겨도 reclaim_timeout_s + lost_call_delay_s(30 s)까지는 그 로봇에 묶어 둔다
     d = Dispatcher(DispatcherConfig(exception_manager=True, reclaim_timeout_s=5.0))
     _loaded_failure(d)
     d.update_robot(robot('amr_02', (0.5, 0.0)), '', 20.0)
-    assert [(c.robot_id, c.task_id) for c in d.assign(20.0)[0]] == [('amr_02', 't1')]
+    assert d.assign(20.0)[0] == []
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 40.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(40.0)[0]] == [('amr_02', 't1')]
     assert d.tasks['t1'].held is False
 
 

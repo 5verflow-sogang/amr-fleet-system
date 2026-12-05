@@ -247,6 +247,7 @@ class FleetManager(Node):
             loaded_error_give_up_s=self.declare_parameter('assignment.loaded_error_give_up_s', 0.0).value,
             lost_call_delay_s=self.declare_parameter('assignment.lost_call_delay_s', 30.0).value,
             orphan_loaded_max=self.declare_parameter('assignment.orphan_loaded_max', 2).value,
+            lost_cargo_clear_s=self.declare_parameter('assignment.lost_cargo_clear_s', 300.0).value,
         ))
         self._exceptions = None
         if exc_enabled:
@@ -609,9 +610,10 @@ class FleetManager(Node):
             fault=robot.info.mode == MODE_ERROR)
 
     def _call_lost_cargo(self):
-        """잃은 짐(짐 실은 로봇이 사라짐·고장에서 못 돌아옴): 직원을 불러 그 음식을 치우게 한다. 주문은 이미 큐로 갔다."""
+        """잃은 짐(묶어 둔 로봇이 끝내 안 돌아옴·고장에서 못 돌아옴·프로그램이 되풀이해 죽음): 직원을 불러 그 음식·그릇을
+        치우게 한다. 배송은 이미 큐로(새로 조리), 빈 그릇 회수는 닫혔다 (dispatcher._give_up_cargo)."""
         for task_id, robot_id, reason in self._dispatcher.take_lost_cargo(self._now_sec()):
-            self.get_logger().error(f'{robot_id}의 짐 실은 {task_id}를 잃음({reason}): 다른 로봇이 새로 만든 음식을 나른다')
+            self.get_logger().error(f'{robot_id}의 짐 실은 {task_id}를 잃음({reason}): 직원 호출, 배송이면 다른 로봇이 새로 만든 음식을 나른다')
             if self._exceptions is not None and robot_id in self._dispatcher.robots:
                 self._run_exceptions(self._exceptions.on_lost_cargo(
                     self._now_sec(), self._snapshot(robot_id), task_id, reason))
@@ -630,6 +632,10 @@ class FleetManager(Node):
         cleared = self._dispatcher.clear_backoff_of_robot(robot_id)
         if cleared:
             self.get_logger().info(f'직원 확인: {robot_id}가 실패한 주문 {cleared}의 간격을 풀고 다시 배정')
+        if self._dispatcher.clear_cargo_of_robot(robot_id):
+            self.get_logger().info(f'직원 확인: {robot_id}의 잃은 짐을 치움 → 다시 일반 작업')
+            cleared = cleared or [robot_id]
+        if cleared:
             self._assign()
         self._adopt_hold(robot_id)
         self._release_handoff(robot_id)

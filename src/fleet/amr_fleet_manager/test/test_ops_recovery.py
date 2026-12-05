@@ -5,6 +5,8 @@
 3. 짐 실은 로봇이 사라짐·고장에서 못 돌아옴: 큐로 되돌리고 직원을 부른다 (음식 회수·새로 조리)
 """
 
+from dataclasses import replace
+
 from amr_fleet_core.assignment import RobotInfo, TaskInfo
 from amr_fleet_core.charging import Station
 
@@ -187,6 +189,7 @@ def test_robot_program_that_keeps_dying_loses_the_food_after_two_restarts():
                 d.update_robot(robot('amr_01', (30.0, 30.0)), '', float(t))
                 d.update_robot(robot('amr_02', (1.0, 0.0)), '', float(t))
             now = float(int(now) + 17)
+    d.assign(now)                                               # 포기는 _assign_loaded_retries 한 곳에서
     assert d.take_lost_cargo() == [('t1', 'amr_01', 'restarts')]
     assert not d.assignment_loaded('t1', 'amr_01')
 
@@ -207,23 +210,137 @@ def test_unloaded_orphan_still_goes_back_to_the_queue_for_anyone():
 
 # ---- 3. 잃은 짐 ----
 
-def test_robot_that_vanishes_with_food_is_reported_as_lost_cargo_and_the_order_is_remade():
+def _vanished_with_food(task_type=0):
     d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, reclaim_timeout_s=5.0))
     d.update_robot(robot('amr_01'), '', 0.0)
-    d.add_task(task('t1'))
+    d.add_task(replace(task('t1'), task_type=task_type))
     [c] = d.assign(0.0)[0]
     d.on_ack('amr_01', c.assignment_id, True, now=0.5)
     for p in ('move_to_pickup', 'loading', 'move_to_dropoff'):
         d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
     d.update_robot(robot('amr_01', (30.0, 30.0), mode=1), 't1', 2.0)
     assert d.reclaim_lost(8.0) == [('t1', 'amr_01')]
-    assert d.take_lost_cargo(20.0) == []                         # 30 s는 돌아오기를 기다린다 (잠깐 끊김)
-    assert d.take_lost_cargo(38.0) == [('t1', 'amr_01', 'lost')]
-    assert d.take_lost_cargo(50.0) == []
+    return d
+
+
+def test_vanished_robot_keeps_its_food_bound_instead_of_another_robot_remaking_it():
+    # 12/5 새 눈 검토: 끊기자마자 큐로 보내면 잠깐 끊겼다 돌아온 로봇과 새로 실은 로봇 위에 같은 음식이 있었다
+    d = _vanished_with_food()
+    assert d.tasks['t1'].retry_robot == 'amr_01'
     d.update_robot(robot('amr_02'), '', 8.0)
-    [again] = d.assign(8.0)[0]
+    assert d.assign(8.0)[0] == []                                 # 다른 로봇에게 안 간다
+    assert d.take_lost_cargo() == []
+
+
+def test_robot_back_from_a_short_blackout_carries_on_with_no_staff_call():
+    d = _vanished_with_food()
+    d.update_robot(robot('amr_01', (30.0, 30.0), mode=1), 't1', 15.0)   # 돌아와 그 작업을 계속 보고
+    assert d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=15.0, phase='move_to_dropoff')
+    assert d.tasks['t1'].assignee == 'amr_01'
+    d.update_robot(robot('amr_02'), '', 50.0)
+    d.update_robot(robot('amr_01', (30.0, 30.0), mode=1), 't1', 50.0)
+    assert d.assign(50.0)[0] == []
+    assert d.take_lost_cargo() == []
+
+
+def test_robot_whose_program_restarted_after_a_blackout_gets_the_food_back_as_loaded():
+    d = _vanished_with_food()
+    d.update_robot(robot('amr_01', (30.0, 30.0)), '', 15.0)       # BT가 다시 떠 작업을 잊었다
+    [c] = d.assign(15.0)[0]
+    assert c.robot_id == 'amr_01' and d.assignment_loaded('t1', 'amr_01')
+
+
+def test_robot_that_never_comes_back_loses_the_food_once_and_the_order_is_remade_by_another():
+    d = _vanished_with_food()
+    d.update_robot(robot('amr_02'), '', 38.0)
+    [again] = d.assign(38.0)[0]                                   # 5 + 30 s 지나 포기: 직원 1번 + 다른 로봇이 새로
     assert (again.robot_id, again.task_id) == ('amr_02', 't1')
-    assert not d.assignment_loaded('t1', 'amr_02')               # 새 로봇은 픽업부터 (새로 만든 음식)
+    assert not d.assignment_loaded('t1', 'amr_02')
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'lost')]
+    assert d.take_lost_cargo() == []
+
+
+def test_given_up_robot_never_gets_that_order_again_nor_takes_it_back():
+    d = _vanished_with_food()
+    d.update_robot(robot('amr_02', (50.0, 50.0)), '', 38.0)
+    [again] = d.assign(38.0)[0]
+    d.on_ack('amr_02', again.assignment_id, False, now=38.5)       # 거절 → 큐로
+    d.update_robot(robot('amr_01'), '', 39.0)                      # 옛 로봇이 픽업 옆에 돌아옴 (옛 음식을 든 채일 수 있다)
+    d.update_robot(robot('amr_02', (50.0, 50.0)), '', 39.0)
+    [c] = d.assign(39.0)[0]
+    assert c.robot_id == 'amr_02'
+    # 옛 로봇이 옛 작업을 보고해도 주인으로 되돌리지 않는다 (직원이 그 음식을 치우러 갔다)
+    d.update_robot(robot('amr_01'), 't1', 40.0)
+    assert not d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, start=1.0, now=40.0, phase='move_to_dropoff')
+    assert d.tasks['t1'].assignee == 'amr_02'
+
+
+def test_robot_back_with_the_order_before_anyone_took_it_resumes_and_is_not_excluded():
+    # 포기 뒤라도 아직 아무도 안 맡았으면 돌아온 그 로봇이 잇는다 (음식 두 번 막기, 새 눈 검토 2번)
+    d = _vanished_with_food()
+    d.assign(38.0)                                                # 포기 (다른 살아 있는 로봇 없음)
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'lost')]
+    d.update_robot(robot('amr_01', (30.0, 30.0), mode=1), 't1', 40.0)
+    d.assign(40.0)
+    assert d.tasks['t1'].assignee == 'amr_01' and 'amr_01' not in d.tasks['t1'].lost_robots
+
+
+def test_completion_from_the_given_up_robot_is_accepted():
+    d = _vanished_with_food()
+    d.update_robot(robot('amr_02', (50.0, 50.0)), '', 38.0)
+    [again] = d.assign(38.0)[0]
+    d.on_ack('amr_02', again.assignment_id, True, now=38.5)
+    d.update_robot(robot('amr_01', (30.0, 30.0)), 't1', 60.0)
+    assert d.on_status('t1', 'amr_01', 2, start=1.0, now=60.0, phase='unloading')   # COMPLETED
+    assert d.tasks['t1'].state == 2
+
+
+def test_robot_whose_food_was_given_up_gets_no_new_order_until_staff_clears_it():
+    # 새 눈 검토 3번: 옛 음식을 든 채 다음 픽업에서 또 싣지 않게
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, loaded_error_give_up_s=10.0))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1'))
+    [c] = d.assign(0.0)[0]
+    d.on_ack('amr_01', c.assignment_id, True, now=0.5)
+    for p in ('loading', 'move_to_dropoff'):
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0)
+    for k in range(3, 20):
+        d.update_robot(robot('amr_01', mode=3), '', float(k))     # 고장 모드
+        d.assign(float(k))
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'fault')]
+    d.add_task(task('t2', (2.0, 0.0)))
+    d.update_robot(robot('amr_01'), '', 20.0)
+    cmds = [x for x in d.assign(20.0)[0] if x.task_id == 't2']
+    assert cmds == []
+    assert d.clear_cargo_of_robot('amr_01')
+    assert [x.robot_id for x in d.assign(21.0)[0] if x.task_id == 't2'] == ['amr_01']
+
+
+def test_give_up_keeps_old_behavior_when_the_exception_manager_is_off():
+    # 새 눈 검토 1번: 끈 현장은 회수도 큐로, 그 로봇을 빼지도 않는다 (예전과 같다)
+    d = Dispatcher(DispatcherConfig(reclaim_timeout_s=5.0))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(replace(task('t1'), task_type=3))
+    [c] = d.assign(0.0)[0]
+    d.on_ack('amr_01', c.assignment_id, True, now=0.5)
+    for p in ('loading', 'move_to_dropoff'):
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0)
+    assert d.tasks['t1'].retry_robot == 'amr_01'
+    d.update_robot(robot('amr_02', (9.0, 9.0)), '', 9.0)
+    d.assign(9.0)                                                 # amr_01 끊김 → 포기
+    t1 = d.tasks['t1']
+    assert t1.state != STATE_FAILED and not t1.lost_robots
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'lost')]
+
+
+def test_lost_empty_dishes_close_the_collect_order_instead_of_sending_another_robot():
+    d = _vanished_with_food(task_type=3)
+    d.update_robot(robot('amr_02'), '', 38.0)
+    assert d.assign(38.0)[0] == []
+    assert d.tasks['t1'].state == STATE_FAILED
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'lost')]
 
 
 def test_unloaded_vanished_robot_is_not_lost_cargo():
