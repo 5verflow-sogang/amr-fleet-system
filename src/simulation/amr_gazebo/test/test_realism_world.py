@@ -1,6 +1,7 @@
 """시연 월드 사람·물건 층 (amr_gazebo.realism_world, world.launch.py realism:=...). 기본 off = 원래 월드 그대로,
 붙인 것은 모두 충돌체가 없다 (로봇·손님 물리에 안 닿음)"""
 import os
+import re
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -83,14 +84,22 @@ def test_staff_and_kiosk_positions(src, stations):
 
 def test_staff_paths(src, stations):
     staff = rw.staff_poses(src)
-    # 기본 (12/5 연우 (가)): 카운터 +x 틈(x 3.0)으로 나와 로봇 옆(2.22, 4.3)에서. 모든 매장이 서로 다른 틈, 손님 통로(3.45) 위
+    # 기본 (12/5 연우 (가)): 카운터 +x 끝 칸(x 2.345, 겉모양만 열림)으로 나와 로봇 옆(2.22, 4.3)에서. 손님 통로(3.45) 위.
+    # 옛 길(x 3.0 = 매장 칸막이·앞 기둥 가운데)은 벽을 뚫고 지나갔다 (12/5 총괄)
     paths = rw.staff_paths(src, stations, staff)
     name, pick, _, pts = paths['stall_3']
     assert name == 'staff_stall_3' and pick == 0 and len(pts) == 4
-    assert abs(pts[1][0] - 3.0) < 0.01 and abs(pts[2][0] - 3.0) < 0.01 and abs(pts[2][1] - 4.454) < 0.01
+    assert abs(pts[1][0] - 2.345) < 0.01 and abs(pts[2][0] - 2.345) < 0.01 and abs(pts[2][1] - 4.454) < 0.01
     assert abs(pts[3][0] - 2.22) < 1e-6 and abs(pts[3][1] - 4.3) < 1e-6
     gaps = [paths[f'stall_{i}'][3][1][0] for i in range(1, 7)]
     assert len(set(gaps)) == 6 and all(g < 11.8 for g in gaps)  # 동쪽 벽 12.0 안
+    # 나오는 길(제자리 → 칸 → 카운터 앞)이 매장 칸막이·앞 기둥(벽)에 몸(0.25)이 안 닿는다
+    walls = [(float(m.group(1)), float(m.group(2)) / 2) for m in re.finditer(
+        r'name="(?:front|divider)_[^"]*_collision"><pose>(-?[\d.]+) [^<]*</pose><geometry><box><size>([\d.]+) ', src)]
+    assert len(walls) >= 12
+    for i in range(1, 7):
+        _, _, _, p = paths[f'stall_{i}']
+        assert min(abs(x - w) - half for x, _ in p[1:3] for w, half in walls) >= 0.25 - 1e-6
     assert all(p[3][-1][1] - 0.25 > 3.45 for p in paths.values() if p[0].startswith('staff_stall'))
     # 로봇 옆에 선 몸(반지름 0.25)이 카운터 앞면(4.63)에 안 닿는다
     assert all(p[3][-1][1] + 0.25 < 4.63 for p in paths.values() if p[0].startswith('staff_stall'))
@@ -105,9 +114,22 @@ def test_staff_paths(src, stations):
     assert abs(paths['return_2'][3][1][0] - 0.45) < 1e-6
 
 
+def test_pass_counters_keep_collision(src):
+    # 카운터 +x 끝 칸은 겉모양만 비운다(문 없음): 충돌체(0.74 x 2.29)는 그대로, mesh는 긴 쪽으로 줄이고 -x 쪽으로 붙인다
+    out = rw.pass_counters(src)
+    for i in range(1, 7):
+        m = re.search(rf'<model name="stall_{i}_counter">(.*?)</model>', out, re.S).group(1)
+        assert '<box><size>0.74 2.29 0.9</size></box>' in m and m.count('<collision') == 1 and m.count('<visual') == 1
+        assert '<scale>1 0.7380 1</scale>' in m and '<pose>0 -0.300 0 0 0 0</pose>' in m
+    assert out.count('<scale>1 0.7380 1</scale>') == 6
+    # 걸어 나오는 staff만 비우고, 손 뻗는 staffreach·끔은 카운터를 그대로 둔다
+    assert '0.7380' in rw.build(src, rw.parse('staff'), [])
+    assert '0.7380' not in rw.build(src, rw.parse('staffreach'), []) and rw.build(src, {}, []) == src
+
+
 def test_walkout_staff_keeps_off_other_robot_stops(src, stations):
     # 12/5 총괄 4: 나온 직원 길(선분)이 다른 로봇 정차 자리에서 0.85 m 넘게 (로봇 몸 모서리 0.39 + 직원 몸 0.25 + 여유 0.2)
-    # — 가장 가까운 곳은 stall_4 직원 틈(x 6.0)과 대기 자리 wait_1 (6.9, 5.2) 0.9 m
+    # — 가장 가까운 곳은 stall_4 직원 길과 대기 자리 wait_1 (6.9, 5.2) 1.56 m (12/5 카운터 끝 칸 길, 옛 틈 길은 0.9 m)
     from amr_gazebo.guest_routes import _seg_point_dist
     paths = rw.staff_paths(src, stations, rw.staff_poses(src))
     for st, (_, _, _, pts) in paths.items():

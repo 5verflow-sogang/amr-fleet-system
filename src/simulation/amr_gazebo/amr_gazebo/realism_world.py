@@ -10,9 +10,10 @@
            system.launch가 realism에 handoff가 있으면 손님 노드에 정차 자리 파일을 넘긴다.
   staff    매장 카운터 뒤마다 직원 한 명(6) + 퇴식구 직원 한 명: 걷고 서고 손 뻗는 사람 actor (손님과 같은 models/guest_actor).
            몸은 보이지 않는 static 모델(충돌체 없음), 플러그인이 대본대로 옮기고 내려 손을 뻗게 한다 (handoff.hpp Script).
-           매장 직원은 카운터 +x 쪽 틈으로 나와 로봇 옆(정차 자리 x+0.72, y+0.3)에서 음식을 싣고 '출발'을 누른 뒤 돌아간다
-           (12/5 연우가 (가)를 고름, 정지 화면 비교). 싣는 동안 로봇은 서 있고, 로봇이 떠날 때(신호 + 2 s) 직원은 로봇 가운데에서
-           1.1 m 넘게·떠나는 길 옆 0.8 m 넘게 물러나 있다 (test_handoff WalkOutStaffClearsDepartingRobots).
+           매장 직원은 카운터 +x 끝 칸(PASS_M)으로 나와 로봇 옆(정차 자리 x+0.72, y+0.3)에서 음식을 싣고 '출발'을 누른 뒤 돌아간다
+           (12/5 연우가 (가)를 고름, 정지 화면 비교). 매장은 벽으로 닫혀 있어 그 칸을 겉모양으로만 비운다(문 없는 빈칸,
+           12/5 연우; 충돌체 그대로). 싣는 동안 로봇은 서 있고, 로봇이 떠날 때(신호 + 2 s) 직원은 로봇 가운데에서
+           0.89 m 넘게·떠나는 길 옆 0.8 m 넘게 물러나 있다 (test_handoff WalkOutStaffClearsDepartingRobots).
            ① 나온 직원·퇴식구 직원은 로봇 라이다에 보인다 — 추적 노드가 사람 트랙으로 잡는다(현실과 같음). 카운터 뒤 제자리에서는
               카운터(0.9 m)에 가려 안 보인다. CCTV YOLO는 사람으로 센다(label 1) — 현실과 같음.
            ② actor 7개 (손님 20 + 7)  ③ 사람 동작만 (로봇 판 사건으로 움직인다)
@@ -34,11 +35,12 @@ STAFF_BACK_M = 0.25          # 카운터 뒷면에서 직원 몸 가운데까지
 STAFF_REACH_Z = -0.07        # 손 뻗는 직원 몸 높이 (amr_guest_actor reach_z -0.05 아래)
 RETURN_STAFF = 'staff_return'
 RETURN_STAFF_FWD_M = 0.7     # 퇴식구 직원 제자리: 선반 가운데에서 홀 쪽으로 (선반 y -7.6 → -6.9, 장면표 W7)
-GAP_M = 0.71                 # 이웃 매장 카운터 사이 틈 (실측)
 STAFF_SIDE_M = 0.72          # 직원이 서는 자리 = 정차 자리에서 틈 쪽으로 (로봇 몸 반폭 0.27 + 0.45)
 STAFF_SIDE_Y_M = 0.3         # 정차 자리보다 카운터 쪽으로: 0.1이면 로봇이 떠날 때 동남쪽 배달 길 옆 0.76 m로 사람 대기(옆 0.72 m)
                              # 바로 바깥이었다 → 0.3이면 0.87 m. 카운터 앞면(4.63)까지 몸(0.25) 뒤 0.08 m 남는다 (12/5)
 RETURN_SIDE_M = 0.7          # 퇴식구 직원이 그릇을 받는 자리: 선반 x에서 제자리 쪽으로
+PASS_M = 0.6                 # 나오는 직원이 지나는 카운터 +x 끝 칸 폭. 매장은 칸막이·앞 기둥·뒷벽으로 닫혀 있고 카운터(2.29 m)가
+                             # 앞 기둥 사이를 꽉 채워 돌아 나올 길이 없다 (12/5). 겉모양만 이 칸을 열고 충돌체(0.74 x 2.29)는 그대로
 
 
 def parse(spec):
@@ -117,7 +119,7 @@ def staff_poses(src, back=STAFF_BACK_M):
 
 def staff_paths(src, stations, staff, out=True):
     """정차 자리마다 직원 길 {자리: (직원, 집는 점 번호, 제자리 방향, [(x, y), ...])} — 0 = 제자리, 마지막 = 놓는 점.
-    매장(기본 out=True, 12/5 연우 (가)): 카운터 +x 쪽 틈(이웃과 0.71 m)으로 나와 로봇 옆(정차 자리 x+0.72, y+0.3)에서 싣는다.
+    매장(기본 out=True, 12/5 연우 (가)): 카운터 +x 끝 칸(PASS_M, 겉모양만 열림)으로 나와 로봇 옆(정차 자리 x+0.72, y+0.3)에서 싣는다.
     매장 out=False (realism staffreach, (나)): 카운터 뒤 제자리에서 팔을 뻗어 싣는다 (길 = 제자리 하나). 카운터가 깊어(0.74 m)
       실제 손은 쟁반에 안 닿는다 — 그릇이 손에서 쟁반까지 약 1 m 미끄러진다.
     퇴식구: 제자리(두 선반 사이) → 로봇 옆(선반 x에서 0.7 m 안쪽, 정차 자리 y-0.15)에서 받고 → 선반 옆으로 가 넣는다."""
@@ -133,7 +135,7 @@ def staff_paths(src, stations, staff, out=True):
                 box = re.search(r'<box><size>([^<]+)</size>', c[2])
                 dims = sorted(map(float, box.group(1).split()[:2])) if box else [0.74, 2.29]
                 front = c[1] + math.copysign(dims[0] / 2, sy - c[1])      # 카운터 앞면 (로봇 쪽)
-                gx = round(c[0] + dims[1] / 2 + GAP_M / 2, 3)
+                gx = round(c[0] + dims[1] / 2 - PASS_M / 2, 3)               # 카운터 +x 끝 칸 가운데 (pass_counters)
                 pts += [(gx, hy), (gx, round(front + math.copysign(0.17, sy - c[1]), 3)), (round(sx + STAFF_SIDE_M, 3), round(sy + STAFF_SIDE_Y_M, 3))]
             out_paths[st] = ('staff_' + st, 0, ha, pts)
         elif st.startswith('return_') and RETURN_STAFF in home:
@@ -145,6 +147,21 @@ def staff_paths(src, stations, staff, out=True):
             px = round(rx + math.copysign(RETURN_SIDE_M, hx - rx), 3)
             out_paths[st] = (RETURN_STAFF, 1, ha, [(hx, hy), (px, round(sy - 0.15, 3)), (px, round(ry, 3))])
     return out_paths
+
+
+def pass_counters(src):
+    """매장 카운터(stall_N_counter) +x 끝 PASS_M을 겉모양으로 비운다: 카운터 모양(mesh)을 긴 쪽으로 줄여 -x 쪽에 붙인다.
+    문 모델은 없다 (12/5 연우 "빈칸으로" — 반문 시안은 주방 쪽으로 열려 화면에 안 보였다). 충돌체는 그대로라
+    라이다·지도·로봇 정차는 바뀌지 않는다. 모델 틀: +y = 카운터 긴 쪽(월드 +x)"""
+    def one(m):
+        head, rest = m.group(1), m.group(2)
+        box = re.search(r'<box><size>([^<]+)</size>', rest)
+        l = float(box.group(1).split()[1]) if box else 2.29
+        return head + re.sub(r'<visual name="visual">(<pose>[^<]*</pose>)?<geometry><mesh>(<uri>[^<]+</uri>)</mesh>',
+                             lambda v: f'<visual name="visual"><pose>0 {-PASS_M / 2:.3f} 0 0 0 0</pose><geometry><mesh>'
+                                       f'{v.group(2)}<scale>1 {(l - PASS_M) / l:.4f} 1</scale></mesh>', rest, count=1)
+
+    return re.sub(r'(<model name="stall_\d+_counter">)(.*?</model>)', one, src, flags=re.S)
 
 
 def kiosk_poses(src, stations):
@@ -223,6 +240,8 @@ def build(src, opts, robots, stations=None):
     if (opts.get('handoff') or opts.get('kiosk')) and not stations:
         raise ValueError('realism handoff·kiosk는 정차 자리(stations_restaurant.yaml)가 필요하다')
     add = []
+    if (opts.get('staff') or opts.get('staffout')) and not opts.get('staffreach'):
+        src = pass_counters(src)
     staff = staff_poses(src) if opts.get('staff') or opts.get('staffout') or opts.get('staffreach') else []
     for i, (name, x, y, yaw) in enumerate(staff):
         add.append(_staff_elements(name, x, y, yaw, (i * 3 + 1) % 8))
