@@ -31,7 +31,7 @@ def test_durations_within_contract_ranges_and_same_as_plugin():
     names = {'kGStepOut0': hs.GUEST['step_out'][0], 'kGStepOut1': hs.GUEST['step_out'][1], 'kGDip': hs.GUEST['dip'],
              'kGX1': hs.GUEST['x1'], 'kGX2': hs.GUEST['x2'], 'kGX3': hs.GUEST['x3'], 'kGUndip': hs.GUEST['undip'],
              'kGStepBack0': hs.GUEST['step_back'][0], 'kGStepBack1': hs.GUEST['step_back'][1],
-             'kGDone': hs.GUEST['done'], 'kGEnd': hs.GUEST['end']}
+             'kGDone': hs.GUEST['done'], 'kGSit': hs.GUEST['sit'], 'kGEnd': hs.GUEST['end']}
     for n, v in names.items():
         assert float(re.search(rf'constexpr double {n} = ([\d.]+);', src).group(1)) == v, n
     for kind, cname in (('stall_load', 'kStallLoad'), ('table_unload', 'kTableUnload'), ('table_load', 'kTableLoad'),
@@ -41,6 +41,9 @@ def test_durations_within_contract_ranges_and_same_as_plugin():
     g = hs.GUEST
     assert g['step_out'][1] <= g['dip'] < g['x1'] < g['x2'] < g['x3'] < g['undip'] < g['step_back'][0] \
         < g['step_back'][1] < g['done'] <= hs.RANGES['table_unload'][0] < g['end'] + 4
+    # 받은 그릇을 식탁에 다 놓은 뒤(done + kXferS 0.7) 앉기 띠로 내려간다 — 앉기 고르기(0.2 s)가 놓기 뒤 (12/5 guest-mix)
+    xfer = float(re.search(r'constexpr double kXferS = ([\d.]+);', src).group(1))
+    assert g['done'] + xfer + 0.05 <= g['sit'] < g['end']
 
 
 def test_kind_and_station():

@@ -69,6 +69,8 @@ constexpr double kGUndip = 5.2;
 constexpr double kGStepBack0 = 6.6;
 constexpr double kGStepBack1 = 7.4;
 constexpr double kGDone = 7.8;        // '받았어요/보내기' (의자로 돌아와 앉기 시작)
+constexpr double kGSit = 8.6;         // 의자 앞에 선 채 그릇을 식탁에 놓은 뒤(kGDone + kXferS) 앉기 시작 (몸 z → 앉음 띠)
+static_assert(kGDone + kXferS + 0.05 <= kGSit, "받은 그릇을 다 놓은 뒤 앉는다 (realism carry)");
 constexpr double kGEnd = 8.9;
 
 struct Pose { double x{0}, y{0}, z{0}, yaw{0}; };

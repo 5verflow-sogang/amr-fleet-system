@@ -34,7 +34,9 @@ RANGES: Dict[str, Tuple[float, float]] = {
 #   0 일어섬(stand_up) → step_out 로봇 쪽 한 걸음 → dip 손 뻗기(몸을 내림, reach_in) → 그릇 x1~x3 → undip(reach_out)
 #   → step_back 의자로 → done '받았어요/보내기' · 앉기 시작 → end 평소대로
 GUEST = {'step_out': (1.4, 2.2), 'dip': 2.3, 'x1': 3.7, 'x2': 4.4, 'x3': 5.1, 'undip': 5.2,
-         'step_back': (6.6, 7.4), 'done': 7.8, 'end': 8.9}
+         'step_back': (6.6, 7.4), 'done': 7.8, 'sit': 8.6, 'end': 8.9}
+# sit: 받은 손님은 의자 앞에 선 채 식탁에 그릇을 놓고(done ~ done + 0.7 s, handoff.hpp kXferS) 그 뒤에 앉는다 — 들고 있는 채
+# 앉으면 actor가 sit_down으로 가 손이 쟁반을 떠나 쟁반이 떠 보인다 (12/5 guest-mix, realism carry). 로봇 쪽 done은 그대로
 STATION_R = 0.6          # 로봇이 정차 자리 이만큼 안이면 거기 선 것 (handoff.hpp kStationR)
 STATION_FAR_R = 1.0      # 그 안에 없으면 이 안의 가장 가까운 자리 (handoff.hpp kStationFarR, 12/5 총괄 C)
 SAFETY_S = 45.0          # 단계 시작부터 이만큼 handoff_done이 없으면 직원이 대신 받은 것으로 by staff (원인 무관, 12/5 총괄)
@@ -315,9 +317,9 @@ class Story:
                 return out, (sx, sy), -GUEST_REACH_DIP_M
             if el < GUEST['step_back'][0]:
                 return out, (sx, sy), 0.0
-            if el < GUEST['done']:
-                return seat, table, 0.0                              # 의자로 가며 식탁 쪽으로 돈다 (선 채)
-            return seat, table, -GUEST_SEATED_DIP_M                  # 다 돈 뒤 앉는다
+            if el < GUEST['sit']:
+                return seat, table, 0.0                              # 의자로 가며 식탁 쪽으로 돌고, 선 채 그릇을 놓는다
+            return seat, table, -GUEST_SEATED_DIP_M                  # 놓은 뒤 앉는다
         return None
 
     def due(self, t: float) -> List[Handoff]:
