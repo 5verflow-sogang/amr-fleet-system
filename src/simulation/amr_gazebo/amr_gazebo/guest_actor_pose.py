@@ -373,8 +373,8 @@ def _table_arms(s: Skel, loc, f: float = 1.0, right_hand=None, right_elbow=None,
     """두 팔뚝을 식탁 위에. pull 0~1: 손을 몸 쪽(식탁 가장자리)으로 끌어옴. right_*: 오른팔만 다른 목표."""
     for sd in ('L', 'R'):
         y = _side(s, loc, sd)
-        elbow = (0.16 - 0.14 * pull, y * 0.24, 0.78 - 0.06 * pull)
-        hand = (0.42 - 0.20 * pull, y * (0.10 - 0.05 * pull), TABLE_REST_Z - 0.01 * pull)
+        elbow = (0.16 - 0.06 * pull, y * 0.24, 0.78)
+        hand = (0.42 - 0.12 * pull, y * (0.10 - 0.05 * pull), TABLE_REST_Z + 0.04 * pull)   # 끌어올 때 조금 들어 위판 가장자리를 안 뚫게 (등 굽은 할머니 12/5)
         if sd == 'R' and right_hand is not None:
             hand = right_hand
             elbow = right_elbow if right_elbow is not None else elbow
