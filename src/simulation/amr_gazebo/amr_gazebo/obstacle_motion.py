@@ -117,6 +117,8 @@ PEER_RIGHT_W = 0.15
 PEER_YIELD_W = 1.5          # 교차로에서 오른쪽에서 오는 손님에게 양보할 때 걸음 벌점 (1이면 서기·걷기 같음)
 PEER_TURN_W = 0.15
 PEER_START_W = 0.2
+# 손님 때문에 섰으면 적어도 이만큼 [s] 서 있고, 다시 걸은 뒤 이만큼 안에는 서기를 덜 고른다 (0.1 s마다 섰다 걸었다 하지 않게)
+PEER_HOLD_S = 0.6
 # peer_steer: 서로 막혀 PEER_PATIENCE_S(무작위 0.5~1.5배, 먼저 참을성이 다한 쪽이 비킨다) 넘게 서 있으면 진행 방향
 # 옆(±75~105°)으로 PEER_ROOM_S 동안 천천히 비켜 길을 내준다 (좁은 통로에서 마주 섬, 같은 자리로 양쪽에서 옴).
 PEER_ROOM_S = 1.5
@@ -216,6 +218,7 @@ class ObstacleMotion:
         self._room_until: Optional[float] = None     # peer_steer: 오래 막혀 옆으로 비켜 주는 중이면 끝 시각
         self._room_v: Tuple[float, float] = (0.0, 0.0)
         self._room_fails = 0
+        self._peer_go = None
         self.pattern = spec['pattern']
         if self.pattern not in PATTERNS:
             raise ValueError(f'{self.id}: pattern은 {PATTERNS} 중 하나여야 한다: {self.pattern}')
@@ -786,6 +789,9 @@ class ObstacleMotion:
             self.peer_waiting, self._peer_since, self._peer_pass = False, None, False
             self._steer_h = None
             return _toward(xy, goal, speed or self.speed)
+        if self.peer_waiting and self._peer_since is not None and t is not None and t - self._peer_since < PEER_HOLD_S:
+            return 0.0, 0.0
+        recent_go = self._peer_go is not None and t is not None and t - self._peer_go < PEER_HOLD_S
         base = math.atan2(uy, ux)
         oncoming = any((v[0] * ux + v[1] * uy) < -0.1 and ((p[0] - xy[0]) * ux + (p[1] - xy[1]) * uy) > 0.0
                        for p, v in close)
@@ -820,6 +826,8 @@ class ObstacleMotion:
                 cost = 1.0 - f * math.cos(dh)
                 if self.peer_waiting and f > 0.0:
                     cost += PEER_START_W          # 서 있다 다시 걷기: 조금 더 나아야 걷는다 (서기·걷기 떨림 막기)
+                if recent_go and f == 0.0:
+                    cost += 2 * PEER_START_W      # 막 다시 걸었다: 곧바로 또 서지 않는다
                 cost += PEER_COMFORT_W * max(0.0, PEER_COMFORT_M - dmin)
                 if oncoming and dh > 0:
                     cost += PEER_RIGHT_W          # 마주 오면 오른쪽으로 (왼쪽 틀기에 벌점)
@@ -835,6 +843,8 @@ class ObstacleMotion:
         if best is not None:
             self._steer_h = best[3]
             self.peer_steering = abs(best[4]) > 1e-6 or best[1] ** 2 + best[2] ** 2 < (0.99 * speed) ** 2
+            if self.peer_waiting:
+                self._peer_go = t
             self.peer_waiting, self._peer_since, self._peer_pass = False, None, False
             return best[1], best[2]
         # 어느 쪽으로도 닿지 않고는 못 간다
