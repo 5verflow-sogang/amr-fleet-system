@@ -16,11 +16,11 @@ steps:
   - name: busy
     gap_s: 0.5
     tasks:
-      - {id: s12_busy_c01, type: delivery, pickup: t15, dropoff: c01, path_m: 11.9}   # amr_02 (path_m은 대기 자리를 옮기기 전 값, 다시 재야 한다)
+      - {id: s12_busy_c01, type: delivery, pickup: stall_4, dropoff: c01}   # amr_02. 12/5 초안: 1호가 가운데 통로 남쪽으로 와서 t15(1호 5.2 m)는 1호가 받는다 → 매장 4 (2호 3.7 m, 1호 11.2 m)
       - {id: s12_busy_L04, type: delivery, pickup: L02, dropoff: L04, path_m: 8.1}    # amr_03 (위와 같다). 픽업 L03은 c01(0.34 m 규칙으로 y -3.75)과 1.0 m라 예약이 겹쳐 L02로
   # 두 작업이 할당된 것을 작업표로 확인하고 3 s 뒤 = 0초 (/demo/t0)
   - name: request
     after: {assigned: 2, delay_s: 3, timeout_s: 60}
     t0: true
     tasks:
-      - {id: s12_buffet2_t11, type: delivery, pickup: stall_5, dropoff: t11}   # v3: 배식대 2번 자리(buffet_2)가 없어져 바로 동쪽 매장 5 (id는 유지)
+      - {id: s12_buffet2_t11, type: delivery, pickup: stall_2, dropoff: t11}   # 12/5 초안: 가운데 통로 북쪽 끝의 매장 2 (전에는 매장 5: 서쪽 통로와 우회 통로 길이가 같아 끔도 우회했다. id는 유지)

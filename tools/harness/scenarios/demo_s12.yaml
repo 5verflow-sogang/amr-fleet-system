@@ -22,7 +22,7 @@ packages: amr_bringup
 timeout_s: 5400
 params:
   robots: robots_restaurant_s12.yaml
-  guests: dynamic_obstacles_restaurant_routine_peak.yaml   # 일과 손님 20명 (기본 10 + 몰림 10), 모두 혼잡도에 센다
+  guests: dynamic_obstacles_restaurant_routine_s12.yaml   # 12/5 초안: _peak에서 남쪽 통로 몰림 손님 셋을 옮겼다 (둘은 가운데 통로 안쪽 자리, 하나는 동쪽)
   staff: none
   task_generator: "false"
   # 작업 넣기 (임시: tools/harness/demo_scene.py + 장면 파일). 연우 장면 스크립트가 오면 이 한 줄만 바꾼다

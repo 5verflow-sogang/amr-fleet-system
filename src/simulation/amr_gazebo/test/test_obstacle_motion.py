@@ -328,7 +328,8 @@ def test_customer_yields_to_serving_robot_size():
 
 
 # 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명. 모두 일과(routine)가 있다
-RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20}
+RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
+                     'dynamic_obstacles_restaurant_routine_s12.yaml': 20}
 
 
 def _restaurant_guests(name):
@@ -361,7 +362,7 @@ def test_restaurant_has_no_scripted_walkers_or_standing_guests_left():
 
 def test_peak_guests_are_the_default_guests_plus_a_crowd_that_holds_the_west_aisle():
     # 몰림 파일 = 식당 기본 손님 10명(일과 그대로) + 몰림 손님 10명. 한 파일이라 20명 모두 혼잡도에 센다
-    base, peak = (_restaurant_guests(n) for n in sorted(RESTAURANT_GUESTS))
+    base, peak = (_restaurant_guests(n) for n in sorted(RESTAURANT_GUESTS)[:2])
     assert [g['id'] for g in peak[:10]] == [g['id'] for g in base]
     for b, p in zip(base, peak):
         assert [(s['name'], s['wait_s']) for s in b['steps']] == [(s['name'], s['wait_s']) for s in p['steps']]
