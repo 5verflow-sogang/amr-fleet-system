@@ -5,9 +5,11 @@
 //   - 몸이 움직이면 "walk"를 이동 거리만큼 재생 (발이 미끄러지지 않게: 애니메이션 시간 += 거리 / walk_anim_speed × cadence_gain)
 //   - 몸이 서 있으면 "idle"(체중 옮김·숨·고개 돌리기), 앉아 있으면 "sit_down" 뒤 "sit"(먹기·이야기), 일어나면 "stand_up"
 //   - 앉음 신호: 노드가 앉은 손님 몸을 seated_dip(기본 3 cm) 내린다 (dynamic_obstacles_node seated_dip_m). 몸 z < seated_z면 앉음
+//   - 손 뻗기 신호 (realism handoff): 몸 z < reach_z(기본 -0.05)면 선 채로 두 손을 앞으로 뻗는다 (앉아 있었으면 일어서서).
+//     손님은 dynamic_obstacles_node가, 매장·퇴식구 직원은 fleet_handoff_system이 몸을 내린다. 고르는 규칙 include/amr_gazebo/actor_anim.hpp
 // actor SDF 안에 넣는다 (dynamic_obstacles.launch.py guest_look:=actor가 손님마다 띄운다):
 //   <plugin filename="amr_guest_actor" name="amr_gazebo::GuestActor"><target>routine_01</target></plugin>
-// 애니메이션 이름은 actor SDF의 <animation name="walk|idle|sit|sit_down|stand_up">와 같아야 한다 (models/guest_actor).
+// 애니메이션 이름은 actor SDF의 <animation name="walk|idle|sit|sit_down|stand_up|reach|reach_in|reach_out">와 같아야 한다 (models/guest_actor).
 
 #include <algorithm>
 #include <chrono>
@@ -24,6 +26,8 @@
 #include <ignition/common/Console.hh>
 #include <ignition/math/Pose3.hh>
 #include <ignition/plugin/Register.hh>
+
+#include "amr_gazebo/actor_anim.hpp"
 
 namespace amr_gazebo
 {
@@ -42,13 +46,14 @@ public:
     moveOn_ = _sdf->Get<double>("move_on_speed", moveOn_).first;
     moveOff_ = _sdf->Get<double>("move_off_speed", moveOff_).first;
     seatedZ_ = _sdf->Get<double>("seated_z", seatedZ_).first;
+    reachZ_ = _sdf->Get<double>("reach_z", reachZ_).first;
     transitionS_ = _sdf->Get<double>("transition_s", transitionS_).first;
     roll_ = _sdf->Get<double>("roll", roll_).first;
     // 손님마다 다른 위상 (서기·앉기 고리가 모두 같은 박자로 움직이지 않게)
-    animT_ = static_cast<double>(std::hash<std::string>{}(target_) % 12000) / 1000.0;
-    anim_ = "idle";
+    st_.t = static_cast<double>(std::hash<std::string>{}(target_) % 12000) / 1000.0;
+    st_.anim = "idle";
     if (!_ecm.Component<ig::components::AnimationName>(actor_))
-      _ecm.CreateComponent(actor_, ig::components::AnimationName(anim_));
+      _ecm.CreateComponent(actor_, ig::components::AnimationName(st_.anim));
     if (!_ecm.Component<ig::components::AnimationTime>(actor_))
       _ecm.CreateComponent(actor_, ig::components::AnimationTime());
     if (!_ecm.Component<ig::components::TrajectoryPose>(actor_))
@@ -105,45 +110,18 @@ public:
       moving_ = true;
     else if (moving_ && speedLp_ < moveOff_)
       moving_ = false;
-    const bool seated = p.Pos().Z() < seatedZ_;
-
-    // 하고 싶은 동작 → 앉기·일어서기는 사이 동작을 한 번 거친다
-    // 앉음(몸 z 내림)이 걷기보다 먼저: 앉은 손님이 로봇에 밀려 몸이 움직여도 일어섰다 앉지 않는다 (재생키트와 같음)
-    std::string want = seated ? "sit" : (moving_ ? "walk" : "idle");
-    if (transLeft_ > 0.0 && anim_ == "stand_up" && moving_) {
-      // 일어서는 중에 몸이 벌써 걷기 시작하면 일어선 동작 그대로 미끄러지지 않게 바로 걷는다
-      transLeft_ = 0.0;
-      SetAnim("walk");
-    } else if (transLeft_ > 0.0) {
-      transLeft_ -= dt;
-      animT_ = std::min(animT_ + dt, transitionS_ - 1e-3);
-      if (transLeft_ <= 0.0) {
-        SetAnim(anim_ == "sit_down" ? "sit" : want);
-        animT_ = 0.0;
-      }
-    } else if (anim_ == "sit" && want != "sit") {
-      SetAnim("stand_up");
-      transLeft_ = transitionS_;
-    } else if (anim_ != "sit" && want == "sit") {
-      SetAnim("sit_down");
-      transLeft_ = transitionS_;
-    } else if (want != anim_) {
-      SetAnim(want);
-    } else if (anim_ == "walk") {
-      animT_ += dist / walkAnimSpeed_ * cadenceGain_;
-    } else {
-      animT_ += dt;
-    }
+    const std::string want = actor_anim::want_of(p.Pos().Z(), moving_, seatedZ_, reachZ_);
+    actor_anim::step(st_, want, moving_, dt, dist, cadenceGain_ / walkAnimSpeed_, transitionS_);
 
     auto nameComp = _ecm.Component<ig::components::AnimationName>(actor_);
-    if (nameComp && nameComp->Data() != anim_) {
-      *nameComp = ig::components::AnimationName(anim_);
+    if (nameComp && nameComp->Data() != st_.anim) {
+      *nameComp = ig::components::AnimationName(st_.anim);
       _ecm.SetChanged(actor_, ig::components::AnimationName::typeId, ig::ComponentState::OneTimeChange);
     }
     auto timeComp = _ecm.Component<ig::components::AnimationTime>(actor_);
     if (timeComp) {
       *timeComp = ig::components::AnimationTime(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::duration<double>(animT_)));
+        std::chrono::duration<double>(st_.t)));
       _ecm.SetChanged(actor_, ig::components::AnimationTime::typeId, ig::ComponentState::PeriodicChange);
     }
     auto trajComp = _ecm.Component<ig::components::TrajectoryPose>(actor_);
@@ -155,20 +133,10 @@ public:
   }
 
 private:
-  void SetAnim(const std::string & _name)
-  {
-    // 사이 동작은 처음부터, 고리 동작은 이어서 (같은 손님이 서기↔걷기를 오갈 때 박자가 튀지 않게 시각은 그대로)
-    if (_name == "sit_down" || _name == "stand_up")
-      animT_ = 0.0;
-    anim_ = _name;
-  }
-
   ig::Entity actor_{ig::kNullEntity};
   ig::Entity body_{ig::kNullEntity};
   std::string target_;
-  std::string anim_;
-  double animT_{0.0};
-  double transLeft_{0.0};
+  actor_anim::State st_;
   double speedLp_{0.0};
   double speedRaw_{0.0};
   double lastChangeT_{0.0};
@@ -186,6 +154,7 @@ private:
   double moveOn_{0.10};
   double moveOff_{0.05};
   double seatedZ_{-0.015};
+  double reachZ_{-0.05};
   double transitionS_{1.2};
   double roll_{0.0};
 };

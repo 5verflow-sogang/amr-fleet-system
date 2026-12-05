@@ -8,7 +8,7 @@
 import zlib
 
 VARIANTS = 8
-ANIMATIONS = ('walk', 'idle', 'sit', 'sit_down', 'stand_up')
+ANIMATIONS = ('walk', 'idle', 'sit', 'sit_down', 'stand_up', 'reach', 'reach_in', 'reach_out')
 SUFFIX = '_look'
 
 

@@ -10,6 +10,8 @@
 - meshes/anim_idle.dae : 서서 기다리기 12 s 고리 (체중 옮김·숨·고개 돌리기, amr_gazebo.guest_actor_pose.idle)
 - meshes/anim_sit.dae : 앉아 먹고 이야기하기 12 s 고리 (guest_actor_pose.sit)
 - meshes/anim_sit_down.dae / anim_stand_up.dae : 앉는·일어서는 동작 1.2 s
+- meshes/anim_reach.dae : 두 손을 앞으로 뻗어 쟁반을 건네고 받기 12 s 고리 (guest_actor_pose.reach, realism handoff)
+- meshes/anim_reach_in.dae / anim_reach_out.dae : 서 있다가 손을 뻗는·거두는 동작 1.2 s
 - materials/textures/guest_<k>.png : 몸 부위(머리카락·피부·셔츠·바지·신발)를 뼈 가중치로 나눠 UV에 칠한 그림
 원본 그림 MaleVisitor.png는 저장소에 없어서(dynamic_worker는 흰 사람으로 보였다) 부위 색으로 새로 칠한다.
 """
@@ -25,7 +27,7 @@ from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 sys.path.insert(0, PKG)
-from amr_gazebo.guest_actor_pose import NS, Skel, idle, sit, stand  # noqa: E402
+from amr_gazebo.guest_actor_pose import NS, Skel, idle, reach, sit, stand  # noqa: E402
 
 SRC = os.path.join(PKG, 'models', 'dynamic_worker', 'meshes', 'MaleVisitorWalk.dae')
 OUT = os.path.join(PKG, 'models', 'guest_actor')
@@ -162,11 +164,14 @@ def main():
     loops = {
         'anim_idle': [idle(s, t, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)],
         'anim_sit': [sit(s, 1.0, t, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)],
+        'anim_reach': [reach(s, t, 1.0, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)],
     }
     ease = lambda x: x * x * (3 - 2 * x)  # noqa: E731
     trans = {
         'anim_sit_down': [sit(s, ease(f), 0.0, LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
         'anim_stand_up': [sit(s, ease(f), 0.0, LOOP_S) for f in np.linspace(1, 0, TRANS_KEYS)],
+        'anim_reach_in': [reach(s, 0.0, ease(f), LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
+        'anim_reach_out': [reach(s, 0.0, ease(f), LOOP_S) for f in np.linspace(1, 0, TRANS_KEYS)],
     }
     for name, frames in loops.items():
         root = copy.deepcopy(tree.getroot())
@@ -176,7 +181,7 @@ def main():
         root = copy.deepcopy(tree.getroot())
         _set_anim(root, s, frames, np.linspace(0, TRANS_S, TRANS_KEYS))
         _write(ET.ElementTree(root), os.path.join(OUT, 'meshes', f'{name}.dae'), 'guest_0.png')
-    print(f'{OUT}: 스킨 {len(VARIANTS)}개, 애니메이션 walk·idle·sit·sit_down·stand_up')
+    print(f'{OUT}: 스킨 {len(VARIANTS)}개, 애니메이션 walk·idle·sit·sit_down·stand_up·reach·reach_in·reach_out')
 
 
 if __name__ == '__main__':

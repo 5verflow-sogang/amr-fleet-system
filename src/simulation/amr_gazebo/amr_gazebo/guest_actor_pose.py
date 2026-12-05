@@ -210,3 +210,34 @@ def sit(s: Skel, f: float = 1.0, t: float = 0.0, period: float = 12.0):
     loc = world_rot(s, loc, 'LowerArm_R', [0, 1, 0], np.radians(-12) * max(e, 0) * f)
     loc = world_rot(s, loc, 'Head', [0, 0, 1], np.radians(15) * h * f)
     return ground(s, loc)
+
+
+
+def aim(s: Skel, loc, joint: str, child: str, direction, f: float = 1.0):
+    """joint→child 뼈가 세계 방향 direction을 보게 joint를 돌린다 (f 0 = 그대로 ~ 1 = 다 돌림)."""
+    w = s.world(loc)
+    cur = w[child][:3, 3] - w[joint][:3, 3]
+    cur = cur / np.linalg.norm(cur)
+    d = np.asarray(direction, float)
+    d = d / np.linalg.norm(d)
+    axis = np.cross(cur, d)
+    n = np.linalg.norm(axis)
+    if n < 1e-9:
+        return loc
+    ang = np.arctan2(n, float(np.dot(cur, d)))
+    return world_rot(s, loc, joint, axis / n, ang * f)
+
+
+def reach(s: Skel, t: float = 0.0, f: float = 1.0, period: float = 12.0):
+    """선 채로 두 손을 앞으로 뻗어 쟁반을 건네거나 받는 자세 (음식 주고받기, realism handoff).
+    f 0 = 서 있음 ~ 1 = 뻗음. 가슴을 앞으로 숙이고(22°, 다리는 곧게) 두 위팔은 앞아래(아래로 50°), 아래팔은 거의 수평 —
+    두 손이 같은 높이(약 1.1 m, 쟁반 1.06 m 바로 위)·어깨 너비로 앞 0.45 m쯤에 온다.
+    t: 뻗은 채 쟁반을 맞추는 작은 움직임 (손 ±2 cm 위아래, period/3 — period를 나눠 고리가 이어진다)."""
+    loc = stand(s)
+    w = np.sin(2 * np.pi * t / (period / 3))
+    loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(22) * f)
+    for side in ('L', 'R'):
+        loc = aim(s, loc, f'UpperArm_{side}', f'LowerArm_{side}', [0.64, 0.0, -0.77], f)
+        loc = aim(s, loc, f'LowerArm_{side}', f'Hand_{side}', [0.97, 0.0, -0.2 + 0.08 * w], f)
+    loc = world_rot(s, loc, 'Head', [0, 1, 0], np.radians(12) * f)
+    return ground(s, loc)
