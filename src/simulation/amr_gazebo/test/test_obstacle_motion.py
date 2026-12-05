@@ -1484,3 +1484,21 @@ def test_robot_detour_walks_around_a_robot_that_stays_stopped_in_the_way():
     xy, closest, m = run(True)
     assert math.dist(xy, (6.0, 0.0)) < 0.3 and m.robot_detours >= 1
     assert closest >= 0.75
+
+
+def test_peer_steer_does_not_step_aside_into_a_stopped_robot():
+    # 앞에 다른 손님이 서 있어 옆으로 돌아가거나 비켜 줄 때, 옆에 멈춰 선 로봇(주고받기 중) 쪽으로는 몸 + 여유(PEER_ROBOT_M) 안으로
+    # 들어가지 않는다 (12/5 총괄 안전 검토: keep_away는 목표 쪽 로봇만 봐서 옆·뒤 로봇 쪽으로 비킬 수 있었다)
+    from amr_gazebo.obstacle_motion import PEER_ROBOT_M
+    ms = {'a': ObstacleMotion(_spot_guest('a', (0, 0), (4, 0), 0.6), random.Random(0), keep_away_m=1.2, peer_steer=True),
+          'b': ObstacleMotion(_spot_guest('b', (0.7, 0), (0.7, 0), 0.6), random.Random(1), keep_away_m=1.2,
+                              peer_steer=True)}
+    robots = {'amr_04': (0.0, -0.95, 0.0, 0.0)}
+    xy, t, closest = {'a': (0.0, 0.0), 'b': (0.7, 0.0)}, 0.0, 9.0
+    for _ in range(int(20 / DT)):
+        v = {o: m.step(xy[o], robots, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        closest = min(closest, math.dist(xy['a'], robots['amr_04'][:2]))
+        t += DT
+    assert closest >= PEER_ROBOT_M - 0.02
+    assert xy['a'][0] > 2.0          # 반대쪽(로봇 없는 쪽)으로 돌아 지나간다
