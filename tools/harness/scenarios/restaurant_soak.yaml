@@ -64,8 +64,10 @@ processes:
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:
-      - for i in $(seq -f %02g 1 {num_robots}); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done
-      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
+      # 이미 active로 확인한 로봇은 run_dir 표시 파일로 건너뛰고(부하 큰 기계에서 응답 하나만 버려져도 매번 처음부터 실패해 600 s 뒤
+      # 판을 버리던 것), timeout -k 5로 TERM을 무시하는 ros2 CLI를 KILL한다 (시연 갈래 90f3d42b·2caef55f와 같은 고침, 12/5)
+      - for i in $(seq -f %02g 1 {num_robots}); do test -f {run_dir}/.ready_bt_$i && continue; timeout -k 5 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; touch {run_dir}/.ready_bt_$i; done
+      - timeout -k 5 20 ros2 lifecycle get /map_server | grep -q '^active'
     ready_timeout_s: 600
     settle_s: 5
   - name: cpu_monitor
