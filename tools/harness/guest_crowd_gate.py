@@ -203,8 +203,11 @@ def analyse(rows, ids, dwell):
                     for m in range(k, len(T[g])):
                         if tt[m] - tt[k] > 0.5:
                             break
-                        if sp[g][m] > WALK_V:
-                            worst = max(worst, abs(_wrap(math.atan2(T[g][m][5], T[g][m][4]) - T[g][m][3])))
+                        # 0.2 s 차분 속도 (0.5 s 평균은 몸이 곡선으로 돌 때 진행 방향이 늦게 따라와 차이를 부풀린다)
+                        m0, m1 = max(0, m - 1), min(len(T[g]) - 1, m + 1)
+                        wx, wy = T[g][m1][1] - T[g][m0][1], T[g][m1][2] - T[g][m0][2]
+                        if sp[g][m] > WALK_V and math.hypot(wx, wy) > 0.02:
+                            worst = max(worst, abs(_wrap(math.atan2(wy, wx) - T[g][m][3])))
                     if worst > START_TURN:
                         ev['start_turn'].append({'t': round(tt[k], 1), 'a': g, 'deg': round(math.degrees(worst)),
                                                  'xy': [round(T[g][k][1], 2), round(T[g][k][2], 2)]})
