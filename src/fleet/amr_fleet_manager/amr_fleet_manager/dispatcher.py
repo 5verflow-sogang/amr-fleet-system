@@ -175,6 +175,12 @@ class DispatcherConfig:
     # 큐로 되돌려 다른 로봇이 새로 조리한 음식을 나르고, 노드가 직원을 부른다(음식 회수). Nav2가 다시 뜨면(respawn) 수십 초면
     # 풀리므로 이보다 길면 그 로봇은 이번 운용에서 못 돌아온다고 본다. 0이면 끈다 (기본: 예전처럼 영영 기다림)
     loaded_error_give_up_s: float = 0.0
+    # 짐 실은 로봇이 상태가 끊겨 회수됐을 때 '짐 잃음' 직원 호출을 이만큼 [s] 미룬다. 그 사이 그 로봇이 돌아와 같은 작업의
+    # 주인으로 다시 보고하면(와이파이 잠깐 끊김) 부르지 않는다 (12/5 새 눈 검토 3번)
+    lost_call_delay_s: float = 30.0
+    # 로봇 프로그램 재시작으로 같은 로봇에게 '이미 실음'으로 다시 내는 횟수 상한. 넘으면 그 짐은 잃은 것으로 본다
+    # (BT가 계속 죽는 로봇에 음식이 묶이지 않게)
+    orphan_loaded_max: int = 2
 
     def __post_init__(self):
         if self.algorithm not in ALGORITHMS:
@@ -202,6 +208,10 @@ class DispatcherConfig:
         if not 0 < self.unloaded_backoff_first_s <= self.unloaded_backoff_max_s:
             raise ValueError(f'0 < unloaded_backoff_first_s({self.unloaded_backoff_first_s}) <= '
                              f'unloaded_backoff_max_s({self.unloaded_backoff_max_s})이어야 한다')
+        if not self.lost_call_delay_s >= 0:
+            raise ValueError(f'lost_call_delay_s는 0 이상이어야 한다: {self.lost_call_delay_s}')
+        if self.orphan_loaded_max < 0:
+            raise ValueError(f'orphan_loaded_max는 0 이상이어야 한다: {self.orphan_loaded_max}')
         if not self.loaded_error_give_up_s >= 0:
             raise ValueError(f'loaded_error_give_up_s는 0 이상이어야 한다: {self.loaded_error_give_up_s}')
         if not self.orphan_timeout_s >= 0:
@@ -263,6 +273,14 @@ class TaskEntry:
     held: bool = False
     # 이 시각(now 시계) 전에는 큐에서 맡기지 않는다 (unloaded_backoff_*). 0이면 바로
     not_before: float = 0.0
+    # 마지막으로 실패를 보고한 로봇 (직원이 그 로봇 이름으로 확인하면 이 주문의 간격도 푼다)
+    last_failed_robot: str = ''
+    # 짐을 실은 채 retry_robot에게 붙잡힌 동안 그 로봇이 고장 모드였던 시간 합 [s]과 마지막으로 본 시각 (loaded_error_give_up_s).
+    # 굳음 감시의 쉬기(60→300 s) 사이사이 IDLE로 돌아와 끊김 없는 시간으로는 상한에 닿지 않아 합으로 잰다 (12/5 새 눈 검토 2번)
+    error_s: float = 0.0
+    error_seen: Optional[float] = None
+    # 로봇 프로그램 재시작으로 같은 로봇에게 '이미 실음'으로 다시 낸 횟수
+    orphan_loaded: int = 0
     # 마지막으로 로봇에게 맡긴 시각 (now 시계). 수시 충전의 평균 업무 시간(배정 → 완료) 추정에 쓴다
     assigned_at: Optional[float] = None
 
@@ -461,8 +479,8 @@ class Dispatcher:
         # 잃은 짐 (task_id, robot_id, 이유): 짐을 실은 로봇이 사라졌거나(lost) 고장에서 못 돌아와(fault) 큐로 되돌린 배송.
         # 노드가 꺼내(take_lost_cargo) 직원을 부른다 - 그 로봇 위 음식은 직원이 치우고 주방이 새로 만든다
         self._lost_cargo: list[tuple[str, str, str]] = []
-        # 짐 실은 작업을 붙잡아 둔 로봇이 고장 모드에 들어간 시각 (loaded_error_give_up_s)
-        self._error_since: dict[str, float] = {}
+        # 상태가 끊겨 회수한 짐 실은 작업: (task_id, robot_id, 부를 시각). 그 사이 그 로봇이 주인으로 돌아오면 지운다
+        self._lost_pending: list[tuple[str, str, float]] = []
         # 간격이 끝나 다시 맡길 수 있게 된 주문을 노드가 알아채도록 마지막으로 본 시각 (backoff_due)
         self._backoff_checked = 0.0
         # 구역 허가 대기열에 선 로봇 (노드가 넣는다). 멈춰 있는 게 정상이라 세지 않는다
@@ -697,6 +715,7 @@ class Dispatcher:
             task.state = STATE_FAILED
             return
         task.failures += 1
+        task.last_failed_robot = robot_id
         if task.loaded:
             task.state = STATE_PENDING
             task.assignee = ''
@@ -1685,8 +1704,9 @@ class Dispatcher:
             if task is not None:
                 task.reclaims += 1
             if carried:
-                # 짐을 실은 로봇이 사라졌다: 다른 로봇이 픽업부터(새로 조리) 하고, 그 음식은 직원이 치운다 (노드가 부른다)
-                self._lost_cargo.append((task_id, robot_id, 'lost'))
+                # 짐을 실은 로봇이 사라졌다: 다른 로봇이 픽업부터(새로 조리) 하고, 그 음식은 직원이 치운다 (노드가 부른다).
+                # 잠깐 끊김이면 그 로봇이 주인으로 돌아오므로 lost_call_delay_s 뒤에도 안 돌아왔을 때만 부른다
+                self._lost_pending.append((task_id, robot_id, now + self.config.lost_call_delay_s))
             reclaimed.append((task_id, robot_id))
         return reclaimed
 
@@ -1710,22 +1730,38 @@ class Dispatcher:
                 continue
             task_id = robot.task_id
             task = self.tasks.get(task_id)
-            carried = (task is not None and task.loaded and not task.for_robot
+            carried = (task is not None and task.loaded and not task.for_robot and self.config.exception_manager
                        and self.config.retry_loaded_on_same_robot)
             self._release(task_id, robot_id)
             if task is not None:
                 task.reclaims += 1
-                if carried and task.state == STATE_PENDING:
+                if carried and task.state == STATE_PENDING and task.orphan_loaded >= self.config.orphan_loaded_max:
+                    # 로봇 프로그램이 되풀이해 죽는다: 그 음식은 잃은 것으로 보고 새로 만든다 (큐에 그대로, 직원 호출)
+                    self._lost_cargo.append((task_id, robot_id, 'restarts'))
+                elif carried and task.state == STATE_PENDING:
                     # 로봇 프로그램만 다시 떴다: 음식은 아직 그 로봇 위에 있다. 다른 로봇에게 주면 음식이 두 번 나간다(12/5).
-                    # 그 로봇에게 다시 내고(_assign_loaded_retries) 할당에 '이미 실음'(TaskAssignment.loaded)을 실어 픽업을 건너뛰게 한다
+                    # 그 로봇에게 다시 내고(_assign_loaded_retries) 할당에 '이미 실음'(TaskAssignment.loaded)을 실어 픽업을 건너뛰게 한다.
+                    # 예외 관리를 켠 현장(식당)만: 끈 현장은 예전처럼 큐로 (다른 현장 동작을 바꾸지 않는다)
                     task.loaded = True
                     task.retry_robot = robot_id
+                    task.orphan_loaded += 1
             self._orphan_since.pop(robot_id, None)
             out.append((task_id, robot_id))
         return out
 
-    def take_lost_cargo(self) -> list[tuple[str, str, str]]:
-        """잃은 짐 (task_id, robot_id, 이유 'lost'|'fault')을 꺼낸다. 노드가 직원을 부른다 (음식 회수, 새로 조리)."""
+    def take_lost_cargo(self, now: float = float('inf')) -> list[tuple[str, str, str]]:
+        """잃은 짐 (task_id, robot_id, 이유 'lost'|'fault'|'restarts')을 꺼낸다. 노드가 직원을 부른다 (음식 회수, 새로 조리).
+        상태가 끊겨 회수한 것('lost')은 부를 시각이 됐고 그 로봇이 그 작업의 주인으로 돌아오지 않았을 때만."""
+        keep = []
+        for task_id, robot_id, due in self._lost_pending:
+            task = self.tasks.get(task_id)
+            if task is not None and task.assignee == robot_id:
+                continue                                   # 돌아와 다시 맡았다: 음식은 손님께 간다
+            if now >= due:
+                self._lost_cargo.append((task_id, robot_id, 'lost'))
+            else:
+                keep.append((task_id, robot_id, due))
+        self._lost_pending = keep
         out, self._lost_cargo = self._lost_cargo, []
         return out
 
@@ -1743,6 +1779,15 @@ class Dispatcher:
             return False
         task.not_before = 0.0
         return True
+
+    def clear_backoff_of_robot(self, robot_id: str) -> list[str]:
+        """직원이 로봇 이름으로 확인했다: 그 로봇이 마지막으로 실패한 주문의 간격을 지운다 (되풀이 실패 호출은 로봇에 묶여 나간다)."""
+        out = []
+        for t in self.tasks.values():
+            if t.not_before > 0 and t.last_failed_robot == robot_id and t.state == STATE_PENDING:
+                t.not_before = 0.0
+                out.append(t.info.task_id)
+        return out
 
     def assignment_loaded(self, task_id: str, robot_id: str) -> bool:
         """이 할당에 '이미 실음'(TaskAssignment.loaded)을 실을지: 서버 장부상 그 로봇이 이 배송의 짐을 실었다."""
@@ -2026,17 +2071,19 @@ class Dispatcher:
             robot = self.robots.get(t.retry_robot)
             gone = robot is None or t.retry_robot in self.quarantine or (
                 self.config.reclaim_timeout_s > 0 and now - robot.last_seen >= self.config.reclaim_timeout_s)
-            if not gone and robot.info.mode == MODE_ERROR and self.config.loaded_error_give_up_s > 0:
-                since = self._error_since.setdefault(t.retry_robot, now)
-                gone = now - since >= self.config.loaded_error_give_up_s
-                reason = 'fault'
-            else:
-                if robot is not None and robot.info.mode != MODE_ERROR:
-                    self._error_since.pop(t.retry_robot, None)
-                reason = 'lost'
+            reason = 'lost'
+            if not gone and self.config.loaded_error_give_up_s > 0:
+                if robot.info.mode == MODE_ERROR:
+                    if t.error_seen is not None:
+                        t.error_s += min(now - t.error_seen, 5.0)     # 소식이 끊긴 틈은 세지 않는다
+                    t.error_seen = now
+                    if t.error_s >= self.config.loaded_error_give_up_s:
+                        gone, reason = True, 'fault'
+                else:
+                    t.error_seen = None
             if gone:
                 self._lost_cargo.append((t.info.task_id, t.retry_robot, reason))
-                self._error_since.pop(t.retry_robot, None)
+                t.error_s, t.error_seen = 0.0, None
                 t.retry_robot = ''
                 t.loaded = False
                 t.held = False

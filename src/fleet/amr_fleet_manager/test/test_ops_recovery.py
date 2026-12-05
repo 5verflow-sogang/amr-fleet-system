@@ -85,6 +85,18 @@ def test_staff_ack_by_task_id_clears_the_backoff():
     assert [c.robot_id for c in d.assign(1.0)[0] if c.task_id == 't1'] == ['amr_04']
 
 
+def test_staff_ack_by_robot_name_clears_the_backoff_of_the_order_it_last_failed():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS))
+    d.add_task(task('t1', (5.0, 0.0)))
+    for k in range(3):
+        rid = f'amr_{k + 1:02d}'
+        d.update_robot(robot(rid, (float(k), 0.0)), '', 0.0)
+        _fail_unloaded(d, rid, 0.0)
+    assert d.clear_backoff_of_robot('amr_01') == []
+    assert d.clear_backoff_of_robot('amr_03') == ['t1']
+    assert d.tasks['t1'].not_before == 0.0
+
+
 def test_backoff_is_off_when_the_exception_manager_is_off():
     d = Dispatcher(DispatcherConfig(failed_retries=5))
     d.add_task(task('t1', (5.0, 0.0)))
@@ -130,6 +142,30 @@ def test_restarted_robot_program_gets_its_loaded_delivery_back_marked_loaded():
     assert d.take_lost_cargo() == []
 
 
+def test_orphan_keeps_old_behavior_when_the_exception_manager_is_off():
+    d = Dispatcher(DispatcherConfig(wait_stations=WAITS, orphan_timeout_s=15.0))
+    now = _loaded_then_restart(d)
+    assert d.reclaim_orphans(now) == [('t1', 'amr_01')]
+    assert (d.tasks['t1'].loaded, d.tasks['t1'].retry_robot) == (False, '')
+
+
+def test_robot_program_that_keeps_dying_loses_the_food_after_two_restarts():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, orphan_timeout_s=15.0))
+    now = _loaded_then_restart(d)
+    for k in range(3):
+        assert d.reclaim_orphans(now) == [('t1', 'amr_01')]
+        if k < 2:
+            [c] = d.assign(now)[0]
+            assert (c.robot_id, d.assignment_loaded('t1', 'amr_01')) == ('amr_01', True)
+            d.on_ack('amr_01', c.assignment_id, True, now=now)
+            for t in range(int(now) + 1, int(now) + 18):        # 또 죽었다
+                d.update_robot(robot('amr_01', (30.0, 30.0)), '', float(t))
+                d.update_robot(robot('amr_02', (1.0, 0.0)), '', float(t))
+            now = float(int(now) + 17)
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'restarts')]
+    assert not d.assignment_loaded('t1', 'amr_01')
+
+
 def test_unloaded_orphan_still_goes_back_to_the_queue_for_anyone():
     d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, orphan_timeout_s=15.0))
     d.update_robot(robot('amr_01'), '', 0.0)
@@ -156,8 +192,9 @@ def test_robot_that_vanishes_with_food_is_reported_as_lost_cargo_and_the_order_i
         d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
     d.update_robot(robot('amr_01', (30.0, 30.0), mode=1), 't1', 2.0)
     assert d.reclaim_lost(8.0) == [('t1', 'amr_01')]
-    assert d.take_lost_cargo() == [('t1', 'amr_01', 'lost')]
-    assert d.take_lost_cargo() == []
+    assert d.take_lost_cargo(20.0) == []                         # 30 s는 돌아오기를 기다린다 (잠깐 끊김)
+    assert d.take_lost_cargo(38.0) == [('t1', 'amr_01', 'lost')]
+    assert d.take_lost_cargo(50.0) == []
     d.update_robot(robot('amr_02'), '', 8.0)
     [again] = d.assign(8.0)[0]
     assert (again.robot_id, again.task_id) == ('amr_02', 't1')
@@ -191,11 +228,12 @@ def _held_on_faulted_robot(give_up_s):
 
 def test_loaded_delivery_on_a_robot_stuck_in_fault_is_given_up_after_the_limit():
     d = _held_on_faulted_robot(600.0)
-    d.update_robot(robot('amr_02', (1.0, 0.0)), '', 3.0)
-    for now in (3.0, 300.0, 602.0):
+    now = 3.0
+    while now < 603.0:                                           # 3 s부터 고장 600 s가 쌓이는 603 s 전까지
         d.update_robot(robot('amr_01', (30.0, 30.0), mode=ERROR), '', now)
         d.update_robot(robot('amr_02', (1.0, 0.0)), '', now)
         assert d.assign(now)[0] == []                            # 고장 동안은 기다린다 (다른 로봇에게도 안 감)
+        now += 1.0
     d.update_robot(robot('amr_01', (30.0, 30.0), mode=ERROR), '', 603.0)
     d.update_robot(robot('amr_02', (1.0, 0.0)), '', 603.0)
     [c] = d.assign(603.0)[0]
@@ -205,16 +243,35 @@ def test_loaded_delivery_on_a_robot_stuck_in_fault_is_given_up_after_the_limit()
 
 def test_fault_that_clears_in_time_keeps_the_food_on_its_robot():
     d = _held_on_faulted_robot(600.0)
-    d.update_robot(robot('amr_01', (30.0, 30.0), mode=ERROR), '', 3.0)
-    assert d.assign(3.0)[0] == []
+    for now in range(3, 100):
+        d.update_robot(robot('amr_01', (30.0, 30.0), mode=ERROR), '', float(now))
+        assert d.assign(float(now))[0] == []
     d.update_robot(robot('amr_01', (30.0, 30.0)), '', 100.0)      # Nav2가 다시 떴다
     [c] = d.assign(100.0)[0]
     assert (c.robot_id, c.task_id) == ('amr_01', 't1')
-    d.on_status('t1', 'amr_01', STATE_FAILED, now=101.0, phase='move_to_dropoff')
-    d.release_hold('amr_01')
-    d.update_robot(robot('amr_01', (30.0, 30.0), mode=ERROR), '', 650.0)
-    assert d.assign(650.0)[0] == []                              # 고장 시계는 새로 센다
     assert d.take_lost_cargo() == []
+
+
+def test_fault_time_adds_up_across_the_idle_gaps_between_hangs():
+    # 굳음 감시는 60→300 s 쉬고 IDLE로 돌아와 다시 받고 또 굳는다: 끊김 없는 600 s는 안 오지만 고장 시간 합은 600 s를 넘는다
+    d = _held_on_faulted_robot(600.0)
+    now = 3.0
+    given = []
+    for _ in range(4):
+        for _ in range(200):                                     # 200 s 고장
+            d.update_robot(robot('amr_01', (30.0, 30.0), mode=ERROR), '', now)
+            d.update_robot(robot('amr_02', (1.0, 0.0)), '', now)
+            given += d.assign(now)[0]
+            now += 1.0
+        d.update_robot(robot('amr_01', (30.0, 30.0)), '', now)    # 잠깐 IDLE: 같은 로봇에게 다시 나가고 곧 실패
+        for c in d.assign(now)[0]:
+            given.append(c)
+            if c.robot_id == 'amr_01':
+                d.on_status('t1', 'amr_01', STATE_FAILED, now=now + 1.0, phase='move_to_dropoff')
+                d.release_hold('amr_01')
+        now += 2.0
+    assert [c.robot_id for c in given if c.task_id == 't1'][-1] == 'amr_02'
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'fault')]
 
 
 def test_give_up_is_off_by_default():
@@ -232,3 +289,18 @@ def test_lost_cargo_calls_staff_once_per_order():
     assert (a.event, a.action, a.detail, m.staff_calls) == (STAFF_CALL, CALL, 'lost_cargo_lost', 1)
     assert m.on_lost_cargo(20.0, s, 't1', 'fault') == []
     assert ExceptionManager(ExceptionConfig()).on_lost_cargo(10.0, s, 't1', 'lost') == []
+    # 다른 로봇이 같은 주문의 짐을 또 잃으면 다시 부른다
+    assert len(m.on_lost_cargo(30.0, RobotSnapshot(robot_id='amr_02', xy=(0.0, 0.0)), 't1', 'lost')) == 1
+
+
+def test_lost_cargo_after_a_fault_call_at_the_same_spot_is_one_call():
+    m = ExceptionManager(ExceptionConfig(enabled=True))
+    s = RobotSnapshot(robot_id='amr_01', xy=(30.0, 30.0), fault=True)
+    calls = []
+    t = 0.0
+    while t <= 80.0:
+        calls += [a for a in m.update(t, [s]) if a.event == STAFF_CALL]
+        t += 1.0
+    assert [a.detail for a in calls] == ['robot_fault']
+    assert m.on_lost_cargo(700.0, s, 't1', 'fault') == []
+    assert m.staff_calls == 1
