@@ -116,3 +116,33 @@ def test_demo3_right_bench_guests_sit_clear_of_backrest_and_robot_stops():
         face, by = min(benches.values(), key=lambda b: math.hypot(b[0] - p[0], b[1] - p[1]))
         assert abs(p[1] - by) <= 0.936 - 0.25, g['id']                   # 벤치 길이(1.872 m) 안
         assert abs(p[0] - face) >= 0.25, g['id']                         # 등받이에 몸이 안 닿는다
+
+
+def test_demo3_bench_guests_are_not_pushed_up_by_the_l_table_top():
+    # 벤치 손님 몸 구(반지름 0.25 m, 앉으면 중심 z 약 0.82)가 L 식탁 위판 충돌체와 겹치면 위판이 손님(0x02)을 밀어 올려 판 내내 못 앉았다
+    # (12/5 맥 통합 판: 몸 z 0.089에 굳음). 겹치는 위판은 collide_bitmask 0x01이어야 한다 (의자와 같은 방식, 로봇은 그대로 부딪힘)
+    world = _repo_file('src/simulation/amr_gazebo/worlds/restaurant.sdf')
+    if world is None:
+        pytest.skip('원본 트리가 아니다')
+    import re
+    tops = {}
+    for line in world.read_text(encoding='utf-8').splitlines():
+        m = re.match(r'\s*<model name="(L0\d)"><static>true</static><pose>([^<]+)</pose>', line)
+        if not m:
+            continue
+        x, y = (float(v) for v in m.group(2).split()[:2])
+        c = re.search(r'<collision name="top"><pose>([^<]+)</pose><geometry><box><size>([^<]+)</size></box></geometry>(.*?)</collision>',
+                      line)
+        cz = float(c.group(1).split()[2])
+        sx, sy, sz = (float(v) for v in c.group(2).split())
+        tops[m.group(1)] = (x, y, cz, sx, sy, sz, '<collide_bitmask>0x01</collide_bitmask>' in c.group(3))
+    assert len(tops) == 4
+    bench = [g for g in _demo3_guests() if 5.0 <= g['spawn']['x'] <= 10.5 and -2.5 <= g['spawn']['y'] <= 3.0]
+    assert bench
+    for g in bench:
+        p = (g['spawn']['x'], g['spawn']['y'], 0.82)
+        for name, (x, y, cz, sx, sy, sz, guest_free) in tops.items():
+            q = (min(max(p[0], x - sx / 2), x + sx / 2), min(max(p[1], y - sy / 2), y + sy / 2),
+                 min(max(p[2], cz - sz / 2), cz + sz / 2))
+            if math.dist(p, q) < 0.25:
+                assert guest_free, (g['id'], name)
