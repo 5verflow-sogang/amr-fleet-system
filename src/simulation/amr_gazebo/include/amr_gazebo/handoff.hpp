@@ -403,7 +403,15 @@ private:
     const bool away = from && std::hypot(from->x - q[0].first, from->y - q[0].second) > 0.05;
     Script s(0.0, away ? from->x : q[0].first, away ? from->y : q[0].second, away ? from->yaw : p.home_yaw);
     if (away) {s.walk(q[0].first, q[0].second);}
-    for (int i = 1; i <= pick; ++i) {s.walk(q[i].first, q[i].second);}
+    for (int i = 1; i <= pick; ++i) {
+      double x = q[i].first, y = q[i].second;
+      if (active_ == Kind::kReturnUnload && p.anchored && i == pick) {
+        // 퇴식구 받는 자리(로봇 옆)도 실제 로봇 자리를 따라간다: 정차 자리 점에 고정하면 로봇이 직원 쪽으로 0.25 m 어긋나 섰을 때
+        // 몸(0.25)이 차체에 0.10 m 겹친다 (12/5 총괄 안전 검토 ②, 오프라인 156가지 정차). 받는 자리는 선반·카운터에서 떨어져 있어 다 따라가도 된다
+        x += robot.x - p.ax; y += robot.y - p.ay;
+      }
+      s.walk(x, y);
+    }
     const Pose tr = tray(robot);
     double pick0 = 0, place0 = 0, done = 0;
     if (active_ == Kind::kStallLoad) {
@@ -422,6 +430,11 @@ private:
         const double fwd = std::min(0.0, dx * c + dy * sn), lat = -dx * sn + dy * c;
         x += fwd * c - lat * sn; y += fwd * sn + lat * c;
       }
+      if (active_ == Kind::kReturnUnload && p.anchored && i + 1 == q.size()) {
+        // 선반 옆 자리: 로봇이 직원 쪽(x)으로 어긋나 서면 그만큼 비켜 선다 (앞 모서리가 다가옴). 손은 조금 덜 닿고 그릇이 선반으로 미끄러진다
+        const double side = x > p.ax ? 1.0 : -1.0;
+        x += side * std::max(0.0, side * (robot.x - p.ax));
+      }
       s.walk(x, y);
     }
     const Pose dst = active_ == Kind::kStallLoad ? tr : (have_dst_ ? dst_ : tr);
@@ -429,8 +442,9 @@ private:
     if (active_ == Kind::kStallLoad) {s.hold(kPressS);}
     done = s.t();
     s.undip();
-    // 돌아가기: 매장 직원은 주방에 들르지 않고(집는 점은 건너뜀) 제자리로
-    const int skip = active_ == Kind::kStallLoad ? pick : -1;
+    // 돌아가기: 집는 점은 건너뛰고 제자리로 — 매장 직원은 주방에 들르지 않고, 퇴식구 직원은 선반에서 로봇 옆을 다시 지나지 않는다
+    // (로봇이 아직 서 있으면 차체에 몸이 겹침: 직원 쪽으로 0.25 m 어긋난 정차에서 틈 -0.10 m, 12/5 총괄 안전 검토 ②)
+    const int skip = pick;
     for (int i = static_cast<int>(q.size()) - 2; i >= 0; --i) {if (i != skip || i == 0) {s.walk(q[i].first, q[i].second);}}
     s.turn(p.home_yaw);
     // 늦음(d − 대본)만큼 뒤로 민다: 그동안 직원은 제자리 (로봇을 알아채기까지)

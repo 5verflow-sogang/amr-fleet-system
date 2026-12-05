@@ -601,3 +601,31 @@ TEST(Handoff, IdleTidyWaitsWhileRobotNear)
   }
   EXPECT_GT(moved, 0.45);
 }
+
+// 12/5 총괄 안전 검토 ②: 퇴식구 로봇이 정차 자리에서 0.25 m 안·방향 ±0.2 rad 어긋나 서도, 직원 몸(0.25)이 차체(0.6×0.5)에
+// 0.1 m 넘게 떨어진다 — 받는 자리는 로봇을 따라가고, 선반 옆 자리는 로봇이 직원 쪽으로 오면 비키고, 돌아갈 때 로봇 옆을 안 지난다
+TEST(Handoff, ReturnStaffClearsOffsetRobot)
+{
+  auto rect = [](const Pose & r, double x, double y) {
+      const double dx = x - r.x, dy = y - r.y, c = std::cos(r.yaw), s = std::sin(r.yaw);
+      const double lx = std::abs(c * dx + s * dy) - 0.3, ly = std::abs(-s * dx + c * dy) - 0.25;
+      return std::hypot(std::max(lx, 0.0), std::max(ly, 0.0)) + std::min(std::max(lx, ly), 0.0);
+    };
+  StaffPath p = kReturn; p.anchored = true; p.ax = -1.15; p.ay = -6.6; p.ayaw = -M_PI / 2;
+  double worst = 1e9;
+  for (double ox = -0.25; ox <= 0.25 + 1e-9; ox += 0.125) {
+    for (double oy = -0.25; oy <= 0.25 + 1e-9; oy += 0.125) {
+      for (double oa : {-0.2, 0.0, 0.2}) {
+        if (std::hypot(ox, oy) > 0.25 + 1e-9) {continue;}
+        const Pose rp{-1.15 + ox, -6.6 + oy, 0.0, -M_PI / 2 + oa};
+        Robot r;
+        r.on_status("r1", 1, "unloading", 0.0, rp, "return_1", kS, &p);
+        for (double t = 0.0; t < r.staff_busy_until() + 0.5; t += 0.05) {
+          r.update(t, rp, guest(false));
+          if (const auto sp = r.staff_pose(t)) {worst = std::min(worst, rect(rp, sp->second.x, sp->second.y));}
+        }
+      }
+    }
+  }
+  EXPECT_GT(worst - 0.25, 0.1);
+}
