@@ -340,7 +340,8 @@ def test_customer_yields_to_serving_robot_size():
 RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
                      'dynamic_obstacles_restaurant_routine_demo.yaml': 20,
                      'dynamic_obstacles_restaurant_routine_demo3.yaml': 26,
-                     'dynamic_obstacles_restaurant_routine_demo3_mix.yaml': 30}
+                     'dynamic_obstacles_restaurant_routine_demo3_mix.yaml': 30,
+                     'dynamic_obstacles_restaurant_routine_s12.yaml': 20}
 
 
 def _restaurant_guests(name):
