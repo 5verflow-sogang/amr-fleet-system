@@ -13,7 +13,8 @@ from amr_bringup.nav2_profile import (
     RESTAURANT_VX_STD,
     RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BAND_HYSTERESIS, RESTAURANT_BAND_MINIMUM,
     RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_PATH_HORIZON_MIN,
-    RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
+    RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_GLOBAL_PEER_MIN_STILL_S, RESTAURANT_GLOBAL_PEER_MOVING_COST,
+    RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
     RESTAURANT_MAX_V, RESTAURANT_OBSTACLES_CRITIC, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides, planner_profile_overrides,
     goal_rotation_speed, grown_footprint, mppi_horizon, profile_overrides, restaurant_mppi_window, safety_band_critic,
     uses_velocity_smoother)
@@ -352,6 +353,20 @@ def test_fleet_peer_layer_on_in_both_profiles_with_serving_body_in_restaurant(na
         assert peer['peer_half_length'] == pytest.approx(0.565 / 2)
         assert peer['peer_half_width'] == pytest.approx(0.537 / 2)
         assert 'fleet_peer_layer' not in warehouse[costmap][costmap]['ros__parameters']
+
+
+def test_restaurant_global_costmap_draws_only_still_peers(nav2_params):
+    # 12/5: 지나가는 로봇을 전역에 그리면 경로가 뒤집혀 떠나는 로봇이 U턴했다. 전역만 제자리 로봇, 지역은 모두
+    restaurant = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
+    glob = restaurant['global_costmap']['global_costmap']['ros__parameters']['fleet_peer_layer']
+    local = restaurant['local_costmap']['local_costmap']['ros__parameters']['fleet_peer_layer']
+    assert glob['min_still_s'] == pytest.approx(RESTAURANT_GLOBAL_PEER_MIN_STILL_S)
+    # 길에서 잠깐 선 시간(GCP 판 최대 5 s)보다 길고, 관제 대치 해소(10 s 멈춤)보다 짧게
+    assert 5.0 < RESTAURANT_GLOBAL_PEER_MIN_STILL_S < 10.0
+    assert local.get('min_still_s', 0.0) == 0.0
+    # 지나가는 로봇은 벽 아래 비용: 짧게 돌 수 있을 때만 돈다 (0이면 안 그림, 253 이상이면 벽과 같음)
+    assert glob['moving_cost'] == RESTAURANT_GLOBAL_PEER_MOVING_COST
+    assert 0 < RESTAURANT_GLOBAL_PEER_MOVING_COST < 253
 
 
 def test_warehouse_profile_unchanged(nav2_params):

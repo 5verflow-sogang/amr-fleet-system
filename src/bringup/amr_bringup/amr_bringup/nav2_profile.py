@@ -56,6 +56,16 @@ RESTAURANT_VX_STD = 0.3
 # 전부 비용 0이라 planner가 그 띠의 아무 끝으로 경로를 붙였다(11/30 1-2 켬: 의자 몇 cm 옆에서 105 s 정지). 0.85면 통로
 # 반폭(0.825)까지 비용이 남아 가운데가 가장 싸다. 층 순서: 전역 팽창 0.85 > MPPI 몸 여유 e+s 0.10 > 안전선 s 0.05
 RESTAURANT_GLOBAL_INFLATION_RADIUS = 0.85
+# 식당 전역 costmap의 다른 로봇 (FleetPeerLayer, 12/5): 제자리에 이만큼 [s] 있던 로봇만 벽, 나머지는 아래 비용으로 그린다.
+# 지나가는 로봇을 벽으로 그리면 NavFn이 먼 길로 바꿨다가 그 로봇이 빠지면 되돌아와, 매장에서 싣고 떠나는 로봇이 제자리 U턴을
+# 두 번 했다 (GCP 이야기 판: 8.3 → 14.3 → 9.8 m, stall_4 5.4 → 11.1 → 6.2 → 13.5 → 4.8 m = 202° 회전). 사람은 이미 전역에서 뺐다(U5).
+# 8 s: 길에서 잠깐 선 로봇(TTC 정지·양보·마주침)은 GCP 판에서 길어야 5 s였다. 2 s로 재면 서로 양보하며 기어가던 로봇이 2 s 만에
+# 벽이 되어 다시 뒤집혔다 (맥 장면 pick1, 8.3 → 14.7 → 8.3 m). 싣는 중·충전·대기 자리처럼 정말 선 로봇만 벽으로 남긴다
+RESTAURANT_GLOBAL_PEER_MIN_STILL_S = 8.0
+# 벽이 아닌 로봇 칸 비용 (254 아래). 빼 버리면(0) 좁은 틈에서 마주 오는 로봇을 전역이 못 봐 더 나빴다 (맥 장면 pick1: 경로/직선
+# 2.46, 추가 회전 3번). NavFn 칸 비용 = 50 + 0.8 × 비용이라 200이면 보통 칸의 4.2배: 몸(약 0.77 m)을 지나는 값 ≈ 2.4 m 더 가기.
+# 2.4 m 안쪽으로 돌 수 있으면 돌고, 그보다 먼 길로는 뒤집지 않는다
+RESTAURANT_GLOBAL_PEER_MOVING_COST = 200
 # 안전 노드 진행 경로 판정 값 (amr_safety safety.yaml·safety_restaurant.yaml과 같은 값, test_nav2_profile이 맞는지 본다).
 # 앞 띠 d(v) = |v|·t + v²/(2a) + s의 최소 [m], 내다보는 시간 t + |v|/(2a)의 최소 [s](제자리 회전),
 # 진행 경로로 멈춰 있을 때 띠에 더하는 여유 [m](LiDAR 잡음 σ 0.03 m). MPPI SafetyBandCritic이 같은 규칙으로 미리 피한다
@@ -334,6 +344,8 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     local['inflation_layer'] = {'inflation_radius': restaurant_local_inflation_radius(RESTAURANT_LOCAL_RESOLUTION)}
     global_costmap = _restaurant_costmap({})
     global_costmap['inflation_layer'] = {'inflation_radius': RESTAURANT_GLOBAL_INFLATION_RADIUS}
+    global_costmap['fleet_peer_layer']['min_still_s'] = RESTAURANT_GLOBAL_PEER_MIN_STILL_S
+    global_costmap['fleet_peer_layer']['moving_cost'] = RESTAURANT_GLOBAL_PEER_MOVING_COST
     # 길 지도 (식당 길 지도 블록): 전역만. 로컬은 MPPI가 그 경로를 따른다
     global_costmap['plugins'] = restaurant_global_plugins(
         nav2_params['global_costmap']['global_costmap']['ros__parameters']['plugins'])
