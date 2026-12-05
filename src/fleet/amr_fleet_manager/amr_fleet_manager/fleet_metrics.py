@@ -43,6 +43,7 @@ ODOM_TOPIC = re.compile(r'^/(?P<robot>[^/]+)/odom$')
 # 서버가 일정한 주기로 내는 토픽. 관측 시작(녹화기가 중계본을 구독한 시각)은 이 토픽으로만 잰다.
 # 할당 명령처럼 드문 토픽은 첫 메시지가 늦게 나와, 그 시각이 구독 시각이 아니라 첫 메시지 시각이 된다
 PERIODIC_TOPICS = ('heartbeat', 'task_table')
+TABLE_TOPIC = '/fleet/task_table'
 
 ASSIGNMENTS_TOPIC = '/fleet/task_assignments'
 ACKS_TOPIC = '/fleet/task_assignment_acks'
@@ -177,10 +178,15 @@ class SimClock:
     Gazebo 로봇의 /<robot>/odom 메시지마다 (수신 시각, header.stamp) 짝을 모으고, 둘 다 늘어나는 짝만 남겨 그 사이를
     선형 보간한다 (로봇 여럿의 odom이 섞이고 수신이 조금씩 늦어도 거꾸로 가지 않게). 범위 밖은 끝 짝에서 전체 RTF로
     늘린다. 짝이 2개 미만이면(가짜 로봇은 odom이 없다) 실제 시간 그대로 돌려준다.
+
+    from_states: odom이 없으면 RobotState(header.stamp = 로봇 시계)로 짝을 만든다. odom을 녹화하지 않는 긴 실행용이다
+    (restaurant_soak: 4시간 odom은 약 1,100만 건). 가짜 로봇의 RobotState는 실제 시간이라 기본은 끈다.
     """
 
-    def __init__(self, records: Sequence[Record]):
+    def __init__(self, records: Sequence[Record], from_states: bool = False):
         pairs = sorted((r.t, _stamp_ns(r.msg.header.stamp) / 1e9) for r in records if ODOM_TOPIC.match(r.topic))
+        if not pairs and from_states:
+            pairs = sorted((r.t, _stamp_ns(r.msg.header.stamp) / 1e9) for r in records if r.topic == STATES_TOPIC)
         self.wall: list[float] = []
         self.sim: list[float] = []
         for w, t in pairs:
@@ -228,6 +234,23 @@ def _wall_clock() -> SimClock:
 
 def _digest(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=16).digest()
+
+
+def slim_record(topic: str, t: float, data: bytes, deserialize) -> Record:
+    """작업표(task_table)는 바이트 대신 그 digest만, 메시지는 records를 비워 둔다 (중계본은 메시지도 안 푼다).
+
+    작업표는 끝난 작업까지 다 실어 실행이 길수록 커진다: 12/4 restaurant_soak 4시간은 건당 최대 124 KB × 27만 건
+    (원본 + 로봇 5대 중계본) = 16.5 GB라, 모두 메모리에 올리다 125 GB 기계에서 죽었다. 지표는 작업표에서 원본·중계본
+    짝(같은 바이트)과 epoch:seq만 쓴다. digest끼리 견줘도 짝은 같다 (fleet_latency가 한 번 더 digest한다).
+    """
+    relay = RELAY_TOPIC.match(topic)
+    if topic != TABLE_TOPIC and not (relay and relay['topic'] == 'task_table'):
+        return Record(topic, t, data, deserialize())
+    msg = None
+    if not relay:
+        msg = deserialize()
+        msg.records = []
+    return Record(topic, t, _digest(data), msg)
 
 
 def _stamp_ns(stamp) -> int:
@@ -647,24 +670,26 @@ def update_meta(path: Path, cutoff: Cutoff, clock: Optional[SimClock] = None) ->
 
 def convert(records: Sequence[Record], out_dir: Path, delay_ms: float, grace_s: float = 1.0,
             resend_grace_s: float = 5.0, robots: Optional[Iterable[str]] = None,
-            meta_path: Optional[Path] = None, fault_events: Optional[Path] = None) -> Cutoff:
+            meta_path: Optional[Path] = None, fault_events: Optional[Path] = None,
+            states_clock: bool = False) -> Cutoff:
     """기록 → out_dir/fleet_latency.csv, response_time.csv, task_outcomes.csv, robot_states.csv,
     meta.json observation_cutoff.
 
     fault_events(기본 out_dir/fault_events.csv)에 로봇 강제종료가 있으면 recovery.csv도 쓴다.
+    states_clock: odom이 없을 때 RobotState로 시뮬레이션 시계를 만든다 (SimClock from_states). 그러면 stalls.csv도 쓴다.
     """
     if not records:
         raise ValueError('기록이 비어 있다')
     cutoff = Cutoff(max(r.t for r in records), delay_ms, grace_s, resend_grace_s,
                     start=observation_start(records, delay_ms))
-    clock = SimClock(records)
+    clock = SimClock(records, from_states=states_clock)
     write_csv(out_dir / 'fleet_latency.csv', FLEET_LATENCY_HEADER, fleet_latency(records, cutoff, robots))
     write_csv(out_dir / 'response_time.csv', RESPONSE_TIME_HEADER, response_time(records, cutoff))
     write_csv(out_dir / 'task_outcomes.csv', TASK_OUTCOMES_HEADER, task_outcomes(records, clock))
     # 구역 기록이 있을 때만 (가짜 로봇 시나리오는 구역을 요청하지 않는다)
     if any(r.topic == ZONE_REQUESTS_TOPIC for r in records):
         write_csv(out_dir / 'zone_waits.csv', ZONE_WAITS_HEADER, zone_waits(records, cutoff.end, clock))
-    if any(ODOM_TOPIC.match(r.topic) for r in records):
+    if any(ODOM_TOPIC.match(r.topic) for r in records) or (states_clock and clock.active):
         write_csv(out_dir / 'stalls.csv', STALLS_HEADER, stalls(records, clock=clock))
         write_csv(out_dir / 'standoffs.csv', STANDOFFS_HEADER, standoffs(records))
     write_csv(out_dir / 'robot_states.csv', ROBOT_STATES_HEADER, robot_states(records))
