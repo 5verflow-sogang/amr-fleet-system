@@ -107,7 +107,8 @@ docker compose --profile dashboard up -d
 ## 테이블 키오스크 (손님 화면)
 
 `kiosk.html?table=t05` - 테이블 태블릿마다 한 장(폰 폭도 된다). 매장 고르기(최대 3곳) → 주문, 빈 그릇 회수, 직원 호출, 내 주문 진행 막대.
-로봇이 도착하면 손님이 할 일 하나(음식 꺼내기 · 빈 그릇 올리기)를 띠로 크게 보인다. `/kiosk/requests`를 보내고 `/kiosk/status`를 받는다
+주문은 매장 '조리 중'(남은 초)부터 보인다. 로봇이 도착하면 손님이 할 일 하나(음식 꺼내기 · 빈 그릇 올리기)를 띠로 크게 보이고,
+끝나면 띠의 '받았어요'·'보내기' 버튼으로 로봇에 알린다(로봇 `handoff_confirm`을 켠 판에서 로봇이 그 신호를 받고 떠난다). `/kiosk/requests`를 보내고 `/kiosk/status`를 받는다
 (`amr_fleet_manager` `table_kiosk` 노드가 관제 작업으로 바꾼다. 관제 대시보드의 작업 순서·완료에도 그대로 보인다).
 주소 옵션은 `table`, `ws`(대시보드와 같다). 시험: `ws=off`로 열고 `window.kioskTest.feed(status)`.
 
