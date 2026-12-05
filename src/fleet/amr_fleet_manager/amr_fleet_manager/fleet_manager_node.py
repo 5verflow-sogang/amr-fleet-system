@@ -11,6 +11,7 @@ charging.policy=opportunity(수시 충전, 푸드코트 프로필)면 일반 업
 from __future__ import annotations
 
 import fnmatch
+import json
 import math
 import os
 import uuid
@@ -336,6 +337,8 @@ class FleetManager(Node):
             self.create_timer(1.0, self._check_exceptions)
             # 직원 확인 (data = 로봇 이름): 붙잡아 둔 실은 작업을 새 번호로 한 번 다시 낸다
             self.create_subscription(String, '/fleet/staff_ack', self._on_staff_ack, 10)
+            # 사람 신호를 기다리다 직원을 부른 로봇을 직원이 확인하면 = 직원이 와서 싣기·내리기를 끝냈다 (amr_bt handoff_confirm)
+            self._handoff_pub = self.create_publisher(String, '/fleet/handoff_done', qos)
             c = self._exceptions.config
             self.get_logger().info(
                 f'예외 관리 켬: {c.still_m:g} m 안 {c.still_s:g} s → 막힘, {c.decide_s:g} s 판단(빈 로봇 넘기기·짐 실은 로봇 '
@@ -605,7 +608,22 @@ class FleetManager(Node):
             self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
             return
         self._adopt_hold(robot_id)
+        self._release_handoff(robot_id)
         self._run_exceptions(self._exceptions.staff_ack(self._now_sec(), self._snapshot(robot_id)))
+
+    def _release_handoff(self, robot_id: str):
+        """싣기·내리기에서 사람 신호를 못 받아 직원을 부른 로봇을 직원이 확인했다: 직원이 끝낸 것으로 신호를 낸다.
+        월드 직원이 없는 매장·퇴식구에서도 로봇이 영영 서 있지 않게 (부르지 않은 단계는 건드리지 않는다)."""
+        task_id = self._dispatcher.robots[robot_id].task_id
+        phase = self._phase.get(robot_id, '')
+        if not task_id or phase not in ('loading', 'unloading') or not self._exceptions.handoff_called(task_id, phase):
+            return
+        task = self._dispatcher.tasks.get(task_id)
+        payload = getattr(task, 'payload', None)
+        station = getattr(payload, 'pickup_station_id' if phase == 'loading' else 'dropoff_station_id', '') or ''
+        self._handoff_pub.publish(String(data=json.dumps(
+            {'robot_id': robot_id, 'task_id': task_id, 'phase': phase, 'by': 'staff', 'station': station})))
+        self.get_logger().info(f'직원 확인: {robot_id} {task_id} {phase}를 직원이 끝냄 → /fleet/handoff_done')
 
     def _check_exceptions(self):
         now = self._now_sec()

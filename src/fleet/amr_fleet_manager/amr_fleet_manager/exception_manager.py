@@ -298,6 +298,10 @@ class ExceptionManager:
     def has_hold(self, robot_id: str) -> bool:
         return robot_id in self._holds
 
+    def handoff_called(self, task_id: str, phase: str) -> bool:
+        """이 작업·단계에서 사람 신호를 못 받아 직원을 불렀나 (직원 확인이 곧 '직원이 끝냄'인지 가린다)."""
+        return (task_id, phase) in self._handoff_called
+
     def task_done(self, task_id: str) -> None:
         """작업이 끝났다 (완료·마지막 실패, 노드가 알린다): 작업 장부를 지운다."""
         self._blocks.pop(task_id, None)
@@ -312,7 +316,8 @@ class ExceptionManager:
         if not self.config.enabled:
             return []
         key = (task_id, phase)
-        if key in self._handoff_called or self._called_here(snap):
+        # 이 자리 다른 호출(막힘·고장)과 묶지 않는다: 그 호출은 다른 일이라 직원이 "음식을 기다린다"를 모른다
+        if key in self._handoff_called:
             return []
         self._handoff_called.add(key)
         self._spot_call[snap.robot_id] = (now, snap.xy)

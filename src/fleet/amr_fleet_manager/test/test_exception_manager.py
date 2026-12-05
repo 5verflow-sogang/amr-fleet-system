@@ -807,3 +807,14 @@ def test_handoff_call_at_pickup_and_dropoff_are_separate_and_reset_when_the_task
     m.staff_ack(95.0, snap(xy=(10.0, 0.0), moving_phase=False))
     assert len(m.on_handoff_timeout(200.0, snap(xy=(10.0, 0.0), moving_phase=False), 't1', 'unloading', 60.0)) == 1
     assert m.staff_calls == 3
+
+
+def test_handoff_call_is_not_swallowed_by_an_earlier_stuck_call_at_the_same_spot():
+    m = ExceptionManager(ON)
+    # 테이블 바로 앞에서 막혀 60 s 직원 호출 (직원 확인 없음)
+    run(m, 0.0, 70.0, xy=(3.0, 3.0), task_id='t1')
+    assert m.staff_calls == 1
+    # 같은 자리에서 내리기 신호를 못 받음: 다른 일이라 또 부른다 (직원이 '음식을 기다린다'를 알게)
+    out = m.on_handoff_timeout(140.0, snap(xy=(3.0, 3.0), moving_phase=False), 't1', 'unloading', 60.0)
+    assert [a.detail for a in out] == ['handoff_timeout_unloading'] and m.staff_calls == 2
+    assert m.handoff_called('t1', 'unloading') and not m.handoff_called('t1', 'loading')
