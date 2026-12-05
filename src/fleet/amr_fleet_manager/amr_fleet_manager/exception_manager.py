@@ -228,6 +228,8 @@ class ExceptionManager:
         self._spot_call: dict[str, tuple[float, tuple[float, float]]] = {}
         # 사람 신호(손님·직원 주고받기)를 못 받아 로봇이 직원을 부른 (작업, 단계). 같은 기다림은 한 번만
         self._handoff_called: set[tuple[str, str]] = set()
+        # 잃은 짐으로 직원을 부른 작업 (한 번만)
+        self._lost_called: set[str] = set()
         self.staff_calls = 0
 
     def episode(self, robot_id: str) -> Optional[_Episode]:
@@ -324,6 +326,17 @@ class ExceptionManager:
         self.staff_calls += 1
         return [self._action(snap, _Episode(now - max(waited_s, 0.0), snap.xy), now, STAFF_CALL, CALL,
                              task_id=task_id, detail=f'handoff_timeout_{phase}')]
+
+    def on_lost_cargo(self, now: float, snap: RobotSnapshot, task_id: str, reason: str) -> list[Action]:
+        """짐을 실은 로봇이 사라졌거나(lost) 고장에서 못 돌아와(fault) 관제가 그 배송을 큐로 되돌렸다 (dispatcher
+        take_lost_cargo): 직원 호출 한 번 - 그 로봇 위 음식을 치우고, 다른 로봇이 새로 만든 음식을 나른다 (12/5).
+        고장 호출(robot_fault)과 다른 일이라 자리 묶음(_spot_call)과 상관없이 작업당 한 번 부른다."""
+        if not self.config.enabled or task_id in self._lost_called:
+            return []
+        self._lost_called.add(task_id)
+        self.staff_calls += 1
+        return [self._action(snap, _Episode(now, snap.xy), now, STAFF_CALL, CALL, task_id=task_id,
+                             detail=f'lost_cargo_{reason}')]
 
     def staff_ack(self, now: float, snap: RobotSnapshot) -> list[Action]:
         """직원 확인 (관제 화면·버튼). 붙잡은 작업이 있으면 새 번호로 다시 내고, 에피소드와 작업 장부를 새로 시작한다

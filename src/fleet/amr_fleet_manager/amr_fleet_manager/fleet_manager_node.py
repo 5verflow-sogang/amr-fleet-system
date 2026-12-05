@@ -241,6 +241,10 @@ class FleetManager(Node):
             interrupt_enabled=interrupt,
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
             exception_manager=exc_enabled,
+            unloaded_backoff_after=self.declare_parameter('assignment.unloaded_backoff_after', 3).value,
+            unloaded_backoff_first_s=self.declare_parameter('assignment.unloaded_backoff_first_s', 60.0).value,
+            unloaded_backoff_max_s=self.declare_parameter('assignment.unloaded_backoff_max_s', 300.0).value,
+            loaded_error_give_up_s=self.declare_parameter('assignment.loaded_error_give_up_s', 0.0).value,
         ))
         self._exceptions = None
         if exc_enabled:
@@ -602,8 +606,22 @@ class FleetManager(Node):
             zone_waiting=robot_id in self._dispatcher.zone_waiting,
             fault=robot.info.mode == MODE_ERROR)
 
+    def _call_lost_cargo(self):
+        """잃은 짐(짐 실은 로봇이 사라짐·고장에서 못 돌아옴): 직원을 불러 그 음식을 치우게 한다. 주문은 이미 큐로 갔다."""
+        for task_id, robot_id, reason in self._dispatcher.take_lost_cargo():
+            self.get_logger().error(f'{robot_id}의 짐 실은 {task_id}를 잃음({reason}): 다른 로봇이 새로 만든 음식을 나른다')
+            if self._exceptions is not None and robot_id in self._dispatcher.robots:
+                self._run_exceptions(self._exceptions.on_lost_cargo(
+                    self._now_sec(), self._snapshot(robot_id), task_id, reason))
+
     def _on_staff_ack(self, msg: String):
         robot_id = msg.data.strip()
+        if robot_id in self._dispatcher.tasks:
+            # 작업 번호로 온 직원 확인: 막은 것을 치웠다 → 간격을 둔 주문을 바로 맡긴다
+            if self._dispatcher.clear_backoff(robot_id):
+                self.get_logger().info(f'직원 확인: {robot_id} 간격 풀고 다시 배정')
+                self._assign()
+            return
         if robot_id not in self._dispatcher.robots:
             self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
             return
@@ -829,10 +847,15 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'{robot_id}의 RobotState가 {self._dispatcher.config.reclaim_timeout_s:g}초 끊김, '
                 f'작업 회수해 다시 할당: {task_id}')
-        for task_id, robot_id in self._dispatcher.reclaim_orphans(now):
+        orphans = self._dispatcher.reclaim_orphans(now)
+        for task_id, robot_id in orphans:
             self.get_logger().warn(
                 f'{robot_id}가 {self._dispatcher.config.orphan_timeout_s:g}초 동안 작업 없음을 보고 (로봇 프로그램 재시작?), '
                 f'작업 회수해 다시 할당: {task_id}')
+        self._call_lost_cargo()
+        if self._dispatcher.backoff_due(now):
+            self.get_logger().info('간격을 둔 주문을 다시 맡길 수 있다 → 배정')
+            self._assign()
         commands, given_up = self._dispatcher.due_resends(now)
         for task_id in given_up:
             self.get_logger().warn(f'Ack 재전송 한도 초과, 작업을 큐로 되돌림: {task_id}')
@@ -841,7 +864,8 @@ class FleetManager(Node):
         for assignment_id in list(self._sent):
             if assignment_id not in pending:
                 del self._sent[assignment_id]
-        if given_up or reclaimed:
+        if given_up or reclaimed or orphans:
+            # 주인 잃은 작업도 바로 다시 맡긴다 (짐 실은 것은 같은 로봇에게 '이미 실음'으로)
             self._assign()
 
     def _send(self, commands: list[Outgoing]):
@@ -854,6 +878,8 @@ class FleetManager(Node):
                 msg.robot_id = command.robot_id
                 msg.action = TaskAssignment.ACTION_ASSIGN
                 msg.task = self._dispatcher.tasks[command.task_id].payload
+                # 서버 장부상 이 로봇이 이미 실은 배송 (BT 재시작 뒤 다시 내기): 로봇이 픽업을 건너뛴다
+                msg.loaded = self._dispatcher.assignment_loaded(command.task_id, command.robot_id)
                 self._sent[command.assignment_id] = msg
                 self.get_logger().info(
                     f'할당 {command.assignment_id}: {command.task_id} → {command.robot_id}')
