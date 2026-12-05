@@ -39,6 +39,7 @@ STAFF_SIDE_M = 0.72          # 직원이 서는 자리 = 정차 자리에서 틈
 STAFF_SIDE_Y_M = 0.3         # 정차 자리보다 카운터 쪽으로: 0.1이면 로봇이 떠날 때 동남쪽 배달 길 옆 0.76 m로 사람 대기(옆 0.72 m)
                              # 바로 바깥이었다 → 0.3이면 0.87 m. 카운터 앞면(4.63)까지 몸(0.25) 뒤 0.08 m 남는다 (12/5)
 KITCHEN_GAP_M = 0.06         # 주방 윗면 앞에서 직원 몸까지 (몸 반지름 STAFF_BACK_M 밖)
+TABLE_RE = re.compile(r't\d\d$')
 RETURN_SIDE_M = 0.7          # 퇴식구 직원이 그릇을 받는 자리: 선반 x에서 제자리 쪽으로
 PASS_M = 0.6                 # 나오는 직원이 지나는 카운터 +x 끝 칸 폭. 매장은 칸막이·앞 기둥·뒷벽으로 닫혀 있고 카운터(2.29 m)가
                              # 앞 기둥 사이를 꽉 채워 돌아 나올 길이 없다 (12/5). 겉모양만 이 칸을 열고 충돌체(0.74 x 2.29)는 그대로
@@ -272,6 +273,11 @@ def build(src, opts, robots, stations=None):
                 add += [_free_model(f'food_{r}', food), _free_model(f'dirty_{r}', dirty),
                         _free_model(f'food_left_{r}', food), _free_model(f'dirty_left_{r}', dirty)]
                 plugin.append(f'      <robot>{r}</robot>')
+            # 식탁 접시: 식탁마다 3자리 (모양 a·b·c), 손님이 받은 음식이 일행이 떠날 때까지 남는다
+            for tb in sorted(n for n in stations if TABLE_RE.match(n)):
+                for k in range(3):
+                    add.append(_free_model(f'plate_{tb}_{k}', _TRAY + ''.join(DISHES['abc'[k]])))
+                plugin.append(f'      <table>{tb}</table>')
             plugin += [f'      <surface>{" ".join(map(str, f))}</surface>' for f in surfaces(src)]
             plugin += [f'      <station>{n} {x} {y} {a}</station>' for n, (x, y, a) in sorted(stations.items())]
             for st, (name, pick, yaw, pts) in staff_paths(src, stations, staff, not opts.get('staffreach')).items():

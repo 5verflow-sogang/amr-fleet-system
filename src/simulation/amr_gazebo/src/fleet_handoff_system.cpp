@@ -8,6 +8,9 @@
 // <plugin filename="amr_fleet_handoff_system" name="amr_gazebo::FleetHandoff">
 //   <topic>/fleet/task_status</topic>
 //   <robot>amr_01</robot> ...                         그릇 모델 food_·dirty_·food_left_·dirty_left_<로봇>이 월드에 있어야 한다
+//                                                      (순서 = 음식 모양 a·b·c 순번, realism_world와 같음)
+//   <table>t01</table> ...                             (선택) 식탁 접시 모델 plate_<식탁>_<0..2>가 월드에 있어야 한다.
+//                                                      손님이 받은 음식은 로봇 모델 대신 이 식탁 접시로 남는다
 //   <surface>cx cy yaw hx hy top</surface> ...         그릇을 놓을 윗면 (식탁·카운터·퇴식 선반)
 //   <station>name x y yaw</station> ...                정차 자리 (stations_restaurant.yaml)
 //   <staff_path>stall_3 staff_stall_3 pick home_yaw x0 y0 x1 y1 ...</staff_path> ...  정차 자리마다 직원 길
@@ -26,6 +29,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <ignition/common/Console.hh>
@@ -34,6 +38,7 @@
 #include <ignition/gazebo/components/Name.hh>
 #include <ignition/gazebo/components/Pose.hh>
 #include <ignition/gazebo/components/PoseCmd.hh>
+#include <ignition/gazebo/components/Static.hh>
 #include <ignition/gazebo/Util.hh>
 #include <ignition/math/Pose3.hh>
 #include <ignition/plugin/Register.hh>
@@ -63,6 +68,10 @@ public:
     const std::string topic = e->Get<std::string>("topic", "/fleet/task_status").first;
     for (auto r = e->HasElement("robot") ? e->GetElement("robot") : nullptr; r; r = r->GetNextElement("robot")) {
       robots_.emplace(r->Get<std::string>(), ho::Robot());
+      order_[r->Get<std::string>()] = static_cast<int>(order_.size());
+    }
+    for (auto s = e->HasElement("table") ? e->GetElement("table") : nullptr; s; s = s->GetNextElement("table")) {
+      table_names_.push_back(s->Get<std::string>());
     }
     for (auto s = e->HasElement("surface") ? e->GetElement("surface") : nullptr; s; s = s->GetNextElement("surface")) {
       std::istringstream in(s->Get<std::string>());
@@ -134,6 +143,11 @@ public:
         if (rid != m.robot_id && path && other.staff() == path->staff) {free = std::max(free, other.staff_busy_until());}
       }
       it->second.on_status(m.task_id, m.state, m.phase, t, rp, station, surfaces_, path, free);
+      if (it->second.active() == ho::Kind::kTableLoad && before == ho::Kind::kNone && !table_names_.empty()) {
+        if (const auto plate = tables_.take_slot(station)) {                 // 먹은 접시를 빈 그릇으로 가져간다
+          it->second.use_table_src(plate->second); taken_slot_[m.robot_id] = plate->first;
+        }
+      }
       if (it->second.active() != ho::Kind::kNone && before == ho::Kind::kNone) {
         ignmsg << "[FleetHandoff] " << m.robot_id << " " << m.phase << " @ " << station << " t " << t << " start "
                << it->second.start() << " done " << it->second.done_at()
@@ -147,12 +161,52 @@ public:
     for (auto & [rid, rob] : robots_) {
       ho::Pose rp;
       if (!pose_of(ecm, rid, rp)) {continue;}
-      const ho::View v = rob.update(t, rp, [&]() {return reaching_guest(ecm, rp);});
+      const ho::View v = rob.update(t, rp, [&](std::string * nm) {return reaching_guest(ecm, rp, nm);},
+                                    [&](const std::string & nm) {return body_pose(ecm, nm);});
       show(ecm, "food_" + rid, v.food, rp);
       show(ecm, "dirty_" + rid, v.dirty, rp);
       show(ecm, "food_left_" + rid, v.food_left, rp);
       show(ecm, "dirty_left_" + rid, v.dirty_left, rp);
+      if (const auto back = rob.take_unused_table_src()) {        // 손님이 안 건넴: 접시는 식탁에 그대로
+        tables_.put_back(back->first, taken_slot_[rid], back->second, t);
+      }
+      if (const auto placed = rob.take_placed()) {
+        if (!table_names_.empty()) {tables_.place(rob.station(), order_[rid] % ho::kTableSlots, *placed, t);}
+      }
       if (const auto sp = rob.staff_pose(t)) {staff_now[sp->first] = sp->second;}
+    }
+    if (!table_names_.empty()) {
+      // 손님 몸 = static 아닌 모델 중 로봇·그릇·카메라가 아닌 것. 앉은 몸(z < kSeatedZ)이면 kTableNearR, 선 몸은 가까이(지나가는 사람으로
+      // 접시가 안 치워지지 않게)만 그 식탁 사람으로 본다
+      std::vector<std::tuple<double, double, bool>> guests;
+      ecm.Each<ig::components::Model, ig::components::Name, ig::components::Pose>(
+        [&](const ig::Entity & en, const ig::components::Model *, const ig::components::Name * n,
+            const ig::components::Pose * p) -> bool {
+          const std::string & nm = n->Data();
+          const auto * st = ecm.Component<ig::components::Static>(en);
+          if ((st && st->Data()) || robots_.count(nm) || ho::starts_with(nm, "food_") || ho::starts_with(nm, "dirty_") ||
+            ho::starts_with(nm, "plate_") || ho::starts_with(nm, "realism_") || p->Data().Pos().Z() < -0.5) {return true;}
+          guests.emplace_back(p->Data().Pos().X(), p->Data().Pos().Y(), p->Data().Pos().Z() < kSeatedZ);
+          return true;
+        });
+      tables_.tick(t, [&](double x, double y) {
+          for (const auto & [gx, gy, seated] : guests) {
+            if (std::hypot(gx - x, gy - y) < (seated ? ho::kTableNearR : kStandNearR)) {return true;}
+          }
+          return false;
+        });
+      const ho::Pose hide{0.0, 0.0, -5.0, 0.0};
+      for (const auto & tb : table_names_) {
+        for (int k = 0; k < ho::kTableSlots; ++k) {
+          const ho::Item it = tables_.slot(tb, k);
+          const std::string nm = "plate_" + tb + "_" + std::to_string(k);
+          auto & last = plate_last_[nm];                        // 바뀔 때만 옮긴다 (접시 45개를 매 프레임 옮기지 않게)
+          if (last.first && last.second.shown == it.shown && (!it.shown || (last.second.pose.x == it.pose.x &&
+            last.second.pose.y == it.pose.y))) {continue;}
+          last = {true, it};
+          set_pose(ecm, nm, it.shown ? it.pose : hide);
+        }
+      }
     }
     for (const auto & [name, home] : staff_) {
       auto it = staff_now.find(name);
@@ -168,7 +222,7 @@ public:
 
 private:
   // 로봇 1.6 m 안에서 손을 뻗고 있는(몸 z < guest_reach_z) 손님 몸 — dynamic_obstacles_node가 내린다
-  std::optional<ho::Pose> reaching_guest(ig::EntityComponentManager & ecm, const ho::Pose & robot)
+  std::optional<ho::Pose> reaching_guest(ig::EntityComponentManager & ecm, const ho::Pose & robot, std::string * name = nullptr)
   {
     std::optional<ho::Pose> best;
     double bd = 1.6;
@@ -181,10 +235,17 @@ private:
         if (q.Pos().Z() >= guest_reach_z_ || q.Pos().Z() < -0.5 || staff_.count(nm) || robots_.count(nm) ||
           ho::starts_with(nm, "food_") || ho::starts_with(nm, "dirty_")) {return true;}
         const double d = std::hypot(q.Pos().X() - robot.x, q.Pos().Y() - robot.y);
-        if (d < bd) {bd = d; best = ho::Pose{q.Pos().X(), q.Pos().Y(), 0.0, q.Rot().Yaw()};}
+        if (d < bd) {bd = d; best = ho::Pose{q.Pos().X(), q.Pos().Y(), 0.0, q.Rot().Yaw()}; if (name) {*name = nm;}}
         return true;
       });
     return best;
+  }
+
+  std::optional<ho::Pose> body_pose(ig::EntityComponentManager & ecm, const std::string & name)
+  {
+    ho::Pose p;
+    if (!pose_of(ecm, name, p)) {return std::nullopt;}
+    return p;
   }
 
   void show(ig::EntityComponentManager & ecm, const std::string & name, const ho::Item & it, const ho::Pose & r)
@@ -222,6 +283,13 @@ private:
   }
 
   std::map<std::string, ho::Robot> robots_;
+  std::map<std::string, int> order_;                         // 로봇 → SDF 순번 (음식 모양)
+  std::vector<std::string> table_names_;
+  ho::Tables tables_;
+  std::map<std::string, std::pair<bool, ho::Item>> plate_last_;
+  std::map<std::string, int> taken_slot_;                    // 회수 로봇 → 식탁에서 빌린 접시 자리
+  static constexpr double kSeatedZ{-0.015};                 // 앉은 손님 몸 높이 (dynamic_obstacles seated_dip, guest_actor seated_z)
+  static constexpr double kStandNearR{0.9};                 // 선 손님은 이만큼 가까워야 그 식탁 사람
   std::vector<ho::Surface> surfaces_;
   std::vector<ho::Station> stations_;
   std::map<std::string, ho::Pose> staff_;                    // 직원 몸 → 제자리

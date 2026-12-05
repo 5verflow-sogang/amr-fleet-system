@@ -52,6 +52,10 @@ def test_all_items_visual_only(src, stations):
     for r in ROBOTS:
         assert {f'food_{r}', f'dirty_{r}', f'food_left_{r}', f'dirty_left_{r}'} <= names
     assert sum(n.startswith('kiosk_t') for n in names) == 15
+    # 식탁 접시: 식탁마다 3자리 (손님이 받은 음식이 일행이 떠날 때까지 남는다, 12/5 총괄 5)
+    tables = sorted(n for n in stations if rw.TABLE_RE.match(n))
+    assert {f'plate_{t}_{k}' for t in tables for k in range(3)} <= names
+    assert sum(n.startswith('plate_') for n in names) == 3 * len(tables)
     assert {f'staff_stall_{i}' for i in range(1, 7)} | {'staff_return'} <= names
     assert all(m.find('.//collision') is None for m in models)  # 몸·그릇·키오스크 모두 충돌체 없음
     actors = {a.get('name') for a in added(out, src, 'actor')}
@@ -60,6 +64,7 @@ def test_all_items_visual_only(src, stations):
     assert len(plugin) == 1
     p = plugin[0]
     assert [r.text for r in p.iter('robot')] == ROBOTS
+    assert [t.text for t in p.iter('table')] == tables
     assert len(list(p.iter('station'))) == len(stations)
     paths = {t.text.split()[0]: t.text.split() for t in p.iter('staff_path')}
     assert set(paths) == {f'stall_{i}' for i in range(1, 7)} | {'return_1', 'return_2'}

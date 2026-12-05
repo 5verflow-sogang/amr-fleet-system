@@ -19,6 +19,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cmath>
 #include <functional>
@@ -31,7 +32,9 @@ namespace amr_gazebo::handoff
 {
 
 constexpr double kLift = 0.10;        // 옮기는 동안 들어 올리는 높이 (m)
-constexpr double kHoldS = 40.0;       // 식탁에 놓인 음식이 남는 시간 (먹기 시작)
+constexpr double kTableEmptyS = 60.0; // 식탁 접시: 일행이 모두 이만큼 자리를 비우면 치운다 (물 뜨러 잠깐 일어난 것은 남김, 12/5 총괄 5)
+constexpr double kTableNearR = 1.6;   // 접시에서 이 안에 손님 몸이 있으면 그 식탁 일행이 있는 것
+constexpr int kTableSlots = 3;        // 식탁마다 접시 자리 (같은 식탁 두 번째·세 번째 배달도 앞 접시를 남긴다)
 constexpr double kHoldDirtyS = 15.0;  // 선반에 놓인 빈 그릇이 남는 시간
 constexpr double kMargin = 0.15;      // 윗면 가장자리에서 안쪽 (m)
 constexpr double kTrayX = -0.05;      // 쟁반 3단 윗면 가운데 (로봇 몸 기준 x, m) — serving.xacro
@@ -257,8 +260,10 @@ struct View
   Item food, dirty, food_left, dirty_left;   // 옮기는·쟁반 위 / 식탁·선반에 놓인 것
 };
 
-// 손님 찾기: 그 로봇 앞에서 손 뻗은 손님 몸 자세 (없으면 nullopt)
-using GuestLookup = std::function<std::optional<Pose>()>;
+// 손님 찾기: 그 로봇 앞에서 손 뻗은 손님 몸 자세 (없으면 nullopt). name에 그 손님 몸 이름을 적는다 (모르면 그대로)
+using GuestLookup = std::function<std::optional<Pose>(std::string * name)>;
+// 이름으로 지금 몸 자세 (받은 손님이 접시를 들고 의자로 돌아가는 동안 따라간다)
+using BodyLookup = std::function<std::optional<Pose>(const std::string &)>;
 
 // 로봇 한 대
 class Robot
@@ -273,6 +278,7 @@ public:
                  const StaffPath * path = nullptr, double staff_free = 0.0)
   {
     if (task == task_ && state == state_ && phase == phase_) {return;}
+    surfaces_ = &surfaces;
     task_ = task; state_ = state; phase_ = phase;
     if (active_ != Kind::kNone && !(state == 1 && phase == active_phase_)) {leave(t, robot);}
     if (state != 1) {return;}
@@ -286,7 +292,7 @@ public:
     const Kind k = kind_of(station, phase);
     if (k == Kind::kNone) {return;}
     active_ = k; active_phase_ = phase; station_ = station; t0_ = t; d_ = duration(k, task, phase);
-    have_src_ = have_dst_ = false; guest_.reset(); looked_ = false; missing_ = false; late_ = false; next_look_ = 0.0; script_ = Script(); staff_.clear();
+    have_src_ = have_dst_ = false; guest_.reset(); guest_name_.clear(); last_body_ = Pose{}; table_src_ = false; seat_set_ = false; looked_ = false; missing_ = false; late_ = false; next_look_ = 0.0; script_ = Script(); staff_.clear();
     switch (k) {
       case Kind::kStallLoad:
         if (waiting_.shown) {src_ = waiting_.pose; have_src_ = true;}
@@ -324,14 +330,13 @@ public:
   }
 
   // 지금 보이는 것. guest = 손 뻗은 손님 찾기 (손님 동작 손에 닿기 직전에 한 번 부른다)
-  View update(double t, const Pose & robot, const GuestLookup & guest)
+  View update(double t, const Pose & robot, const GuestLookup & guest, const BodyLookup & body = nullptr)
   {
-    if (food_left_.shown && t > food_left_until_) {food_left_.shown = false;}
+    body_ = body;
     if (dirty_left_.shown && t > dirty_left_until_) {dirty_left_.shown = false;}
     View v;
     std::optional<Item> moving;
     if (active_ != Kind::kNone) {moving = by_staff(active_) ? staff_item(t, robot) : guest_item(t, robot, guest);}
-    v.food_left = food_left_;
     v.dirty_left = dirty_left_;
     if (moving) {
       (dirty_ ? v.dirty : v.food) = *moving;
@@ -360,6 +365,12 @@ public:
   bool missing() const {return missing_;}
   bool late() const {return late_;}
   Cargo cargo() const {return cargo_;}
+  // 손님이 식탁에 막 내려놓은 음식 (한 번만 돌려준다) — 플러그인이 식탁 접시 자리(Tables)에 둔다
+  std::optional<Pose> take_placed() {auto p = placed_; placed_.reset(); return p;}
+  // 식탁 회수: 그 식탁에 놓인 접시 자리를 빈 그릇 출발 자리로 (플러그인이 단계 시작에 부른다)
+  void use_table_src(const Pose & p) {if (active_ == Kind::kTableLoad) {src_ = p; have_src_ = true; table_src_ = true;}}
+  // 회수하러 왔는데 손님이 손을 안 뻗고 로봇이 떠남: 식탁에서 빌려 온 접시를 (식탁, 자리) 그대로 돌려준다 (한 번만)
+  std::optional<std::pair<std::string, Pose>> take_unused_table_src() {auto r = unused_src_; unused_src_.reset(); return r;}
 
 private:
   void build_staff(const StaffPath & p, const Pose & robot)
@@ -439,7 +450,7 @@ private:
       // 손님이 없으면 그릇은 제자리에 두고 kRelookS마다 다시 찾는다: 늦게 와 앉은 손님이 손을 뻗으면 그때부터 옮긴다
       // (손님 노드가 늦은 손님 대본을 그 순간 시작한다 — 손 뻗음이 보이는 때 = 대본 kGDip 직후)
       if (t < next_look_) {return Item{true, src};}
-      if (guest) {guest_ = guest();}
+      if (guest) {guest_ = guest(&guest_name_);}
       if (!guest_) {missing_ = true; next_look_ = t + kRelookS; return Item{true, src};}
       looked_ = true;
       if (missing_) {s_ = t - kGDip - 0.05; late_ = true;}
@@ -447,9 +458,41 @@ private:
     const Pose hand = hand_of(*guest_);
     if (t < s_ + kGX1) {return Item{true, src};}
     if (t < s_ + kGX2) {return Item{true, carry(src, hand, (t - s_ - kGX1) / (kGX2 - kGX1), 0.04)};}
-    if (t < s_ + kGX3) {return Item{true, carry(hand, dst, (t - s_ - kGX2) / (kGX3 - kGX2), 0.04)};}
+    if (load) {
+      if (t < s_ + kGX3) {return Item{true, carry(hand, dst, (t - s_ - kGX2) / (kGX3 - kGX2), 0.04)};}
+      finish(t);
+      return std::nullopt;
+    }
+    // 배달: 손님이 받아 들고 의자로 돌아가 앉으며 자기 자리 앞 식탁에 내려놓는다 (12/5 총괄 4: 손을 거치지 않고 식탁에 생김)
+    const Pose b = body_now();
+    if (t < s_ + kGUndip) {return Item{true, hand_of(b)};}
+    if (t < s_ + kGDone) {
+      const double r = 1.0 - std::clamp((t - s_ - kGUndip) / kReachOutS, 0.0, 1.0);
+      return Item{true, held_of(b, r)};
+    }
+    if (!seat_set_) {seat_set_ = seat_spot(b);}
+    const Pose to = seat_set_ ? seat_dst_ : dst;
+    if (t < s_ + kGDone + kXferS) {return Item{true, carry(held_of(b, 0.0), to, (t - s_ - kGDone) / kXferS, 0.04)};}
     finish(t);
     return std::nullopt;
+  }
+
+  // 받은 손님 지금 몸 (이름으로 못 찾으면 손 뻗을 때 자세)
+  Pose body_now()
+  {
+    if (body_ && !guest_name_.empty()) {
+      if (const auto p = body_(guest_name_)) {last_body_ = *p; return *p;}
+    }
+    return guest_ ? (last_body_.x != 0.0 || last_body_.y != 0.0 ? last_body_ : *guest_) : Pose{};
+  }
+
+  // 앉는 손님 바로 앞 식탁 위 점 (가장자리 kMargin 안)
+  bool seat_spot(const Pose & b)
+  {
+    Pose p;
+    if (!surfaces_ || !nearest_spot(*surfaces_, b.x, b.y, p)) {return false;}
+    seat_dst_ = p; seat_dst_.yaw = b.yaw;
+    return true;
   }
 
   // 로봇이 단계를 끝냄(떠남). 사람 동작이 아직이면: 직원은 끝낸 것으로, 손님은 손에 닿기 전이면 안 받은 것으로
@@ -462,6 +505,7 @@ private:
     } else if (t >= s_ + kGX1 && guest_) {
       finish(t);
     } else {
+      if (active_ == Kind::kTableLoad && table_src_) {unused_src_ = std::make_pair(station_, src_);}
       active_ = Kind::kNone;
     }
   }
@@ -473,7 +517,8 @@ private:
       case Kind::kStallLoad: if (have_src_) {cargo_ = Cargo::kFood;} break;
       case Kind::kTableLoad: if (have_src_) {cargo_ = Cargo::kDirty;} break;
       case Kind::kTableUnload:
-        if (have_dst_) {food_left_ = {true, dst_}; food_left_until_ = t + kHoldS;}
+        if (guest_ && !seat_set_) {seat_set_ = seat_spot(body_now());}
+        if (seat_set_) {placed_ = seat_dst_;} else if (have_dst_) {placed_ = dst_;}
         cargo_ = Cargo::kNone;
         break;
       case Kind::kReturnUnload:
@@ -493,10 +538,96 @@ private:
   bool have_src_{false}, have_dst_{false}, dirty_{false}, looked_{false}, missing_{false}, late_{false};
   double next_look_{0.0};
   std::optional<Pose> guest_;
+  std::string guest_name_;
+  BodyLookup body_;
+  Pose last_body_, seat_dst_;
+  bool table_src_{false};
+  std::optional<std::pair<std::string, Pose>> unused_src_;
+  bool seat_set_{false};
+  std::optional<Pose> placed_;
+  const std::vector<Surface> * surfaces_{nullptr};
   Script script_;
   Cargo cargo_{Cargo::kNone};
   Item waiting_, food_left_, dirty_left_;
-  double food_left_until_{0}, dirty_left_until_{0};
+  double dirty_left_until_{0};
+};
+
+// 식탁에 놓인 음식 접시 (로봇과 따로, 식탁마다 kTableSlots 자리). 로봇이 다음 배달을 가도 남고(12/5 총괄 5: 30~40 s 뒤 사라짐),
+// 그 식탁 일행이 모두 kTableEmptyS 넘게 자리를 비우거나(떠남) 회수 로봇이 빈 그릇으로 가져갈 때 치운다
+class Tables
+{
+public:
+  // 놓기: prefer 자리(로봇 음식 모양과 같은 모양)가 비었으면 거기, 아니면 빈 자리, 다 찼으면 가장 오래된 자리. 쓴 자리 번호
+  int place(const std::string & table, int prefer, const Pose & p, double t)
+  {
+    auto & sl = m_[table];
+    int k = -1;
+    if (prefer >= 0 && prefer < kTableSlots && !sl[prefer].it.shown) {k = prefer;}
+    for (int i = 0; k < 0 && i < kTableSlots; ++i) {if (!sl[i].it.shown) {k = i;}}
+    if (k < 0) {
+      k = 0;
+      for (int i = 1; i < kTableSlots; ++i) {if (sl[i].t < sl[k].t) {k = i;}}
+    }
+    sl[k] = {Item{true, p}, t};
+    empty_since_.erase(table);
+    return k;
+  }
+
+  // 회수: 가장 최근 접시를 치우고 그 자리를 돌려준다 (없으면 nullopt)
+  std::optional<Pose> take(const std::string & table)
+  {
+    const auto r = take_slot(table);
+    return r ? std::optional<Pose>(r->second) : std::nullopt;
+  }
+
+  // take와 같고 자리 번호도 (돌려놓기용)
+  std::optional<std::pair<int, Pose>> take_slot(const std::string & table)
+  {
+    auto it = m_.find(table);
+    if (it == m_.end()) {return std::nullopt;}
+    int k = -1;
+    for (int i = 0; i < kTableSlots; ++i) {
+      if (it->second[i].it.shown && (k < 0 || it->second[i].t > it->second[k].t)) {k = i;}
+    }
+    if (k < 0) {return std::nullopt;}
+    it->second[k].it.shown = false;
+    return std::make_pair(k, it->second[k].it.pose);
+  }
+
+  // 회수가 안 되어 접시를 같은 자리에 되돌림
+  void put_back(const std::string & table, int k, const Pose & p, double t)
+  {
+    if (k < 0 || k >= kTableSlots) {return;}
+    m_[table][k] = {Item{true, p}, t};
+  }
+
+  // occupied(x, y) = 그 점 kTableNearR 안에 손님 몸이 있나. 접시가 있는 식탁마다 접시 가운데로 본다
+  template<class F>
+  void tick(double t, F occupied)
+  {
+    for (auto & [table, sl] : m_) {
+      double x = 0, y = 0; int n = 0;
+      for (const auto & a : sl) {if (a.it.shown) {x += a.it.pose.x; y += a.it.pose.y; ++n;}}
+      if (n == 0) {empty_since_.erase(table); continue;}
+      if (occupied(x / n, y / n)) {empty_since_.erase(table); continue;}
+      auto e = empty_since_.emplace(table, t).first;
+      if (t - e->second > kTableEmptyS) {
+        for (auto & a : sl) {a.it.shown = false;}
+        empty_since_.erase(e);
+      }
+    }
+  }
+
+  Item slot(const std::string & table, int k) const
+  {
+    auto it = m_.find(table);
+    return it == m_.end() || k < 0 || k >= kTableSlots ? Item{} : it->second[k].it;
+  }
+
+private:
+  struct Slot { Item it; double t{0}; };
+  std::map<std::string, std::array<Slot, kTableSlots>> m_;
+  std::map<std::string, double> empty_since_;
 };
 
 // 따라가는 카메라: 로봇 뒤 back m·옆 side m·높이 h, 방향은 시간 상수 tau s로 부드럽게

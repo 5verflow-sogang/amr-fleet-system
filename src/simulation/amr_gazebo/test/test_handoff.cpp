@@ -24,7 +24,7 @@ const StaffPath kReturn{"staff_return", {{0.0, -6.9}, {-0.45, -6.75}, {-0.45, -7
 
 GuestLookup guest(bool there)
 {
-  return [there]() -> std::optional<Pose> {return there ? std::optional<Pose>(kGuest) : std::nullopt;};
+  return [there](std::string *) -> std::optional<Pose> {return there ? std::optional<Pose>(kGuest) : std::nullopt;};
 }
 
 double dist(const Pose & a, const Pose & b) {return std::hypot(a.x - b.x, a.y - b.y);}
@@ -139,13 +139,72 @@ TEST(Handoff, GuestStepsAndTakesFoodToTable)
   v = r.update(s + kGX2, kAtTable, guest(true));
   EXPECT_NEAR(v.food.pose.x, hand_of(kGuest).x, 1e-6);       // 손님 손
   EXPECT_LT(dist(hand_of(kGuest), tray(kAtTable)), 0.45);     // 한 걸음 나와 손이 쟁반 가까이
-  v = r.update(s + kGX3 + 0.01, kAtTable, guest(true));
+  // 12/5 총괄 4: 받은 음식은 손에 든 채 의자로 돌아가고, 앉을 때 자기 자리 앞 식탁에 내려놓는다
+  v = r.update(s + kGUndip - 0.05, kAtTable, guest(true));
+  EXPECT_NEAR(v.food.pose.x, hand_of(kGuest).x, 1e-6);       // 아직 손에
+  EXPECT_FALSE(r.take_placed());
+  v = r.update(s + kGDone - 0.05, kAtTable, guest(true));
+  EXPECT_NEAR(v.food.pose.x, held_of(kGuest, 0.0).x, 1e-6);  // 가슴 앞에 들고
+  EXPECT_NEAR(v.food.pose.z, kCarryZ, 1e-6);
+  v = r.update(s + kGDone + kXferS + 0.01, kAtTable, guest(true));
   EXPECT_FALSE(v.food.shown);
-  ASSERT_TRUE(v.food_left.shown);                             // 식탁 로봇 쪽 끝
-  EXPECT_NEAR(v.food_left.pose.z, 0.732, 1e-9);
-  EXPECT_NEAR(v.food_left.pose.y, 1.7 + 0.6 - kMargin, 1e-9);
-  v = r.update(s + kGX3 + kHoldS + 1.0, kAtTable, guest(true));
-  EXPECT_FALSE(v.food_left.shown);
+  const auto placed = r.take_placed();
+  ASSERT_TRUE(placed);                                        // 손님 바로 앞 식탁 가장자리 (0.62, 2.35)에서 가장 가까운 점
+  EXPECT_NEAR(placed->x, 0.35 + 0.375 - kMargin, 1e-9);
+  EXPECT_NEAR(placed->y, 1.7 + 0.6 - kMargin, 1e-9);
+  EXPECT_NEAR(placed->z, 0.732, 1e-9);
+  EXPECT_FALSE(r.take_placed());                              // 한 번만
+  EXPECT_FALSE(v.food_left.shown);                            // 로봇 모델로는 안 남긴다 (식탁 접시 자리 Tables)
+}
+
+// 받은 손님 몸을 이름으로 따라간다: 의자로 돌아가 앉은 자리 앞에 놓는다
+TEST(Handoff, GuestCarriesFoodBackToSeat)
+{
+  Robot r;
+  r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS);
+  r.update(30.0, kAtStall, guest(true));
+  r.on_status("k1", 1, "unloading", 50.0, kAtTable, "t04", kS);
+  const double s = r.start();
+  const Pose seat{0.62, 1.4, 0.0, M_PI};                     // t04 남동 의자, 식탁(서쪽)을 봄
+  std::string asked;
+  const GuestLookup named = [](std::string * n) -> std::optional<Pose> {if (n) {*n = "g04_se";} return kGuest;};
+  const BodyLookup body = [&](const std::string & n) -> std::optional<Pose> {asked = n; return seat;};
+  r.update(s + kGX1 + 0.01, kAtTable, named, body);
+  View v = r.update(s + kGDone - 0.05, kAtTable, named, body);
+  EXPECT_EQ(asked, "g04_se");
+  EXPECT_NEAR(v.food.pose.x, held_of(seat, 0.0).x, 1e-6);
+  r.update(s + kGDone + kXferS + 0.01, kAtTable, named, body);
+  const auto placed = r.take_placed();
+  ASSERT_TRUE(placed);
+  EXPECT_NEAR(placed->x, 0.35 + 0.375 - kMargin, 1e-9);
+  EXPECT_NEAR(placed->y, 1.4, 1e-9);
+}
+
+// 식탁 접시: 로봇과 따로 남고, 같은 식탁 다음 배달도 앞 접시를 남긴다. 일행이 kTableEmptyS 넘게 비우면 치운다
+TEST(Handoff, TablePlatesStayUntilPartyLeaves)
+{
+  Tables tb;
+  EXPECT_EQ(tb.place("t04", 1, Pose{0.575, 2.15, 0.732, 0}, 10.0), 1);
+  EXPECT_EQ(tb.place("t04", 1, Pose{0.575, 1.4, 0.732, 0}, 20.0), 0);   // 같은 모양 자리가 차 있으면 빈 자리
+  const auto here = [](double, double) {return true;};
+  const auto gone = [](double, double) {return false;};
+  tb.tick(100.0, here);
+  EXPECT_TRUE(tb.slot("t04", 1).shown); EXPECT_TRUE(tb.slot("t04", 0).shown);
+  tb.tick(101.0, gone);                                       // 물 뜨러 잠깐: 남긴다
+  tb.tick(101.0 + kTableEmptyS - 1.0, gone);
+  EXPECT_TRUE(tb.slot("t04", 0).shown);
+  tb.tick(102.0 + kTableEmptyS - 1.0, here);                  // 돌아옴: 다시 셈
+  tb.tick(103.0 + kTableEmptyS, gone);
+  EXPECT_TRUE(tb.slot("t04", 0).shown);
+  tb.tick(104.0 + 2 * kTableEmptyS, gone);                    // 떠남
+  EXPECT_FALSE(tb.slot("t04", 0).shown); EXPECT_FALSE(tb.slot("t04", 1).shown);
+  // 회수: 가장 최근 접시를 가져간다
+  tb.place("t05", 0, Pose{3.4, 2.15, 0.732, 0}, 1.0);
+  tb.place("t05", 2, Pose{3.6, 2.15, 0.732, 0}, 2.0);
+  const auto took = tb.take("t05");
+  ASSERT_TRUE(took); EXPECT_NEAR(took->x, 3.6, 1e-9);
+  EXPECT_FALSE(tb.slot("t05", 2).shown); EXPECT_TRUE(tb.slot("t05", 0).shown);
+  EXPECT_FALSE(tb.take("t09"));
 }
 
 TEST(Handoff, NoGuestKeepsFoodOnTray)
@@ -158,7 +217,7 @@ TEST(Handoff, NoGuestKeepsFoodOnTray)
   EXPECT_TRUE(r.missing());
   ASSERT_TRUE(v.food.shown);
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);
-  EXPECT_FALSE(v.food_left.shown);
+  EXPECT_FALSE(r.take_placed());
 }
 
 // 12/5 총괄 A: 단계 시작 때 손님이 없다가 늦게 와 손을 뻗으면 그때부터 그릇을 옮긴다 (그 전에는 쟁반 위에 그대로)
@@ -178,9 +237,9 @@ TEST(Handoff, LateGuestTakesFoodWhenReaching)
   EXPECT_TRUE(r.late());
   EXPECT_NEAR(r.start(), tl - kGDip - 0.05, 1e-9);
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);                          // 손에 닿기 전
-  v = r.update(r.start() + kGX3 + 0.01, kAtTable, guest(true));
+  v = r.update(r.start() + kGDone + kXferS + 0.01, kAtTable, guest(true));
   EXPECT_FALSE(v.food.shown);
-  ASSERT_TRUE(v.food_left.shown);                                    // 식탁 위에 놓였다
+  EXPECT_TRUE(r.take_placed());                                      // 식탁 위에 놓였다
 }
 
 // 12/5 총괄 1~3 (연우 (가)): 나온 직원이 로봇 출발을 막지 않는다. 로봇은 신호 + handoff_leave_s(2 s)에 떠난다.
@@ -326,7 +385,7 @@ TEST(Handoff, RobotLeavesEarly)
   r.on_status("k1", 2, "", 32.0, kAtTable, "", kS);
   View v = r.update(33.0, kAtTable, guest(true));
   EXPECT_TRUE(v.food.shown);
-  EXPECT_FALSE(v.food_left.shown);
+  EXPECT_FALSE(r.take_placed());
 }
 
 TEST(Handoff, RepeatedReportsIgnored)
@@ -350,4 +409,26 @@ TEST(Handoff, FollowCamBehindRobotAndSmooth)
   EXPECT_NEAR(c.z, 1.9, 1e-9);
   const Pose c2 = cam.update({0, 0, 0, M_PI / 2}, 0.1);
   EXPECT_LT(std::atan2(c2.y, c2.x) - std::atan2(c.y, c.x), 0.3);
+}
+
+// 새 눈 검토 12/5: 회수 로봇이 왔는데 손님이 안 건네고 떠나면, 식탁에서 빌린 접시는 같은 자리에 그대로
+TEST(Handoff, UncollectedPlateStaysOnTable)
+{
+  Tables tb;
+  tb.place("t04", 2, Pose{0.575, 2.15, 0.732, 0}, 10.0);
+  Robot r;
+  r.on_status("c1", 1, "loading", 50.0, kAtTable, "t04", kS);
+  ASSERT_EQ(r.active(), Kind::kTableLoad);
+  const auto took = tb.take_slot("t04");
+  ASSERT_TRUE(took); EXPECT_EQ(took->first, 2);
+  r.use_table_src(took->second);
+  EXPECT_FALSE(tb.slot("t04", 2).shown);
+  r.update(51.0, kAtTable, guest(false));
+  r.on_status("c1", 1, "move_to_pickup", 52.0, kAtTable, "t04", kS);   // 손님 손 닿기 전에 떠남
+  EXPECT_NE(r.cargo(), Robot::Cargo::kDirty);
+  const auto back = r.take_unused_table_src();
+  ASSERT_TRUE(back); EXPECT_EQ(back->first, "t04");
+  tb.put_back(back->first, took->first, back->second, 52.0);
+  EXPECT_TRUE(tb.slot("t04", 2).shown); EXPECT_NEAR(tb.slot("t04", 2).pose.x, 0.575, 1e-9);
+  EXPECT_FALSE(r.take_unused_table_src());                      // 한 번만
 }
