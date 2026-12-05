@@ -36,6 +36,7 @@ struct Inputs
   bool have_status = false;
   uint8_t task_state = STATE_PENDING;
   std::string phase;
+  std::string prev_phase;      // 같은 작업에서 바로 앞 단계 (docking이 받는 쪽인지 주는 쪽인지 가른다)
   uint16_t error_code = 0;     // 마지막 task_status의 error.code (IN_PROGRESS인데 0이 아니면 사람 손을 너무 오래 기다림)
   // 멈춘 까닭 (StopReason.reason, detail)
   std::string stop_reason, stop_detail;
@@ -70,7 +71,16 @@ inline bool starts_with(const std::string & s, const std::string & p)
 // 이동 단계 (사람 앞 기다림을 띄워도 되는 단계)
 inline bool moving_phase(const std::string & phase)
 {
-  return phase.empty() || phase == "move_to_pickup" || phase == "move_to_dropoff";
+  return phase.empty() || phase == "move_to_pickup" || phase == "move_to_dropoff" || phase == "docking";
+}
+
+// 배달·회수의 docking(정차 자리 맞추기)은 앞 이동 단계로 본다: 받으러 가다 맞추면 아직 받으러 가는 중, 주러 가다 맞추면 주러 가는 중
+// (12/5 재생 확인: stall_3 앞 docking 1 s 동안 '배달 중 → 15번 테이블'이 떴다)
+inline std::string task_phase(const std::string & phase, const std::string & prev_phase)
+{
+  if (phase != "docking")
+    return phase;
+  return (prev_phase == "move_to_dropoff" || prev_phase == "loading") ? "move_to_dropoff" : "move_to_pickup";
 }
 
 inline Display decide(const Inputs & in, int battery_step = 5)
@@ -119,7 +129,7 @@ inline Display decide(const Inputs & in, int battery_step = 5)
   }
   // 4) 작업 단계
   const bool collect = in.task_type == TYPE_COLLECT;
-  const std::string & ph = in.phase;
+  const std::string ph = task_phase(in.phase, in.prev_phase);
   switch (in.task_type) {
     case TYPE_DELIVERY:
     case TYPE_COLLECT:
@@ -141,7 +151,7 @@ inline Display decide(const Inputs & in, int battery_step = 5)
       }
       break;
     case TYPE_CHARGE:
-      d.state = ph == "docking" ? "docking" : "go_charge";
+      d.state = in.phase == "docking" ? "docking" : "go_charge";
       d.battery_cell = batt;
       break;
     case TYPE_RETURN:

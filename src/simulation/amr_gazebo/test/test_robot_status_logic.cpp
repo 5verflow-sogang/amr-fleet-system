@@ -53,6 +53,30 @@ TEST(RobotStatus, DeliveryFlow)
   EXPECT_EQ(decide(in).state, "go_pickup");
 }
 
+TEST(RobotStatus, DockingFollowsPreviousMove)
+{
+  // 매장 앞 docking = 아직 받으러 가는 중 (12/5 재생 확인 전엔 '배달 중 → 테이블'이 떴다)
+  auto in = busy(TYPE_DELIVERY, "docking");
+  in.prev_phase = "move_to_pickup";
+  auto d = decide(in);
+  EXPECT_EQ(d.state, "go_pickup");
+  EXPECT_EQ(d.dest, "stall_3");
+  in.prev_phase = "";                     // 앞 단계를 못 받았어도 (중간에 켜짐) 받는 쪽으로
+  EXPECT_EQ(decide(in).state, "go_pickup");
+  in.prev_phase = "move_to_dropoff";      // 테이블 앞 docking = 배달 중
+  d = decide(in);
+  EXPECT_EQ(d.state, "deliver");
+  EXPECT_EQ(d.dest, "t05");
+  auto c = busy(TYPE_COLLECT, "docking");
+  c.prev_phase = "move_to_dropoff";
+  EXPECT_EQ(decide(c).state, "go_return");
+  c.prev_phase = "move_to_pickup";
+  EXPECT_EQ(decide(c).state, "go_collect");
+  // docking 중 사람 앞 기다림도 띄운다
+  in.yield_active = true;
+  EXPECT_EQ(decide(in).state, "yield");
+}
+
 TEST(RobotStatus, CollectFlow)
 {
   EXPECT_EQ(decide(busy(TYPE_COLLECT, "move_to_pickup")).state, "go_collect");
