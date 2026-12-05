@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 sys.path.insert(0, PKG)
-from amr_gazebo.guest_actor_pose import NS, Skel, idle, reach, sit, stand  # noqa: E402
+from amr_gazebo.guest_actor_pose import NS, Skel, SIT_KINDS, idle, reach, sit, sit_act, sit_table, stand  # noqa: E402
 
 SRC = os.path.join(PKG, 'models', 'dynamic_worker', 'meshes', 'MaleVisitorWalk.dae')
 OUT = os.path.join(PKG, 'models', 'guest_actor')
@@ -166,12 +166,17 @@ def main():
         'anim_sit': [sit(s, 1.0, t, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)],
         'anim_reach': [reach(s, t, 1.0, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)],
     }
+    # lively 판의 앉은 동작 (guest_actor_sdf.LIVELY_ANIMATIONS): 먹기·대화(왼·오른·앞)·쉬기, 팔을 식탁 위에 둔 앉기·일어서기
+    for k in SIT_KINDS:
+        loops[f'anim_sit_{k}'] = [sit_act(s, k, t, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)]
     ease = lambda x: x * x * (3 - 2 * x)  # noqa: E731
     trans = {
         'anim_sit_down': [sit(s, ease(f), 0.0, LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
         'anim_stand_up': [sit(s, ease(f), 0.0, LOOP_S) for f in np.linspace(1, 0, TRANS_KEYS)],
         'anim_reach_in': [reach(s, 0.0, ease(f), LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
         'anim_reach_out': [reach(s, 0.0, ease(f), LOOP_S) for f in np.linspace(1, 0, TRANS_KEYS)],
+        'anim_sit_down_t': [sit_table(s, ease(f), 0.0, LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
+        'anim_stand_up_t': [sit_table(s, ease(f), 0.0, LOOP_S) for f in np.linspace(1, 0, TRANS_KEYS)],
     }
     for name, frames in loops.items():
         root = copy.deepcopy(tree.getroot())
@@ -181,7 +186,7 @@ def main():
         root = copy.deepcopy(tree.getroot())
         _set_anim(root, s, frames, np.linspace(0, TRANS_S, TRANS_KEYS))
         _write(ET.ElementTree(root), os.path.join(OUT, 'meshes', f'{name}.dae'), 'guest_0.png')
-    print(f'{OUT}: 스킨 {len(VARIANTS)}개, 애니메이션 walk·idle·sit·sit_down·stand_up·reach·reach_in·reach_out')
+    print(f'{OUT}: 스킨 {len(VARIANTS)}개, 애니메이션 walk·idle·sit·sit_down·stand_up·reach·reach_in·reach_out + lively 앉음 7')
 
 
 if __name__ == '__main__':

@@ -305,6 +305,21 @@ def sit(s: Skel, f: float = 1.0, t: float = 0.0, period: float = 12.0):
     return loc
 
 
+def reach(s: Skel, t: float = 0.0, f: float = 1.0, period: float = 12.0):
+    """선 채로 두 손을 앞으로 뻗어 쟁반을 건네거나 받는 자세 (음식 주고받기, realism handoff).
+    f 0 = 서 있음 ~ 1 = 뻗음. 가슴을 앞으로 숙이고(22°, 다리는 곧게) 두 위팔은 앞아래(아래로 50°), 아래팔은 거의 수평 —
+    두 손이 같은 높이(약 1.1 m, 쟁반 1.06 m 바로 위)·어깨 너비로 앞 0.45 m쯤에 온다.
+    t: 뻗은 채 쟁반을 맞추는 작은 움직임 (손 ±2 cm 위아래, period/3 — period를 나눠 고리가 이어진다)."""
+    loc = stand(s)
+    w = np.sin(2 * np.pi * t / (period / 3))
+    loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(22) * f)
+    for side in ('L', 'R'):
+        loc = aim(s, loc, f'UpperArm_{side}', f'LowerArm_{side}', [0.64, 0.0, -0.77], f)
+        loc = aim(s, loc, f'LowerArm_{side}', f'Hand_{side}', [0.97, 0.0, -0.2 + 0.08 * w], f)
+    loc = world_rot(s, loc, 'Head', [0, 1, 0], np.radians(12) * f)
+    return ground(s, loc)
+
+
 def aim(s: Skel, loc, joint: str, child: str, direction, f: float = 1.0):
     """joint→child 뼈가 세계 방향 direction을 보게 joint를 돌린다 (f 0 = 그대로 ~ 1 = 다 돌림)."""
     w = s.world(loc)
@@ -319,17 +334,94 @@ def aim(s: Skel, loc, joint: str, child: str, direction, f: float = 1.0):
     ang = np.arctan2(n, float(np.dot(cur, d)))
     return world_rot(s, loc, joint, axis / n, ang * f)
 
+# ── 살아 있는 앉은 손님 (lively, 12/5 총괄 '복제처럼 같은 자세로 8분 정지') ─────────────────────────────────────────
+# 앉음 바탕: 두 팔뚝을 식탁 위에 올려놓는다 (지금 sit은 팔 맞추기로 오른손이 식탁 위 허공에 떠 있다). 그 위에 먹기·대화·쉬기.
+# 모든 고리는 t = 0과 t = period에서 바탕 자세(sit_table(f=1))와 같다 → 플러그인이 고리 경계에서 끊김 없이 바꾼다.
+# 다리는 sit 그대로 둔다 (라이다 평면 0.33~0.405 m에는 정강이만 있다 — 동작을 바꿔도 라이다 점은 같다).
+LIVELY_AMP = 0.5           # 동작 크기 (1 = 시안 A '뚜렷하게', 0.5 = B '잔잔하게')
+TABLE_REST_Z = 0.78        # 식탁 위에 올린 손 목표 높이 (팔뚝 밑이 위판 0.727 위 1 cm 넘게 — 0.765면 1 cm 뚫음)
+SIT_KINDS = ('eat', 'talk_l', 'talk_r', 'talk_f', 'rest')
 
-def reach(s: Skel, t: float = 0.0, f: float = 1.0, period: float = 12.0):
-    """선 채로 두 손을 앞으로 뻗어 쟁반을 건네거나 받는 자세 (음식 주고받기, realism handoff).
-    f 0 = 서 있음 ~ 1 = 뻗음. 가슴을 앞으로 숙이고(22°, 다리는 곧게) 두 위팔은 앞아래(아래로 50°), 아래팔은 거의 수평 —
-    두 손이 같은 높이(약 1.1 m, 쟁반 1.06 m 바로 위)·어깨 너비로 앞 0.45 m쯤에 온다.
-    t: 뻗은 채 쟁반을 맞추는 작은 움직임 (손 ±2 cm 위아래, period/3 — period를 나눠 고리가 이어진다)."""
-    loc = stand(s)
-    w = np.sin(2 * np.pi * t / (period / 3))
-    loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(22) * f)
-    for side in ('L', 'R'):
-        loc = aim(s, loc, f'UpperArm_{side}', f'LowerArm_{side}', [0.64, 0.0, -0.77], f)
-        loc = aim(s, loc, f'LowerArm_{side}', f'Hand_{side}', [0.97, 0.0, -0.2 + 0.08 * w], f)
-    loc = world_rot(s, loc, 'Head', [0, 1, 0], np.radians(12) * f)
-    return ground(s, loc)
+
+def _bump(t: float, period: float, up: float, hold: float) -> float:
+    """한 주기 안에서 0→1→0 (올림 up·머묾 hold·내림 up, 주기 비율). 주기 시작·끝은 0이다."""
+    x = (t % period) / period
+    if x < up:
+        return 0.5 - 0.5 * np.cos(np.pi * x / up)
+    if x < up + hold:
+        return 1.0
+    if x < 2 * up + hold:
+        return 0.5 + 0.5 * np.cos(np.pi * (x - up - hold) / up)
+    return 0.0
+
+
+def _joint(s: Skel, loc, j: str) -> np.ndarray:
+    return s.world(loc)[j][:3, 3]
+
+
+def _place_arm(s: Skel, loc, sd: str, elbow, hand, f: float = 1.0):
+    """위팔을 팔꿈치 목표 쪽으로, 아래팔을 손 목표 쪽으로 돌린다 (방향만 — 뼈 길이 그대로). f: 돌림 비율."""
+    loc = aim(s, loc, f'UpperArm_{sd}', f'LowerArm_{sd}', np.asarray(elbow) - _joint(s, loc, f'UpperArm_{sd}'), f)
+    return aim(s, loc, f'LowerArm_{sd}', f'Hand_{sd}', np.asarray(hand) - _joint(s, loc, f'LowerArm_{sd}'), f)
+
+
+def _side(s: Skel, loc, sd: str) -> float:
+    return float(np.sign(_joint(s, loc, f'UpperArm_{sd}')[1]))
+
+
+def _table_arms(s: Skel, loc, f: float = 1.0, right_hand=None, right_elbow=None, pull: float = 0.0):
+    """두 팔뚝을 식탁 위에. pull 0~1: 손을 몸 쪽(식탁 가장자리)으로 끌어옴. right_*: 오른팔만 다른 목표."""
+    for sd in ('L', 'R'):
+        y = _side(s, loc, sd)
+        elbow = (0.16 - 0.14 * pull, y * 0.24, 0.78 - 0.06 * pull)
+        hand = (0.42 - 0.20 * pull, y * (0.10 - 0.05 * pull), TABLE_REST_Z - 0.01 * pull)
+        if sd == 'R' and right_hand is not None:
+            hand = right_hand
+            elbow = right_elbow if right_elbow is not None else elbow
+        loc = _place_arm(s, loc, sd, elbow, hand, f)
+    return loc
+
+
+def sit_table(s: Skel, f: float = 1.0, t: float = 0.0, period: float = 12.0, lean_deg: float = 8.0):
+    """lively 앉음 바탕: sit(다리·높이 그대로) + 상체 조금 앞으로 + 두 팔뚝을 식탁 위에. 숨(가슴 1.2°, period/4)만 움직인다.
+    f 0 = 서 있음 ~ 1 = 앉음 (sit_down_t·stand_up_t)."""
+    loc = sit(s, f, 0.0, period)
+    loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(lean_deg + 1.2 * np.sin(2 * np.pi * t / (period / 4))) * f)
+    return _table_arms(s, loc, f)
+
+
+def sit_act(s: Skel, kind: str, t: float, period: float = 12.0, amp: float = LIVELY_AMP):
+    """앉아서 하는 동작 한 바퀴 (period). kind:
+    eat     4 s마다 오른손(숟가락)을 식탁에서 입 쪽으로 (amp 1 = 입, 0.5 = 가슴 높이), 손이 오를 때 고개를 조금 숙임
+    talk_l·talk_r  옆 일행 쪽(사람 왼쪽·오른쪽)으로 상체 12°·고개 30° × amp 돌았다 돌아옴, 끄덕임, 오른손 작은 손짓
+    talk_f  건너편 일행과: 돌지 않고 끄덕임·손짓만
+    rest    등을 뒤로 기대고(-18° × amp) 손을 식탁 가장자리로 끌어왔다가 돌아옴, 천천히 둘러봄"""
+    assert kind in SIT_KINDS, kind
+    if kind == 'eat':
+        b = _bump(t, period / 3, 0.18, 0.12) * amp
+        loc = sit(s, 1.0, 0.0, period)
+        loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(8 + 1.2 * np.sin(2 * np.pi * t / (period / 4)) + 4 * b))
+        loc = world_rot(s, loc, 'Head', [0, 1, 0], np.radians(10 * b))
+        y = _side(s, loc, 'R')
+        mouth = _joint(s, loc, 'Head') + np.array([0.12, y * 0.04, -0.05])
+        rest = np.array([0.42, y * 0.10, TABLE_REST_Z])
+        hand = (1 - b) * rest + b * mouth
+        elbow = (1 - b) * np.array([0.16, y * 0.24, 0.78]) + b * np.array([0.12, y * 0.26, 0.80])
+        return _table_arms(s, loc, right_hand=hand, right_elbow=elbow)
+    if kind == 'rest':
+        r = _bump(t, period, 0.2, 0.6) * amp
+        loc = sit(s, 1.0, 0.0, period)
+        loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(8 + 1.2 * np.sin(2 * np.pi * t / (period / 4)) - 18 * r))
+        loc = _table_arms(s, loc, pull=r)
+        return world_rot(s, loc, 'Head', [0, 0, 1], np.radians(25) * r * np.sin(2 * np.pi * t / period))
+    side = {'talk_l': 1.0, 'talk_r': -1.0, 'talk_f': 0.0}[kind]
+    w = (0.5 - 0.5 * np.cos(2 * np.pi * t / period)) * amp
+    loc = sit_table(s, 1.0, t, period)
+    loc = world_rot(s, loc, 'Spine3', [0, 0, 1], np.radians(12) * side * w)
+    loc = world_rot(s, loc, 'Head', [0, 0, 1], np.radians(30) * side * w)
+    nod = np.sin(2 * np.pi * t / (period / 8)) * (0.5 - 0.5 * np.cos(2 * np.pi * t / period))
+    loc = world_rot(s, loc, 'Head', [0, 1, 0], np.radians(5) * nod * amp * 2)
+    g = _bump(t, period / 4, 0.2, 0.4) * amp
+    y = _side(s, loc, 'R')
+    wave = 0.03 * np.sin(2 * np.pi * t / (period / 16))
+    return _table_arms(s, loc, right_hand=(0.42 - 0.02 * g, y * (0.10 - 0.06 * g), TABLE_REST_Z + (0.12 + wave) * g))
