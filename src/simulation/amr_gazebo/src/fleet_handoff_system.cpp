@@ -42,7 +42,9 @@
 #include <ignition/gazebo/components/Static.hh>
 #include <ignition/gazebo/Util.hh>
 #include <ignition/math/Pose3.hh>
+#include <ignition/msgs/stringmsg.pb.h>
 #include <ignition/plugin/Register.hh>
+#include <ignition/transport/Node.hh>
 #include <rclcpp/rclcpp.hpp>
 #include <amr_msgs/msg/task_status.hpp>
 
@@ -110,6 +112,11 @@ public:
       }
     }
     reach_z_ = e->Get<double>("reach_z", reach_z_).first;
+    if (e->Get<bool>("carry_signal", false).first) {           // 쟁반 들기 신호 (actor 플러그인이 carry·carry_walk를 고른다)
+      carry_pub_staff_ = gz_.Advertise<ignition::msgs::StringMsg>(e->Get<std::string>("carry_topic_staff", "/guest_actor/carry/staff").first);
+      carry_pub_guest_ = gz_.Advertise<ignition::msgs::StringMsg>(e->Get<std::string>("carry_topic_guest", "/guest_actor/carry/guest").first);
+      carry_on_ = true;
+    }
     if (e->HasElement("carry_hold")) {                         // 든 쟁반 자리 "앞 높이 [왼쪽 [방향]]" (기본 = handoff.hpp Hold)
       std::istringstream in(e->Get<std::string>("carry_hold"));
       ho::Hold h; in >> h.fwd >> h.z;
@@ -180,6 +187,7 @@ public:
     const double dt = t - last_; last_ = t;
 
     std::map<std::string, ho::Pose> staff_now;
+    std::set<std::string> hold_staff, hold_guest;              // 지금 그릇을 든 몸 이름
     for (auto & [rid, rob] : robots_) {
       ho::Pose rp;
       if (!pose_of(ecm, rid, rp)) {continue;}
@@ -196,7 +204,9 @@ public:
         if (!table_names_.empty()) {tables_.place(rob.station(), order_[rid] % ho::kTableSlots, *placed, t);}
       }
       if (const auto sp = rob.staff_pose(t)) {staff_now[sp->first] = sp->second;}
+      if (!rob.holder().empty()) {(rob.holder_is_staff() ? hold_staff : hold_guest).insert(rob.holder());}
     }
+    if (carry_on_) {publish_carry(t, hold_staff, hold_guest);}
     if (!table_names_.empty()) {
       // 손님 몸 = static 아닌 모델 중 로봇·그릇·카메라가 아닌 것. 앉은 몸(z < kSeatedZ)이면 kTableNearR, 선 몸은 가까이(지나가는 사람으로
       // 접시가 안 치워지지 않게)만 그 식탁 사람으로 본다
@@ -258,6 +268,23 @@ public:
   }
 
 private:
+  // 든 사람 목록을 쉼표로 (상태 통째). 바뀔 때 + 0.5 s마다 다시 — 받는 쪽은 3 s 안 오면 푼다 (guest-mix 신호 설계 12/5)
+  static std::string joined(const std::set<std::string> & s)
+  {
+    std::string out;
+    for (const auto & n : s) {out += (out.empty() ? "" : ",") + n;}
+    return out;
+  }
+  void publish_carry(double t, const std::set<std::string> & staff, const std::set<std::string> & guest)
+  {
+    const std::string a = joined(staff), b = joined(guest);
+    if (a == carry_last_staff_ && b == carry_last_guest_ && t - carry_sent_t_ < 0.5) {return;}
+    ignition::msgs::StringMsg m;
+    m.set_data(a); carry_pub_staff_.Publish(m);
+    m.set_data(b); carry_pub_guest_.Publish(m);
+    carry_last_staff_ = a; carry_last_guest_ = b; carry_sent_t_ = t;
+  }
+
   // 로봇 1.6 m 안에서 손을 뻗고 있는(몸 z < guest_reach_z) 손님 몸 — dynamic_obstacles_node가 내린다
   std::optional<ho::Pose> reaching_guest(ig::EntityComponentManager & ecm, const ho::Pose & robot, std::string * name = nullptr)
   {
@@ -324,7 +351,12 @@ private:
   std::vector<std::string> table_names_;
   ho::Tables tables_;
   std::map<std::string, std::pair<bool, ho::Item>> plate_last_;
-  std::map<std::string, int> taken_slot_;                    // 회수 로봇 → 식탁에서 빌린 접시 자리
+  std::map<std::string, int> taken_slot_;
+  ignition::transport::Node gz_;
+  ignition::transport::Node::Publisher carry_pub_staff_, carry_pub_guest_;
+  bool carry_on_{false};
+  std::string carry_last_staff_{"-"}, carry_last_guest_{"-"};
+  double carry_sent_t_{-1e9};                    // 회수 로봇 → 식탁에서 빌린 접시 자리
   static constexpr double kSeatedZ{-0.015};                 // 앉은 손님 몸 높이 (dynamic_obstacles seated_dip, guest_actor seated_z)
   static constexpr double kStandNearR{0.9};                 // 선 손님은 이만큼 가까워야 그 식탁 사람
   std::vector<ho::Surface> surfaces_;

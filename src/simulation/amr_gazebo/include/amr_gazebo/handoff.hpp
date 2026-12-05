@@ -349,7 +349,9 @@ public:
     if (dirty_left_.shown && t > dirty_left_until_) {dirty_left_.shown = false;}
     View v;
     std::optional<Item> moving;
+    holder_.clear();
     if (active_ != Kind::kNone) {moving = by_staff(active_) ? staff_item(t, robot) : guest_item(t, robot, guest);}
+    if (!moving || !moving->shown) {holder_.clear();}          // 다 놓았거나 그릇이 없다
     v.dirty_left = dirty_left_;
     if (moving) {
       (dirty_ ? v.dirty : v.food) = *moving;
@@ -382,6 +384,9 @@ public:
   std::optional<Pose> take_placed() {auto p = placed_; placed_.reset(); return p;}
   // 식탁 회수: 그 식탁에 놓인 접시 자리를 빈 그릇 출발 자리로 (플러그인이 단계 시작에 부른다)
   void set_hold(const Hold & h) {hold_ = h;}
+  // 지금 그릇을 손에 든 사람 몸 이름 (없으면 빈 값) — 마지막 update 기준. actor 들기 동작 신호 (/guest_actor/carry/*)
+  const std::string & holder() const {return holder_;}
+  bool holder_is_staff() const {return holder_staff_;}
   const Hold & hold() const {return hold_;}
   void use_table_src(const Pose & p) {if (active_ == Kind::kTableLoad) {src_ = p; have_src_ = true; table_src_ = true;}}
   // 회수하러 왔는데 손님이 손을 안 뻗고 로봇이 떠남: 식탁에서 빌려 온 접시를 (식탁, 자리) 그대로 돌려준다 (한 번만)
@@ -447,6 +452,7 @@ private:
       return Item{true, u <= 0.0 ? src : carry(src, dst, u)};
     }
     if (t < pick0_) {return Item{true, src};}
+    holder_ = staff_; holder_staff_ = true;                    // 집기 시작 ~ 놓기 끝: 직원이 들고 있다
     double r = 0.0;
     const Pose body = script_.at(t, &r);
     if (t < pick0_ + kXferS) {return Item{true, carry(src, held_of(body, r, hold_), (t - pick0_) / kXferS, 0.04)};}
@@ -474,6 +480,7 @@ private:
     }
     const Pose hand = hand_of(*guest_);
     if (t < s_ + kGX1) {return Item{true, src};}
+    holder_ = guest_name_; holder_staff_ = false;              // 받기 시작 ~ 로봇·식탁에 놓기 끝: 손님이 들고 있다
     if (t < s_ + kGX2) {return Item{true, carry(src, hand, (t - s_ - kGX1) / (kGX2 - kGX1), 0.04)};}
     if (load) {
       if (t < s_ + kGX3) {return Item{true, carry(hand, dst, (t - s_ - kGX2) / (kGX3 - kGX2), 0.04)};}
@@ -560,6 +567,8 @@ private:
   Pose last_body_, seat_dst_;
   bool table_src_{false};
   Hold hold_;
+  std::string holder_;
+  bool holder_staff_{false};
   std::optional<std::pair<std::string, Pose>> unused_src_;
   bool seat_set_{false};
   std::optional<Pose> placed_;

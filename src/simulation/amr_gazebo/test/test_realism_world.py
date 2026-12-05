@@ -203,3 +203,13 @@ def test_staff_idle_option(src, stations):
         assert abs(y + 7.1) < 1e-6 and _clear_of(boxes, x, y, 0.2)
         hx, hy = x + 0.43 * math.cos(a), y + 0.43 * math.sin(a)
         assert abs(abs(hx) - 1.15) < 0.4 + 0.05 and -7.94 - 0.05 < hy < -7.26 + 0.1
+
+
+def test_carry_option(src, stations):
+    # 12/5 연우 A안: carry를 켤 때만 들기 신호·쟁반 자리를 넣는다 (기본 끔)
+    off = rw.build(src, rw.parse('handoff,staff'), ROBOTS, stations)
+    assert '<carry_signal>' not in off and '<carry_hold>' not in off
+    on = rw.build(src, rw.parse('handoff,staff,carry'), ROBOTS, stations)
+    assert '<carry_signal>true</carry_signal>' in on
+    hold = [float(v) for v in re.search(r'<carry_hold>([^<]+)</carry_hold>', on).group(1).split()]
+    assert hold[:2] == [0.24, 0.988] and abs(hold[3] - math.pi / 2) < 1e-3

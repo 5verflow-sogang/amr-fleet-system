@@ -22,6 +22,10 @@
   staffidle=tidy|look  (시안, 12/5 총괄 1) 퇴식구 직원이 한가할 때 30 s마다 움직인다: tidy = 선반 옆으로 가 그릇 정리,
            look = 제자리에서 두 선반을 둘러보고 손을 뻗어 정리. 로봇이 3.5 m 안에 오면 그쪽을 본다 (handoff.hpp Idle).
            ① 걸어 나가면 라이다에 보임(퇴식구 정차 자리 옆 0.7 m 안) ② 없음 ③ 없음
+  carry    (12/5 연우 A안) 그릇을 든 직원·손님이 두 손으로 허리 앞에 받친다: 플러그인이 든 사람 이름을 gz 토픽
+           /guest_actor/carry/staff·/guest로 내고(actor가 carry·carry_walk를 고름, guest-mix), 쟁반 가운데를 몸 앞 0.24 m·
+           밑면 0.98 m에, 긴 변을 몸 좌우로 둔다 (CARRY_HOLD). handoff와 같이 쓴다.
+           ① 없음(actor 팔만, 다리·몸 그대로) ② 없음 ③ gz 토픽 2개 (ROS·DDS 아님)
   kiosk    4인 테이블 t01~t15마다 주문 태블릿 거치대 (로봇 반대쪽 끝, 상판 위). ① 안 보임(0.73 m 위) ② 작음 ③ 없음
   follow=<로봇>  그 로봇을 따라가는 카메라 (토픽 /realism/follow/image).     ① 없음 ② 카메라 1대 렌더 ③ 로봇 자세만 읽음
 """
@@ -33,7 +37,7 @@ from amr_gazebo import handoff_story
 from amr_gazebo.guest_actor_sdf import actor_element
 
 FOLLOW_TOPIC = '/realism/follow/image'
-ITEMS = ('handoff', 'staff', 'staffout', 'staffreach', 'staffidle', 'kiosk', 'follow')
+ITEMS = ('handoff', 'staff', 'staffout', 'staffreach', 'staffidle', 'carry', 'kiosk', 'follow')
 IDLE_STYLES = ('tidy', 'look')
 STAFF_BACK_M = 0.25          # 카운터 뒷면에서 직원 몸 가운데까지
 STAFF_REACH_Z = -0.07        # 손 뻗는 직원 몸 높이 (amr_guest_actor reach_z -0.05 아래)
@@ -46,6 +50,7 @@ KITCHEN_GAP_M = 0.06         # 주방 윗면 앞에서 직원 몸까지 (몸 반
 TABLE_RE = re.compile(r't\d\d$')
 RETURN_RACK_FRONT_M = 0.5    # 퇴식구 직원이 선반 옆에 서는 y: 선반 가운데에서 홀 쪽으로 (선반 반깊이 0.34 + 0.16). 선반 y(-7.6)에 서면
                              # 선반 사이 카운터(dish_return_counter 1, y -8.0~-7.4) 안으로 몸이 빠진다 (12/5 총괄 ②)
+CARRY_HOLD = (0.24, 0.988, 0.0, round(math.pi / 2, 4))  # 든 쟁반 (앞, 윗면 높이 = 밑면 0.98 + 두께 0.008, 왼쪽, 방향) — 쟁반들기 A안
 RETURN_SIDE_M = 0.7          # 퇴식구 직원이 그릇을 받는 자리: 선반 x에서 제자리 쪽으로
 PASS_M = 0.6                 # 나오는 직원이 지나는 카운터 +x 끝 칸 폭. 매장은 칸막이·앞 기둥·뒷벽으로 닫혀 있고 카운터(2.29 m)가
                              # 앞 기둥 사이를 꽉 채워 돌아 나올 길이 없다 (12/5). 겉모양만 이 칸을 열고 충돌체(0.74 x 2.29)는 그대로
@@ -310,6 +315,8 @@ def build(src, opts, robots, stations=None):
             idle = opts.get('staffidle')
             if idle and staff:
                 plugin.append(f'      <staff_idle>{RETURN_STAFF} {idle} {" ".join(f"{x} {y} {a}" for x, y, a in idle_spots(src, staff))}</staff_idle>')
+            if opts.get('carry'):
+                plugin += ['      <carry_signal>true</carry_signal>', f'      <carry_hold>{" ".join(map(str, CARRY_HOLD))}</carry_hold>']
             plugin.append(f'      <reach_z>{STAFF_REACH_Z}</reach_z>')
             plugin.append(f'      <guest_reach_z>{-0.05}</guest_reach_z>')
         if follow:

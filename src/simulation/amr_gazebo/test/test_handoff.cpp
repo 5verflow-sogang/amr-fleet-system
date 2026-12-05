@@ -547,3 +547,35 @@ TEST(Handoff, HoldPoseConfigurable)
   }
   EXPECT_TRUE(seen);
 }
+
+// 쟁반 들기 신호 (12/5 연우 A안, guest-mix 신호 설계): 그릇이 손에 있는 동안만 든 사람 이름
+TEST(Handoff, HolderWhileCarrying)
+{
+  Robot r;
+  r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS, &kStallOut);
+  double first = -1, last = -1;
+  for (double t = 0.0; t < r.done_at() + 5.0; t += 0.05) {
+    r.update(t, kAtStall, guest(false));
+    if (!r.holder().empty()) {
+      EXPECT_EQ(r.holder(), "staff_stall_3"); EXPECT_TRUE(r.holder_is_staff());
+      if (first < 0) {first = t;}
+      last = t;
+    }
+  }
+  ASSERT_GT(first, 0.0); EXPECT_GT(last - first, 1.0);
+  EXPECT_TRUE(r.holder().empty());                             // 다 실은 뒤엔 없음
+  // 손님: 받기 시작부터 자리에 놓을 때까지, 이름은 찾은 손님 몸
+  Robot g;
+  g.on_status("k2", 1, "loading", 0.0, kAtStall, "stall_3", kS);
+  g.update(30.0, kAtStall, guest(false));
+  g.on_status("k2", 1, "unloading", 50.0, kAtTable, "t04", kS);
+  const GuestLookup named = [](std::string * n) -> std::optional<Pose> {if (n) {*n = "g04_ne";} return kGuest;};
+  bool held = false;
+  for (double t = 50.0; t < g.start() + kGDone + kXferS + 1.0; t += 0.05) {
+    g.update(t, kAtTable, named);
+    if (t < g.start() + kGX1 - 0.1) {EXPECT_TRUE(g.holder().empty()) << t;}
+    if (t > g.start() + kGX2 && t < g.start() + kGDone) {EXPECT_EQ(g.holder(), "g04_ne") << t; EXPECT_FALSE(g.holder_is_staff()); held = true;}
+  }
+  EXPECT_TRUE(held);
+  EXPECT_TRUE(g.holder().empty());
+}
