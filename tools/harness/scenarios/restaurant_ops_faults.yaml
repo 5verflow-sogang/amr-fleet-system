@@ -3,7 +3,10 @@
 #   600 s 못 가는 주문 · 900 s 짐 실은 로봇 Nav2 굳힘(SIGSTOP) · 1800 s 짐 실은 로봇 Nav2 죽임 · 2700 s 짐 실은 로봇 amr_bt 죽임.
 # 통과: 사람 손 없이 모두 회복 — 굳은·죽은 로봇이 다시 일을 받음, 음식 두 번(같은 task_id에 loading 두 번) 0, 사라진 주문 0,
 #   못 가는 주문은 간격 재시도 + 직원 호출 1번, 다른 로봇이 굳은 로봇 때문에 멈춘 최장 시간 기록, 메모리 기울기.
-#   label=ops_faults  params="slot=c1"
+#   label=ops_faults  params="slot=s1"
+#   슬롯은 s1 (12/5 4시간 새 눈 검토 C-5): c1·c2·a는 GitHub 작업 제한 240분(fleet-test.yml timeout-minutes)이라 RTF 0.21이면
+#   3600 s 판(벽 약 4.8시간)이 잘린다. 판을 2400 s로 줄이지 않는 까닭: 고장 간격(굳음 쉬기 60→300 s, 묶임 포기 600 s)을 당기면
+#   회복 구간이 겹쳐 고장마다 따로 판정할 수 없다. s1은 4시간 판과 같은 기계라 RTF도 그대로 이어 볼 수 있다.
 # 이 판을 통과한 뒤 4시간 판(restaurant_soak_ab) 한 번.
 name: restaurant_ops_faults
 # A/B·운용 판정용 (12/3): restaurant_soak와 같고 bag에 amcl_pose·odom만 더한다 (~/Downloads/주행설계_1202/스크립트/ab_eval.py)
@@ -11,9 +14,9 @@ packages: amr_bringup
 num_robots: 5
 use_sim_time: true
 seed_base: 1
-# 시뮬레이션 14400 s를 RTF 0.25(16코어 실측)까지 견딘다 (57600 s + 기동). s1 VM 최대 실행 시간 20시간 안
-# 시뮬레이션 3600 s를 RTF 0.25까지 (14400 s + 기동)
-timeout_s: 18000
+# 시뮬레이션 3600 s를 RTF 0.1까지 (36000 s + 기동). s1 작업 제한 1180분(70800 s) 안. 18000(RTF 0.207 필요)은 MPPI 소크 실측
+# RTF 0.21과 붙어 있어 판이 끝나기 전에 잘릴 수 있었다 (12/5 4시간 새 눈 검토 C-5)
+timeout_s: 36000
 params:
   num_robots: 5
   spawn_interval_s: 25
