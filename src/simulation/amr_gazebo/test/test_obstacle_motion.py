@@ -328,7 +328,8 @@ def test_customer_yields_to_serving_robot_size():
 
 
 # 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명. 모두 일과(routine)가 있다
-RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20}
+RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
+                     'dynamic_obstacles_restaurant_routine_s12.yaml': 20}
 
 
 def _restaurant_guests(name):
@@ -361,7 +362,7 @@ def test_restaurant_has_no_scripted_walkers_or_standing_guests_left():
 
 def test_peak_guests_are_the_default_guests_plus_a_crowd_that_holds_the_west_aisle():
     # 몰림 파일 = 식당 기본 손님 10명(일과 그대로) + 몰림 손님 10명. 한 파일이라 20명 모두 혼잡도에 센다
-    base, peak = (_restaurant_guests(n) for n in sorted(RESTAURANT_GUESTS))
+    base, peak = (_restaurant_guests(n) for n in sorted(RESTAURANT_GUESTS)[:2])
     assert [g['id'] for g in peak[:10]] == [g['id'] for g in base]
     for b, p in zip(base, peak):
         assert [(s['name'], s['wait_s']) for s in b['steps']] == [(s['name'], s['wait_s']) for s in p['steps']]
@@ -1126,3 +1127,14 @@ def test_trigger_holds_stand_and_routine_too(spec):
     assert m.step(xy, {'amr_01': (3.0, 0.0, math.pi, 0.5)}, 0.0) == (0.0, 0.0)       # 신호 점에서 3 m: 밖
     assert not m.started and not m.dwelling and m.evades == 0
     assert m.step(xy, {'amr_01': (1.5, 0.0, math.pi, 0.5)}, 0.1)[0] > 0 and m.started
+
+
+def test_load_spec_replace_places_moves_an_included_place(tmp_path):
+    from amr_gazebo.guest_routes import load_spec
+    (tmp_path / 'base.yaml').write_text('places: {a: [0.0, 0.0], b: [1.0, 0.0]}\nguests: [{id: g1, start: a}]\n')
+    (tmp_path / 'top.yaml').write_text('include: [base.yaml]\nreplace_places: {a: [5.0, 5.0]}\nplaces: {c: [2.0, 0.0]}\n')
+    spec = load_spec(tmp_path / 'top.yaml')
+    assert spec['places'] == {'a': [5.0, 5.0], 'b': [1.0, 0.0], 'c': [2.0, 0.0]}
+    (tmp_path / 'bad.yaml').write_text('include: [base.yaml]\nreplace_places: {zz: [5.0, 5.0]}\n')
+    with pytest.raises(ValueError):
+        load_spec(tmp_path / 'bad.yaml')

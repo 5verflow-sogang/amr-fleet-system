@@ -275,7 +275,7 @@ def load_spec(path) -> dict:
     """일과 설정 파일. include(같은 폴더의 다른 일과 설정)가 있으면 그 places·guests를 앞에 잇고 defaults를 물려받는다.
 
     몰림 설정이 식당 기본 손님을 그대로 품을 때 쓴다 (기본 손님 + 몰림 손님을 한 파일로 띄워 모두 혼잡도에 센다).
-    자리·손님 이름이 겹치면 오류다.
+    자리·손님 이름이 겹치면 오류다. include한 자리의 좌표만 이 설정에서 바꾸려면 replace_places에 적는다 (없는 자리면 오류).
     """
     path = Path(path)
     spec = yaml.safe_load(path.read_text(encoding='utf-8'))
@@ -285,6 +285,11 @@ def load_spec(path) -> dict:
         _merge_new(places, base['places'], f'{path.name}: include {name} 자리')
         guests += base['guests']
         defaults.update(base.get('defaults') or {})
+    replace = spec.get('replace_places') or {}
+    unknown = sorted(set(replace) - set(places))
+    if unknown:
+        raise ValueError(f'{path.name}: replace_places에 include에 없는 자리 {unknown}')
+    places.update(replace)
     _merge_new(places, spec.get('places') or {}, f'{path.name}: 자리')
     guests += spec.get('guests') or []
     ids = [g['id'] for g in guests]

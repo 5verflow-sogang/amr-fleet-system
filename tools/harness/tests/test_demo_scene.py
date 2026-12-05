@@ -256,18 +256,18 @@ S12_ROBOTS = REPO / 'src' / 'bringup' / 'amr_bringup' / 'config' / 'robots_resta
 
 def test_scene12_start_tasks_go_to_robots_4_and_5_and_the_request_to_robot_1():
     owners = _busy_owners('demo_s12.yaml', S12_ROBOTS)
-    # 동쪽 픽업(t15, L03)이라 1호(서쪽 입구 옆)보다 대기 구역 서쪽 끝의 2·3호가 가깝다
+    # 북동쪽 픽업(stall_4, L02)이라 1호(가운데 통로 남쪽)보다 대기 구역 서쪽 끝의 2·3호가 가깝다
     assert [owners[r][0] for r in ('amr_02', 'amr_03')] == ['s12_busy_c01', 's12_busy_L04'] and len(owners) == 2
-    # 핵심 요청 픽업(stall_5, v3 전 buffet_2)은 남은 로봇 중 1호가 가장 가깝다
+    # 핵심 요청 픽업(stall_2, 가운데 통로 북쪽 끝)은 남은 로봇 중 1호가 가장 가깝다
     st = stations()
     robots = {k: tuple(v[:2]) for k, v in yaml.safe_load(S12_ROBOTS.read_text(encoding='utf-8'))['robots'].items()}
     idle = {k: v for k, v in robots.items() if k not in owners}
-    assert min(idle, key=lambda r: math.dist(idle[r], st['stall_5'][:2])) == 'amr_01'
+    assert min(idle, key=lambda r: math.dist(idle[r], st['stall_2'][:2])) == 'amr_01'
     steps = ds.load_scene(TASKS / 'demo_s12.yaml')
     core = [s for s in steps if s.t0]
     assert len(core) == 1
     assert [(t.task_id, t.type, t.pickup, t.dropoff) for t in core[0].tasks] == [
-        ('s12_buffet2_t11', 'delivery', 'stall_5', 't11')]
+        ('s12_buffet2_t11', 'delivery', 'stall_2', 't11')]
 
 
 def test_scene12_request_is_sent_with_t0_after_the_two_start_tasks_are_assigned():
@@ -489,10 +489,11 @@ GUESTS = REPO / 'src' / 'simulation' / 'amr_gazebo' / 'config'
 
 
 ROUTINE, ROUTINE_PEAK = 'dynamic_obstacles_restaurant_routine.yaml', 'dynamic_obstacles_restaurant_routine_peak.yaml'
+ROUTINE_S12 = 'dynamic_obstacles_restaurant_routine_s12.yaml'
 
 
 @pytest.mark.parametrize('scene, guest_files', [
-    ('demo_s2a.yaml', [ROUTINE]), ('demo_s2b.yaml', [ROUTINE]), ('demo_s12.yaml', [ROUTINE_PEAK])])
+    ('demo_s2a.yaml', [ROUTINE]), ('demo_s2b.yaml', [ROUTINE]), ('demo_s12.yaml', [ROUTINE_S12])])
 def test_start_tasks_avoid_booths_and_guest_spots(scene, guest_files):
     # 부스 b01~b03: 11/9 녹화에서 도착 실패로 재큐(1막 b02), 로컬 재현(추적·안전 켬)에서 부스 칸에서 못 빠져나옴.
     # 손님이 머무는 자리 1 m 안: 11/9 녹화에서 5호가 t06 손님 무리에 오래 머묾. 장면이 쓰는 손님 파일 기준

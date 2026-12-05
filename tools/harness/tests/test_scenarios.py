@@ -254,8 +254,8 @@ def test_scene12_runs_its_scene_script_with_the_standing_crowd():
     assert procs['scene']['cmd'].startswith(
         'python3 /repo/tools/harness/demo_scene.py /repo/tools/harness/tasks/demo_s12.yaml ')
     stack = procs['stack']['cmd']
-    # 손님은 1-1과 같다: 일과 손님 20명(기본 10 + 몰림 10)을 한 파일로 띄워 모두 혼잡도에 센다
-    assert 'dynamic_obstacles_file:=dynamic_obstacles_restaurant_routine_peak.yaml' in stack
+    # 손님은 1-2 전용 파일: 1-1의 20명(기본 10 + 몰림 10)에서 남쪽 통로 몰림 손님 셋만 옮겼다. 모두 혼잡도에 센다
+    assert 'dynamic_obstacles_file:=dynamic_obstacles_restaurant_routine_s12.yaml' in stack
     assert 'staff_file:=none' in stack
     assert 'robots_restaurant_s12.yaml' in stack
     assert {'scene_script', 'congestion_filter', 'guests', 'staff', 'localization'} <= _own_params('demo_s12')
