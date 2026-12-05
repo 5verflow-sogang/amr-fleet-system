@@ -257,8 +257,10 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
     keep_off, keep_off_m = [], KEEP_OFF_M
     if spec.get('avoid_stations'):
         av = spec['avoid_stations']
-        root = Path(__file__).resolve().parents[4]
-        with open(root / av['file'], encoding='utf-8') as f:
+        file = Path(av['file'])
+        if not file.is_absolute():
+            file = Path(__file__).resolve().parents[4] / file     # load_spec을 거치지 않은 설정: 원본 트리 기준
+        with open(file, encoding='utf-8') as f:
             keep_off = [(float(v[0]), float(v[1])) for v in yaml.safe_load(f)['stations'].values()]
         keep_off_m = float(av.get('radius_m', KEEP_OFF_M))
     defaults = spec.get('defaults') or {}
@@ -341,6 +343,17 @@ def load_spec(path) -> dict:
     for k in ('avoid_stations', 'stay_seated'):
         if spec.get(k):
             out[k] = spec[k]                                  # 이 파일에서만 (include한 설정의 것은 물려받지 않는다)
+    if out.get('avoid_stations'):
+        # 저장소 루트 기준 경로를 이 설정 파일에서 위로 올라가며 찾아 절대 경로로 둔다
+        # (설치본에서 돌 때 모듈 위치 기준 parents[4]는 저장소 루트가 아니다 — 12/5 총괄, colcon 설치 시험에서 깨짐)
+        av = dict(out['avoid_stations'])
+        rel = Path(av['file'])
+        if not rel.is_absolute():
+            for up in [path.resolve().parent, *path.resolve().parents]:
+                if (up / rel).is_file():
+                    av['file'] = str(up / rel)
+                    break
+        out['avoid_stations'] = av
     return out
 
 
