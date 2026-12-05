@@ -1,19 +1,23 @@
 // 음식·빈 그릇 주고받기 겉모습 규칙 (fleet_handoff_system 플러그인과 gtest가 같이 쓴다. Gazebo·ROS에 기대지 않는다).
 //
 // 누가 무엇을 하나는 로봇이 선 정차 자리(stations_restaurant.yaml 이름)와 판 /fleet/task_status 단계로 정한다
-// (작업 이름에 기대지 않는다 — 키오스크·장면·관제 어디서 낸 작업이든 같다):
-//   매장 stall_N  loading   = 직원이 카운터의 음식을 들어 로봇 쟁반에 올림        (kStallLoad)
-//   테이블 tNN    unloading = 앉아 있던 손님이 일어나 쟁반의 음식을 꺼내 식탁에   (kTableUnload)
-//   테이블 tNN    loading   = 손님이 일어나 식탁의 빈 그릇을 쟁반에 올림           (kTableLoad)
-//   퇴식구 return_N unloading = 퇴식구 직원이 쟁반의 빈 그릇을 선반에              (kReturnUnload)
-// 시각(단계 시작 t0부터): reach_on~reach_off 사람이 손을 뻗고, move_start부터 move_s 동안 그릇이 src → 손 → dst로 옮겨진다.
-// done = 사람이 동작을 끝낸 시각 (dynamic_obstacles_node가 이때 /fleet/handoff_done을 낸다 — 같은 값을 amr_gazebo.handoff_story가 둘에 준다).
+// (작업 이름에 기대지 않는다 — 키오스크·장면·관제 어디서 낸 작업이든 같다). 계약 ~/Downloads/시연이야기_1205/계약_주고받기.md:
+//   매장 stall_N    loading   = 매장 직원이 카운터의 음식을 들고 카운터 옆 틈으로 나와 로봇 옆에서 쟁반에 올림  (kStallLoad)
+//   테이블 tNN      unloading = 앉아 있던 손님이 일어나 한 걸음 와서 쟁반의 음식을 식탁에 옮기고 앉음       (kTableUnload)
+//   테이블 tNN      loading   = 같은 동작으로 식탁의 빈 그릇을 쟁반에 올림                             (kTableLoad)
+//   퇴식구 return_N unloading = 퇴식구 직원이 로봇 옆으로 와 빈 그릇을 받아 선반에 넣음                  (kReturnUnload)
+// 걸리는 시간 d(단계 시작 t0부터 '받았어요/출발'까지)는 계약 범위 안에서 작업마다 고른다: task_id·phase 해시(FNV-1a) →
+// 손님 노드(amr_gazebo.handoff_story)와 이 플러그인이 서로 묻지 않고 같은 값을 얻는다. 사람 동작(대본) 길이는 정해져 있고
+// 나머지(d − 대본)는 사람이 로봇을 알아채기까지 늦음으로 대본 앞에 둔다.
+// 직원 몸은 플러그인이 대본대로 옮기고(걷기는 actor가 이동 거리로 안다), 손을 뻗을 때 몸을 reach_z로 내린다.
+// 손님 몸은 dynamic_obstacles_node가 같은 손님 시각표(kG*)로 옮긴다. 플러그인은 손 뻗은 손님 몸을 찾아 그 손으로 그릇을 옮긴다.
 // 사람이 없으면(테이블에 앉은 손님 없음) 그릇은 안 옮겨진다: 내릴 음식은 쟁반에 남고, 올릴 빈 그릇은 안 생긴다.
-// 로봇이 끝나기 전에 떠나면(판 단계가 바뀜) 그 순간 옮김을 끝낸 자리로 놓는다.
+// 로봇이 '받았어요' 전에 떠나면(handoff_confirm 끔, 2 s 머묾) 직원 동작은 그 순간 끝낸 것으로, 손님은 손에 닿기 전이면 안 받은 것으로.
 // 겉모습만: 그릇은 충돌체가 없고 라이다 높이(0.38 m)보다 위에 있다.
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -32,7 +36,30 @@ constexpr double kTrayX = -0.05;      // 쟁반 3단 윗면 가운데 (로봇 �
 constexpr double kTrayZ = 1.06;       // 쟁반 3단 윗면 높이 (로봇 원점 기준, m)
 constexpr double kHandFwd = 0.43;     // 손 뻗기 자세 손 위치 (몸 앞, guest_actor_pose.reach)
 constexpr double kHandZ = 1.16;
+constexpr double kCarryFwd = 0.30;    // 걸을 때 가슴 앞에 든 그릇
+constexpr double kCarryZ = 1.02;
 constexpr double kStationR = 0.6;     // 로봇이 이 안에 있으면 그 정차 자리에 선 것
+
+// 직원 대본 (s). actor 사이 동작(reach_in·reach_out) 1.2 s + 동작 고르기 0.2 s
+constexpr double kWalk = 1.1;         // 걷기 m/s
+constexpr double kTurnS = 0.25;       // 서서 돌기
+constexpr double kReachInS = 1.4;
+constexpr double kReachOutS = 1.4;
+constexpr double kXferS = 0.7;        // 손 ↔ 쟁반·윗면 그릇 옮김
+constexpr double kPressS = 0.3;       // 로봇 화면 '출발' 누르기
+
+// 손님 시각표 (대본 시작부터, s) — amr_gazebo/handoff_story.py GUEST와 같아야 한다 (test_handoff_story가 이 파일과 맞춰 본다)
+constexpr double kGStepOut0 = 1.4;    // 일어섬(stand_up) 뒤 로봇 쪽 한 걸음
+constexpr double kGStepOut1 = 2.2;
+constexpr double kGDip = 2.3;         // 손 뻗기 시작 (몸을 내림)
+constexpr double kGX1 = 3.7;          // 그릇: 출발 자리 → 손
+constexpr double kGX2 = 4.4;          // 그릇: 손 → 도착 자리
+constexpr double kGX3 = 5.1;
+constexpr double kGUndip = 5.2;
+constexpr double kGStepBack0 = 6.6;
+constexpr double kGStepBack1 = 7.4;
+constexpr double kGDone = 7.8;        // '받았어요/보내기' (의자로 돌아와 앉기 시작)
+constexpr double kGEnd = 8.9;
 
 struct Pose { double x{0}, y{0}, z{0}, yaw{0}; };
 
@@ -41,20 +68,38 @@ struct Surface { double cx, cy, yaw, hx, hy, top; };
 
 struct Station { std::string name; double x, y, yaw; };
 
+// 직원 길: 정차 자리마다 (직원 이름, 점들[0 = 제자리], 그릇 집는 점 번호). 놓는 점 = 마지막
+struct StaffPath { std::string staff; std::vector<std::pair<double, double>> pts; int pick{0}; double home_yaw{0}; };
+
 enum class Kind { kNone, kStallLoad, kTableUnload, kTableLoad, kReturnUnload };
 
-struct Timing { double reach_on, reach_off, move_start, move_s, done; };
+struct Range { double lo, hi; };
 
-// 기본 시각 (amr_gazebo/handoff_story.py TIMING과 같다 — 판에서는 realism_world가 그 값을 SDF로 넘긴다)
-inline Timing default_timing(Kind k)
+// 계약 범위 (12/5 09:50 총괄 확정) — handoff_story.RANGES와 같다
+inline Range range_of(Kind k)
 {
   switch (k) {
-    case Kind::kStallLoad: return {1.0, 6.5, 3.0, 2.5, 9.0};
-    case Kind::kTableUnload: return {0.5, 6.0, 3.2, 2.0, 8.0};
-    case Kind::kTableLoad: return {0.5, 7.0, 3.4, 2.5, 10.0};
-    case Kind::kReturnUnload: return {1.0, 6.5, 3.0, 2.5, 8.0};
-    default: return {0, 0, 0, 0, 0};
+    case Kind::kStallLoad: return {10.0, 16.0};
+    case Kind::kTableUnload: return {8.0, 12.0};
+    case Kind::kTableLoad: return {12.0, 20.0};
+    case Kind::kReturnUnload: return {8.0, 14.0};
+    default: return {0.0, 0.0};
   }
+}
+
+// FNV-1a 32비트 → [0, 1)
+inline double unit_hash(const std::string & s)
+{
+  uint32_t h = 2166136261u;
+  for (unsigned char c : s) {h ^= c; h *= 16777619u;}
+  return h / 4294967296.0;
+}
+
+// 이 주고받기의 '받았어요/출발'까지 시간 (단계 시작부터)
+inline double duration(Kind k, const std::string & task, const std::string & phase)
+{
+  const Range r = range_of(k);
+  return r.lo + unit_hash(task + "/" + phase) * (r.hi - r.lo);
 }
 
 inline bool starts_with(const std::string & s, const std::string & p) {return s.rfind(p, 0) == 0;}
@@ -120,7 +165,14 @@ inline Pose hand_of(const Pose & body)
   return {body.x + kHandFwd * std::cos(body.yaw), body.y + kHandFwd * std::sin(body.yaw), kHandZ, body.yaw};
 }
 
-// 로봇 앞 d m 지점에서 가장 가까운 윗면 위 점 (카운터 뒤쪽·식탁 로봇 쪽 끝·선반)
+// 든 그릇 자리: 손 뻗은 정도 r(0 = 가슴 앞, 1 = 팔 끝)
+inline Pose held_of(const Pose & body, double r)
+{
+  const double f = kCarryFwd + (kHandFwd - kCarryFwd) * r, z = kCarryZ + (kHandZ - kCarryZ) * r;
+  return {body.x + f * std::cos(body.yaw), body.y + f * std::sin(body.yaw), z, body.yaw};
+}
+
+// 로봇 앞 d m 지점에서 가장 가까운 윗면 위 점 (카운터 직원 쪽·식탁 로봇 쪽 끝·선반)
 inline bool spot_ahead(const std::vector<Surface> & s, const Pose & robot, double d, Pose & out)
 {
   if (!nearest_spot(s, robot.x + d * std::cos(robot.yaw), robot.y + d * std::sin(robot.yaw), out)) {return false;}
@@ -136,12 +188,57 @@ inline Pose carry(const Pose & a, const Pose & b, double u, double lift = kLift)
   return {a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, a.z + (b.z - a.z) * s + lift * std::sin(M_PI * s), b.yaw};
 }
 
-// src → (손) → dst. 손이 있으면 앞 절반은 src → 손, 뒤 절반은 손 → dst
-inline Pose carry_via(const Pose & src, const std::optional<Pose> & hand, const Pose & dst, double u)
+inline double wrap(double a) {return std::atan2(std::sin(a), std::cos(a));}
+
+// 직원 대본: 몸 자세 열쇠(시각·자리·방향·팔 뻗음 r·몸 내림)를 이어 붙이고, 그 사이를 고르게 잇는다
+class Script
 {
-  if (!hand) {return carry(src, dst, u);}
-  return u < 0.5 ? carry(src, *hand, u * 2.0, 0.04) : carry(*hand, dst, u * 2.0 - 1.0, 0.04);
-}
+public:
+  struct Key { double t, x, y, yaw, r; bool dip; };
+
+  Script() = default;
+  Script(double t, double x, double y, double yaw) {k_.push_back({t, x, y, yaw, 0.0, false});}
+
+  double t() const {return k_.back().t;}
+  const Key & last() const {return k_.back();}
+  bool empty() const {return k_.empty();}
+  double end() const {return k_.empty() ? 0.0 : k_.back().t;}
+
+  void hold(double dt) {Key k = k_.back(); k.t += dt; k_.push_back(k);}
+  void turn_to(double x, double y) {turn(std::atan2(y - k_.back().y, x - k_.back().x));}
+  void turn(double yaw)
+  {
+    Key k = k_.back();
+    if (std::abs(wrap(yaw - k.yaw)) < 0.05) {return;}
+    k.t += kTurnS; k.yaw = k.yaw + wrap(yaw - k.yaw); k_.push_back(k);
+  }
+  void walk(double x, double y)
+  {
+    const double d = std::hypot(x - k_.back().x, y - k_.back().y);
+    if (d < 1e-3) {return;}
+    turn_to(x, y);
+    Key k = k_.back(); k.t += d / kWalk; k.x = x; k.y = y; k_.push_back(k);
+  }
+  void dip() {Key k = k_.back(); k.dip = true; k_.push_back(k); k.t += kReachInS; k.r = 1.0; k_.push_back(k);}
+  void shift(double dt) {for (auto & k : k_) {k.t += dt;}}
+  void undip() {Key k = k_.back(); k.dip = false; k_.push_back(k); k.t += kReachOutS; k.r = 0.0; k_.push_back(k);}
+
+  // t에서 몸 자세 (z = 몸 내림이면 1, 아니면 0)와 팔 뻗음 r
+  Pose at(double t, double * r = nullptr) const
+  {
+    if (k_.empty()) {return {};}
+    size_t i = 0;
+    while (i + 1 < k_.size() && k_[i + 1].t <= t) {++i;}
+    const Key & a = k_[i];
+    const Key & b = i + 1 < k_.size() ? k_[i + 1] : a;
+    const double u = b.t > a.t ? std::clamp((t - a.t) / (b.t - a.t), 0.0, 1.0) : 1.0;
+    if (r) {*r = a.r + (b.r - a.r) * u;}
+    return {a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.dip ? 1.0 : 0.0, a.yaw + wrap(b.yaw - a.yaw) * u};
+  }
+
+private:
+  std::vector<Key> k_;
+};
 
 // 보이는 그릇 하나 (없으면 shown false)
 struct Item { bool shown{false}; Pose pose; };
@@ -151,31 +248,24 @@ struct View
   Item food, dirty, food_left, dirty_left;   // 옮기는·쟁반 위 / 식탁·선반에 놓인 것
 };
 
-// 손 찾기: kind와 정차 자리를 받아 손 뻗은 사람의 몸 자세 (없으면 nullopt). 손 위치는 hand_of(몸)
-using HandLookup = std::function<std::optional<Pose>(Kind, const std::string & station)>;
+// 손님 찾기: 그 로봇 앞에서 손 뻗은 손님 몸 자세 (없으면 nullopt)
+using GuestLookup = std::function<std::optional<Pose>()>;
 
 // 로봇 한 대
 class Robot
 {
 public:
-  explicit Robot(std::map<Kind, Timing> timing = {}) : timing_(std::move(timing)) {}
+  enum class Cargo { kNone, kFood, kDirty };
 
-  Timing timing(Kind k) const
-  {
-    auto it = timing_.find(k);
-    return it == timing_.end() ? default_timing(k) : it->second;
-  }
-
-  // 판 사건 (같은 보고 반복은 무시). station = 로봇이 선 정차 자리 이름 ("" = 없음)
+  // 판 사건 (같은 보고 반복은 무시). station = 로봇이 선 정차 자리 이름 ("" = 없음),
+  // path = 그 자리 직원 길 (없으면 직원 없이 그릇만), staff_free = 그 직원이 언제부터 한가한가
   void on_status(const std::string & task, int state, const std::string & phase, double t, const Pose & robot,
-                 const std::string & station, const std::vector<Surface> & surfaces)
+                 const std::string & station, const std::vector<Surface> & surfaces,
+                 const StaffPath * path = nullptr, double staff_free = 0.0)
   {
     if (task == task_ && state == state_ && phase == phase_) {return;}
     task_ = task; state_ = state; phase_ = phase;
-    if (active_ != Kind::kNone && !(state == 1 && phase == active_phase_)) {
-      // 로봇이 옮김이 끝나기 전에 떠남: 직원은 이미 손에 든 것을 끝까지 놓은 것으로, 손님은 손을 뻗기 전이면 안 받은 것으로
-      if (by_staff(active_) || hand_) {finish(t, robot);} else {active_ = Kind::kNone;}
-    }
+    if (active_ != Kind::kNone && !(state == 1 && phase == active_phase_)) {leave(t, robot);}
     if (state != 1) {return;}
     // 매장에 닿음(docking): 직원이 담아 둔 음식이 카운터 직원 쪽에 놓여 있다
     if (phase == "docking" && starts_with(station, "stall_") && cargo_ == Cargo::kNone) {
@@ -185,8 +275,8 @@ public:
     }
     const Kind k = kind_of(station, phase);
     if (k == Kind::kNone) {return;}
-    active_ = k; active_phase_ = phase; station_ = station; t0_ = t; hand_.reset(); hand_done_ = false;
-    have_src_ = have_dst_ = false;
+    active_ = k; active_phase_ = phase; station_ = station; t0_ = t; d_ = duration(k, task, phase);
+    have_src_ = have_dst_ = false; guest_.reset(); looked_ = false; missing_ = false; script_ = Script(); staff_.clear();
     switch (k) {
       case Kind::kStallLoad:
         if (waiting_.shown) {src_ = waiting_.pose; have_src_ = true;}
@@ -210,67 +300,145 @@ public:
         break;
       default: break;
     }
+    if (by_staff(k)) {
+      if (path && !path->pts.empty() && staff_free <= t) {build_staff(*path, robot);}
+      else {s_ = t0_ + std::max(0.0, d_ - 2 * kXferS); }       // 직원이 없거나 바쁨: 그릇만 (끝 무렵 옮김)
+    } else {
+      s_ = t0_ + std::max(0.0, d_ - kGDone);
+    }
   }
 
-  // 지금 보이는 것. hand = 손 찾기 (move_start에 한 번 부른다)
-  View update(double t, const Pose & robot, const HandLookup & hand)
+  // 지금 보이는 것. guest = 손 뻗은 손님 찾기 (손님 동작 손에 닿기 직전에 한 번 부른다)
+  View update(double t, const Pose & robot, const GuestLookup & guest)
   {
     if (food_left_.shown && t > food_left_until_) {food_left_.shown = false;}
     if (dirty_left_.shown && t > dirty_left_until_) {dirty_left_.shown = false;}
-    double u = 0.0;
-    if (active_ != Kind::kNone) {
-      const Timing tm = timing(active_);
-      const double el = t - t0_;
-      if (el >= tm.move_start && !hand_done_) {
-        hand_done_ = true;
-        if (hand) {
-          const auto body = hand(active_, station_);
-          if (body) {hand_ = hand_of(*body);}
-        }
-        if (!by_staff(active_) && !hand_) {missing_ = true; active_ = Kind::kNone;}   // 손님이 없다: 안 옮긴다
-      }
-      u = tm.move_s > 0 ? (el - tm.move_start) / tm.move_s : 1.0;
-      if (active_ != Kind::kNone && u >= 1.0) {finish(t, robot);}
-    }
     View v;
+    std::optional<Item> moving;
+    if (active_ != Kind::kNone) {moving = by_staff(active_) ? staff_item(t, robot) : guest_item(t, robot, guest);}
     v.food_left = food_left_;
     v.dirty_left = dirty_left_;
-    if (active_ == Kind::kNone) {
-      if (cargo_ == Cargo::kFood) {v.food = {true, tray(robot)};}
-      if (cargo_ == Cargo::kDirty) {v.dirty = {true, tray(robot)};}
-      if (waiting_.shown) {v.food = waiting_;}
+    if (moving) {
+      (dirty_ ? v.dirty : v.food) = *moving;
       return v;
     }
-    const bool load = active_ == Kind::kStallLoad || active_ == Kind::kTableLoad;
-    if (load && !have_src_) {return v;}                      // 올릴 자리를 못 찾음: 아무것도 안 보임
-    const Pose src = load ? src_ : tray(robot);
-    const Pose dst = load ? tray(robot) : (have_dst_ ? dst_ : tray(robot));
-    const Item moving{true, u <= 0.0 ? src : carry_via(src, hand_, dst, u)};
-    (dirty_ ? v.dirty : v.food) = moving;
+    if (cargo_ == Cargo::kFood) {v.food = {true, tray(robot)};}
+    if (cargo_ == Cargo::kDirty) {v.dirty = {true, tray(robot)};}
+    if (waiting_.shown) {v.food = waiting_;}
     return v;
   }
 
-  // 지금 손을 뻗고 있어야 하는 직원 이름 ("" = 없음)
-  std::string staff_reaching(double t) const
+  // 대본이 도는 직원 몸 이름과 자세 (z = 1이면 손 뻗음). 대본이 끝났으면 nullopt
+  std::optional<std::pair<std::string, Pose>> staff_pose(double t) const
   {
-    if (active_ == Kind::kNone || !by_staff(active_)) {return "";}
-    const Timing tm = timing(active_);
-    const double el = t - t0_;
-    return el >= tm.reach_on && el < tm.reach_off ? staff_of(station_) : "";
+    if (staff_.empty() || script_.empty() || t > script_.end()) {return std::nullopt;}
+    return std::make_pair(staff_, script_.at(t));
   }
+  // 그 직원이 다시 한가해지는 시각 (대본 끝)
+  double staff_busy_until() const {return staff_.empty() ? 0.0 : script_.end();}
+  const std::string & staff() const {return staff_;}
 
+  double start() const {return s_;}           // 사람 대본 시작 (t0 + 늦음)
+  double done_at() const {return t0_ + d_;}   // '받았어요/출발' (손님 노드가 handoff_done을 내는 시각)
   const std::string & station() const {return station_;}
   Kind active() const {return active_;}
   bool missing() const {return missing_;}
-  enum class Cargo { kNone, kFood, kDirty };
   Cargo cargo() const {return cargo_;}
 
 private:
-  // 옮김을 끝낸 자리로 (시간이 다 됐거나 로봇이 떠남)
-  void finish(double t, const Pose & robot)
+  void build_staff(const StaffPath & p, const Pose & robot)
+  {
+    const auto & q = p.pts;
+    const int pick = std::clamp(p.pick, 0, static_cast<int>(q.size()) - 1);
+    // 대본을 0초부터 짜서 길이를 재고, 늦음(d − 대본) 뒤로 민다
+    Script s(0.0, q[0].first, q[0].second, p.home_yaw);
+    for (int i = 1; i <= pick; ++i) {s.walk(q[i].first, q[i].second);}
+    const Pose tr = tray(robot);
+    double pick0 = 0, place0 = 0, done = 0;
+    if (active_ == Kind::kStallLoad) {
+      // 카운터의 쟁반을 가슴 앞으로 집어 든다 (손 뻗기 없이: 매장 싣기 10 s 안에 다 하려고)
+      if (have_src_) {s.turn_to(src_.x, src_.y);}
+      pick0 = s.t(); s.hold(kXferS);
+    } else {
+      s.turn_to(tr.x, tr.y); s.dip(); pick0 = s.t(); s.hold(kXferS); s.undip();
+    }
+    for (size_t i = pick + 1; i < q.size(); ++i) {s.walk(q[i].first, q[i].second);}
+    const Pose dst = active_ == Kind::kStallLoad ? tr : (have_dst_ ? dst_ : tr);
+    s.turn_to(dst.x, dst.y); s.dip(); place0 = s.t(); s.hold(kXferS);
+    if (active_ == Kind::kStallLoad) {s.hold(kPressS);}
+    done = s.t();
+    s.undip();
+    for (int i = static_cast<int>(q.size()) - 2; i >= 0; --i) {s.walk(q[i].first, q[i].second);}
+    s.turn(p.home_yaw);
+    // 늦음(d − 대본)만큼 뒤로 민다: 그동안 직원은 제자리 (로봇을 알아채기까지)
+    shift_ = t0_ + std::max(0.0, d_ - done);
+    s.shift(shift_);
+    script_ = s;
+    s_ = shift_;
+    pick0_ = shift_ + pick0; place0_ = shift_ + place0; staff_done_ = shift_ + done;
+    staff_ = p.staff;
+  }
+
+  std::optional<Item> staff_item(double t, const Pose & robot)
+  {
+    const bool load = active_ == Kind::kStallLoad;
+    if (load && !have_src_) {return Item{};}                 // 올릴 자리를 못 찾음: 아무것도 안 보임
+    const Pose src = load ? src_ : tray(robot);
+    const Pose dst = load ? tray(robot) : (have_dst_ ? dst_ : tray(robot));
+    if (staff_.empty()) {                                    // 직원 없이: 끝 무렵 src → dst
+      const double u = (t - s_) / (2 * kXferS);
+      if (u >= 1.0) {finish(t); return std::nullopt;}
+      return Item{true, u <= 0.0 ? src : carry(src, dst, u)};
+    }
+    if (t < pick0_) {return Item{true, src};}
+    double r = 0.0;
+    const Pose body = script_.at(t, &r);
+    if (t < pick0_ + kXferS) {return Item{true, carry(src, held_of(body, r), (t - pick0_) / kXferS, 0.04)};}
+    if (t < place0_) {return Item{true, held_of(body, r)};}
+    if (t < place0_ + kXferS) {return Item{true, carry(held_of(body, r), dst, (t - place0_) / kXferS, 0.04)};}
+    finish(t);
+    return std::nullopt;
+  }
+
+  std::optional<Item> guest_item(double t, const Pose & robot, const GuestLookup & guest)
+  {
+    const bool load = active_ == Kind::kTableLoad;
+    if (load && !have_src_) {return Item{};}
+    const Pose src = load ? src_ : tray(robot);
+    const Pose dst = load ? tray(robot) : (have_dst_ ? dst_ : tray(robot));
+    if (t < s_ + kGX1 - 0.1) {return Item{true, src};}
+    if (!looked_) {
+      looked_ = true;
+      if (guest) {guest_ = guest();}
+      if (!guest_) {missing_ = true; active_ = Kind::kNone; return std::nullopt;}   // 손님이 없다: 안 옮긴다
+    }
+    const Pose hand = hand_of(*guest_);
+    if (t < s_ + kGX1) {return Item{true, src};}
+    if (t < s_ + kGX2) {return Item{true, carry(src, hand, (t - s_ - kGX1) / (kGX2 - kGX1), 0.04)};}
+    if (t < s_ + kGX3) {return Item{true, carry(hand, dst, (t - s_ - kGX2) / (kGX3 - kGX2), 0.04)};}
+    finish(t);
+    return std::nullopt;
+  }
+
+  // 로봇이 단계를 끝냄(떠남). 사람 동작이 아직이면: 직원은 끝낸 것으로, 손님은 손에 닿기 전이면 안 받은 것으로
+  void leave(double t, const Pose & robot)
+  {
+    (void)robot;
+    if (by_staff(active_)) {
+      finish(t);
+      if (!staff_.empty() && t < staff_done_) {script_ = Script(); staff_.clear();}   // 대본 중간: 직원은 제자리로
+    } else if (t >= s_ + kGX1 && guest_) {
+      finish(t);
+    } else {
+      active_ = Kind::kNone;
+    }
+  }
+
+  // 옮김을 끝낸 자리로
+  void finish(double t)
   {
     switch (active_) {
-      case Kind::kStallLoad: cargo_ = Cargo::kFood; break;
+      case Kind::kStallLoad: if (have_src_) {cargo_ = Cargo::kFood;} break;
       case Kind::kTableLoad: if (have_src_) {cargo_ = Cargo::kDirty;} break;
       case Kind::kTableUnload:
         if (have_dst_) {food_left_ = {true, dst_}; food_left_until_ = t + kHoldS;}
@@ -282,18 +450,17 @@ private:
         break;
       default: break;
     }
-    (void)robot;
     active_ = Kind::kNone;
   }
 
-  std::map<Kind, Timing> timing_;
-  std::string task_, phase_, active_phase_, station_;
+  std::string task_, phase_, active_phase_, station_, staff_;
   int state_{-1};
   Kind active_{Kind::kNone};
-  double t0_{0};
+  double t0_{0}, d_{0}, s_{0}, shift_{0}, pick0_{0}, place0_{0}, staff_done_{0};
   Pose src_, dst_;
-  bool have_src_{false}, have_dst_{false}, dirty_{false}, hand_done_{false}, missing_{false};
-  std::optional<Pose> hand_;
+  bool have_src_{false}, have_dst_{false}, dirty_{false}, looked_{false}, missing_{false};
+  std::optional<Pose> guest_;
+  Script script_;
   Cargo cargo_{Cargo::kNone};
   Item waiting_, food_left_, dirty_left_;
   double food_left_until_{0}, dirty_left_until_{0};

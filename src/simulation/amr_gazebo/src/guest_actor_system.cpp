@@ -48,6 +48,7 @@ public:
     seatedZ_ = _sdf->Get<double>("seated_z", seatedZ_).first;
     reachZ_ = _sdf->Get<double>("reach_z", reachZ_).first;
     transitionS_ = _sdf->Get<double>("transition_s", transitionS_).first;
+    settleS_ = _sdf->Get<double>("settle_s", settleS_).first;
     roll_ = _sdf->Get<double>("roll", roll_).first;
     // 손님마다 다른 위상 (서기·앉기 고리가 모두 같은 박자로 움직이지 않게)
     st_.t = static_cast<double>(std::hash<std::string>{}(target_) % 12000) / 1000.0;
@@ -111,7 +112,7 @@ public:
     else if (moving_ && speedLp_ < moveOff_)
       moving_ = false;
     const std::string want = actor_anim::want_of(p.Pos().Z(), moving_, seatedZ_, reachZ_);
-    actor_anim::step(st_, want, moving_, dt, dist, cadenceGain_ / walkAnimSpeed_, transitionS_);
+    actor_anim::step(st_, want, moving_, dt, dist, cadenceGain_ / walkAnimSpeed_, transitionS_, settleS_);
 
     auto nameComp = _ecm.Component<ig::components::AnimationName>(actor_);
     if (nameComp && nameComp->Data() != st_.anim) {
@@ -156,6 +157,7 @@ private:
   double seatedZ_{-0.015};
   double reachZ_{-0.05};
   double transitionS_{1.2};
+  double settleS_{0.2};      // 몸 높이로 정하는 동작(앉기·손 뻗기) 고르기 시간 (actor_anim::settle)
   double roll_{0.0};
 };
 }  // namespace amr_gazebo

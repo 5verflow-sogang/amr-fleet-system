@@ -1,0 +1,105 @@
+# 식당 시연 3 손님 → dynamic_obstacles_restaurant_routine_demo3.yaml (시연 3 전용, demo_s3). 기본 손님 10명(include)에
+# 주문한 테이블의 일행을 더한다 — 장면표 W2·W3 (12/5 총괄): 시연 3 배달 10건 중 6건이 빈 테이블로 가던 흠(근거표 흠 ①).
+# 일행은 처음부터 앉아 있고 판 내내(400 s) 자리를 지킨다: 음식이 올 때까지 안 뜬다(W3). 받는 사람은 로봇 쪽(북쪽) 의자 손님이다
+# (amr_gazebo.handoff_story가 테이블 가운데 1 m 안에 앉은 손님 중 로봇에 가장 가까운 사람을 고른다).
+# t03(셋)·t09(넷)는 기본 손님이 오가는 자리라 이 파일에 넣지 않는다 (의자가 겹친다). 1-2 판(우회 통로 aisle_1)에는 쓰지 않는다.
+# 만들기: scripts/gen_guest_routines.py 머리말 (이 파일 → --out dynamic_obstacles_restaurant_routine_demo3.yaml).
+# 주의: 머무는 자리가 늘어 기본 손님 길도 조금 바뀐다(생성기가 머무는 자리를 비켜 길을 뽑는다) → 시연 3 켬/끔은 다시 잰다.
+include: [guest_routines_restaurant.yaml]
+places:
+  t15_ne: {at: [4.45, -4.05], seat: [4.02, -4.0]}
+  t02_ne: {at: [-4.7, 1.95], seat: [-5.13, 2.0]}
+  t02_nw: {at: [-6.68, 1.95], seat: [-6.25, 2.0]}
+  t02_se: {at: [-4.7, 1.35], seat: [-5.13, 1.4]}
+  t10_ne: {at: [4.45, -1.05], seat: [4.02, -1.0]}
+  t10_nw: {at: [2.35, -1.05], seat: [2.78, -1.0]}
+  t01_ne: {at: [-7.87, 1.95], seat: [-8.3, 2.0]}
+  t01_se: {at: [-7.87, 1.35], seat: [-8.3, 1.4]}
+  t05_ne: {at: [4.45, 1.95], seat: [4.02, 2.0]}
+  t05_nw: {at: [2.35, 1.95], seat: [2.78, 2.0]}
+  t05_se: {at: [4.45, 1.35], seat: [4.02, 1.4]}
+  t05_sw: {at: [2.35, 1.35], seat: [2.78, 1.4]}
+guests:
+  - id: party_t15_ne
+    start: t15_ne
+    steps:
+      - {go: t15_ne, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t15 혼자 온 회사원 김 대리, 노트북 — 주문 r01 크림 파스타"
+
+  - id: party_t02_ne
+    start: t02_ne
+    steps:
+      - {go: t02_ne, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t02 옆 회사 팀원 셋 (t03에 셋 더) — 주문 r02 비빔밥·r10 짬뽕"
+
+  - id: party_t02_nw
+    start: t02_nw
+    steps:
+      - {go: t02_nw, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t02 옆 회사 팀원 셋 (t03에 셋 더) — 주문 r02 비빔밥·r10 짬뽕"
+
+  - id: party_t02_se
+    start: t02_se
+    steps:
+      - {go: t02_se, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t02 옆 회사 팀원 셋 (t03에 셋 더) — 주문 r02 비빔밥·r10 짬뽕"
+
+  - id: party_t10_ne
+    start: t10_ne
+    steps:
+      - {go: t10_ne, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t10 대학생 둘 — 주문 r03 라테·샌드위치"
+
+  - id: party_t10_nw
+    start: t10_nw
+    steps:
+      - {go: t10_nw, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t10 대학생 둘 — 주문 r03 라테·샌드위치"
+
+  - id: party_t01_ne
+    start: t01_ne
+    steps:
+      - {go: t01_ne, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t01 노부부 (동쪽 의자) — 주문 r05 우동"
+
+  - id: party_t01_se
+    start: t01_se
+    steps:
+      - {go: t01_se, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t01 노부부 (동쪽 의자) — 주문 r05 우동"
+
+  - id: party_t05_ne
+    start: t05_ne
+    steps:
+      - {go: t05_ne, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t05 친구 넷 — 주문 r09 라면·튀김"
+
+  - id: party_t05_nw
+    start: t05_nw
+    steps:
+      - {go: t05_nw, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t05 친구 넷 — 주문 r09 라면·튀김"
+
+  - id: party_t05_se
+    start: t05_se
+    steps:
+      - {go: t05_se, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t05 친구 넷 — 주문 r09 라면·튀김"
+
+  - id: party_t05_sw
+    start: t05_sw
+    steps:
+      - {go: t05_sw, wait_s: [3600, 3600]}
+    loop_from: 0
+    note: "t05 친구 넷 — 주문 r09 라면·튀김"

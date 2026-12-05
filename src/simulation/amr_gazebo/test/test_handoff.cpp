@@ -16,17 +16,18 @@ const std::vector<Station> kSt{{"stall_3", 1.5, 4.0, M_PI / 2}, {"t04", 0.35, 2.
 const Pose kAtStall{1.5, 4.0, 0.0, M_PI / 2};
 const Pose kAtTable{0.35, 2.9, 0.0, -M_PI / 2};
 const Pose kAtReturn{-1.15, -6.6, 0.0, -M_PI / 2};
-const Pose kStaff{1.5, 5.62, 0.0, -M_PI / 2};          // 카운터 뒤 직원 (로봇 쪽을 봄)
-const Pose kGuest{0.9, 2.0, 0.0, 2.3};                 // t04 북동 의자에서 일어나 로봇을 봄
+const Pose kGuest{0.62, 2.35, 0.0, 2.3};               // t04 북동 의자에서 한 걸음 나와 로봇을 봄
+// 직원 길 (realism_world.staff_paths 결과와 같은 모양)
+const StaffPath kStallReach{"staff_stall_3", {{1.5, 5.614}}, 0, -M_PI / 2};
+const StaffPath kStallOut{"staff_stall_3", {{1.5, 5.614}, {3.0, 5.614}, {3.0, 4.454}, {2.22, 4.1}}, 0, -M_PI / 2};
+const StaffPath kReturn{"staff_return", {{0.0, -6.9}, {-0.45, -6.75}, {-0.45, -7.6}}, 1, M_PI / 2};
 
-HandLookup hands(bool guest_there)
+GuestLookup guest(bool there)
 {
-  return [guest_there](Kind k, const std::string &) -> std::optional<Pose> {
-           if (by_staff(k)) {return kStaff;}
-           if (guest_there) {return kGuest;}
-           return std::nullopt;
-         };
+  return [there]() -> std::optional<Pose> {return there ? std::optional<Pose>(kGuest) : std::nullopt;};
 }
+
+double dist(const Pose & a, const Pose & b) {return std::hypot(a.x - b.x, a.y - b.y);}
 }  // namespace
 
 TEST(Handoff, KindFromStationAndPhase)
@@ -45,56 +46,112 @@ TEST(Handoff, KindFromStationAndPhase)
   EXPECT_EQ(station_at(kSt, 0.35, 2.0), nullptr);            // 0.6 m 밖
 }
 
-TEST(Handoff, StallStaffLoadsFoodThroughHands)
+TEST(Handoff, DurationFromHashWithinContract)
 {
-  Robot r; const Timing tm = r.timing(Kind::kStallLoad);
+  EXPECT_DOUBLE_EQ(unit_hash(""), 2166136261.0 / 4294967296.0);   // handoff_story.unit_hash와 같은 기준값
+  EXPECT_DOUBLE_EQ(unit_hash("a"), 0xe40c292c / 4294967296.0);
+  for (int i = 0; i < 50; ++i) {
+    const double d = duration(Kind::kStallLoad, "k" + std::to_string(i), "loading");
+    EXPECT_GE(d, 10.0); EXPECT_LT(d, 16.0);
+  }
+  EXPECT_EQ(duration(Kind::kTableLoad, "r1", "loading"), duration(Kind::kTableLoad, "r1", "loading"));
+}
+
+TEST(Handoff, StallStaffReachesOverCounter)
+{
+  Robot r;
   r.on_status("k1", 1, "docking", 10.0, kAtStall, "stall_3", kS);
-  View v = r.update(10.5, kAtStall, hands(true));
+  View v = r.update(10.5, kAtStall, guest(true));
   ASSERT_TRUE(v.food.shown);                                  // 카운터 직원 쪽에 담긴 음식
   EXPECT_NEAR(v.food.pose.z, 0.905, 1e-9);
   EXPECT_GT(v.food.pose.y, 5.0);
-  r.on_status("k1", 1, "loading", 12.0, kAtStall, "stall_3", kS);
-  EXPECT_EQ(r.staff_reaching(12.0 + tm.reach_on - 0.1), "");
-  EXPECT_EQ(r.staff_reaching(12.0 + tm.reach_on + 0.1), "staff_stall_3");
-  v = r.update(12.0 + tm.move_start + tm.move_s * 0.5, kAtStall, hands(true));
-  ASSERT_TRUE(v.food.shown);                                  // 가운데 = 직원 손
-  EXPECT_NEAR(v.food.pose.x, hand_of(kStaff).x, 1e-6);
-  EXPECT_NEAR(v.food.pose.y, hand_of(kStaff).y, 1e-6);
-  EXPECT_NEAR(v.food.pose.z, kHandZ, 1e-6);
-  v = r.update(12.0 + tm.move_start + tm.move_s + 0.01, kAtStall, hands(true));
+  r.on_status("k1", 1, "loading", 12.0, kAtStall, "stall_3", kS, &kStallReach);
+  EXPECT_NEAR(r.done_at(), 12.0 + duration(Kind::kStallLoad, "k1", "loading"), 1e-9);
+  EXPECT_GT(r.start(), 12.0);                                 // 알아채기까지 늦음
+  EXPECT_EQ(r.staff(), "staff_stall_3");
+  auto sp = r.staff_pose(r.start() - 0.1);
+  ASSERT_TRUE(sp);
+  EXPECT_NEAR(sp->second.x, 1.5, 1e-9); EXPECT_NEAR(sp->second.y, 5.614, 1e-9); EXPECT_EQ(sp->second.z, 0.0);
+  // 놓는 동안: 제자리에서 몸을 내려 손을 뻗고, 로봇 쪽을 본다
+  sp = r.staff_pose(r.done_at() - 0.2);
+  ASSERT_TRUE(sp);
+  EXPECT_EQ(sp->second.z, 1.0);
+  EXPECT_NEAR(sp->second.x, 1.5, 1e-9); EXPECT_NEAR(sp->second.y, 5.614, 1e-9);
+  EXPECT_NEAR(sp->second.yaw, -M_PI / 2, 0.05);
+  v = r.update(r.done_at() + 0.01, kAtStall, guest(true));
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);                   // 쟁반 위
   EXPECT_EQ(r.cargo(), Robot::Cargo::kFood);
-  r.on_status("k1", 1, "move_to_dropoff", 21.0, kAtStall, "", kS);
-  v = r.update(30.0, kAtTable, hands(true));
+  r.on_status("k1", 1, "move_to_dropoff", r.done_at() + 2.0, kAtStall, "", kS);
+  v = r.update(60.0, kAtTable, guest(true));
   EXPECT_NEAR(v.food.pose.x, tray(kAtTable).x, 1e-9);        // 로봇을 따라감
+  EXPECT_FALSE(r.staff_pose(60.0));                           // 대본 끝: 제자리 (플러그인이 둔다)
 }
 
-TEST(Handoff, GuestTakesFoodToTable)
+TEST(Handoff, StallStaffWalksOutBesideRobot)
 {
-  Robot r; const Timing tm = r.timing(Kind::kTableUnload);
+  Robot r;
+  r.on_status("k1", 1, "docking", 0.0, kAtStall, "stall_3", kS);
+  r.on_status("k2", 1, "loading", 10.0, kAtStall, "stall_3", kS, &kStallOut);
+  EXPECT_GE(r.start(), 10.0);                                 // 대본이 매장 싣기 최소 10 s 안에 든다
+  const double d = r.done_at();
+  // 걷는 동안 그릇을 가슴 앞에 들고 간다
+  double walk_t = -1;
+  for (double t = r.start(); t < d; t += 0.05) {
+    const auto sp = r.staff_pose(t);
+    if (sp && std::abs(sp->second.x - 3.0) < 0.01 && sp->second.y < 5.2 && sp->second.y > 4.6) {walk_t = t; break;}
+  }
+  ASSERT_GT(walk_t, 0);
+  View v = r.update(walk_t, kAtStall, guest(true));
+  ASSERT_TRUE(v.food.shown);
+  EXPECT_NEAR(v.food.pose.x, 3.0, 0.35);
+  EXPECT_NEAR(v.food.pose.z, kCarryZ, 0.05);
+  // 놓을 때: 로봇 옆 (2.22, 4.1), 로봇 쪽(-x)을 보고 손 뻗음 — 로봇 몸에서 0.4 m 넘게 떨어짐
+  const auto sp = r.staff_pose(d - 0.1);
+  ASSERT_TRUE(sp);
+  EXPECT_NEAR(sp->second.x, 2.22, 1e-6); EXPECT_NEAR(sp->second.y, 4.1, 1e-6);
+  EXPECT_EQ(sp->second.z, 1.0);
+  EXPECT_NEAR(std::abs(sp->second.yaw), M_PI, 0.35);
+  EXPECT_GT(sp->second.x - 0.27 - kAtStall.x, 0.4);
+  v = r.update(d + 0.01, kAtStall, guest(true));
+  EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);
+  // 출발 뒤 직원은 제자리로 걸어 돌아간다
+  r.on_status("k2", 1, "move_to_dropoff", d + 2.0, kAtStall, "", kS);
+  ASSERT_TRUE(r.staff_pose(d + 3.0));
+  const double end = r.staff_busy_until();
+  const auto back = r.staff_pose(end - 1e-3);
+  ASSERT_TRUE(back);
+  EXPECT_NEAR(back->second.x, 1.5, 1e-3); EXPECT_NEAR(back->second.y, 5.614, 1e-3);
+}
+
+TEST(Handoff, GuestStepsAndTakesFoodToTable)
+{
+  Robot r;
   r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS);
-  r.update(20.0, kAtStall, hands(true));
+  r.update(30.0, kAtStall, guest(true));
   r.on_status("k1", 1, "unloading", 50.0, kAtTable, "t04", kS);
-  View v = r.update(50.0 + tm.move_start - 0.1, kAtTable, hands(true));
+  const double s = r.start();
+  EXPECT_NEAR(r.done_at() - s, kGDone, 1e-9);
+  View v = r.update(s + kGX1 - 0.2, kAtTable, guest(true));
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);                   // 아직 쟁반
-  v = r.update(50.0 + tm.move_start + tm.move_s * 0.5, kAtTable, hands(true));
+  v = r.update(s + kGX2, kAtTable, guest(true));
   EXPECT_NEAR(v.food.pose.x, hand_of(kGuest).x, 1e-6);       // 손님 손
-  v = r.update(50.0 + tm.move_start + tm.move_s + 0.01, kAtTable, hands(true));
+  EXPECT_LT(dist(hand_of(kGuest), tray(kAtTable)), 0.45);     // 한 걸음 나와 손이 쟁반 가까이
+  v = r.update(s + kGX3 + 0.01, kAtTable, guest(true));
   EXPECT_FALSE(v.food.shown);
   ASSERT_TRUE(v.food_left.shown);                             // 식탁 로봇 쪽 끝
   EXPECT_NEAR(v.food_left.pose.z, 0.732, 1e-9);
   EXPECT_NEAR(v.food_left.pose.y, 1.7 + 0.6 - kMargin, 1e-9);
-  v = r.update(50.0 + tm.move_start + tm.move_s + kHoldS + 1.0, kAtTable, hands(true));
+  v = r.update(s + kGX3 + kHoldS + 1.0, kAtTable, guest(true));
   EXPECT_FALSE(v.food_left.shown);
 }
 
 TEST(Handoff, NoGuestKeepsFoodOnTray)
 {
-  Robot r; const Timing tm = r.timing(Kind::kTableUnload);
+  Robot r;
   r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS);
-  r.update(20.0, kAtStall, hands(false));
+  r.update(30.0, kAtStall, guest(false));
   r.on_status("k1", 1, "unloading", 50.0, kAtTable, "t04", kS);
-  View v = r.update(50.0 + tm.move_start + tm.move_s + 1.0, kAtTable, hands(false));
+  View v = r.update(r.start() + kGX3 + 1.0, kAtTable, guest(false));
   EXPECT_TRUE(r.missing());
   ASSERT_TRUE(v.food.shown);
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);
@@ -103,44 +160,66 @@ TEST(Handoff, NoGuestKeepsFoodOnTray)
 
 TEST(Handoff, ReturnRoundTrip)
 {
-  Robot r; const Timing tl = r.timing(Kind::kTableLoad), tu = r.timing(Kind::kReturnUnload);
+  Robot r;
   r.on_status("r1", 1, "loading", 0.0, kAtTable, "t04", kS);
-  View v = r.update(1.0, kAtTable, hands(true));
+  View v = r.update(1.0, kAtTable, guest(true));
   ASSERT_TRUE(v.dirty.shown);                                 // 다 먹은 그릇이 식탁 위에
   EXPECT_NEAR(v.dirty.pose.z, 0.732, 1e-9);
   EXPECT_FALSE(v.food.shown);
-  v = r.update(tl.move_start + tl.move_s + 0.01, kAtTable, hands(true));
+  v = r.update(r.start() + kGX3 + 0.01, kAtTable, guest(true));
   EXPECT_NEAR(v.dirty.pose.z, kTrayZ, 1e-9);
-  r.on_status("r1", 1, "move_to_dropoff", 12.0, kAtTable, "", kS);
-  r.on_status("r1", 1, "unloading", 60.0, kAtReturn, "return_1", kS);
-  EXPECT_EQ(r.staff_reaching(60.0 + tu.reach_on + 0.1), "staff_return");
-  v = r.update(60.0 + tu.move_start + tu.move_s + 0.01, kAtReturn, hands(true));
+  r.on_status("r1", 1, "move_to_dropoff", 30.0, kAtTable, "", kS);
+  r.on_status("r1", 1, "unloading", 60.0, kAtReturn, "return_1", kS, &kReturn);
+  EXPECT_EQ(r.staff(), "staff_return");
+  EXPECT_GE(r.start(), 60.0);
+  // 받을 때는 로봇 옆 (-0.45, -6.75)에서 로봇을 보고, 넣을 때는 선반 옆 (-0.45, -7.6)에서 선반을 본다
+  bool took = false, put = false;
+  for (double t = r.start(); t < r.done_at(); t += 0.05) {
+    const auto sp = r.staff_pose(t);
+    if (!sp || sp->second.z < 0.5) {continue;}
+    if (std::abs(sp->second.y + 6.75) < 1e-6) {took = true; EXPECT_NEAR(std::abs(sp->second.yaw), M_PI, 0.6);}
+    if (std::abs(sp->second.y + 7.6) < 1e-6) {put = true; EXPECT_NEAR(std::abs(sp->second.yaw), M_PI, 0.3);}
+  }
+  EXPECT_TRUE(took); EXPECT_TRUE(put);
+  v = r.update(r.done_at() + 0.01, kAtReturn, guest(true));
   EXPECT_FALSE(v.dirty.shown);
   ASSERT_TRUE(v.dirty_left.shown);                            // 선반 위
   EXPECT_NEAR(v.dirty_left.pose.z, 0.94, 1e-9);
   EXPECT_LT(v.dirty_left.pose.y, -7.3);
 }
 
+TEST(Handoff, BusyStaffLeavesDishesOnly)
+{
+  Robot r;
+  r.on_status("r2", 1, "unloading", 60.0, kAtReturn, "return_1", kS, &kReturn, 70.0);   // 직원은 70 s까지 다른 로봇
+  EXPECT_EQ(r.staff(), "");
+  View v = r.update(r.done_at() + 0.01, kAtReturn, guest(true));
+  EXPECT_TRUE(v.dirty_left.shown);
+}
+
 TEST(Handoff, RobotLeavesEarly)
 {
-  // 직원: 떠나는 순간 쟁반에 놓은 것으로. 손님: 손 뻗기 전이면 안 받은 것으로 (음식은 쟁반에)
+  // 직원: 떠나는 순간 쟁반에 놓은 것으로. 손님: 손에 닿기 전이면 안 받은 것으로 (음식은 쟁반에)
   Robot r;
-  r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS);
+  r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS, &kStallOut);
   r.on_status("k1", 1, "move_to_dropoff", 2.0, kAtStall, "", kS);
   EXPECT_EQ(r.cargo(), Robot::Cargo::kFood);
+  EXPECT_FALSE(r.staff_pose(3.0));                            // 대본 중간에 끊김: 제자리
   r.on_status("k1", 1, "unloading", 30.0, kAtTable, "t04", kS);
   r.on_status("k1", 2, "", 32.0, kAtTable, "", kS);
-  View v = r.update(33.0, kAtTable, hands(true));
+  View v = r.update(33.0, kAtTable, guest(true));
   EXPECT_TRUE(v.food.shown);
   EXPECT_FALSE(v.food_left.shown);
 }
 
 TEST(Handoff, RepeatedReportsIgnored)
 {
-  Robot r; const Timing tm = r.timing(Kind::kStallLoad);
-  r.on_status("k1", 1, "loading", 10.0, kAtStall, "stall_3", kS);
-  r.on_status("k1", 1, "loading", 11.5, kAtStall, "stall_3", kS);   // 시작 시각 안 바뀜
-  r.update(10.0 + tm.move_start + tm.move_s + 0.01, kAtStall, hands(true));
+  Robot r;
+  r.on_status("k1", 1, "loading", 10.0, kAtStall, "stall_3", kS, &kStallReach);
+  const double done = r.done_at();
+  r.on_status("k1", 1, "loading", 11.5, kAtStall, "stall_3", kS, &kStallReach);   // 시작 시각 안 바뀜
+  EXPECT_EQ(r.done_at(), done);
+  r.update(done + 0.01, kAtStall, guest(true));
   EXPECT_EQ(r.cargo(), Robot::Cargo::kFood);
 }
 

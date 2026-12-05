@@ -41,6 +41,8 @@ _PEER_TOPIC = re.compile(r'^/dynamic_obstacles/([^/]+)/ground_truth/odom$')
 ROBOT_TIMEOUT_NS = 1_000_000_000
 # yield_on announce 손님이 로봇 알림(/<ns>/announce)을 듣는 거리 [m] (로봇 중심 - 손님 중심). 식당 소리·말풍선이 닿는 거리
 HEAR_M = 3.0
+HANDOFF_STEP_GAIN = 3.0      # 주고받기 한 걸음: 자리 오차 → 속도 (1/s)
+HANDOFF_STEP_MAX_V = 0.7     # 그 걸음 최고 속도 (m/s, 0.45 m를 0.8 s 안에)
 
 
 def _yaw(q) -> float:
@@ -139,12 +141,16 @@ class DynamicObstacles(Node):
         handoff_robots = [s for s in self.declare_parameter(
             'handoff_robots', ['amr_01', 'amr_02', 'amr_03', 'amr_04', 'amr_05']).value if s]
         if stations_file:
-            from amr_msgs.msg import TaskStatus
+            from amr_msgs.msg import FleetTaskTable, TaskStatus
             from rclpy.qos import QoSProfile, ReliabilityPolicy
             self._story = handoff_story.Story(handoff_story.load_stations(stations_file))
             self._done_pub = self.create_publisher(String, '/fleet/handoff_done', 10)
             self.create_subscription(TaskStatus, '/fleet/task_status', self._on_task_status,
                                      QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE))
+            # 주문한 테이블 손님은 음식이 올 때까지 자리를 지킨다 (12/5 총괄): 작업 표에서 기다리는 테이블을 본다
+            self._held = {}
+            self.create_subscription(FleetTaskTable, '/fleet/task_table', self._on_task_table,
+                                     QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))
             for name in handoff_robots:
                 if name not in set(yield_to) | set(keep_away_robots) | triggers:
                     self.create_subscription(Odometry, f'/{name}/ground_truth/odom',
@@ -215,6 +221,11 @@ class DynamicObstacles(Node):
             who = h.guest or '직원'
             self.get_logger().info(f'주고받기 시작: {h.robot} {h.phase} @ {h.station} ({h.kind}, {who}, t = {t:.2f} s)')
 
+    def _on_task_table(self, msg):
+        t = self.get_clock().now().nanoseconds * 1e-9
+        self._story.on_table([(r.task.task_id, r.task.task_type, r.task.pickup_station_id,
+                               r.task.dropoff_station_id, r.state) for r in msg.records], t)
+
     def _control(self):
         now = self.get_clock().now().nanoseconds
         robots = {name: r[:4] for name, r in self._robots.items() if now - r[4] < ROBOT_TIMEOUT_NS}
@@ -232,7 +243,18 @@ class DynamicObstacles(Node):
                 # 다른 손님 위치 + 같은 노드 손님이 비켜 가는 자리 (앞 손님이 이번 주기에 고른 자리도 보인다)
                 peers = [p for o, p in spots.items() if o != oid] + \
                     [m.claimed for o, m in self._motions.items() if o != oid and m.claimed is not None]
-            vx, vy = motion.step((x, y), robots, now * 1e-9, peers)
+            held = None
+            if self._story is not None and motion.seated:
+                held = self._story.holds((x, y), now * 1e-9)
+                if held != self._held.get(oid):
+                    self.get_logger().info(f'{oid}: ' + (f'{held} 주문 — 음식이 올 때까지 자리를 지킨다' if held
+                                                         else f'{self._held.get(oid)} 주문 끝 — 일과로 돌아간다')
+                                           + f' (t = {now * 1e-9:.2f} s)')
+                    self._held[oid] = held
+            if held:
+                vx, vy = 0.0, 0.0       # 일과(일어나 떠나기)를 멈춘다: 앉은 채로 있다
+            else:
+                vx, vy = motion.step((x, y), robots, now * 1e-9, peers)
             if motion.started != started:
                 # 장면 편집이 이 시각을 찾는다 (손님이 나오는 순간)
                 self.get_logger().info(f'{oid}: 출발 신호 — {motion.start_trigger[0]}이 들어와 걷기 시작한다 '
@@ -257,18 +279,26 @@ class DynamicObstacles(Node):
                         and math.hypot(*self._last_v.get(o, (0.0, 0.0))) < 0.05]
                 bx, by, wz = facing.twist((x, y), yaw, (vx, vy), now * 1e-9, motion.seated, robots, idle, self._dt)
             z_goal = -self._seated_dip if motion.seated else 0.0
-            face = self._story.guest_reaching(oid, now * 1e-9) if self._story else None
-            if face is not None:
-                # 주고받기: 그 자리에서 로봇을 보고 손을 뻗는다 (몸을 더 내리면 actor가 일어나 손을 뻗는다)
+            plan = self._story.guest_plan(oid, now * 1e-9) if self._story else None
+            if plan is not None:
+                # 주고받기: 일어나 로봇 쪽 한 걸음 → 손 뻗기 → 의자로 (handoff_story.GUEST). 몸을 더 내리면 actor가 손을 뻗는다
+                goal, face, z_goal = plan
                 bx = by = 0.0
+                if goal is not None:
+                    ex, ey = goal[0] - x, goal[1] - y
+                    k = min(HANDOFF_STEP_GAIN, HANDOFF_STEP_MAX_V / max(math.hypot(ex, ey), 1e-6))
+                    bx, by, _ = body_twist(ex * k, ey * k, yaw)
                 err = math.atan2(math.sin(math.atan2(face[1] - y, face[0] - x) - yaw),
                                  math.cos(math.atan2(face[1] - y, face[0] - x) - yaw))
                 wz = max(-1.5, min(1.5, 2.5 * err))
-                z_goal = -handoff_story.GUEST_REACH_DIP_M
             self._last_v[oid] = (vx, vy)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
-            t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal)
+            if plan is not None:
+                t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal, handoff_story.HANDOFF_Z_GAIN,
+                                         handoff_story.HANDOFF_Z_MAX_V)
+            else:
+                t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal)
             self._cmd_pub[oid].publish(t)
         if self._story is not None:
             for h in self._story.due(now * 1e-9):

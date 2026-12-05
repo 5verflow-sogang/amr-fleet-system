@@ -6,13 +6,15 @@
 항목 (쉼표로 고름, 기본 off = 원래 월드 그대로). 표시 = ① 로봇 라이다(0.38 m)·CCTV에 보이나 ② RTF ③ 판 사건 연동
   handoff  음식·빈 그릇 모형이 카운터 → 쟁반 → 식탁, 식탁 → 쟁반 → 퇴식 선반으로 옮겨진다 (플러그인 amr_fleet_handoff_system이
            Gazebo 안에서 /fleet/task_status 구독). 그릇은 충돌체 없음·0.73 m 이상.         ① 안 보임 ② 작음 ③ 있음
-           사람 쪽(손님이 일어나 받기·/fleet/handoff_done)은 dynamic_obstacles_node가 같은 시각표(handoff_story.TIMING)로 한다 —
+           사람 쪽(손님이 일어나 받기·/fleet/handoff_done)은 dynamic_obstacles_node가 같은 손님 시각표(handoff_story.GUEST)로 한다 —
            system.launch가 realism에 handoff가 있으면 손님 노드에 정차 자리 파일을 넘긴다.
   staff    매장 카운터 뒤마다 직원 한 명(6) + 퇴식구 직원 한 명: 걷고 서고 손 뻗는 사람 actor (손님과 같은 models/guest_actor).
-           몸은 보이지 않는 static 모델(충돌체 없음), 플러그인이 내려 손을 뻗게 한다.
-           ① 매장 직원: 로봇 라이다는 카운터(0.9 m)에 가려 못 봄(모름 → 판 /scan으로 확인). 퇴식구 직원: 선반 사이(x 0)에 서서
-              라이다에 보인다(현실과 같음, 정차 자리 ±1.15 m에서 몸까지 약 0.9 m). CCTV YOLO는 둘 다 사람으로 센다(label 1) — 현실과 같음.
+           몸은 보이지 않는 static 모델(충돌체 없음), 플러그인이 대본대로 옮기고 내려 손을 뻗게 한다 (handoff.hpp Script).
+           ① 매장 직원: 로봇 라이다는 카운터(0.9 m)에 가려 못 봄(모름 → 판 /scan으로 확인). 퇴식구 직원: 선반 사이(x 0, y -6.9)에 서 있다
+              로봇 옆(정차 자리에서 0.45 m)으로 와 받는다 — 라이다에 보인다(현실과 같음). CCTV YOLO는 둘 다 사람으로 센다(label 1) — 현실과 같음.
            ② actor 7개 (손님 20 + 7)  ③ 손 뻗기만
+  staffout staff와 같되 매장 직원이 카운터 옆 틈으로 나와 로봇 옆에서 싣는다 (09:50 안). 기본 staff는 카운터 뒤에서 팔을 뻗는다
+           (10:0x 연우) — 카운터 깊이 때문에 실제 손은 쟁반에 안 닿아 그릇이 약 1 m 미끄러진다. ① 나온 직원은 라이다에 보인다
   kiosk    4인 테이블 t01~t15마다 주문 태블릿 거치대 (로봇 반대쪽 끝, 상판 위). ① 안 보임(0.73 m 위) ② 작음 ③ 없음
   follow=<로봇>  그 로봇을 따라가는 카메라 (토픽 /realism/follow/image).     ① 없음 ② 카메라 1대 렌더 ③ 로봇 자세만 읽음
 """
@@ -24,10 +26,15 @@ from amr_gazebo import handoff_story
 from amr_gazebo.guest_actor_sdf import actor_element
 
 FOLLOW_TOPIC = '/realism/follow/image'
-ITEMS = ('handoff', 'staff', 'kiosk', 'follow')
+ITEMS = ('handoff', 'staff', 'staffout', 'kiosk', 'follow')
 STAFF_BACK_M = 0.25          # 카운터 뒷면에서 직원 몸 가운데까지
 STAFF_REACH_Z = -0.07        # 손 뻗는 직원 몸 높이 (amr_guest_actor reach_z -0.05 아래)
 RETURN_STAFF = 'staff_return'
+RETURN_STAFF_FWD_M = 0.7     # 퇴식구 직원 제자리: 선반 가운데에서 홀 쪽으로 (선반 y -7.6 → -6.9, 장면표 W7)
+GAP_M = 0.71                 # 이웃 매장 카운터 사이 틈 (실측)
+STAFF_SIDE_M = 0.72          # staffout: 직원이 서는 자리 = 정차 자리에서 틈 쪽으로 (로봇 몸 반폭 0.27 + 0.45)
+STAFF_SIDE_Y_M = 0.1         # staffout: 정차 자리보다 카운터 쪽으로 (로봇 뒤 손님 통로 y 3.45를 막지 않게)
+RETURN_SIDE_M = 0.7          # 퇴식구 직원이 그릇을 받는 자리: 선반 x에서 제자리 쪽으로
 
 
 def parse(spec):
@@ -99,9 +106,41 @@ def staff_poses(src, back=STAFF_BACK_M):
     racks = sorted((x, y) for n, (x, y, _) in ms.items() if n.startswith('dish_return_rack_'))
     if len(racks) >= 2:
         x = (racks[0][0] + racks[-1][0]) / 2
-        y = racks[0][1] + 0.35 + 0.2
+        y = racks[0][1] + RETURN_STAFF_FWD_M
         out.append((RETURN_STAFF, round(x, 3), round(y, 3), round(math.pi / 2, 4)))
     return out
+
+
+def staff_paths(src, stations, staff, out=False):
+    """정차 자리마다 직원 길 {자리: (직원, 집는 점 번호, 제자리 방향, [(x, y), ...])} — 0 = 제자리, 마지막 = 놓는 점.
+    매장(기본, 12/5 10:0x 연우): 카운터 뒤 제자리에서 팔을 뻗어 싣는다 (길 = 제자리 하나). 카운터가 깊어(0.74 m)
+      실제 손은 쟁반에 안 닿는다 — 그릇이 손에서 쟁반까지 약 1 m 미끄러진다 (총괄 보고 12/5).
+    매장 out=True (realism staffout, 09:50 안): 카운터 +x 쪽 틈(이웃과 0.71 m)으로 나와 로봇 옆(정차 자리 x+0.72, y+0.1)에서 싣는다.
+    퇴식구: 제자리(두 선반 사이) → 로봇 옆(선반 x에서 0.7 m 안쪽, 정차 자리 y-0.15)에서 받고 → 선반 옆으로 가 넣는다."""
+    home = {n: (x, y, a) for n, x, y, a in staff}
+    ms = {n: (x, y, b) for n, x, y, _, _, b in _models(src)}
+    out_paths = {}
+    for st, (sx, sy, _) in sorted(stations.items()):
+        if st.startswith('stall_') and 'staff_' + st in home:
+            hx, hy, ha = home['staff_' + st]
+            pts = [(hx, hy)]
+            c = ms.get(st + '_counter')
+            if out and c:
+                box = re.search(r'<box><size>([^<]+)</size>', c[2])
+                dims = sorted(map(float, box.group(1).split()[:2])) if box else [0.74, 2.29]
+                front = c[1] + math.copysign(dims[0] / 2, sy - c[1])      # 카운터 앞면 (로봇 쪽)
+                gx = round(c[0] + dims[1] / 2 + GAP_M / 2, 3)
+                pts += [(gx, hy), (gx, round(front + math.copysign(0.17, sy - c[1]), 3)), (round(sx + STAFF_SIDE_M, 3), round(sy + STAFF_SIDE_Y_M, 3))]
+            out_paths[st] = ('staff_' + st, 0, ha, pts)
+        elif st.startswith('return_') and RETURN_STAFF in home:
+            hx, hy, ha = home[RETURN_STAFF]
+            racks = sorted((x, y) for n, (x, y, _) in ms.items() if n.startswith('dish_return_rack_'))
+            if not racks:
+                continue
+            rx, ry = min(racks, key=lambda r: abs(r[0] - sx))
+            px = round(rx + math.copysign(RETURN_SIDE_M, hx - rx), 3)
+            out_paths[st] = (RETURN_STAFF, 1, ha, [(hx, hy), (px, round(sy - 0.15, 3)), (px, round(ry, 3))])
+    return out_paths
 
 
 def kiosk_poses(src, stations):
@@ -180,7 +219,7 @@ def build(src, opts, robots, stations=None):
     if (opts.get('handoff') or opts.get('kiosk')) and not stations:
         raise ValueError('realism handoff·kiosk는 정차 자리(stations_restaurant.yaml)가 필요하다')
     add = []
-    staff = staff_poses(src) if opts.get('staff') else []
+    staff = staff_poses(src) if opts.get('staff') or opts.get('staffout') else []
     for i, (name, x, y, yaw) in enumerate(staff):
         add.append(_staff_elements(name, x, y, yaw, (i * 3 + 1) % 8))
     if opts.get('kiosk'):
@@ -200,8 +239,9 @@ def build(src, opts, robots, stations=None):
                 plugin.append(f'      <robot>{r}</robot>')
             plugin += [f'      <surface>{" ".join(map(str, f))}</surface>' for f in surfaces(src)]
             plugin += [f'      <station>{n} {x} {y} {a}</station>' for n, (x, y, a) in sorted(stations.items())]
-            plugin += [f'      <timing>{k} {" ".join(map(str, v))}</timing>' for k, v in handoff_story.TIMING.items()]
-            plugin += [f'      <staff>{name}</staff>' for name, *_ in staff]
+            for st, (name, pick, yaw, pts) in staff_paths(src, stations, staff, bool(opts.get('staffout'))).items():
+                xy = ' '.join(f'{x} {y}' for x, y in pts)
+                plugin.append(f'      <staff_path>{st} {name} {pick} {yaw} {xy}</staff_path>')
             plugin.append(f'      <reach_z>{STAFF_REACH_Z}</reach_z>')
             plugin.append(f'      <guest_reach_z>{-0.05}</guest_reach_z>')
         if follow:

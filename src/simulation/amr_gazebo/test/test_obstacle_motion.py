@@ -335,9 +335,10 @@ def test_customer_yields_to_serving_robot_size():
 
 
 # 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명, 시연 각본(_demo)은
-# peak와 같은 20명. 모두 일과(routine)가 있다
+# peak와 같은 20명, 시연 3(_demo3)은 기본 10명 + 주문한 테이블 일행 12명. 모두 일과(routine)가 있다
 RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
-                     'dynamic_obstacles_restaurant_routine_demo.yaml': 20}
+                     'dynamic_obstacles_restaurant_routine_demo.yaml': 20,
+                     'dynamic_obstacles_restaurant_routine_demo3.yaml': 22}
 
 
 def _restaurant_guests(name):
@@ -351,7 +352,10 @@ def test_restaurant_guests_have_routines_and_yield_to_serving_robots(name):
     assert len(specs) == RESTAURANT_GUESTS[name]
     for s in specs:
         assert ObstacleMotion(s, random.Random(0)).pattern == 'routine', s['id']      # 설정이 받아들여진다
-        assert len({st['name'] for st in s['steps']}) >= 2, s['id']                   # 한 자리에만 있지 않는다
+        if not s['id'].startswith('party_'):                                          # 시연 3 일행은 음식을 받을 때까지
+            assert len({st['name'] for st in s['steps']}) >= 2, s['id']               # 자리를 지킨다 (장면표 W3)
+        else:                                                                           # 나머지는 한 자리에만 있지 않는다
+            assert all(st.get('seated') for st in s['steps']), s['id']
         assert s['yield_to_robots'] == ['amr_01', 'amr_02', 'amr_03', 'amr_04', 'amr_05'], s['id']
         assert s['yield_robot_size'] == [0.565, 0.537], s['id']
         assert (s['yield_patience_s'], s['yield_progress_m']) == (3.0, 0.1), s['id']  # 멈춘 로봇 앞에서 3 s 기다리고 비켜 간다
@@ -1040,7 +1044,8 @@ def test_rejects_bad_routine():
 @pytest.mark.parametrize('spec_name, out_name', [
     ('guest_routines_restaurant.yaml', 'dynamic_obstacles_restaurant_routine.yaml'),
     ('guest_routines_restaurant_peak.yaml', 'dynamic_obstacles_restaurant_routine_peak.yaml'),
-    ('guest_routines_restaurant_demo.yaml', 'dynamic_obstacles_restaurant_routine_demo.yaml')])
+    ('guest_routines_restaurant_demo.yaml', 'dynamic_obstacles_restaurant_routine_demo.yaml'),
+    ('guest_routines_restaurant_demo3.yaml', 'dynamic_obstacles_restaurant_routine_demo3.yaml')])
 def test_restaurant_routine_files_are_up_to_date_and_valid(spec_name, out_name):
     # 생성 파일이 설정·지도와 맞는지 (설정을 고치고 다시 안 만든 것을 잡는다), 경유점 사이가 몸 여유를 지키는지
     from amr_gazebo.guest_routes import GridMap, build_obstacles, load_spec

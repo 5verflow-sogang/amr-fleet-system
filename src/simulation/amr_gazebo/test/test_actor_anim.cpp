@@ -73,3 +73,21 @@ TEST(ActorAnim, TransitionTimeStartsAtZeroAndStaysInside)
   }
   EXPECT_EQ(s.anim, "reach");
 }
+
+TEST(ActorAnim, SettleSkipsSitBandWhileDippingToReach)
+{
+  // 선 몸(z 0)을 손 뻗기(-0.07)로 내리는 0.1 s 동안 앉기 띠를 지나도 sit_down이 시작되지 않는다
+  State s;
+  const double dt = 0.01;
+  for (int i = 0; i < 10; ++i) {step(s, want_of(0.0, false, -0.015, -0.05), false, dt, 0, 1, 1.2, 0.2);}
+  EXPECT_EQ(s.anim, "idle");
+  for (int i = 0; i < 10; ++i) {step(s, want_of(-0.03, false, -0.015, -0.05), false, dt, 0, 1, 1.2, 0.2);}
+  EXPECT_EQ(s.anim, "idle");
+  for (int i = 0; i < 25; ++i) {step(s, want_of(-0.07, false, -0.015, -0.05), false, dt, 0, 1, 1.2, 0.2);}
+  EXPECT_EQ(s.anim, "reach_in");
+  // 걷기 ↔ 서기는 기다리지 않는다
+  State w;
+  step(w, "idle", false, dt, 0, 1, 1.2, 0.2);
+  step(w, "walk", true, dt, 0.01, 1, 1.2, 0.2);
+  EXPECT_EQ(w.anim, "walk");
+}
