@@ -31,7 +31,7 @@ from rclpy.node import Node
 from amr_gazebo import handoff_story
 from amr_gazebo.guest_facing import GuestFacing
 from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
-from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, height_hold, parse_yield_overrides
+from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, height_hold, parse_yield_overrides, seat_hold
 
 # 다른 노드 장애물 odom 토픽을 찾는 주기 [s]
 PEER_DISCOVERY_S = 2.0
@@ -297,6 +297,11 @@ class DynamicObstacles(Node):
                     z_goal = 0.0            # 아직 의자로 걸어 들어가는 중: 서서 걷는다
                 elif not motion.seated and z_now < -0.5 * self._seated_dip:
                     bx = by = 0.0           # 아직 일어나는 중: 다 일어난 뒤에 걷는다 (한두 주기)
+                elif motion.seat is not None:
+                    # 앉아 있다: 의자 자리를 지킨다 (몸 구가 식탁 위판에 밀려 뒤로 흘러가지 않게, obstacle_motion.seat_hold).
+                    # 앉은 손님은 로봇이 와도 비키지 않는다(_dwell) — 일어서는 순간부터는 지금처럼 걷는다
+                    hx, hy = seat_hold((x, y), motion.seat)
+                    bx, by, _ = body_twist(hx, hy, yaw)
                 z_gain = SEATED_STILL_Z_GAIN  # 앉기·일어나기 높이를 한 주기 안에 바꾼다 (actor가 걷기·앉기를 바로 고른다)
             plan = self._story.guest_plan(oid, now * 1e-9) if self._story else None
             if plan is not None:

@@ -608,6 +608,11 @@ class ObstacleMotion:
         return self.dwelling and self._seated
 
     @property
+    def seat(self) -> Optional[Point]:
+        """routine: 앉아 머무는 중이면 그 의자 자리(그 단계 마지막 경유점), 아니면 None (seat_hold)."""
+        return self._home if self.seated else None
+
+    @property
     def step_name(self) -> str:
         return self._steps[self.step_index]['name'] if self._steps else ''
 
@@ -997,6 +1002,19 @@ def height_hold(z: float, z_ref: float, gain: float = 2.0, max_rate: float = 0.3
     VelocityControl은 위아래 속도도 몸체 기준으로 따르므로 이 값을 linear.z로 보내면 부딪힌 뒤 바로 제자리로 온다.
     """
     return max(-max_rate, min(max_rate, gain * (z_ref - z)))
+
+
+def seat_hold(xy: Point, seat: Point, gain: float = 4.0, max_speed: float = 0.3,
+              dead_m: float = 0.003) -> Tuple[float, float]:
+    """앉은 손님을 의자 자리로 되돌리는 월드 기준 속도 (m/s). 손님 몸(구)은 의자 쪽 식탁 위판에 밀려 앉은 채 뒤로
+    흘러갔다 (12/5 식탁 가운데에서 0.5 m 의자 12개: 30 s 5.4 cm, 평형 약 10 cm → actor 엉덩이가 등받이를 3 cm 뚫음).
+    사람은 앉아서 미끄러지지 않으니 앉아 있는 동안 자리를 지킨다 (seated_still 켬일 때만, dynamic_obstacles_node)."""
+    ex, ey = seat[0] - xy[0], seat[1] - xy[1]
+    d = math.hypot(ex, ey)
+    if d < dead_m:
+        return 0.0, 0.0
+    v = min(max_speed, gain * d)
+    return v * ex / d, v * ey / d
 
 
 def body_twist(vx: float, vy: float, yaw: float, yaw_gain: float = 2.0,
