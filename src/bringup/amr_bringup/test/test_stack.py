@@ -96,6 +96,14 @@ def test_body_picks_spawn_body_and_nav2_profile():
         == ('serving', 'restaurant')
 
 
+def test_look_goes_to_spawn():
+    # 겉모습은 시각만 (amr_description look:=). 기본은 지금 모양
+    assert args(stack(), 'spawn_robot.launch.py')['look'] == 'classic'
+    assert args(stack(body='serving', look='realistic'), 'spawn_robot.launch.py')['look'] == 'realistic'
+    with pytest.raises(RuntimeError):
+        stack(look='pretty')
+
+
 @pytest.mark.parametrize('body, profile', [('amr', 'warehouse'), ('serving', 'restaurant')])
 def test_body_picks_safety_profile(body, profile):
     # 식당(serving)은 안전 노드도 식당 값(서빙 로봇 몸체, 근접 저속)을 쓴다

@@ -103,7 +103,7 @@ def _system(context):
         congestion_filter=arg('congestion_filter'), nav2_composition=flag('nav2_composition'),
         payload_mass=arg('payload_mass'), seed=seed, map=arg('map'), loc_map=arg('loc_map'), map_origin_in_world=arg('map_origin_in_world'),
         use_imu=arg('use_imu'),
-        zones_file=arg('zones_file'), body=arg('body'), bt_params_file=arg('bt_params_file'),
+        zones_file=arg('zones_file'), body=arg('body'), look=arg('look'), bt_params_file=arg('bt_params_file'),
         zone_stop_margin_m=arg('zone_stop_margin_m'),
         estop_button=(flag('gui') if arg('estop_button').lower() == 'auto' else flag('estop_button')))
     opt.validate([r.name for r in robots])
@@ -172,6 +172,10 @@ def _system(context):
                  for inc in robot_stack(opt, i, robot.name, pose, world_to_map(*pose, origin))]
         # 한꺼번에 스폰하면 Gazebo가 수십 초 동안 크게 느려진다(명세서 11-3절 측정). 로봇마다 시차를 둔다
         actions.append(TimerAction(period=i * interval, actions=[GroupAction(stack)]))
+
+    if flag('robot_status'):
+        # 로봇 위 상태 표시: Gazebo 시스템 하나가 모든 로봇을 맡는다 (amr_gazebo robot_status_system.cpp, 노드 하나)
+        actions.append(TimerAction(period=interval, actions=[_launch('amr_gazebo', 'robot_status.launch.py')]))
 
     if flag('docking'):
         # 스테이션 28곳의 ArUco 마커판. 월드가 뜬 뒤 한 번만 스폰한다
@@ -265,6 +269,8 @@ def generate_launch_description():
         ('spawn_interval_s', '3.0', '로봇 스폰 시차 (실제 시간, s)'),
         ('payload_mass', '0.0', '모든 로봇의 적재물 질량 [kg] (연구 2 Gazebo 평가)'),
         ('body', 'amr', '몸체: amr(물류 0.6 x 0.4 m) 또는 serving(식당 0.565 x 0.537 m). 스폰 몸체와 Nav2 footprint(nav2_profile)가 같이 바뀐다'),
+        ('look', 'classic', '로봇 겉모습(시각만): classic(지금 모양) 또는 realistic(serving을 실제 서빙 로봇처럼). 충돌체·센서는 같다'),
+        ('robot_status', 'false', '로봇 위 상태 표시 (머리 위 화면·몸 LED·쟁반 불, 관제 토픽에서). 시연 영상용, 기본 끔'),
         ('seed', '0', '실행 seed. 엔코더 노이즈·동적 장애물·손실 난수에 쓴다. 하네스는 1부터 준다'),
         # 위치추정 (localization은 choices가 있어 아래에서 따로 선언한다)
         ('map', default_map, '지도 yaml'),

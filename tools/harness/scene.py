@@ -247,8 +247,10 @@ def guests_yaml(scene: dict) -> dict:
     return {'obstacles': obstacles}
 
 
-def launch_args(scene: dict, out_dir: str, seed: int, map_yaml: str, spawn_interval_s: float = 3.0) -> list:
-    """system.launch.py 인자 (한 줄에 하나, 셸 따옴표 없이)."""
+def launch_args(scene: dict, out_dir: str, seed: int, map_yaml: str, spawn_interval_s: float = 3.0,
+                extra: str = '') -> list:
+    """system.launch.py 인자 (한 줄에 하나, 셸 따옴표 없이). extra: 공백으로 나눈 이름:=값을 맨 뒤에 더한다
+    (같은 장면을 겉모습만 바꿔 돌릴 때: --set launch_extra='robot_status:=true look:=realistic')"""
     args = [
         f"num_robots:={len(scene['robots'])}", 'nav2:=true', f"localization:={scene['localization']}",
         f"tracking:={str(scene['tracking']).lower()}", f"safety:={str(scene['safety']).lower()}",
@@ -267,6 +269,10 @@ def launch_args(scene: dict, out_dir: str, seed: int, map_yaml: str, spawn_inter
                  'guest_keep_away_m:=1.2', 'guest_avoid_peers:=true', f'guest_map:={map_yaml}']
     else:
         args += ['dynamic_obstacles:=false']
+    for item in extra.split():
+        if ':=' not in item:
+            raise ValueError(f'launch_extra는 이름:=값: {item!r}')
+        args.append(item)
     return args
 
 
@@ -545,7 +551,8 @@ def cmd_prepare(a):
     _write_yaml(out / 'robots.yaml', robots_yaml(scene))
     if scene['guests']:
         _write_yaml(out / 'guests.yaml', guests_yaml(scene))
-    (out / 'launch_args.txt').write_text('\n'.join(launch_args(scene, str(out), a.seed, map_yaml, a.spawn_interval_s))
+    (out / 'launch_args.txt').write_text('\n'.join(launch_args(scene, str(out), a.seed, map_yaml, a.spawn_interval_s,
+                                                                 a.launch_extra))
                                          + '\n', encoding='utf-8')
     (out / 'num_robots').write_text(f"{len(scene['robots'])}\n", encoding='utf-8')
     print(f"장면 {scene['name']}: 로봇 {len(scene['robots'])}대, 손님 {len(scene['guests'])}명, "
@@ -585,6 +592,7 @@ def main(argv=None):
     p.add_argument('--seed', type=int, default=1)
     p.add_argument('--map', default=None, help='기본 amr_mapping restaurant_gt.yaml')
     p.add_argument('--spawn-interval-s', type=float, default=3.0)
+    p.add_argument('--launch-extra', default='', help='system.launch.py에 더할 이름:=값 (공백 구분)')
     p.set_defaults(fn=cmd_prepare)
     p = sub.add_parser('drive')
     p.add_argument('scene', help='prepare가 쓴 scene.yaml')
