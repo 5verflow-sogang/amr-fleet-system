@@ -41,6 +41,8 @@ _PEER_TOPIC = re.compile(r'^/dynamic_obstacles/([^/]+)/ground_truth/odom$')
 ROBOT_TIMEOUT_NS = 1_000_000_000
 # yield_on announce 손님이 로봇 알림(/<ns>/announce)을 듣는 거리 [m] (로봇 중심 - 손님 중심). 식당 소리·말풍선이 닿는 거리
 HEAR_M = 3.0
+HANDOFF_STEP_GAIN = 3.0      # 주고받기 한 걸음: 자리 오차 → 속도 (1/s)
+HANDOFF_STEP_MAX_V = 0.7     # 그 걸음 최고 속도 (m/s, 0.45 m를 0.8 s 안에)
 
 
 def _yaw(q) -> float:
@@ -257,18 +259,26 @@ class DynamicObstacles(Node):
                         and math.hypot(*self._last_v.get(o, (0.0, 0.0))) < 0.05]
                 bx, by, wz = facing.twist((x, y), yaw, (vx, vy), now * 1e-9, motion.seated, robots, idle, self._dt)
             z_goal = -self._seated_dip if motion.seated else 0.0
-            face = self._story.guest_reaching(oid, now * 1e-9) if self._story else None
-            if face is not None:
-                # 주고받기: 그 자리에서 로봇을 보고 손을 뻗는다 (몸을 더 내리면 actor가 일어나 손을 뻗는다)
+            plan = self._story.guest_plan(oid, now * 1e-9) if self._story else None
+            if plan is not None:
+                # 주고받기: 일어나 로봇 쪽 한 걸음 → 손 뻗기 → 의자로 (handoff_story.GUEST). 몸을 더 내리면 actor가 손을 뻗는다
+                goal, face, z_goal = plan
                 bx = by = 0.0
+                if goal is not None:
+                    ex, ey = goal[0] - x, goal[1] - y
+                    k = min(HANDOFF_STEP_GAIN, HANDOFF_STEP_MAX_V / max(math.hypot(ex, ey), 1e-6))
+                    bx, by, _ = body_twist(ex * k, ey * k, yaw)
                 err = math.atan2(math.sin(math.atan2(face[1] - y, face[0] - x) - yaw),
                                  math.cos(math.atan2(face[1] - y, face[0] - x) - yaw))
                 wz = max(-1.5, min(1.5, 2.5 * err))
-                z_goal = -handoff_story.GUEST_REACH_DIP_M
             self._last_v[oid] = (vx, vy)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
-            t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal)
+            if plan is not None:
+                t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal, handoff_story.HANDOFF_Z_GAIN,
+                                         handoff_story.HANDOFF_Z_MAX_V)
+            else:
+                t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal)
             self._cmd_pub[oid].publish(t)
         if self._story is not None:
             for h in self._story.due(now * 1e-9):

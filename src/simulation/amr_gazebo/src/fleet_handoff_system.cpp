@@ -1,16 +1,17 @@
 // 판 월드 겉모습 플러그인 (월드 system): 음식·빈 그릇 주고받기 + 직원 손 뻗기 + 로봇 따라가는 카메라.
 // /fleet/task_status를 Gazebo 프로세스 안에서 구독한다 (로봇별 새 프로세스 없음). 규칙은 include/amr_gazebo/handoff.hpp.
 // 움직이는 것은 충돌체 없는 겉모습 모델과 직원의 보이지 않는 몸(static, 충돌체 없음)뿐이다 — 로봇·손님 물리에 닿지 않는다.
-// 직원 몸을 reach_z 아래로 내리면 그 몸에 붙은 actor(amr_guest_actor)가 손을 뻗는다 (손님은 dynamic_obstacles_node가 같은 방법으로).
-// /fleet/handoff_done은 여기서 내지 않는다: 사람 동작 시각과 함께 dynamic_obstacles_node가 낸다 (같은 시각표 handoff_story.py).
+// 직원 몸은 대본대로 옮기고(actor가 이동 거리로 걷는다), 손을 뻗을 때 reach_z로 내린다 (amr_guest_actor가 손을 뻗는다).
+// 손님 몸은 dynamic_obstacles_node가 같은 손님 시각표로 옮긴다. 걸리는 시간은 task_id 해시로 양쪽이 같은 값을 얻는다.
+// /fleet/handoff_done은 여기서 내지 않는다: dynamic_obstacles_node가 낸다 (amr_gazebo/handoff_story.py).
 //
 // <plugin filename="amr_fleet_handoff_system" name="amr_gazebo::FleetHandoff">
 //   <topic>/fleet/task_status</topic>
 //   <robot>amr_01</robot> ...                         그릇 모델 food_·dirty_·food_left_·dirty_left_<로봇>이 월드에 있어야 한다
 //   <surface>cx cy yaw hx hy top</surface> ...         그릇을 놓을 윗면 (식탁·카운터·퇴식 선반)
 //   <station>name x y yaw</station> ...                정차 자리 (stations_restaurant.yaml)
-//   <timing>kind reach_on reach_off move_start move_s done</timing>  kind = stall_load|table_unload|table_load|return_unload
-//   <staff>staff_stall_1</staff> ...                   직원 몸 모델 (없으면 그릇만 옮김)
+//   <staff_path>stall_3 staff_stall_3 pick home_yaw x0 y0 x1 y1 ...</staff_path> ...  정차 자리마다 직원 길
+//                                                       (0 = 제자리, pick = 그릇 집는 점, 마지막 = 놓는 점). 없으면 그릇만 옮김
 //   <reach_z>-0.07</reach_z>                           손 뻗는 직원 몸 높이 (amr_guest_actor reach_z -0.05보다 아래)
 //   <follow_robot>amr_02</follow_robot>                (선택) 카메라 모델 <follow_model>을 그 로봇 뒤로
 // </plugin>
@@ -60,18 +61,8 @@ public:
   {
     auto e = std::const_pointer_cast<sdf::Element>(sdf);
     const std::string topic = e->Get<std::string>("topic", "/fleet/task_status").first;
-    std::map<ho::Kind, ho::Timing> timing;
-    for (auto s = e->HasElement("timing") ? e->GetElement("timing") : nullptr; s; s = s->GetNextElement("timing")) {
-      std::istringstream in(s->Get<std::string>());
-      std::string k; ho::Timing tm{};
-      in >> k >> tm.reach_on >> tm.reach_off >> tm.move_start >> tm.move_s >> tm.done;
-      static const std::map<std::string, ho::Kind> names{{"stall_load", ho::Kind::kStallLoad},
-        {"table_unload", ho::Kind::kTableUnload}, {"table_load", ho::Kind::kTableLoad},
-        {"return_unload", ho::Kind::kReturnUnload}};
-      if (in && names.count(k)) {timing[names.at(k)] = tm;}
-    }
     for (auto r = e->HasElement("robot") ? e->GetElement("robot") : nullptr; r; r = r->GetNextElement("robot")) {
-      robots_.emplace(r->Get<std::string>(), ho::Robot(timing));
+      robots_.emplace(r->Get<std::string>(), ho::Robot());
     }
     for (auto s = e->HasElement("surface") ? e->GetElement("surface") : nullptr; s; s = s->GetNextElement("surface")) {
       std::istringstream in(s->Get<std::string>());
@@ -83,8 +74,16 @@ public:
       ho::Station st{}; in >> st.name >> st.x >> st.y >> st.yaw;
       if (in) {stations_.push_back(st);}
     }
-    for (auto s = e->HasElement("staff") ? e->GetElement("staff") : nullptr; s; s = s->GetNextElement("staff")) {
-      staff_[s->Get<std::string>()] = {};
+    for (auto s = e->HasElement("staff_path") ? e->GetElement("staff_path") : nullptr; s;
+         s = s->GetNextElement("staff_path")) {
+      std::istringstream in(s->Get<std::string>());
+      std::string station; ho::StaffPath p; double x, y;
+      in >> station >> p.staff >> p.pick >> p.home_yaw;
+      while (in >> x >> y) {p.pts.emplace_back(x, y);}
+      if (!p.pts.empty()) {
+        staff_[p.staff] = ho::Pose{p.pts[0].first, p.pts[0].second, 0.0, p.home_yaw};
+        paths_[station] = p;
+      }
     }
     reach_z_ = e->Get<double>("reach_z", reach_z_).first;
     guest_reach_z_ = e->Get<double>("guest_reach_z", guest_reach_z_).first;
@@ -119,48 +118,37 @@ public:
       const ho::Station * st = ho::station_at(stations_, rp.x, rp.y);
       const std::string station = st ? st->name : "";
       const ho::Kind before = it->second.active();
-      it->second.on_status(m.task_id, m.state, m.phase, t, rp, station, surfaces_);
+      const auto pit = paths_.find(station);
+      const ho::StaffPath * path = pit == paths_.end() ? nullptr : &pit->second;
+      double free = 0.0;                                       // 같은 직원이 다른 로봇 대본 중이면 그 끝
+      for (const auto & [rid, other] : robots_) {
+        if (rid != m.robot_id && path && other.staff() == path->staff) {free = std::max(free, other.staff_busy_until());}
+      }
+      it->second.on_status(m.task_id, m.state, m.phase, t, rp, station, surfaces_, path, free);
       if (it->second.active() != ho::Kind::kNone && before == ho::Kind::kNone) {
-        ignmsg << "[FleetHandoff] " << m.robot_id << " " << m.phase << " @ " << station << " (t " << t << ")\n";
+        ignmsg << "[FleetHandoff] " << m.robot_id << " " << m.phase << " @ " << station << " t " << t << " start "
+               << it->second.start() << " done " << it->second.done_at()
+               << (it->second.staff().empty() ? "" : " staff " + it->second.staff()) << "\n";
       }
     }
     if (t - last_ < 1.0 / 30.0) {return;}                     // 겉모습은 30 Hz면 충분
     const double dt = t - last_; last_ = t;
 
-    std::set<std::string> reaching;
-    std::map<std::string, ho::Pose> reach_target;            // 직원 → 그 로봇 (얼굴 돌릴 곳)
+    std::map<std::string, ho::Pose> staff_now;
     for (auto & [rid, rob] : robots_) {
       ho::Pose rp;
       if (!pose_of(ecm, rid, rp)) {continue;}
-      auto lookup = [&](ho::Kind k, const std::string & station) -> std::optional<ho::Pose> {
-          if (ho::by_staff(k)) {
-            ho::Pose sp;
-            if (pose_of(ecm, ho::staff_of(station), sp)) {return sp;}
-            return std::nullopt;
-          }
-          return reaching_guest(ecm, rp);
-        };
-      const ho::View v = rob.update(t, rp, lookup);
+      const ho::View v = rob.update(t, rp, [&]() {return reaching_guest(ecm, rp);});
       show(ecm, "food_" + rid, v.food, rp);
       show(ecm, "dirty_" + rid, v.dirty, rp);
       show(ecm, "food_left_" + rid, v.food_left, rp);
       show(ecm, "dirty_left_" + rid, v.dirty_left, rp);
-      const std::string s = rob.staff_reaching(t);
-      if (!s.empty()) {reaching.insert(s); reach_target[s] = rp;}
+      if (const auto sp = rob.staff_pose(t)) {staff_now[sp->first] = sp->second;}
     }
-    for (auto & [name, base] : staff_) {
-      const ig::Entity en = model(ecm, name);
-      if (en == ig::kNullEntity) {continue;}
-      if (!base) {
-        const auto p = ig::worldPose(en, ecm);
-        base = ho::Pose{p.Pos().X(), p.Pos().Y(), 0.0, p.Rot().Yaw()};
-      }
-      ho::Pose p = *base;
-      if (reaching.count(name)) {
-        p.z = reach_z_;
-        const auto & r = reach_target[name];
-        p.yaw = std::atan2(r.y - p.y, r.x - p.x);             // 그 로봇 쪽으로 돈다 (매장 직원은 원래 로봇 쪽)
-      }
+    for (const auto & [name, home] : staff_) {
+      auto it = staff_now.find(name);
+      ho::Pose p = it == staff_now.end() ? home : it->second;
+      p.z = p.z > 0.5 ? reach_z_ : 0.0;                        // 대본 z 1 = 손 뻗음 → 몸을 내린다
       set_pose(ecm, name, p);
     }
     if (!follow_robot_.empty()) {
@@ -179,7 +167,10 @@ private:
       [&](const ig::Entity &, const ig::components::Model *, const ig::components::Name * n,
           const ig::components::Pose * p) -> bool {
         const auto & q = p->Data();
-        if (q.Pos().Z() >= guest_reach_z_ || staff_.count(n->Data()) || robots_.count(n->Data())) {return true;}
+        // 숨긴 그릇 모형(z -5, 로봇 밑)·직원·로봇은 손님이 아니다 (12/5 새 눈: 숨긴 그릇이 손님으로 잡혀 손님 없이도 그릇이 옮겨짐)
+        const std::string & nm = n->Data();
+        if (q.Pos().Z() >= guest_reach_z_ || q.Pos().Z() < -0.5 || staff_.count(nm) || robots_.count(nm) ||
+          ho::starts_with(nm, "food_") || ho::starts_with(nm, "dirty_")) {return true;}
         const double d = std::hypot(q.Pos().X() - robot.x, q.Pos().Y() - robot.y);
         if (d < bd) {bd = d; best = ho::Pose{q.Pos().X(), q.Pos().Y(), 0.0, q.Rot().Yaw()};}
         return true;
@@ -224,7 +215,8 @@ private:
   std::map<std::string, ho::Robot> robots_;
   std::vector<ho::Surface> surfaces_;
   std::vector<ho::Station> stations_;
-  std::map<std::string, std::optional<ho::Pose>> staff_;     // 직원 몸 → 처음 자세
+  std::map<std::string, ho::Pose> staff_;                    // 직원 몸 → 제자리
+  std::map<std::string, ho::StaffPath> paths_;               // 정차 자리 → 직원 길
   std::map<std::string, ig::Entity> ent_;
   double reach_z_{-0.07}, guest_reach_z_{-0.05};
   std::string follow_robot_, follow_model_;

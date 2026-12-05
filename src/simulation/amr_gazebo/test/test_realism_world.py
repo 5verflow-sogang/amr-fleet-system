@@ -60,8 +60,10 @@ def test_all_items_visual_only(src, stations):
     p = plugin[0]
     assert [r.text for r in p.iter('robot')] == ROBOTS
     assert len(list(p.iter('station'))) == len(stations)
-    assert {t.text.split()[0] for t in p.iter('timing')} == set(handoff_story.TIMING)
-    assert len(list(p.iter('staff'))) == 7
+    paths = {t.text.split()[0]: t.text.split() for t in p.iter('staff_path')}
+    assert set(paths) == {f'stall_{i}' for i in range(1, 7)} | {'return_1', 'return_2'}
+    assert len(paths['stall_3']) == 6                           # 기본: 카운터 뒤 제자리에서 팔 뻗기 (점 하나)
+    assert paths['return_1'][1] == 'staff_return' and paths['return_1'][2] == '1' and len(paths['return_1']) == 10
     tops = {round(float(s.text.split()[5]), 3) for s in p.iter('surface')}
     assert {0.727, 0.9, 0.935} <= tops                          # 식탁·카운터·퇴식 선반
 
@@ -70,13 +72,36 @@ def test_staff_and_kiosk_positions(src, stations):
     staff = {n: (x, y, yaw) for n, x, y, yaw in rw.staff_poses(src)}
     x, y, yaw = staff['staff_stall_1']                          # 카운터 (-4.5, 5.0) 뒤 = 주방 쪽(+y), 카운터를 봄(-y)
     assert abs(x + 4.5) < 0.05 and abs(y - (5.0 + 0.37 + rw.STAFF_BACK_M)) < 0.05 and abs(yaw + 1.5708) < 0.05
-    x, y, yaw = staff['staff_return']                           # 선반 둘 가운데, 홀을 봄
-    assert abs(x) < 0.05 and -7.2 < y < -6.9 and abs(yaw - 1.5708) < 0.05
+    x, y, yaw = staff['staff_return']                           # 선반 둘 가운데 홀 쪽 (장면표 W7 y 약 -6.9), 홀을 봄
+    assert abs(x) < 0.05 and abs(y + 6.9) < 0.02 and abs(yaw - 1.5708) < 0.05
     for rx in (-1.15, 1.15):                                    # 퇴식 정차 자리에서 직원 몸까지 0.8 m 넘게 (돌 때 몸 모서리 0.39 m)
         assert ((rx - x) ** 2 + (-6.6 - y) ** 2) ** 0.5 > 0.8
     kiosks = {n: (x, y, z, yaw) for n, x, y, z, yaw in rw.kiosk_poses(src, stations)}
     x, y, z, yaw = kiosks['kiosk_t01']                          # t01 (-8.8, 1.7) 남쪽 끝, 상판 위, 화면은 북쪽(테이블 가운데)
     assert abs(x + 8.8) < 1e-6 and abs(y - (1.7 - 0.42)) < 1e-6 and abs(z - 0.727) < 1e-6 and abs(yaw - 1.5708) < 1e-3
+
+
+def test_staff_paths(src, stations):
+    staff = rw.staff_poses(src)
+    # 기본(12/5 10:0x 연우): 매장 직원은 카운터 뒤 제자리에서만
+    paths = rw.staff_paths(src, stations, staff)
+    name, pick, _, pts = paths['stall_3']
+    assert name == 'staff_stall_3' and pick == 0 and len(pts) == 1
+    # staffout(09:50 안): 카운터 +x 틈(x 3.0)으로 나와 로봇 옆(2.22, 4.1)에서. 모든 매장이 서로 다른 틈, 손님 통로(3.45) 위
+    out = rw.staff_paths(src, stations, staff, out=True)
+    _, pick, _, pts = out['stall_3']
+    assert pick == 0 and len(pts) == 4
+    assert abs(pts[1][0] - 3.0) < 0.01 and abs(pts[2][0] - 3.0) < 0.01 and abs(pts[2][1] - 4.454) < 0.01
+    assert abs(pts[3][0] - 2.22) < 1e-6 and abs(pts[3][1] - 4.1) < 1e-6
+    gaps = [out[f'stall_{i}'][3][1][0] for i in range(1, 7)]
+    assert len(set(gaps)) == 6 and all(g < 11.8 for g in gaps)  # 동쪽 벽 12.0 안
+    assert all(p[3][-1][1] - 0.25 > 3.45 for p in out.values() if p[0].startswith('staff_stall'))
+    # 퇴식구: 제자리 → 로봇 옆(정차 자리 x에서 0.45 m) → 선반 옆
+    name, pick, _, pts = paths['return_1']
+    assert name == 'staff_return' and pick == 1
+    assert abs(pts[1][0] + 0.45) < 1e-6 and abs(pts[1][1] + 6.75) < 1e-6
+    assert abs(pts[2][0] + 0.45) < 1e-6 and abs(pts[2][1] + 7.6) < 1e-6
+    assert abs(paths['return_2'][3][1][0] - 0.45) < 1e-6
 
 
 def test_handoff_needs_stations(src):

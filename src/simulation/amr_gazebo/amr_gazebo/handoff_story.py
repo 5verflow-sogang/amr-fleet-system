@@ -1,12 +1,14 @@
 """음식·빈 그릇 주고받기의 사람 쪽 (realism handoff). rclpy를 import하지 않는다 (단위 테스트용).
 
 계약: ~/Downloads/시연이야기_1205/계약_주고받기.md (12/5 총괄). 누가 무엇을 하나는 로봇이 선 정차 자리와 판 단계로 정한다:
-  매장 stall_N    loading   직원이 카운터의 음식을 들어 쟁반에 올리고 '출발'          by staff
-  테이블 tNN      unloading 앉아 있던 손님이 일어나 음식을 꺼내 식탁에 놓고 '받았어요'  by guest
-  테이블 tNN      loading   손님이 일어나 빈 그릇을 쟁반에 올리고 '보내기'            by guest
-  퇴식구 return_N unloading 퇴식구 직원이 빈 그릇을 선반에 내림                      by staff
-시각표 TIMING은 여기 하나다: dynamic_obstacles_node(손님 몸·/fleet/handoff_done)와 fleet_handoff_system 플러그인
-(그릇·직원 몸, realism_world가 SDF로 넘김)이 같은 값을 쓴다 — 두 곳이 같은 /fleet/task_status 사건에서 따로 시각을 잰다.
+  매장 stall_N    loading   매장 직원이 음식을 쟁반에 올리고 '출발'                       by staff
+  테이블 tNN      unloading 앉아 있던 손님이 일어나 한 걸음 와서 음식을 식탁에 옮기고 앉음   by guest
+  테이블 tNN      loading   같은 동작으로 빈 그릇을 쟁반에 올리고 '보내기'                 by guest
+  퇴식구 return_N unloading 퇴식구 직원이 로봇 옆으로 와 빈 그릇을 선반에 넣음            by staff
+걸리는 시간 d(단계 시작부터 '받았어요/출발'까지)는 계약 범위 RANGES 안에서 task_id·phase 해시(FNV-1a)로 고른다 —
+fleet_handoff_system 플러그인(그릇·직원 몸, include/amr_gazebo/handoff.hpp)이 같은 해시로 같은 값을 얻는다. 사람 동작(대본) 길이는
+정해져 있고 나머지(d − 대본)는 사람이 로봇을 알아채기까지 늦음으로 대본 앞에 둔다. 이 노드는 d에 handoff_done을 낸다.
+손님 몸 시각표 GUEST는 handoff.hpp kG*와 같다 (test_handoff_story가 맞춰 본다).
 손님이 없으면(그 테이블에 앉은 손님 없음) 아무도 안 받는다: handoff_done을 내지 않는다 → 로봇(handoff_confirm)이
 handoff_timeout_s 뒤 직원 호출 길로 간다 (현실과 같다).
 """
@@ -17,19 +19,43 @@ import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-# (reach_on, reach_off, move_start, move_s, done) [s, 단계 시작부터]. 계약 출발값 범위 안:
-#   매장 싣기 8~15 s, 테이블 꺼내기 6~12 s, 테이블 올리기 8~20 s, 퇴식구 내리기 8~15 s.
-#   손님은 앉아 있다 일어나(stand_up 1.2 s) 손을 뻗는다(reach_in 1.2 s) → 그릇은 3 s 넘어서 움직인다.
-TIMING: Dict[str, Tuple[float, float, float, float, float]] = {
-    'stall_load': (1.0, 6.5, 3.0, 2.5, 9.0),
-    'table_unload': (0.5, 6.0, 3.2, 2.0, 8.0),
-    'table_load': (0.5, 7.0, 3.4, 2.5, 10.0),
-    'return_unload': (1.0, 6.5, 3.0, 2.5, 8.0),
+# 계약 범위 [s] (12/5 09:50 총괄 확정) — handoff.hpp range_of와 같다
+RANGES: Dict[str, Tuple[float, float]] = {
+    'stall_load': (10.0, 16.0),
+    'table_unload': (8.0, 12.0),
+    'table_load': (12.0, 20.0),
+    'return_unload': (8.0, 14.0),
 }
+# 손님 대본 [s, 대본 시작부터] — handoff.hpp kG*와 같다.
+#   0 일어섬(stand_up) → step_out 로봇 쪽 한 걸음 → dip 손 뻗기(몸을 내림, reach_in) → 그릇 x1~x3 → undip(reach_out)
+#   → step_back 의자로 → done '받았어요/보내기' · 앉기 시작 → end 평소대로
+GUEST = {'step_out': (1.4, 2.2), 'dip': 2.3, 'x1': 3.7, 'x2': 4.4, 'x3': 5.1, 'undip': 5.2,
+         'step_back': (6.6, 7.4), 'done': 7.8, 'end': 8.9}
 STATION_R = 0.6          # 로봇이 정차 자리 이만큼 안이면 거기 선 것 (handoff.hpp kStationR)
 TABLE_BACK_M = 1.2       # 4인 테이블 가운데 = 정차 자리에서 로봇이 보는 쪽으로 1.2 m (stations_restaurant.yaml 근거)
 TABLE_SEAT_R = 1.0       # 테이블 가운데에서 이 안에 앉은 손님이 그 테이블 손님
 GUEST_REACH_DIP_M = 0.07  # 손 뻗는 손님 몸을 이만큼 내린다 (amr_guest_actor reach_z -0.05 아래)
+GUEST_SEATED_DIP_M = 0.03  # 앉은 손님 몸 (dynamic_obstacles_node seated_dip)
+# 주고받기 중 몸 높이는 빨리 바꾼다: 0 ↔ -0.07을 천천히(최고 0.3 m/s, 이득 2) 가면 앉기 띠(-0.015~-0.05)에 약 0.5 s 머물러
+# actor가 앉아 버린다 (고르기 0.2 s보다 김, 12/5 새 눈). 이득 30·최고 1.5 m/s면 띠를 0.05 s 안에 지난다
+HANDOFF_Z_GAIN = 30.0
+HANDOFF_Z_MAX_V = 1.5
+STEP_M = 0.45            # 의자에서 로봇 쪽 한 걸음 (의자 → 로봇 앞면 약 0.88 m, 장면표 W5)
+RETURN_S = 2.5           # 거둔 손님이 의자로 돌아가 앉는 시간 (한 걸음 0.45 m + 앉기)
+STEP_KEEP_M = 0.62       # 한 걸음 뒤 로봇 가운데까지 최소 (로봇 반길이 0.28 + 0.34)
+
+
+def unit_hash(s: str) -> float:
+    """FNV-1a 32비트 → [0, 1) (handoff.hpp unit_hash와 같다)"""
+    h = 2166136261
+    for b in s.encode('utf-8'):
+        h = ((h ^ b) * 16777619) & 0xffffffff
+    return h / 4294967296.0
+
+
+def duration(kind: str, task: str, phase: str) -> float:
+    lo, hi = RANGES[kind]
+    return lo + unit_hash(f'{task}/{phase}') * (hi - lo)
 
 
 def kind_of(station: str, phase: str) -> Optional[str]:
@@ -69,10 +95,18 @@ class Handoff:
     kind: str
     t0: float
     guest: Optional[str] = None       # 손님 동작이면 그 손님 id (없으면 아무도 안 받음)
+    seat: Tuple[float, float] = (0.0, 0.0)   # 그 손님이 앉아 있던 자리
     done_sent: bool = False
 
+    def duration(self) -> float:
+        return duration(self.kind, self.task, self.phase)
+
     def done_at(self) -> float:
-        return self.t0 + TIMING[self.kind][4]
+        return self.t0 + self.duration()
+
+    def start(self) -> float:
+        """사람 대본 시작 (손님: d − GUEST done만큼 늦게)"""
+        return self.t0 + max(0.0, self.duration() - GUEST['done'])
 
     def message(self) -> str:
         return json.dumps({'robot_id': self.robot, 'task_id': self.task, 'phase': self.phase,
@@ -85,6 +119,8 @@ class Story:
     """로봇 판 사건 → 사람 동작. stations: 이름 → (x, y, yaw)"""
     stations: Dict[str, Tuple[float, float, float]]
     active: Dict[str, Handoff] = field(default_factory=dict)      # 로봇 → 지금 주고받기
+    returning: Dict[str, Tuple[Tuple[float, float], float, Tuple[float, float]]] = field(default_factory=dict)
+    # 손님 → (의자, 끝 시각, 볼 점): 로봇이 받기 전에 떠나 동작을 거둔 손님이 의자로 돌아가 앉는다
     _last: Dict[str, Tuple[str, int, str]] = field(default_factory=dict)
 
     def on_status(self, robot: str, task: str, state: int, phase: str, t: float,
@@ -97,6 +133,9 @@ class Story:
         cur = self.active.get(robot)
         if cur is not None and not (state == 1 and phase == cur.phase and task == cur.task):
             del self.active[robot]          # 로봇이 떠남: 사람은 동작을 거둔다 (done은 안 낸다)
+            if cur.guest and cur.start() <= t < cur.start() + GUEST['end']:
+                # 일어나 있던 손님은 의자로 돌아가 앉는다 (12/5 새 눈: 그 자리에 0.45 m 앞에 앉아 버림)
+                self.returning[cur.guest] = (cur.seat, t + RETURN_S, table_center(self.stations[cur.station]))
         if state != 1 or phase not in ('loading', 'unloading'):
             return None, ''
         station = station_at(self.stations, *robot_xy)
@@ -112,19 +151,46 @@ class Story:
                     if seated and math.hypot(gx - cx, gy - cy) < TABLE_SEAT_R]
             if near:
                 h.guest = min(near)[1]
+                h.seat = guests[h.guest][:2]
             else:
                 note = f'{robot} {phase} @ {station}: 그 테이블에 앉은 손님이 없다 — 아무도 안 받는다 (handoff_done 안 냄)'
         self.active[robot] = h
         return h, note
 
-    def guest_reaching(self, guest: str, t: float) -> Optional[Tuple[float, float]]:
-        """그 손님이 지금 손을 뻗어야 하면 바라볼 로봇 쪽 점 (정차 자리), 아니면 None"""
+    def guest_plan(self, guest: str, t: float) -> Optional[Tuple[Optional[Tuple[float, float]], Tuple[float, float], float]]:
+        """그 손님이 주고받기 중이면 (가야 할 자리 또는 None = 제자리, 바라볼 점, 몸 높이 목표), 아니면 None.
+        늦음 동안은 앉은 채 로봇을 본다."""
+        back = self.returning.get(guest)
+        if back is not None:
+            seat, until, look = back
+            if t >= until:
+                del self.returning[guest]
+            else:
+                return seat, look, (0.0 if until - t > 1.0 else -GUEST_SEATED_DIP_M)
         for h in self.active.values():
-            if h.guest == guest:
-                on, off = TIMING[h.kind][0], TIMING[h.kind][1]
-                if h.t0 + on <= t < h.t0 + off:
-                    sx, sy, _ = self.stations[h.station]
-                    return sx, sy
+            if h.guest != guest:
+                continue
+            el = t - h.start()
+            if t < h.t0 or el >= GUEST['end']:
+                return None
+            sx, sy, _ = self.stations[h.station]
+            seat = h.seat
+            d = math.hypot(sx - seat[0], sy - seat[1]) or 1.0
+            step = max(0.0, min(STEP_M, d - STEP_KEEP_M))
+            out = (seat[0] + (sx - seat[0]) / d * step, seat[1] + (sy - seat[1]) / d * step)
+            if el < 0.0:
+                return None, (sx, sy), -GUEST_SEATED_DIP_M
+            if el < GUEST['step_out'][0]:
+                return seat, (sx, sy), 0.0
+            if el < GUEST['dip']:
+                return out, (sx, sy), 0.0
+            if el < GUEST['undip']:
+                return out, (sx, sy), -GUEST_REACH_DIP_M
+            if el < GUEST['step_back'][0]:
+                return out, (sx, sy), 0.0
+            if el < GUEST['done']:
+                return seat, (2 * seat[0] - sx, 2 * seat[1] - sy), 0.0
+            return seat, table_center(self.stations[h.station]), -GUEST_SEATED_DIP_M   # 앉으며 식탁 쪽으로
         return None
 
     def due(self, t: float) -> List[Handoff]:
