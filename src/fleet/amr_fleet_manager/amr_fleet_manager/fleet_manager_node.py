@@ -11,6 +11,7 @@ charging.policy=opportunity(수시 충전, 푸드코트 프로필)면 일반 업
 from __future__ import annotations
 
 import fnmatch
+import json
 import math
 import os
 import uuid
@@ -270,6 +271,7 @@ class FleetManager(Node):
         self._demand_logged = None
         # 로봇별 마지막 TaskStatus.phase (대치 판정: 도킹·적재 중인 로봇은 멈춰 있는 게 정상이라 뺀다)
         self._phase: dict[str, str] = {}
+        self._phase_at: dict[str, float] = {}     # 로봇 → 지금 단계에 들어간 시각 (사람 신호 기다린 시간)
         # 로봇 정지 이유 (/<로봇>/stop_reason, 탈출 노드가 바뀌면 + 1 Hz, transient_local). 로봇 → (이유, 받은 시각, 그 대기 시작)
         # 대기(WAIT_*)인 동안은 안 움직이는 로봇 판정(stall_s)에서 뺀다. 오래된 값(stale_s)·너무 긴 대기(wait_cap_s)는 안 뺀다:
         # 비키지 않는 손님 앞에서 끝없이 기다리는 로봇은 결국 서버가 넘긴다 (설계 U13 '같은 이유 120 s')
@@ -335,6 +337,8 @@ class FleetManager(Node):
             self.create_timer(1.0, self._check_exceptions)
             # 직원 확인 (data = 로봇 이름): 붙잡아 둔 실은 작업을 새 번호로 한 번 다시 낸다
             self.create_subscription(String, '/fleet/staff_ack', self._on_staff_ack, 10)
+            # 사람 신호를 기다리다 직원을 부른 로봇을 직원이 확인하면 = 직원이 와서 싣기·내리기를 끝냈다 (amr_bt handoff_confirm)
+            self._handoff_pub = self.create_publisher(String, '/fleet/handoff_done', qos)
             c = self._exceptions.config
             self.get_logger().info(
                 f'예외 관리 켬: {c.still_m:g} m 안 {c.still_s:g} s → 막힘, {c.decide_s:g} s 판단(빈 로봇 넘기기·짐 실은 로봇 '
@@ -466,9 +470,12 @@ class FleetManager(Node):
 
     def _on_status(self, msg: TaskStatus):
         if msg.state == TaskStatus.STATE_IN_PROGRESS:
+            if self._phase.get(msg.robot_id) != msg.phase:
+                self._phase_at[msg.robot_id] = self._now_sec()
             self._phase[msg.robot_id] = msg.phase
         else:
             self._phase.pop(msg.robot_id, None)
+            self._phase_at.pop(msg.robot_id, None)
         task = self._dispatcher.tasks.get(msg.task_id)
         before = task.assignee if task is not None else ''
         # 수락 시각. 비어 있으면 보고 시각으로 본다 (TaskStatus.msg)
@@ -476,6 +483,15 @@ class FleetManager(Node):
         interrupting = msg.task_id in self._dispatcher.interrupting()
         if not self._dispatcher.on_status(msg.task_id, msg.robot_id, msg.state, msg.error.code,
                                           start, self._now_sec(), phase=msg.phase):
+            return
+        if (msg.state == TaskStatus.STATE_IN_PROGRESS and msg.error.code == ErrorInfo.TASK_TIMEOUT
+                and msg.phase in ('loading', 'unloading')):
+            # 로봇이 사람 신호(싣기·내리기 끝)를 오래 못 받음 (amr_bt handoff_confirm): 직원 호출 한 번, 로봇은 계속 기다린다
+            self.get_logger().warn(f'{msg.robot_id} {msg.task_id} {msg.phase}: 사람 신호 없음 ({msg.error.message})')
+            if self._exceptions is not None:
+                self._run_exceptions(self._exceptions.on_handoff_timeout(
+                    self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, msg.phase,
+                    self._now_sec() - self._phase_at.get(msg.robot_id, self._now_sec())))
             return
         if interrupting and msg.state == TaskStatus.STATE_FAILED and msg.error.code == ErrorInfo.ASSIGN_CANCELED:
             self.get_logger().warn(
@@ -592,7 +608,22 @@ class FleetManager(Node):
             self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
             return
         self._adopt_hold(robot_id)
+        self._release_handoff(robot_id)
         self._run_exceptions(self._exceptions.staff_ack(self._now_sec(), self._snapshot(robot_id)))
+
+    def _release_handoff(self, robot_id: str):
+        """싣기·내리기에서 사람 신호를 못 받아 직원을 부른 로봇을 직원이 확인했다: 직원이 끝낸 것으로 신호를 낸다.
+        월드 직원이 없는 매장·퇴식구에서도 로봇이 영영 서 있지 않게 (부르지 않은 단계는 건드리지 않는다)."""
+        task_id = self._dispatcher.robots[robot_id].task_id
+        phase = self._phase.get(robot_id, '')
+        if not task_id or phase not in ('loading', 'unloading') or not self._exceptions.handoff_called(task_id, phase):
+            return
+        task = self._dispatcher.tasks.get(task_id)
+        payload = getattr(task, 'payload', None)
+        station = getattr(payload, 'pickup_station_id' if phase == 'loading' else 'dropoff_station_id', '') or ''
+        self._handoff_pub.publish(String(data=json.dumps(
+            {'robot_id': robot_id, 'task_id': task_id, 'phase': phase, 'by': 'staff', 'station': station})))
+        self.get_logger().info(f'직원 확인: {robot_id} {task_id} {phase}를 직원이 끝냄 → /fleet/handoff_done')
 
     def _check_exceptions(self):
         now = self._now_sec()

@@ -1,0 +1,30 @@
+# 테이블 키오스크 장면 (12/5): 손님 요청 → 키오스크 노드 → 관제 배정 → 로봇 배달 → 키오스크 화면 완료.
+#   tools/harness/docker_run.sh kiosk_smoke -n 3
+# 시연 설정 그대로(demo_restaurant: 식당 월드, 서빙 로봇 5대, Nav2 MPPI, 추적·안전, 일과 손님 10명, amcl)에 작업만 키오스크가 낸다.
+# 장면 스크립트 자리에 kiosk_scene.py를 넣는다 - 키오스크 노드를 띄우고 손님처럼 /kiosk/requests를 보낸다 (tasks/kiosk_smoke.yaml).
+# 판정: run_dir/scene.json verdict.pass (주문·회수 품목이 모두 키오스크 화면에서 done)
+# 영상은 끈다 (판정만, 카메라 없으면 RTF가 2배 넘게 오른다 - demo_restaurant record_video 주석)
+name: kiosk_smoke
+extends: demo_restaurant
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
+packages: amr_bringup
+timeout_s: 5400
+params:
+  task_generator: "false"
+  scene_script: python3 /repo/tools/harness/kiosk_scene.py
+  scene_file: kiosk_smoke.yaml
+  record_video: "false"
+  # 한식·카페가 같은 테이블이라 차례로 간다 + 회수 1건. 맥 RTF 약 0.27에서 실제 약 19분
+  duration_s: 300
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리(#394)는 관제 기본값(= 4시간 운용 restaurant_soak)으로 켠다. demo_restaurant는 옛 장면
+  # 배치 때문에 끄는데, 끄면 한식을 내린 1호가 5번 테이블 정차 자리에 그대로 서서 카페를 실은 3호가 0.8 m 앞에서 끝까지 못 들어간다
+  # (12/5 끈 채 3판 모두: 카페 '오는 중'에서 멈춤, 1호 (3.27, 2.95) 그대로). 한 테이블 여러 매장 주문은 같은 자리에 로봇이 차례로 온다
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
+# 정리: demo_restaurant 정리 + 장면이 강제로 죽었을 때 남은 키오스크 노드 (다음 반복에 노드가 둘이면 요청 하나가 주문 둘이 된다).
+# extends는 params만 합치므로 정리 목록 전체를 다시 적는다
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[c]pu_monitor.py" || true
+  - pkill -9 -f "[t]able_kiosk" || true

@@ -38,6 +38,12 @@
     stub_dock_s: 1.0                   # 자리채움 도킹 시간 [s]
     # 싣기·내리기 시간 [s] (도킹 뒤 가상 적재·하역 이벤트)
     dwell_s: 2.0
+    # 사람과 주고받기: 켜면 loading·unloading에서 시간 대신 /fleet/handoff_done(이 로봇·작업·단계)을 기다리고
+    # 받은 뒤 handoff_leave_s 있다 떠난다. handoff_timeout_s(0 = 끔) 넘으면 직원 호출을 한 번 알리고 계속 기다린다.
+    # 끄면(기본) dwell_s만 흘린다 - 사람 신호를 내는 쪽(월드 직원·손님, 키오스크 화면)이 있는 판에서만 켠다
+    handoff_confirm: false
+    handoff_timeout_s: 60.0
+    handoff_leave_s: 2.0
 
     # ---- MoveTo 규칙 ----
     # 멈춘 시간을 뺀 이동 시간 상한 [s] → NAV_TIMEOUT

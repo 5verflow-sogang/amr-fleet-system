@@ -1,0 +1,27 @@
+# 테이블 키오스크 + 사람과 주고받기 켬 (12/5). 끔(지금 그대로) = kiosk_smoke, 켬 = 이 시나리오. 요청은 같다.
+#   tools/harness/docker_run.sh kiosk_handoff -n 3
+# 로봇: amr_bt handoff_confirm 켬 (bt_params amr_bt_handoff.yaml) - 싣기·내리기에서 사람 신호를 기다린다.
+# 사람: kiosk_scene.py가 가짜 직원(매장·퇴식구)과 손님(키오스크 버튼)을 맡는다 (tasks/kiosk_handoff.yaml handoff).
+# 판정: scene.json verdict.pass (품목 모두 done, 단계 뒤로 감 0, 신호 전 떠남 0). 확인: rosbag /fleet/task_status 단계 바뀐 시각과
+#   scene.json handoffs의 신호 시각(signal_at)·떠난 시각(left_at)
+name: kiosk_handoff
+extends: demo_restaurant
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
+packages: amr_bringup
+timeout_s: 6000
+params:
+  task_generator: "false"
+  scene_script: python3 /repo/tools/harness/kiosk_scene.py
+  scene_file: kiosk_handoff.yaml
+  record_video: "false"
+  # 끔(300 s)보다 사람 몫(품목마다 약 20~30 s)과 조리만큼 길게
+  duration_s: 420
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
+  bt_params: amr_bt_handoff.yaml
+# extends는 params만 합치므로 정리 목록 전체를 다시 적는다 (kiosk_smoke와 같다)
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[c]pu_monitor.py" || true
+  - pkill -9 -f "[t]able_kiosk" || true

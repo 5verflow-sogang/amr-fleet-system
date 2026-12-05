@@ -15,6 +15,7 @@
 | `fleet_metrics` | rosbag → `fleet_latency.csv`, `response_time.csv` (하네스가 실행마다 부른다) |
 | `task_generator` | 작업 생성기. 시나리오(seed로 재현) 또는 JSON Task 파일의 일정대로 작업을 요청한다 |
 | `congestion` | 혼잡도 노드 (식당 시연). 손님 정답 위치로 구역별 혼잡도와 Nav2 costmap 마스크를 낸다 |
+| `table_kiosk` | 테이블 키오스크 (식당 전체에 하나). 손님 테이블 화면([dashboard/kiosk.html](../../../dashboard/kiosk.html))의 주문·회수·직원 호출을 작업으로 내고 테이블별 진행을 방송한다 |
 
 ## 제공 인터페이스
 
@@ -52,6 +53,31 @@
 | 종류 | 이름 | 타입 | 설명 |
 | --- | --- | --- | --- |
 | Publish | `/fleet/task_requests` | `amr_msgs/msg/Task` | 일정의 `at_s`마다 1건. 자세는 map 좌표, `created_time`은 발행 시각 |
+
+### `table_kiosk`
+
+| 종류 | 이름 | 타입 | 설명 |
+| --- | --- | --- | --- |
+| Subscribe | `/kiosk/requests` | `std_msgs/msg/String` | 손님 요청 JSON `{"request_id", "table": "t05", "kind": "order"\|"collect"\|"staff"\|"handoff", "stalls": ["stall_1"], "task_id"}` (`task_id`는 handoff만) |
+| Subscribe | `/kiosk/staff_ack` | `std_msgs/msg/String` | `{"table": "t05"}` 직원이 호출을 끈다 |
+| Subscribe | `/fleet/task_table`, `/fleet/task_status` | | 키오스크 작업의 담당 로봇·단계 |
+| Publish | `/fleet/task_requests` | `amr_msgs/msg/Task` | 주문은 매장마다 배달 1건(매장 → 테이블, priority 100), 회수는 테이블 → 가까운 퇴식구(TYPE_COLLECT, 200). `task_id` = `kiosk_<테이블>_<주문>_<매장\|collect>` |
+| Publish | `/fleet/handoff_done` | `std_msgs/msg/String` | 손님이 '받았어요'(배달, 테이블 `unloading`)·'보내기'(회수, 테이블 `loading`)를 누름 `{"robot_id", "task_id", "phase", "by": "guest", "station": 테이블}`. 로봇 amr_bt `handoff_confirm`이 이 신호를 받고 떠난다 |
+| Publish | `/kiosk/status` | `std_msgs/msg/String` | 1 s마다·요청마다, TRANSIENT_LOCAL. 테이블별 주문·품목 단계(`cooking`·`received`·`assigned`·`loading`·`coming`·`arrived`·`done`·`failed`)·담당 로봇·손님 차례(`handoff`: `waiting`·`sent`)·조리 끝 시각(`ready_at`), 직원 호출, 최근 요청 결과(`accepted`·`duplicate`·`invalid`·`server_unavailable`) |
+
+요청·상태가 JSON 문자열인 까닭: 화면이 rosbridge로 바로 주고받고, 요청 꼴이 바뀌어도 `amr_msgs`를 다시 빌드하지 않게 한다.
+같은 `request_id`(두 번 눌림)는 작업을 다시 내지 않는다. 진행 중인 회수가 있는 테이블의 회수는 새로 내지 않는다.
+관제 서버가 `/fleet/task_requests`를 구독하기 전 주문은 `server_unavailable`로 돌려준다(작업 생성기와 같은 확인).
+조리: 주문 뒤 `cook_s`(설정 0 = 시뮬레이션에는 조리 없음(12/5 K6), launch 인자 `cook_s`로 덮음) 동안 '조리 중'이고 그 뒤에 배달 작업을 낸다 - 로봇이 매장 앞에서
+조리를 기다리며 통로를 막지 않게. 회수는 조리가 없다. 조리 중인 품목은 노드 기억에만 있어 노드가 다시 뜨면 잃는다.
+손님 주고받기(handoff)는 로봇이 그 테이블에서 손님 차례일 때만 받는다(아니면 `invalid`). 담당 로봇이 바뀌면 다시 눌러야 한다.
+노드가 다시 떠도 작업표의 `kiosk_` 작업으로 테이블별 주문을 되살린다. 설정은 [config/kiosk_restaurant.yaml](config/kiosk_restaurant.yaml)(테이블·매장 이름·우선순위).
+
+```bash
+ros2 launch amr_fleet_manager table_kiosk.launch.py use_sim_time:=true   # 식당 기본값 (map = world)
+tools/harness/docker_run.sh kiosk_smoke -n 3                              # Gazebo 장면: 손님 요청 → 배달 완료 (scene.json verdict)
+tools/harness/docker_run.sh kiosk_handoff -n 3                            # 같은 요청 + 로봇 handoff_confirm 켬 + 가짜 직원·손님 신호
+```
 
 ### `congestion`
 

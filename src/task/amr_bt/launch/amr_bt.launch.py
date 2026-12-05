@@ -30,16 +30,16 @@ def _bt(context):
     if relayed:
         overrides['server_topic_prefix'] = 'fleet'
     # amr_bt.yaml 위에 얹을 설정 (배터리 실험 등). 상대 이름이면 amr_bt config/
-    extra = LaunchConfiguration('params_file').perform(context)
-    if extra and not os.path.isabs(extra):
-        extra = os.path.join(get_package_share_directory('amr_bt'), 'config', extra)
+    # 쉼표로 여럿이면 차례로 얹는다 (예: amr_bt_battery_demo_s3.yaml,amr_bt_handoff.yaml)
+    extras = [os.path.join(get_package_share_directory('amr_bt'), 'config', e) if not os.path.isabs(e) else e
+              for e in (x.strip() for x in LaunchConfiguration('params_file').perform(context).split(',')) if e]
     return [
         Node(
             package='amr_bt',
             executable='amr_bt_node',
             name='amr_bt',
             namespace=ns,
-            parameters=[config, *([extra] if extra else []), overrides],
+            parameters=[config, *extras, overrides],
             # 4시간 운용 중 죽으면 다시 띄운다 (12/3 생존 감시). 새 BT는 맡았던 작업을 모르고 IDLE로 보고하므로 관제 서버가
             # 주인 잃은 작업으로 회수해 다시 맡긴다 (fleet_manager assignment.orphan_timeout_s). 배터리 값은 처음 값부터 다시
             # 센다 (시뮬레이션 배터리 모델이 BT 안에 있다: 남은 위험)

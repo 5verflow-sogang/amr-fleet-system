@@ -776,3 +776,45 @@ def test_short_disconnection_inside_the_window_is_not_counted():
     run(m, 0.0, 40.0, task_id='', fault=True)
     run(m, 60.0, 70.0, task_id='', fault=True)          # 20 s 끊겼다 돌아옴
     assert m.fault_s('amr_01', 70.0) == pytest.approx(50.0)
+
+
+# ---- 사람 신호 기다림 (amr_bt handoff_confirm): 로봇이 싣기·내리기에서 오래 못 받으면 직원 호출 한 번 ----
+
+def test_handoff_timeout_calls_staff_once_per_task_and_phase_without_an_episode():
+    m = ExceptionManager(ON)
+    at_table = snap(xy=(3.0, 3.0), task_id='kiosk_t05_x_stall_1', moving_phase=False, loaded=True)
+    out = m.on_handoff_timeout(100.0, at_table, 'kiosk_t05_x_stall_1', 'unloading', 60.0)
+    assert [(a.event, a.action, a.detail) for a in out] == [(STAFF_CALL, CALL, 'handoff_timeout_unloading')]
+    assert out[0].numbers['elapsed_s'] == 60.0 and m.staff_calls == 1
+    assert m.on_handoff_timeout(110.0, at_table, 'kiosk_t05_x_stall_1', 'unloading', 70.0) == []
+    # 서 있는 게 정상인 단계라 막힘 에피소드를 열지 않는다 (60 s 막힘 호출이 겹쳐 두 번 부르지 않는다)
+    assert run(m, 101.0, 200.0, xy=(3.0, 3.0), task_id='kiosk_t05_x_stall_1', moving_phase=False, loaded=True) == []
+    assert m.staff_calls == 1
+
+
+def test_handoff_timeout_does_nothing_when_exception_manager_is_off():
+    m = ExceptionManager(ExceptionConfig())
+    assert m.on_handoff_timeout(100.0, snap(moving_phase=False), 't1', 'loading', 60.0) == []
+    assert m.staff_calls == 0
+
+
+def test_handoff_call_at_pickup_and_dropoff_are_separate_and_reset_when_the_task_ends():
+    m = ExceptionManager(ON)
+    assert len(m.on_handoff_timeout(10.0, snap(xy=(0.0, 0.0), moving_phase=False), 't1', 'loading', 60.0)) == 1
+    # 테이블(10 m 떨어짐)에서 또 못 받음: 다른 기다림이라 또 부른다
+    assert len(m.on_handoff_timeout(90.0, snap(xy=(10.0, 0.0), moving_phase=False), 't1', 'unloading', 60.0)) == 1
+    m.task_done('t1')
+    m.staff_ack(95.0, snap(xy=(10.0, 0.0), moving_phase=False))
+    assert len(m.on_handoff_timeout(200.0, snap(xy=(10.0, 0.0), moving_phase=False), 't1', 'unloading', 60.0)) == 1
+    assert m.staff_calls == 3
+
+
+def test_handoff_call_is_not_swallowed_by_an_earlier_stuck_call_at_the_same_spot():
+    m = ExceptionManager(ON)
+    # 테이블 바로 앞에서 막혀 60 s 직원 호출 (직원 확인 없음)
+    run(m, 0.0, 70.0, xy=(3.0, 3.0), task_id='t1')
+    assert m.staff_calls == 1
+    # 같은 자리에서 내리기 신호를 못 받음: 다른 일이라 또 부른다 (직원이 '음식을 기다린다'를 알게)
+    out = m.on_handoff_timeout(140.0, snap(xy=(3.0, 3.0), moving_phase=False), 't1', 'unloading', 60.0)
+    assert [a.detail for a in out] == ['handoff_timeout_unloading'] and m.staff_calls == 2
+    assert m.handoff_called('t1', 'unloading') and not m.handoff_called('t1', 'loading')
