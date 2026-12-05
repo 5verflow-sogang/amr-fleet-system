@@ -56,6 +56,33 @@ RESTAURANT_VX_STD = 0.3
 # 전부 비용 0이라 planner가 그 띠의 아무 끝으로 경로를 붙였다(11/30 1-2 켬: 의자 몇 cm 옆에서 105 s 정지). 0.85면 통로
 # 반폭(0.825)까지 비용이 남아 가운데가 가장 싸다. 층 순서: 전역 팽창 0.85 > MPPI 몸 여유 e+s 0.10 > 안전선 s 0.05
 RESTAURANT_GLOBAL_INFLATION_RADIUS = 0.85
+# 식당 전역 costmap의 다른 로봇 (FleetPeerLayer, 12/5): "비켜 줄 로봇인가, 머무를 로봇인가"를 상태로 본다.
+# CHARGING·ERROR·ESTOP은 곧바로 벽, IDLE은 IDLE_STILL_S 넘게 제자리면 벽, 작업 중(BUSY: 움직임·WAIT_ROBOT·WAIT_GUEST·
+# 싣기·내리기)은 아래 비용으로 그린다 (MIN_STILL_S 대비 전까지). 지나가는 로봇을 벽으로 그리면 NavFn이 먼 길로 바꿨다가 그 로봇이 빠지면 되돌아와, 매장에서
+# 싣고 떠나는 로봇이 제자리 U턴을 두 번 했다 (GCP 이야기 판: 8.3 → 14.3 → 9.8 m, stall_4 5.4 → 11.1 → 6.2 → 13.5 → 4.8 m).
+# 시간 문턱만으로는 고칠 수 없었다: 2 s는 양보하며 기어가는 로봇이, 8 s는 마주 서서 기다리는 로봇이 관제 대치 해소(10 s)·양보
+# (8 s)보다 먼저 벽이 되어 뒤집혔다 (맥 pick1 36.6 s 14.3 m → 39.8 s 8.9 m → 49.9 s 14.7 m). 어떤 시간이든 기다림이 그보다
+# 길면 다시 뒤집힌다.
+RESTAURANT_GLOBAL_PEER_STAY_BY_MODE = True
+# 위 상태 기준은 스위치로만 켠다 (launch fleet_peer_mode): wall = 다른 로봇을 모두 곧바로 벽(기본, 12/5 앞과 같음), state = 위 규칙.
+# 기본이 wall인 까닭 (12/5 맥 장면, 움직이는 로봇 모두 BUSY): state는 경로 뒤집힘을 없앴지만 작업 중인 두 대가 마주치면 서로를
+# 비용 200으로만 봐 18~31 s 함께 서 있다가 관제 대치 해소·30 s 대비로 풀렸다 (pick1 30.6·pick2 17.8·aisle1 28.8 s).
+# 같은 SHA에서 켬/끔 ×3(장면·30분 운용)으로 작업당 정지 시간을 재고 정한다
+FLEET_PEER_MODES = ('state', 'wall')
+# BUSY인데 이만큼 [s] 제자리(아래 반경 안)면 벽 (대비): 관제 대치 해소 한 번(still_s 10 + 비키기 약 4 + 서 있기 8 ≈ 22 s)이 끝난 뒤,
+# 직원 호출(60 s)보다 충분히 먼저 — 대치 해소로도 안 풀린 로봇은 머무를 로봇으로 보고 돌아갈 길을 찾는다. 60 s면 싣는 중·WAIT_GUEST
+# 로봇 뒤에서 직원 호출과 겹쳐 한 작업에 호출이 하나 더 붙을 수 있었다 (12/5 총괄 검토)
+RESTAURANT_GLOBAL_PEER_MIN_STILL_S = 30.0
+# IDLE 로봇은 이만큼 [s] 제자리면 벽: 관제 배달 뒤 복귀(idle_return_s 10 s)보다 길게. 배달을 끝내고 테이블 앞에서 잠깐 IDLE인
+# 로봇을 곧바로 벽으로 그리면 10 s 뒤 복귀(BUSY)로 비용 200이 되어 지나가는 로봇 경로가 벽→먼 길→원래 길로 뒤집힌다
+RESTAURANT_GLOBAL_PEER_IDLE_STILL_S = 15.0
+# 제자리 반경 [m]: 대치 양보 거리(zone_client yield_distance_m 0.6)보다 크게. 0.10이면 양보로 0.6 m 물릴 때마다 제자리 시각이
+# 새로 잡혀 대비 문턱이 영영 안 왔다 (한 대 폭 통로에서 BUSY 둘이 번갈아 비키는 고리). 1 m를 30 s 넘게 못 벗어나면 막힌 것으로 본다
+RESTAURANT_GLOBAL_PEER_STILL_RADIUS_M = 1.0
+# 벽이 아닌 로봇 칸 비용 (254 아래). 빼 버리면(0) 좁은 틈에서 마주 오는 로봇을 전역이 못 봐 더 나빴다 (맥 장면 pick1: 경로/직선
+# 2.46, 추가 회전 3번). NavFn 칸 비용 = 50 + 0.8 × 비용이라 200이면 보통 칸의 4.2배: 몸(약 0.77 m)을 지나는 값 ≈ 2.4 m 더 가기.
+# 2.4 m 안쪽으로 돌 수 있으면 돌고, 그보다 먼 길로는 뒤집지 않는다
+RESTAURANT_GLOBAL_PEER_MOVING_COST = 200
 # 안전 노드 진행 경로 판정 값 (amr_safety safety.yaml·safety_restaurant.yaml과 같은 값, test_nav2_profile이 맞는지 본다).
 # 앞 띠 d(v) = |v|·t + v²/(2a) + s의 최소 [m], 내다보는 시간 t + |v|/(2a)의 최소 [s](제자리 회전),
 # 진행 경로로 멈춰 있을 때 띠에 더하는 여유 [m](LiDAR 잡음 σ 0.03 m). MPPI SafetyBandCritic이 같은 규칙으로 미리 피한다
@@ -309,13 +336,15 @@ def restaurant_people_layer(base_plugins: list) -> dict:
     }
 
 
-def profile_overrides(nav2_params: dict, profile: str) -> dict:
+def profile_overrides(nav2_params: dict, profile: str, fleet_peer_mode: str = 'wall') -> dict:
     """{'global_costmap', 'local_costmap', 'MPPI', 'progress_checker', 'velocity_smoother'}에 덮어쓸 키만.
 
     warehouse면 빈 dict. 식당 값 중 창·장애물 거리·prune_distance는 restaurant_mppi_window()가 원본에서 계산한다.
     """
     if profile not in PROFILES:
         raise ValueError(f'nav2_profile은 {", ".join(PROFILES)} 중 하나: {profile!r}')
+    if fleet_peer_mode not in FLEET_PEER_MODES:
+        raise ValueError(f'fleet_peer_mode는 {", ".join(FLEET_PEER_MODES)} 중 하나: {fleet_peer_mode!r}')
     if profile == 'warehouse':
         return {}
     window = restaurant_mppi_window(nav2_params)
@@ -334,6 +363,12 @@ def profile_overrides(nav2_params: dict, profile: str) -> dict:
     local['inflation_layer'] = {'inflation_radius': restaurant_local_inflation_radius(RESTAURANT_LOCAL_RESOLUTION)}
     global_costmap = _restaurant_costmap({})
     global_costmap['inflation_layer'] = {'inflation_radius': RESTAURANT_GLOBAL_INFLATION_RADIUS}
+    if fleet_peer_mode == 'state':
+        global_costmap['fleet_peer_layer']['stay_by_mode'] = RESTAURANT_GLOBAL_PEER_STAY_BY_MODE
+        global_costmap['fleet_peer_layer']['min_still_s'] = RESTAURANT_GLOBAL_PEER_MIN_STILL_S
+        global_costmap['fleet_peer_layer']['idle_still_s'] = RESTAURANT_GLOBAL_PEER_IDLE_STILL_S
+        global_costmap['fleet_peer_layer']['still_radius'] = RESTAURANT_GLOBAL_PEER_STILL_RADIUS_M
+        global_costmap['fleet_peer_layer']['moving_cost'] = RESTAURANT_GLOBAL_PEER_MOVING_COST
     # 길 지도 (식당 길 지도 블록): 전역만. 로컬은 MPPI가 그 경로를 따른다
     global_costmap['plugins'] = restaurant_global_plugins(
         nav2_params['global_costmap']['global_costmap']['ros__parameters']['plugins'])
@@ -535,6 +570,7 @@ def build_overrides(
     nav2_params: dict, profile: str, filter_choice: str, odom_topic: str, speed_limit_topic: str = '',
     planner: str = 'navfn',
     keepout_info_topic: str = '',
+    fleet_peer_mode: str = 'wall',
 ) -> dict:
     """로봇 하나의 controller_server(FollowPath)·global_costmap·local_costmap(·velocity_smoother)에 덧붙일 오버레이 전체.
 
@@ -545,7 +581,7 @@ def build_overrides(
     식당은 planner_server(출발 탈출 EscapePlanner, PR #402)도 덮어쓴다. planner: 그 안쪽 플래너(navfn/astar).
     """
     params = nav2_params['controller_server']['ros__parameters']
-    profile_over = profile_overrides(nav2_params, profile)
+    profile_over = profile_overrides(nav2_params, profile, fleet_peer_mode)
     block = CONTROLLER_BLOCK[profile]
     controller_config = _deep_update(params[block], profile_over.get(block, {}))
 

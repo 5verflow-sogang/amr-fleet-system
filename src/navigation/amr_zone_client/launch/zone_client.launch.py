@@ -12,7 +12,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -25,6 +25,9 @@ def generate_launch_description():
     config = os.path.join(config_dir, 'zone_client.yaml')
     # profile마다 얹는 파일 (warehouse는 zone_client.yaml 값 그대로라 내용 없는 덮개)
     profile_config = PathJoinSubstitution([config_dir, ['zone_client_', LaunchConfiguration('profile'), '.yaml']])
+    # 좌석 띠 속도 (식당 시연 스위치, 기본 끔): 켜면 식당 좌석 파일, 끄면 빈 값 (노드가 아무것도 안 한다)
+    seat_file = os.path.join(config_dir, 'seat_areas_restaurant.yaml')
+    seat_areas_file = PythonExpression(["'", seat_file, "' if '", LaunchConfiguration('seat_speed'), "' == 'true' else ''"])
     return LaunchDescription([
         DeclareLaunchArgument('namespace', default_value='amr_01', description='로봇 네임스페이스'),
         DeclareLaunchArgument('robot_id', default_value='amr_01', description='ZoneRequest.robot_id'),
@@ -47,6 +50,9 @@ def generate_launch_description():
             'profile', default_value='warehouse', choices=list(PROFILES),
             description='restaurant면 zone_client_restaurant.yaml(서빙 로봇 차체, 대치 양보 뒤 확인)을 얹는다. '
                         'amr_bringup body:=serving이 넘긴다'),
+        DeclareLaunchArgument(
+            'seat_speed', default_value='false', choices=['true', 'false'],
+            description='식당 좌석 띠 속도: 좌석까지 틈으로 정한 상한을 Nav2 speed_limit으로 (seat_speed.py). 시연 판만 켠다'),
         Node(
             package='amr_zone_client',
             executable='zone_client_node',
@@ -59,6 +65,7 @@ def generate_launch_description():
                 'use_sim_time': LaunchConfiguration('use_sim_time'),
                 'zones_frame': LaunchConfiguration('zones_frame'),
                 'stop_margin_m': ParameterValue(LaunchConfiguration('stop_margin_m'), value_type=float),
+                'seat_areas_file': ParameterValue(seat_areas_file, value_type=str),
             }],
             output='screen',
         ),

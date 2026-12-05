@@ -10,6 +10,8 @@ cmd_vel_nav를 감속·정지시켜 cmd_vel_zone_limited로 낸다. 규칙은 co
 - 속도 상한 = min(구역 상한, safety/status speed_limit). safety/status가 끊기면 제한 없음(최종 게이트는 amr_safety).
 - 최종 cmd_vel은 안전 노드가 낸다 (README 'cmd_vel 체인').
 - BACKING·대치 양보 중에는 cmd_vel_nav를 무시하고 core가 준 속도를 직접 낸다.
+- 좌석 띠 속도(seat_areas_file, 비우면 끔): 좌석 자리까지 틈으로 정한 상한을 Nav2 speed_limit(nav2_msgs/SpeedLimit)으로
+  controller_server에 준다 (seat_speed.py). cmd_vel을 자르지 않고 컨트롤러가 그 속도로 궤적을 짜게 해서 회전 반경이 안 바뀐다.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from typing import List, Optional
 import rclpy
 from amr_msgs.msg import SafetyStatus, ZoneGrant, ZoneRequest
 from geometry_msgs.msg import Twist
+from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import Odometry, Path
 from sensor_msgs.msg import LaserScan
 from rclpy.executors import ExternalShutdownException
@@ -32,12 +35,14 @@ from tf2_ros import TransformException
 from tf2_ros.buffer import Buffer
 from tf2_ros.transform_listener import TransformListener
 
-from .core import TYPE_RELEASE, ZoneClientConfig, ZoneClientCore
+from .core import TYPE_RELEASE, ZoneClientConfig, ZoneClientCore, ZoneConfig
+from .seat_speed import SeatSpeed, load_seat_areas
 from .geometry import scan_blocks_direction
 from .zones_config import load_zone_configs, transform_zones
 
 _STATE_TOPIC = 'zone_client/state'
 _STATE_PUBLISH_PERIOD_S = 1.0
+_SEAT_LIMIT_REPUBLISH_S = 1.0     # 제한 중엔 바뀔 때 + 이 주기로 다시 (컨트롤러가 늦게 떠도 받게)
 
 
 class ZoneClientNode(Node):
@@ -104,11 +109,28 @@ class ZoneClientNode(Node):
             lidar_x=p('lidar_x_m', 0.15).value,       # 차체 중심 앞 LiDAR 위치 (amr_description extrinsics.yaml)
             margin=p('yield_check_margin_m', 0.1).value,
         )
+        # 좌석 띠 속도 (12/5 식당 시연 스위치). 좌석 사각형은 zones와 같은 좌표계(zones_frame)라 같은 TF로 옮긴다
+        self._raw_seat_areas = load_seat_areas(p('seat_areas_file', '').value)
+        self._seat_params = dict(
+            half_width_m=self._yield_body['half_width'],
+            reach_m=p('seat_reach_m', 0.30).value,
+            floor_mps=p('seat_floor_mps', 0.4).value,
+            ceiling_mps=p('seat_ceiling_mps', 0.75).value,
+            ahead_m=p('seat_ahead_m', 0.3).value,
+        )
+        self._seat: Optional[SeatSpeed] = None
+        self._seat_limit: Optional[float] = None
+        self._seat_limit_pub_t: Optional[float] = None
+        self._speed_limit_pub = None
+        if self._raw_seat_areas:
+            self._speed_limit_pub = self.create_publisher(
+                SpeedLimit, p('speed_limit_topic', 'speed_limit').value, 10)
         # 대치 양보 중 비킬 쪽 확인용
         self._scan: Optional[LaserScan] = None
         self.create_subscription(LaserScan, p('scan_topic', 'scan').value, self._on_scan, qos_profile_sensor_data)
         if not self._zones_frame or self._zones_frame == self._map_frame:
             self._core = ZoneClientCore(ZoneClientConfig(zones=zones, **self._core_params))
+            self._seat = SeatSpeed(self._raw_seat_areas, **self._seat_params)
 
         self._path_xy: List[tuple] = []
         self._speed_cap: Optional[float] = None
@@ -125,6 +147,7 @@ class ZoneClientNode(Node):
         self._robot_pose_topic = robot_pose_topic
         self._robot_pose_timeout_s = robot_pose_timeout_s
         self._last_pose_xy: Optional[tuple] = None
+        self._last_pose_yaw: Optional[float] = None
         self._last_pose_t: Optional[float] = None
 
         # zones_frame 변환이 필요할 때만 TF 리스너를 띄운다
@@ -149,6 +172,11 @@ class ZoneClientNode(Node):
             f'zone_client({self._robot_id}): 구역 {zones and [z.zone_id for z in zones] or "없음"}, '
             f'구독 {zone_grants_topic} (허가), {plan_topic} (경로), {robot_pose_topic} (위치), '
             f'{safety_status_topic} (speed_limit) · 발행 {zone_requests_topic}, {_STATE_TOPIC} (상태)')
+        if self._raw_seat_areas:
+            sp = self._seat_params
+            self.get_logger().info(
+                f'좌석 띠 속도 켬: 좌석 {len(self._raw_seat_areas)}곳, 뻗음 {sp["reach_m"]:.2f} m, '
+                f'바닥 {sp["floor_mps"]:.2f} m/s, 반폭 {sp["half_width_m"]:.3f} m → {self._speed_limit_pub.topic_name}')
 
     def _on_scan(self, msg: LaserScan):
         self._scan = msg
@@ -202,6 +230,8 @@ class ZoneClientNode(Node):
                 throttle_duration_sec=5.0)
             return
         self._last_pose_xy = (msg.pose.pose.position.x, msg.pose.pose.position.y)
+        q = msg.pose.pose.orientation
+        self._last_pose_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         self._last_pose_t = self.get_clock().now().nanoseconds * 1e-9
 
     def _on_cmd_vel(self, msg: Twist):
@@ -256,6 +286,9 @@ class ZoneClientNode(Node):
         t, q = tf.transform.translation, tf.transform.rotation
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         zones = transform_zones(self._raw_zones, t.x, t.y, yaw)
+        seat_areas = [z.area for z in transform_zones(
+            [ZoneConfig(f'seat{i}', r) for i, r in enumerate(self._raw_seat_areas)], t.x, t.y, yaw)]
+        self._seat = SeatSpeed(seat_areas, **self._seat_params)
         self._core = ZoneClientCore(ZoneClientConfig(zones=zones, **self._core_params))
         self.get_logger().info(
             f'구역 좌표 {self._zones_frame}→{self._map_frame} 변환 (dx={t.x:.3f}, dy={t.y:.3f}, '
@@ -307,7 +340,31 @@ class ZoneClientNode(Node):
                 self.get_logger().info(f'구역 {item.zone_id} 반납 (request_id={item.request_id})')
         if backing_linear_x is not None:
             self._publish_cmd(backing_linear_x)
+        self._publish_seat_limit(now, robot_xy)
         self._publish_state(now)
+
+    def _publish_seat_limit(self, now: float, robot_xy):
+        """좌석 띠 상한을 speed_limit으로. 바뀔 때와 _SEAT_LIMIT_REPUBLISH_S마다. 제한 없음은 0 (Nav2 NO_SPEED_LIMIT)."""
+        if self._speed_limit_pub is None or self._seat is None:
+            return
+        limit = self._seat.update(robot_xy, self._last_pose_yaw)
+        changed = limit != self._seat_limit
+        # 제한 중일 때만 주기 재발행 (띠 밖에서는 바뀔 때 한 번 '제한 없음'만)
+        if not changed and (limit is None or (self._seat_limit_pub_t is not None
+                                              and now - self._seat_limit_pub_t < _SEAT_LIMIT_REPUBLISH_S)):
+            return
+        msg = SpeedLimit()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = self._map_frame
+        msg.percentage = False
+        msg.speed_limit = 0.0 if limit is None else float(limit)
+        self._speed_limit_pub.publish(msg)
+        if (limit is None) != (self._seat_limit is None):     # 띠 들어감·나감만 (0.05 단계마다 찍지 않는다)
+            self.get_logger().info(
+                f'좌석 띠 속도 {"제한 없음" if limit is None else f"{limit:.2f} m/s"} '
+                f'({robot_xy[0]:.2f}, {robot_xy[1]:.2f})')
+        self._seat_limit = limit
+        self._seat_limit_pub_t = now
 
     def _publish_state(self, now: float):
         label = self._core.state_label(now)

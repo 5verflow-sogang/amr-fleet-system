@@ -39,7 +39,7 @@ import tempfile
 
 import yaml
 from amr_bringup.nav2_profile import (
-    CONGESTION_FILTERS, PROFILES, RESTAURANT_BT_XML, build_overrides, uses_velocity_smoother)
+    CONGESTION_FILTERS, FLEET_PEER_MODES, PROFILES, RESTAURANT_BT_XML, build_overrides, uses_velocity_smoother)
 from amr_bringup.planner import PLANNERS, planner_overrides
 from amr_bringup.robots import smoother_topics
 from ament_index_python.packages import get_package_share_directory
@@ -101,7 +101,7 @@ def _nav2(context):
     overrides = {ns: build_overrides(
         nav2_params, arg('nav2_profile'), arg('congestion_filter'), odom_topic,
         speed_limit_topic=f'/{ns}/speed_limit', planner=arg('planner'),
-        keepout_info_topic=arg('keepout_info_topic'))}
+        keepout_info_topic=arg('keepout_info_topic'), fleet_peer_mode=arg('fleet_peer_mode'))}
     # local_costmap 기준 프레임. 따로 뜰 때는 controller_params 재작성과 같은 값이고, 컴포지션(한 프로세스에 지도 기준
     # 파일 하나)일 때는 이것만 local_costmap을 <ns>/odom으로 맞춘다
     overrides[ns]['local_costmap']['local_costmap']['ros__parameters']['global_frame'] = odom_frame
@@ -219,6 +219,9 @@ def generate_launch_description():
             'keepout_info_topic', default_value='',
             description='keepout 필터 정보 토픽. 비우면 공용 /fleet/congestion_keepout_info. 혼잡도 노드에 robots를 주면 '
                         '/<로봇>/congestion_keepout_info (그 로봇이 있는 구역·목적지 구역을 푼 마스크)'),
+        DeclareLaunchArgument(
+            'fleet_peer_mode', default_value='wall', choices=list(FLEET_PEER_MODES),
+            description='식당 전역 costmap 다른 로봇: wall(기본, 모두 곧바로 벽) · state(머무는 상태만 벽·작업 중 로봇 비용 200, 켬/끔 비교용)'),
         DeclareLaunchArgument(
             'use_composition', default_value='false',
             description='Nav2 서버 5개를 컨테이너 프로세스 하나로 (DDS 참가자를 줄인다, 식당 시연 녹화)'),

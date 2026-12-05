@@ -13,7 +13,9 @@ from amr_bringup.nav2_profile import (
     RESTAURANT_VX_STD,
     RESTAURANT_ACCEL, RESTAURANT_ANGULAR_ACCEL, RESTAURANT_BAND_HYSTERESIS, RESTAURANT_BAND_MINIMUM,
     RESTAURANT_BODY_CLEARANCE, RESTAURANT_CIRCUMSCRIBED_RADIUS, RESTAURANT_PATH_HORIZON_MIN,
-    RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
+    RESTAURANT_GLOBAL_INFLATION_RADIUS, RESTAURANT_GLOBAL_PEER_MIN_STILL_S, RESTAURANT_GLOBAL_PEER_MOVING_COST,
+    RESTAURANT_GLOBAL_PEER_IDLE_STILL_S, RESTAURANT_GLOBAL_PEER_STAY_BY_MODE, RESTAURANT_GLOBAL_PEER_STILL_RADIUS_M,
+    RESTAURANT_HALF_LENGTH, RESTAURANT_HALF_WIDTH, RESTAURANT_LOCALIZATION_ERROR,
     RESTAURANT_MAX_V, RESTAURANT_OBSTACLES_CRITIC, RESTAURANT_REACTION_TIME, RESTAURANT_SAFETY_MARGIN, build_overrides, congestion_filter_overrides, planner_profile_overrides,
     goal_rotation_speed, grown_footprint, mppi_horizon, profile_overrides, restaurant_mppi_window, safety_band_critic,
     uses_velocity_smoother)
@@ -352,6 +354,61 @@ def test_fleet_peer_layer_on_in_both_profiles_with_serving_body_in_restaurant(na
         assert peer['peer_half_length'] == pytest.approx(0.565 / 2)
         assert peer['peer_half_width'] == pytest.approx(0.537 / 2)
         assert 'fleet_peer_layer' not in warehouse[costmap][costmap]['ros__parameters']
+
+
+def test_fleet_peer_mode_wall_restores_all_walls(nav2_params):
+    # 켬/끔 비교 스위치: wall(기본)이면 전역 다른 로봇 키가 하나도 안 얹혀 예전(모두 곧바로 벽)과 같다. 지역은 두 쪽 같다
+    state = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local', fleet_peer_mode='state')
+    wall = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local')
+    glob = wall['global_costmap']['global_costmap']['ros__parameters']['fleet_peer_layer']
+    for key in ('stay_by_mode', 'min_still_s', 'idle_still_s', 'still_radius', 'moving_cost'):
+        assert key not in glob
+    assert wall['local_costmap'] == state['local_costmap']
+    with pytest.raises(ValueError):
+        build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local', fleet_peer_mode='off')
+
+
+def test_restaurant_global_costmap_draws_only_still_peers(nav2_params):
+    # 12/5: 지나가는 로봇을 전역에 그리면 경로가 뒤집혀 떠나는 로봇이 U턴했다. 전역만 제자리 로봇, 지역은 모두 (state 스위치)
+    restaurant = build_overrides(nav2_params, 'restaurant', 'none', 'odometry/local', fleet_peer_mode='state')
+    glob = restaurant['global_costmap']['global_costmap']['ros__parameters']['fleet_peer_layer']
+    local = restaurant['local_costmap']['local_costmap']['ros__parameters']['fleet_peer_layer']
+    assert glob['min_still_s'] == pytest.approx(RESTAURANT_GLOBAL_PEER_MIN_STILL_S)
+    # 머무는 로봇은 상태(BUSY 아님)로 가린다. 지역은 상태와 상관없이 모두 벽
+    assert glob['stay_by_mode'] is True and RESTAURANT_GLOBAL_PEER_STAY_BY_MODE is True
+    assert 'stay_by_mode' not in local
+    # BUSY 로봇 대비 문턱은 관제 대치 해소(fleet_manager.yaml traffic.standoff still_s) + 양보 서 있기(zone_client yield_hold_s 8 s)
+    # 보다 길게: 짧으면 대치 해소가 끝나기 전에 상대가 벽이 되어 경로가 뒤집혔다 (12/5 맥 pick1, 8 s). 저장소 안에서만 파일과 맞춰 본다
+    fleet_yaml = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'fleet', 'amr_fleet_manager', 'config',
+                              'fleet_manager.yaml')
+    standoff_still_s = 10.0
+    if os.path.exists(fleet_yaml):
+        with open(fleet_yaml, encoding='utf-8') as f:
+            standoff_still_s = yaml.safe_load(f)['fleet_manager']['ros__parameters']['traffic']['standoff']['still_s']
+    assert RESTAURANT_GLOBAL_PEER_MIN_STILL_S > standoff_still_s + 8.0
+    # 직원 호출(amr_bt handoff_timeout_s 60 s)보다 먼저 — 겹치면 한 작업에 호출이 하나 더 붙는다
+    assert RESTAURANT_GLOBAL_PEER_MIN_STILL_S <= 60.0 / 2
+    # IDLE 벽은 배달 뒤 복귀(fleet_manager assignment.idle_return_s)보다 늦게: 그 창에 벽이면 경로가 뒤집힌다
+    idle_return_s = 10.0
+    if os.path.exists(fleet_yaml):
+        with open(fleet_yaml, encoding='utf-8') as f:
+            idle_return_s = yaml.safe_load(f)['fleet_manager']['ros__parameters']['assignment']['idle_return_s']
+    assert glob['idle_still_s'] == pytest.approx(RESTAURANT_GLOBAL_PEER_IDLE_STILL_S)
+    assert RESTAURANT_GLOBAL_PEER_IDLE_STILL_S > idle_return_s
+    # 제자리 반경은 대치 양보 거리(zone_client yield_distance_m)보다 커야 대비 문턱이 온다
+    zc_yaml = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'navigation', 'amr_zone_client', 'config',
+                           'zone_client.yaml')
+    yield_m = 0.6
+    if os.path.exists(zc_yaml):
+        with open(zc_yaml, encoding='utf-8') as f:
+            yield_m = next(iter(yaml.safe_load(f).values()))['ros__parameters']['yield_distance_m']
+    assert glob['still_radius'] == pytest.approx(RESTAURANT_GLOBAL_PEER_STILL_RADIUS_M)
+    assert RESTAURANT_GLOBAL_PEER_STILL_RADIUS_M > yield_m
+    assert 'still_radius' not in local and 'idle_still_s' not in local
+    assert local.get('min_still_s', 0.0) == 0.0
+    # 지나가는 로봇은 벽 아래 비용: 짧게 돌 수 있을 때만 돈다 (0이면 안 그림, 253 이상이면 벽과 같음)
+    assert glob['moving_cost'] == RESTAURANT_GLOBAL_PEER_MOVING_COST
+    assert 0 < RESTAURANT_GLOBAL_PEER_MOVING_COST < 253
 
 
 def test_warehouse_profile_unchanged(nav2_params):

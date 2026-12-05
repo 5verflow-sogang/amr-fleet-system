@@ -87,6 +87,11 @@ class Options:
     # 허가 없이 서는 자리 (구역 경계 앞 m). 식당은 1.0: 0.5면 기다리는 로봇이 출구 길목을 막는다 (zone_client.launch.py).
     # 12/3까지 system.launch가 이 인자를 선언·전달하지 않아 하네스가 1.0을 넘겨도 늘 0.5로 돌았다 (설계 M)
     zone_stop_margin_m: str = '0.5'
+    # 식당 좌석 띠 속도 (amr_zone_client seat_speed.py, 12/5 시연 스위치). 좌석 옆을 앉은 손님 손발이 닿기 전에 설 속도로.
+    # zone_client가 Nav2 speed_limit으로 낸다 - 혼잡도 SpeedFilter(congestion_filter:=speed)와 같은 토픽이라 같이 못 켠다
+    seat_speed: bool = False
+    # 식당 전역 costmap 다른 로봇 (nav2_profile FLEET_PEER_MODES): wall = 모두 곧바로 벽(기본), state = 머무는 상태만 벽(비교용)
+    fleet_peer_mode: str = 'wall'
     # RViz E-Stop 버튼 노드 (로봇마다 프로세스 하나 = DDS 참가자 하나). 화면 없는 실행에서는 끈다 (설계 L, 5대 참가자 약 111/112)
     estop_button: bool = True
     body: str = 'amr'
@@ -120,6 +125,11 @@ class Options:
         if self.nav2 and self.localization == 'off':
             raise RuntimeError(
                 'nav2:=true는 map → odom TF를 내는 위치추정이 필요하다 (localization:=amcl 또는 ground_truth)')
+        if self.seat_speed and not self.zone_client:
+            raise RuntimeError('seat_speed:=true는 zone_client가 낸다 (zone_client:=true)')
+        if self.seat_speed and self.congestion_filter == 'speed':
+            # 둘 다 <ns>/speed_limit에 내서 서로 덮어쓴다
+            raise RuntimeError('seat_speed:=true와 congestion_filter:=speed는 같은 speed_limit 토픽이라 같이 못 켠다')
         if self.docking and not self.nav2:
             # nav2:=false면 BT 이동이 자리채움이라 로봇이 스테이션에 가지 않고 제자리에서 도킹을 시도한다 (마커판이 안 보여 904)
             raise RuntimeError('docking:=true는 로봇이 스테이션까지 가야 해서 Nav2가 필요하다 (nav2:=true)')
@@ -183,7 +193,8 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
         stack.append(Include('amr_bringup', 'nav2.launch.py', dict(
             namespace=name, cmd_vel_topic=chain['nav_out'], nav2_profile=NAV2_PROFILE[opt.body],
             congestion_filter=opt.congestion_filter, keepout_info_topic=keepout_info,
-            use_composition=str(opt.nav2_composition).lower(), use_sim_time='true')))
+            use_composition=str(opt.nav2_composition).lower(), fleet_peer_mode=opt.fleet_peer_mode,
+            use_sim_time='true')))
     if opt.zone_client:
         # 서버와 같은 구역 목록. zones.yaml은 world 좌표라 TF map ← world(system.launch가 발행)로
         # 바꿔 쓰게 한다 (구역 1.5 m 어긋남 수정). 로봇 위치는 네임스페이스 안 상대 토픽
@@ -191,7 +202,7 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
         stack.append(Include('amr_zone_client', 'zone_client.launch.py', dict(
             namespace=name, robot_id=name, zones_file=opt.zones_file, zones_frame='world',
             stop_margin_m=opt.zone_stop_margin_m, cmd_vel_out_topic=chain['zone_out'],
-            profile=NAV2_PROFILE[opt.body], use_sim_time='true')))
+            profile=NAV2_PROFILE[opt.body], seat_speed=str(opt.seat_speed).lower(), use_sim_time='true')))
     if opt.docking:
         # 도킹 서버는 Nav2 컨트롤러 자리로 속도를 낸다 (같은 cmd_vel 체인)
         stack.append(Include('amr_docking', 'docking.launch.py', dict(
