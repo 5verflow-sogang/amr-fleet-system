@@ -118,8 +118,24 @@ def test_staff_paths(src, stations):
     name, pick, _, pts = paths['return_1']
     assert name == 'staff_return' and pick == 1
     assert abs(pts[1][0] + 0.45) < 1e-6 and abs(pts[1][1] + 6.75) < 1e-6
-    assert abs(pts[2][0] + 0.45) < 1e-6 and abs(pts[2][1] + 7.6) < 1e-6
+    assert abs(pts[2][0] + 0.45) < 1e-6 and abs(pts[2][1] + 7.1) < 1e-6
+    # 12/5 총괄 ②: 선반 옆에 선 몸(반지름 0.2)이 선반 사이 카운터(dish_return_counter) 충돌 상자 안으로 빠지지 않는다
+    boxes = _return_counter_boxes(src)
+    assert boxes and all(_clear_of(boxes, x, y, 0.2) for p in paths.values() if p[0] == 'staff_return' for x, y in p[3])
     assert abs(paths['return_2'][3][1][0] - 0.45) < 1e-6
+
+
+def _return_counter_boxes(src):
+    m = re.search(r'<model name="dish_return_counter">(.*?)</model>', src, re.S)
+    out = []
+    for c in re.finditer(r'<collision name="[^"]*"><pose>([^<]+)</pose><geometry><box><size>([^<]+)</size>', m.group(1)):
+        (x, y, *_), (sx, sy, *_) = map(float, c.group(1).split()), map(float, c.group(2).split())
+        out.append((x - sx / 2, x + sx / 2, y - sy / 2, y + sy / 2))
+    return out
+
+
+def _clear_of(boxes, x, y, r):
+    return all(x < x0 - r or x > x1 + r or y < y0 - r or y > y1 + r for x0, x1, y0, y1 in boxes)
 
 
 def test_pass_counters_keep_collision(src):
@@ -179,6 +195,11 @@ def test_staff_idle_option(src, stations):
     on = rw.build(src, rw.parse('handoff,staff,staffidle=look'), ROBOTS, stations)
     line = [l for l in on.splitlines() if '<staff_idle>' in l][0].split('>')[1].split('<')[0].split()
     assert line[:2] == ['staff_return', 'look'] and len(line) == 2 + 3 * 2          # 선반 둘 옆 자리
-    spots = sorted((float(line[i]), float(line[i + 2])) for i in (2, 5))
-    assert abs(spots[0][0] + 0.45) < 1e-6 and abs(abs(spots[0][1]) - math.pi) < 1e-3  # 왼쪽 선반 옆, 서쪽(선반)을 봄
-    assert abs(spots[1][0] - 0.45) < 1e-6 and abs(spots[1][1]) < 1e-3
+    spots = sorted((float(line[i]), float(line[i + 1]), float(line[i + 2])) for i in (2, 5))
+    assert abs(spots[0][0] + 0.45) < 1e-6 and abs(spots[1][0] - 0.45) < 1e-6
+    # 카운터 앞(y -7.1)에 서서 선반 앞면 안쪽 칸을 본다: 손(몸 앞 0.43 m)이 선반 위 상자 근처, 몸은 카운터 밖 (12/5 총괄 ②)
+    boxes = _return_counter_boxes(src)
+    for x, y, a in spots:
+        assert abs(y + 7.1) < 1e-6 and _clear_of(boxes, x, y, 0.2)
+        hx, hy = x + 0.43 * math.cos(a), y + 0.43 * math.sin(a)
+        assert abs(abs(hx) - 1.15) < 0.4 + 0.05 and -7.94 - 0.05 < hy < -7.26 + 0.1

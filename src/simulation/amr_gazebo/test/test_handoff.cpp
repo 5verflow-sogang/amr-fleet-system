@@ -20,7 +20,7 @@ const Pose kGuest{0.62, 2.35, 0.0, 2.3};               // t04 북동 의자에�
 // 직원 길 (realism_world.staff_paths 결과와 같은 모양)
 const StaffPath kStallReach{"staff_stall_3", {{1.5, 5.614}}, 0, -M_PI / 2};
 const StaffPath kStallOut{"staff_stall_3", {{1.5, 5.614}, {2.345, 5.614}, {2.345, 4.454}, {2.22, 4.3}}, 0, -M_PI / 2};
-const StaffPath kReturn{"staff_return", {{0.0, -6.9}, {-0.45, -6.75}, {-0.45, -7.6}}, 1, M_PI / 2};
+const StaffPath kReturn{"staff_return", {{0.0, -6.9}, {-0.45, -6.75}, {-0.45, -7.1}}, 1, M_PI / 2};
 
 GuestLookup guest(bool there)
 {
@@ -348,13 +348,13 @@ TEST(Handoff, ReturnRoundTrip)
   r.on_status("r1", 1, "unloading", 60.0, kAtReturn, "return_1", kS, &kReturn);
   EXPECT_EQ(r.staff(), "staff_return");
   EXPECT_GE(r.start(), 60.0);
-  // 받을 때는 로봇 옆 (-0.45, -6.75)에서 로봇을 보고, 넣을 때는 선반 옆 (-0.45, -7.6)에서 선반을 본다
+  // 받을 때는 로봇 옆 (-0.45, -6.75)에서 로봇을 보고, 넣을 때는 선반 옆 카운터 앞 (-0.45, -7.1)에서 선반 쪽(서남)을 본다
   bool took = false, put = false;
   for (double t = r.start(); t < r.done_at(); t += 0.05) {
     const auto sp = r.staff_pose(t);
     if (!sp || sp->second.z < 0.5) {continue;}
     if (std::abs(sp->second.y + 6.75) < 1e-6) {took = true; EXPECT_NEAR(std::abs(sp->second.yaw), M_PI, 0.6);}
-    if (std::abs(sp->second.y + 7.6) < 1e-6) {put = true; EXPECT_NEAR(std::abs(sp->second.yaw), M_PI, 0.3);}
+    if (std::abs(sp->second.y + 7.1) < 1e-6) {put = true; const double y = wrap(sp->second.yaw); EXPECT_LT(y, -M_PI / 2); EXPECT_GT(y, -M_PI + 0.1);}
   }
   EXPECT_TRUE(took); EXPECT_TRUE(put);
   v = r.update(r.done_at() + 0.01, kAtReturn, guest(true));
@@ -415,7 +415,7 @@ TEST(Handoff, FollowCamBehindRobotAndSmooth)
 TEST(Handoff, IdleStaffMovesAndWatchesRobots)
 {
   const Pose home{0.0, -6.9, 0.0, M_PI / 2};
-  const std::vector<Pose> spots{{-0.45, -7.6, 0.0, M_PI}, {0.45, -7.6, 0.0, 0.0}};
+  const std::vector<Pose> spots{{-0.45, -7.1, 0.0, -2.55}, {0.45, -7.1, 0.0, -0.59}};
   for (auto st : {Idle::Style::kTidy, Idle::Style::kLook}) {
     Idle idle("staff_return", home, spots, st);
     double moved = 0, turned = 0, vmax = 0; bool dipped = false; Pose last = idle.at(0.0, 0.0, std::nullopt);
@@ -428,7 +428,7 @@ TEST(Handoff, IdleStaffMovesAndWatchesRobots)
     EXPECT_TRUE(dipped);                                      // 손을 넣어 정리
     EXPECT_GT(turned, 1.0);                                   // 몸 방향을 바꾼다
     EXPECT_LE(vmax, kWalk + 1e-6);                            // 걷기 속도 안
-    if (st == Idle::Style::kTidy) {EXPECT_GT(moved, 2.0);} else {EXPECT_LT(moved, 1e-6);}
+    if (st == Idle::Style::kTidy) {EXPECT_GT(moved, 1.5);} else {EXPECT_LT(moved, 1e-6);}
   }
   // 로봇이 3.5 m 안: 제자리에서 그쪽으로, kIdleTurnRate로 돈다 (한 번에 튀지 않음)
   Idle idle("staff_return", home, spots, Idle::Style::kLook);
@@ -449,7 +449,7 @@ TEST(Handoff, IdleStaffMovesAndWatchesRobots)
 TEST(Handoff, StaffScriptStartsWhereStaffIs)
 {
   Robot r;
-  const Pose at{-0.45, -7.6, 0.0, M_PI};
+  const Pose at{-0.45, -7.1, 0.0, -2.55};
   r.on_status("r1", 1, "unloading", 60.0, kAtReturn, "return_1", kS, &kReturn, 0.0, &at);
   const auto sp = r.staff_pose(r.start());
   ASSERT_TRUE(sp);
@@ -483,14 +483,14 @@ TEST(Handoff, UncollectedPlateStaysOnTable)
 TEST(Handoff, IdleResumesAtHomeAfterTask)
 {
   const Pose home{0.0, -6.9, 0.0, M_PI / 2};
-  const std::vector<Pose> spots{{-0.45, -7.6, 0.0, M_PI}, {0.45, -7.6, 0.0, 0.0}};
+  const std::vector<Pose> spots{{-0.45, -7.1, 0.0, -2.55}, {0.45, -7.1, 0.0, -0.59}};
   Idle idle("staff_return", home, spots, Idle::Style::kTidy);
   double t = 0.0; Pose p = home;
   for (; t < 2 * kIdlePeriodS; t += 1.0 / 30) {                // 선반 옆에 가 있는 순간
     p = idle.at(t, 1.0 / 30, std::nullopt);
-    if (std::hypot(p.x - home.x, p.y - home.y) > 0.7) {break;}
+    if (std::hypot(p.x - home.x, p.y - home.y) > 0.45) {break;}
   }
-  ASSERT_GT(std::hypot(p.x - home.x, p.y - home.y), 0.7);
+  ASSERT_GT(std::hypot(p.x - home.x, p.y - home.y), 0.45);
   idle.pause(-1.0);                                             // 일 대본 중 (고리 한가운데)
   const Pose q = idle.at(t + 1.0 / 30, 1.0 / 30, std::nullopt);
   EXPECT_LT(std::hypot(q.x - home.x, q.y - home.y), 1e-6);

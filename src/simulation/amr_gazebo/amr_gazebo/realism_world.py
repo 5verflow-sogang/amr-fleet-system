@@ -44,6 +44,8 @@ STAFF_SIDE_Y_M = 0.3         # 정차 자리보다 카운터 쪽으로: 0.1이�
                              # 바로 바깥이었다 → 0.3이면 0.87 m. 카운터 앞면(4.63)까지 몸(0.25) 뒤 0.08 m 남는다 (12/5)
 KITCHEN_GAP_M = 0.06         # 주방 윗면 앞에서 직원 몸까지 (몸 반지름 STAFF_BACK_M 밖)
 TABLE_RE = re.compile(r't\d\d$')
+RETURN_RACK_FRONT_M = 0.5    # 퇴식구 직원이 선반 옆에 서는 y: 선반 가운데에서 홀 쪽으로 (선반 반깊이 0.34 + 0.16). 선반 y(-7.6)에 서면
+                             # 선반 사이 카운터(dish_return_counter 1, y -8.0~-7.4) 안으로 몸이 빠진다 (12/5 총괄 ②)
 RETURN_SIDE_M = 0.7          # 퇴식구 직원이 그릇을 받는 자리: 선반 x에서 제자리 쪽으로
 PASS_M = 0.6                 # 나오는 직원이 지나는 카운터 +x 끝 칸 폭. 매장은 칸막이·앞 기둥·뒷벽으로 닫혀 있고 카운터(2.29 m)가
                              # 앞 기둥 사이를 꽉 채워 돌아 나올 길이 없다 (12/5). 겉모양만 이 칸을 열고 충돌체(0.74 x 2.29)는 그대로
@@ -164,7 +166,7 @@ def staff_paths(src, stations, staff, out=True):
                 continue
             rx, ry = min(racks, key=lambda r: abs(r[0] - sx))
             px = round(rx + math.copysign(RETURN_SIDE_M, hx - rx), 3)
-            out_paths[st] = (RETURN_STAFF, 1, ha, [(hx, hy), (px, round(sy - 0.15, 3)), (px, round(ry, 3))])
+            out_paths[st] = (RETURN_STAFF, 1, ha, [(hx, hy), (px, round(sy - 0.15, 3)), (px, round(ry + RETURN_RACK_FRONT_M, 3))])
     return out_paths
 
 
@@ -178,7 +180,9 @@ def idle_spots(src, staff):
     for n, x, y, _, _, _ in sorted(_models(src)):
         if n.startswith('dish_return_rack_'):
             px = round(x + math.copysign(RETURN_SIDE_M, hx - x), 3)
-            out.append((px, round(y, 3), round(math.atan2(0.0, x - px), 4)))
+            py = round(y + RETURN_RACK_FRONT_M, 3)
+            ax, ay = x + math.copysign(0.3, px - x), y + 0.2              # 선반 앞면 안쪽 칸을 본다 (손 0.43 m 앞이 닿음)
+            out.append((px, py, round(math.atan2(ay - py, ax - px), 4)))
     return out
 
 
