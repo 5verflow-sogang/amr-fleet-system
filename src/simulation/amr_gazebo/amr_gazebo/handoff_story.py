@@ -320,7 +320,9 @@ class Story:
             if t >= until:
                 del self.returning[guest]
             else:
-                return seat, look, (0.0 if until - t > 1.0 else -GUEST_SEATED_DIP_M)
+                if until - t > 1.0:
+                    return seat, look, 0.0
+                return None, look, -GUEST_SEATED_DIP_M        # 그 자리에 앉는다 (앉으며 끌리지 않게)
         fin = self.finishing.get(guest)
         if fin is not None and t - fin.start() >= GUEST['end']:
             del self.finishing[guest]
