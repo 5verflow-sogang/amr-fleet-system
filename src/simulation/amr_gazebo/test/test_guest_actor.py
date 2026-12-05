@@ -21,6 +21,7 @@ def test_actor_sdf_follows_its_body_and_has_all_animations():
     assert actor.find("plugin[@name='amr_gazebo::GuestActor']/seat_snap_m") is None
     snap = ET.fromstring(actor_sdf('routine_01', seat_snap=True)).find("actor/plugin[@name='amr_gazebo::GuestActor']")
     assert float(snap.find('seat_snap_m').text) == pytest.approx(0.25)
+    assert snap.find('lively').text == 'true' and actor.find("plugin[@name='amr_gazebo::GuestActor']/lively") is None
     # 같은 손님은 늘 같은 옷, 20명이면 여러 가지가 섞인다
     assert variant_of('routine_01') == variant_of('routine_01')
     assert len({variant_of(f'routine_{i:02d}') for i in range(1, 11)} | {variant_of(f'crowd_{i:02d}') for i in range(1, 11)}) >= 5

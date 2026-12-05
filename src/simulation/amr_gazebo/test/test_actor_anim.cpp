@@ -1,6 +1,7 @@
 // actor 애니메이션 고르기 (include/amr_gazebo/actor_anim.hpp): 앉기·서기·걷기는 예전 그대로, 손 뻗기(realism handoff)는 사이 동작을 거친다
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -104,4 +105,26 @@ TEST(ActorAnim, SeatedGuestIsDrawnOnTheNearestChair)
   double off = 0.0;
   for (int i = 0; i < 100; ++i) {off = ease_to(off, -0.1, 0.01, 0.3);}   // 1 s
   EXPECT_NEAR(off, -0.1, 0.005);
+}
+
+TEST(ActorAnim, GuestsSeatedTogetherDoNotMoveInStep)
+{
+  // 판 시작에 같이 앉는 손님 둘: 예전(rate 1·phase 0)은 시각이 같았다. 손님마다 phase·rate가 다르면 갈라진다
+  State a, b;
+  a.phase = 1.0; a.rate = 0.9;
+  b.phase = 7.0; b.rate = 1.1;
+  std::vector<std::string> sa, sb;
+  run(a, -0.03, false, 3.0, sa);
+  run(b, -0.03, false, 3.0, sb);
+  EXPECT_EQ(a.anim, "sit");
+  EXPECT_GT(std::abs(a.t - b.t), 5.0);
+  // 두 번째 앉기는 0에서 시작 (sit_down 끝 자세와 이어지게)
+  run(a, 0.0, false, 3.0, sa);
+  run(a, -0.03, false, 1.25, sa);
+  EXPECT_EQ(a.anim, "sit");
+  EXPECT_LT(a.t, 0.1);
+  // 기본값이면 예전과 같다
+  State c; std::vector<std::string> sc;
+  run(c, -0.03, false, 3.0, sc);
+  EXPECT_NEAR(c.t, 3.0 - kTr, 0.05);
 }

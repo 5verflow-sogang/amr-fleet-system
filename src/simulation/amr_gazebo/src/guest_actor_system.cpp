@@ -55,6 +55,12 @@ public:
     seatSnapM_ = _sdf->Get<double>("seat_snap_m", seatSnapM_).first;
     // 손님마다 다른 위상 (서기·앉기 고리가 모두 같은 박자로 움직이지 않게)
     st_.t = static_cast<double>(std::hash<std::string>{}(target_) % 12000) / 1000.0;
+    // lively(seated_still 판만): 손님마다 고리 동작 박자 0.85~1.15배, 처음 앉을 때 위상도 손님마다 (actor_anim::State)
+    if (_sdf->Get<bool>("lively", false).first) {
+      const std::size_t h = std::hash<std::string>{}(target_ + "/rate");
+      st_.rate = 0.85 + 0.30 * static_cast<double>(h % 1000) / 999.0;
+      st_.phase = st_.t;
+    }
     st_.anim = "idle";
     if (!_ecm.Component<ig::components::AnimationName>(actor_))
       _ecm.CreateComponent(actor_, ig::components::AnimationName(st_.anim));

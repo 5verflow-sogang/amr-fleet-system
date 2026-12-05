@@ -61,6 +61,12 @@ struct State
   std::string stable;   // 고르기를 거친 want (settle_s > 0일 때)
   std::string pending;
   double pending_t{0.0};
+  // 손님마다 다른 박자 (12/5 '복제처럼 같은 박자'): 고리 동작(앉음·서기·손 뻗기) 시각은 rate 배로 흐르고, 처음 고리에
+  // 놓일 때는 phase에서 시작한다. 판 시작에 앉은 손님은 모두 같은 순간 sit_down을 끝내 예전엔 시각 0에서 같이 움직였다.
+  // 그 뒤 앉기는 0에서 시작한다 (사이 동작 끝 자세와 이어지게). 기본 rate 1·phase 0이면 예전과 같다.
+  double rate{1.0};
+  double phase{0.0};
+  bool first_loop{true};
 };
 
 inline bool z_driven(const std::string & a) {return a == "sit" || a == "reach";}
@@ -101,7 +107,8 @@ inline void step(State & s, const std::string & want_raw, bool moving, double dt
     if (s.left > 0.0) {return;}
     s.left = 0.0;
     s.anim = settled(s.anim);
-    s.t = 0.0;
+    s.t = s.first_loop ? s.phase : 0.0;
+    s.first_loop = false;
     const std::string n = next(s.anim, want);
     if (n != s.anim) {set(n);}
     return;
@@ -112,7 +119,7 @@ inline void step(State & s, const std::string & want_raw, bool moving, double dt
   } else if (s.anim == "walk") {
     s.t += dist * walk_gain;
   } else {
-    s.t += dt;
+    s.t += dt * s.rate;
   }
 }
 
