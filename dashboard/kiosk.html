@@ -49,13 +49,16 @@ h2 small { font-size:15px; color:var(--sub); font-weight:500; }
 .item .msg.done { color:var(--ok); font-weight:700; }
 .item .msg.hot { color:var(--brand); font-weight:700; }
 .item .msg.bad { color:var(--warn); font-weight:700; }
-.steps { display:grid; grid-template-columns:repeat(5, 1fr); gap:4px; margin-top:8px; }
+.steps { display:grid; grid-template-columns:repeat(6, 1fr); gap:4px; margin-top:8px; }
 .steps i { height:6px; border-radius:3px; background:var(--step); }
 .steps i.on { background:var(--brand); }
 .steps.done i { background:var(--ok); }
 .banner { margin:0 24px; border-radius:16px; padding:16px 20px; font-size:22px; font-weight:700; text-align:center;
   background:var(--brand); color:#fff; }
 .banner[hidden] { display:none; }
+.banner { display:flex; align-items:center; justify-content:center; gap:16px; flex-wrap:wrap; }
+.banner button { background:#fff; color:var(--brand); border-radius:12px; padding:12px 22px; font-size:22px; font-weight:800; }
+.banner button:disabled { opacity:.6; cursor:default; }
 footer { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:12px 24px 22px; }
 footer button { background:var(--card); border:2px solid var(--line); border-radius:16px; padding:18px; font-size:20px; font-weight:700; }
 footer button.on { border-color:var(--ok); background:var(--ok-soft); color:var(--ok); }
@@ -119,25 +122,34 @@ const tableName = id => {
 };
 const robotName = id => (/^amr_\d+$/.test(id || '') ? `${Number(id.slice(4))}호` : '');
 // 손님 말 (kiosk.py STAGES). 회수는 손님 쪽 일이 '그릇 올리기'에서 끝난다
-const STEP = { received: 0, assigned: 1, loading: 2, coming: 3, arrived: 4, done: 5 };
+const STEP = { cooking: 0, received: 1, assigned: 2, loading: 3, coming: 4, arrived: 5, done: 6 };
 const say = (kind, it) => {
   const r = robotName(it.robot);
+  // 손님이 '받았어요'·'보내기'를 누른 뒤: 로봇은 손을 뗄 시간(2 s) 뒤 떠난다
+  if (it.handoff === 'sent') return [kind === 'collect' ? '그릇을 실었어요 · 로봇이 곧 떠나요' : '맛있게 드세요 · 로봇이 곧 떠나요', 'done'];
   if (kind === 'collect') return ({
     received: ['로봇을 기다려요', ''], assigned: [`${r} 로봇이 그릇을 가지러 와요`, ''],
     loading: ['로봇이 왔어요 · 빈 그릇을 올려 주세요', 'hot'], coming: ['그릇을 가져갔어요', 'done'],
     arrived: ['그릇을 가져갔어요', 'done'], done: ['정리 끝', 'done'], failed: ['직원이 직접 치워 드릴게요', 'bad'],
   })[it.stage];
   return ({
-    received: ['주문 접수 · 로봇을 기다려요', ''], assigned: [`${r} 로봇이 매장으로 가요`, ''],
+    cooking: [`매장에서 조리 중${cookLeft(it)}`, ''],
+    received: ['조리 끝 · 로봇을 기다려요', ''], assigned: [`${r} 로봇이 매장으로 가요`, ''],
     loading: ['매장에서 음식을 싣고 있어요', ''], coming: [`${r} 로봇이 오고 있어요`, 'hot'],
     arrived: ['도착했어요 · 음식을 꺼내 주세요', 'hot'], done: ['전달 완료', 'done'],
     failed: ['문제가 생겨 직원이 가져다 드릴게요', 'bad'],
   })[it.stage];
 };
+// 조리가 끝나기까지 남은 시간 (노드 시계 기준: 상태의 stamp와 품목의 ready_at)
+const cookLeft = it => {
+  const left = Math.ceil((it.ready_at ?? 0) - (status?.stamp ?? 0));
+  return left > 0 ? ` · 약 ${left}초` : '';
+};
 const RESULT = {
   accepted: { order: r => `주문했어요 · ${r.stalls.map(s => STALLS.find(x => x[0] === s)?.[1] ?? s).join(', ')}`,
-    collect: () => '빈 그릇 회수를 불렀어요', staff: () => '직원을 불렀어요' },
-  duplicate: { order: () => '이미 받은 주문이에요', collect: () => '회수 로봇이 이미 오고 있어요', staff: () => '직원이 곧 와요' },
+    collect: () => '빈 그릇 회수를 불렀어요', staff: () => '직원을 불렀어요', handoff: () => '로봇에 알렸어요' },
+  duplicate: { order: () => '이미 받은 주문이에요', collect: () => '회수 로봇이 이미 오고 있어요', staff: () => '직원이 곧 와요',
+    handoff: () => '이미 알렸어요' },
   server_unavailable: '지금 주문을 받을 수 없어요 · 잠시 뒤 다시 눌러 주세요',
   invalid: '요청을 보낼 수 없어요 · 직원을 불러 주세요',
 };
@@ -146,6 +158,7 @@ let sock = null, connected = false, status = null, statusAt = 0, picked = [], to
 let waitingOrder = null;         // { rid, at } 주문 결과를 기다리는 중 (장바구니는 accepted 뒤에 비운다)
 const mine = new Set();          // 이 화면이 보낸 request_id (결과 알림)
 const shown = new Set();
+const handoffSent = new Map();   // '받았어요'·'보내기'를 누른 품목 → 누른 시각 (결과가 오기 전 두 번 누름 막기, REPLY_MS 뒤 다시 누를 수 있다)
 const sent = [];
 
 function publish(req) {
@@ -206,19 +219,26 @@ function render() {
     const items = o.items.map(it => {
       const [text, cls] = say(o.kind, it) || [it.stage, ''];
       const n = STEP[it.stage] ?? 0;
-      const bars = [1, 2, 3, 4, 5].map(k => `<i class="${n >= k ? 'on' : ''}"></i>`).join('');
+      const bars = [1, 2, 3, 4, 5, 6].map(k => `<i class="${n >= k ? 'on' : ''}"></i>`).join('');
       return `<div class="item"><div class="row"><span class="name">${o.kind === 'collect' ? '빈 그릇 회수' : esc(it.name)}</span>
         <span class="msg ${cls}">${esc(text)}</span></div>${it.stage === 'failed' ? '' : `<div class="steps${it.stage === 'done' ? ' done' : ''}">${bars}</div>`}</div>`;
     }).join('');
     return `<div class="order"><div class="top"><span>${o.kind === 'collect' ? '회수' : '주문'} ${esc(String(o.order_id).slice(0, 4).toUpperCase())}</span></div>${items}</div>`;
   }).join('') : '<div class="empty">아직 주문이 없어요</div>';
 
-  // 손님이 지금 해야 할 일 하나 (도착한 음식 꺼내기, 회수 로봇에 그릇 올리기)
+  // 손님이 지금 해야 할 일 하나 (도착한 음식 꺼내기, 회수 로봇에 그릇 올리기). 끝나면 버튼으로 로봇에 알린다
+  // (키오스크가 /fleet/handoff_done을 내고, 로봇은 handoff_confirm이 켜져 있으면 그 신호를 받고 떠난다)
   const act = orders.flatMap(o => o.items.map(it => [o, it])).find(([o, it]) =>
-    (o.kind === 'order' && it.stage === 'arrived') || (o.kind === 'collect' && it.stage === 'loading'));
+    it.handoff === 'waiting' || (it.handoff == null && ((o.kind === 'order' && it.stage === 'arrived') || (o.kind === 'collect' && it.stage === 'loading'))));
   $('banner').hidden = !act;
-  if (act) $('banner').textContent = act[0].kind === 'collect'
-    ? `${robotName(act[1].robot)} 로봇이 왔어요 · 빈 그릇을 올려 주세요` : `${act[1].name} 음식이 도착했어요 · 로봇에서 꺼내 주세요`;
+  if (act) {
+    const [o, it] = act;
+    const text = o.kind === 'collect'
+      ? `${robotName(it.robot)} 로봇이 왔어요 · 빈 그릇을 올려 주세요` : `${it.name} 음식이 도착했어요 · 로봇에서 꺼내 주세요`;
+    const pending = Date.now() - (handoffSent.get(it.task_id) ?? 0) < REPLY_MS;
+    $('banner').innerHTML = `<span>${esc(text)}</span>` + (it.handoff === 'waiting'
+      ? `<button data-handoff="${esc(it.task_id)}"${pending ? ' disabled' : ''}>${o.kind === 'collect' ? '다 올렸어요 · 보내기' : '다 꺼냈어요 · 받았어요'}</button>` : '');
+  }
 
   const collecting = orders.some(o => o.kind === 'collect' && o.items.some(i => !['done', 'failed', 'coming', 'arrived'].includes(i.stage)));
   $('collect').className = collecting ? 'on' : '';
@@ -249,6 +269,11 @@ $('order').addEventListener('click', () => {
   if (rid) { waitingOrder = { rid, at: Date.now() }; render(); }
 });
 $('collect').addEventListener('click', () => request('collect'));
+$('banner').addEventListener('click', e => {
+  const b = e.target.closest('[data-handoff]');
+  if (!b || Date.now() - (handoffSent.get(b.dataset.handoff) ?? 0) < REPLY_MS) return;
+  if (request('handoff', { task_id: b.dataset.handoff })) { handoffSent.set(b.dataset.handoff, Date.now()); render(); }
+});
 $('staff').addEventListener('click', () => request('staff'));
 
 function connect() {
