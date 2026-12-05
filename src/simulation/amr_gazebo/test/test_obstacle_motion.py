@@ -335,10 +335,10 @@ def test_customer_yields_to_serving_robot_size():
 
 
 # 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명, 시연 각본(_demo)은
-# peak와 같은 20명, 시연 3(_demo3)은 기본 10명 + 주문한 테이블 일행 12명. 모두 일과(routine)가 있다
+# peak와 같은 20명, 시연 3(_demo3)은 기본 10명 + 주문한 테이블 일행 12명 + 오른쪽 벤치 손님 4명. 모두 일과(routine)가 있다
 RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
                      'dynamic_obstacles_restaurant_routine_demo.yaml': 20,
-                     'dynamic_obstacles_restaurant_routine_demo3.yaml': 22}
+                     'dynamic_obstacles_restaurant_routine_demo3.yaml': 26}
 
 
 def _restaurant_guests(name):
@@ -1322,3 +1322,183 @@ def test_demo3_guests_keep_off_robot_stops_and_start_seated():
                     near = min(_seg_point_dist(prev, p, s) for s in stops)
                     assert near >= 0.6 - 1e-9, (g['id'], st['name'], prev, p, round(near, 2))
                 prev = p
+
+
+# ---------------------------------------------------------------- peer_steer: 손님끼리 비켜 지나가기 (12/5, 시연 판 스위치)
+def _walker(oid, start, goal, speed=0.6, wait=30.0):
+    """start에서 goal로 한 번 걸어가 오래 머무는 routine 손님."""
+    return {'id': oid, 'type': 'customer', 'pattern': 'routine', 'speed_range_mps': [speed, speed],
+            'spawn': {'x': start[0], 'y': start[1]},
+            'steps': [{'name': 'here', 'path': [list(start)], 'wait_s': [0.0, 0.0], 'evade_dirs': []},
+                      {'name': 'there', 'path': [list(goal)], 'wait_s': [wait, wait], 'evade_dirs': []},
+                      {'name': 'here', 'path': [list(start)], 'wait_s': [wait, wait], 'evade_dirs': []}],
+            'loop_from': 1}
+
+
+def _crowd(specs, seconds, steer=True, side_clear=None):
+    """손님 여럿을 노드처럼 한 주기에 같이 진행한다 (다른 손님 위치 = peers). 시각별 위치 목록을 돌려준다."""
+    ms = {s['id']: ObstacleMotion(s, random.Random(0), keep_away_m=1.2, side_clear=side_clear, peer_steer=steer)
+          for s in specs}
+    xy = {s['id']: (s['spawn']['x'], s['spawn']['y']) for s in specs}
+    log, t = [], 0.0
+    for _ in range(int(seconds / DT)):
+        v = {o: m.step(xy[o], {}, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        log.append((t, dict(xy)))
+        t += DT
+    return log, ms
+
+
+def _min_gap(log, a, b):
+    return min(math.dist(p[a], p[b]) for _, p in log)
+
+
+def test_peer_steer_head_on_pass_keeps_right_without_touching_or_turning_back():
+    # 넓은 곳에서 마주 오는 두 손님: 서로 오른쪽으로 미리 틀어 몸이 닿지 않게(중심 0.5 m 넘게) 엇갈리고, 둘 다 목표에 닿는다.
+    # 예전 규칙(서서 기다리다 돌아서기)과 달리 목표 반대쪽으로 0.2 m 넘게 되걸어가지 않는다
+    log, ms = _crowd([_walker('a', (0.0, 0.0), (6.0, 0.0)), _walker('b', (6.0, 0.0), (0.0, 0.0))], 16.0)
+    assert _min_gap(log, 'a', 'b') >= 0.5
+    end = log[-1][1]
+    assert math.dist(end['a'], (6.0, 0.0)) < 0.2 and math.dist(end['b'], (0.0, 0.0)) < 0.2
+    # 엇갈리는 순간 a(+x로 감)는 b보다 남쪽(오른쪽), b(-x로 감)는 북쪽(자기 오른쪽)
+    t, p = min(log, key=lambda e: abs(e[1]['a'][0] - e[1]['b'][0]))
+    assert p['a'][1] < p['b'][1]
+    for o, sign in (('a', 1), ('b', -1)):
+        xs = [sign * e[1][o][0] for e in log]
+        assert all(xs[i + 1] >= xs[i] - 0.2 * DT * 10 for i in range(len(xs) - 1)), o     # 되걸어가지 않는다
+    assert ms['a'].peer_turn_backs == ms['b'].peer_turn_backs == 0
+
+
+def test_peer_steer_crossing_paths_do_not_touch():
+    # 교차로: 동쪽으로 가는 손님과 북쪽으로 가는 손님이 같은 때 교차점에 온다 → 한쪽이 늦추거나 틀어 닿지 않는다
+    log, _ = _crowd([_walker('a', (-3.0, 0.0), (3.0, 0.0)), _walker('b', (0.0, -3.0), (0.0, 3.0))], 16.0)
+    assert _min_gap(log, 'a', 'b') >= 0.5
+    end = log[-1][1]
+    assert math.dist(end['a'], (3.0, 0.0)) < 0.2 and math.dist(end['b'], (0.0, 3.0)) < 0.2
+
+
+def test_peer_steer_queues_behind_a_guest_at_the_same_spot():
+    # 반납대처럼 같은 자리로 가는데 먼저 온 손님이 그 자리에 서 있으면 뒤에 서서 기다린다 (그 자리로 걸어 들어가지 않는다)
+    first = _walker('first', (2.0, 0.0), (2.0, 0.0), wait=60.0)
+    log, ms = _crowd([first, _walker('late', (-1.0, 0.0), (2.0, 0.0))], 10.0)
+    assert _min_gap(log, 'first', 'late') >= 0.5
+    assert math.dist(log[-1][1]['late'], (2.0, 0.0)) < 1.0 and ms['late'].peer_waiting
+
+
+def test_peer_steer_follows_a_slower_guest_in_a_narrow_corridor():
+    # 폭 0.9 m 통로(지도: |y| < 0.45만 빔)에서 앞의 느린 손님: 옆으로 못 비키니 뒤에서 간격을 두고 따라간다
+    def side_clear(p, q):
+        return abs(q[1]) < 0.45 - 0.25
+    log, _ = _crowd([_walker('slow', (1.0, 0.0), (8.0, 0.0), speed=0.3), _walker('fast', (0.0, 0.0), (8.0, 0.0))],
+                    8.0, side_clear=side_clear)
+    assert _min_gap(log, 'slow', 'fast') >= 0.5
+    assert log[-1][1]['fast'][0] < log[-1][1]['slow'][0]           # 앞지르지 않았다
+
+
+def test_peer_steer_off_keeps_the_old_wait_and_turn_back_rule():
+    # 스위치를 끄면 예전 그대로: 앞에 선 손님 앞에서 서서 기다리다 돌아선다 (기본 판 diff 0)
+    log, ms = _crowd([_walker('stand', (2.0, 0.0), (2.0, 0.0), wait=60.0),
+                      _walker('walk', (0.0, 0.0), (4.0, 0.0))], 6.0, steer=False)
+    assert ms['walk'].peer_turn_backs >= 1
+
+
+def _spot_guest(oid, start, spot, speed=0.7):
+    return {'id': oid, 'type': 'customer', 'pattern': 'routine', 'speed_range_mps': [speed, speed],
+            'spawn': {'x': start[0], 'y': start[1]},
+            'steps': [{'name': 's0', 'path': [list(start)], 'wait_s': [0, 0], 'evade_dirs': []},
+                      {'name': 's1', 'path': [list(spot)], 'wait_s': [999, 999], 'evade_dirs': [[0, 1]]}],
+            'loop_from': 1}
+
+
+def test_peer_steer_guest_returning_after_a_robot_does_not_walk_into_the_guest_who_took_its_spot():
+    # 같은 자리(반납대)를 쓰는 두 손님: 먼저 온 손님이 로봇을 비켜 간 사이 뒤 손님이 그 자리에 들어가면, 돌아오는 손님은
+    # 뒤에서 기다린다 (새 눈 검토 12/5: 옛 규칙으로 돌아와 0.28 m로 겹쳐 섰다)
+    ms = {'first': ObstacleMotion(_spot_guest('first', (0, 0), (0, 0)), random.Random(0), keep_away_m=1.2,
+                                  peer_steer=True),
+          'late': ObstacleMotion(_spot_guest('late', (-4, 0), (0, 0)), random.Random(1), keep_away_m=1.2,
+                                 peer_steer=True)}
+    xy, t, gap = {'first': (0.0, 0.0), 'late': (-4.0, 0.0)}, 0.0, 9.0
+    for _ in range(int(60 / DT)):
+        robots = {'amr_01': (4 - (t - 15), 0.0, math.pi, 0.5)} if 15 <= t <= 22 else {}
+        v = {o: m.step(xy[o], robots, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        gap = min(gap, math.dist(xy['first'], xy['late']))
+        t += DT
+    assert ms['first'].evades >= 1
+    assert gap >= 0.5
+
+
+def test_peer_steer_two_guests_heading_for_the_same_spot_do_not_stand_forever():
+    # 넓은 곳에서 같은 자리로 양쪽에서 동시에 온 두 손님: 서로 서서 보내다가 참을성이 먼저 다한 쪽이 옆으로 비켜 주고,
+    # 다른 손님이 그 자리에 들어간다 (예전: 자리 0.5 m 앞에서 둘 다 영원히 섰다)
+    specs = [_spot_guest('a', (-3, 0), (0, 0), 0.8), _spot_guest('b', (3, 0), (0, 0), 0.8)]
+    ms = {s['id']: ObstacleMotion(s, random.Random(i + 7), keep_away_m=1.2, peer_steer=True) for i, s in enumerate(specs)}
+    xy, t, gap = {'a': (-3.0, 0.0), 'b': (3.0, 0.0)}, 0.0, 9.0
+    for _ in range(int(30 / DT)):
+        v = {o: m.step(xy[o], {}, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        gap = min(gap, math.dist(xy['a'], xy['b']))
+        t += DT
+    assert ms['a'].dwelling or ms['b'].dwelling
+    # 몸 겹침 기준은 관문(guest_crowd_gate OVERLAP_M 0.45)과 같다: 한 사람이 자리로 들어갈 때 옆 사람과 어깨가 스치는 정도(0.45~0.5)는
+    # 사람끼리도 흔하다. 예측 여유를 늘려 0.5를 지키게 하면 서로 서서 막히는 일이 늘었다 (오프라인 12판 막힘 0→2)
+    assert gap >= 0.45
+    assert ms['a'].peer_room_gives + ms['b'].peer_room_gives >= 1
+
+
+def test_keep_away_hold_does_not_flicker_at_the_radius():
+    # 로봇이 keep_away 경계(1.2 m)에서 앞뒤로 조금씩 움직여도(±5 cm) 손님은 섰다 걸었다를 0.1 s마다 바꾸지 않는다.
+    # 끄면(기본) 예전처럼 경계를 넘을 때마다 바뀐다
+    def run(hold):
+        m = ObstacleMotion(_walker('g', (0.0, 0.0), (6.0, 0.0)), random.Random(0), keep_away_m=1.2,
+                           keep_away_hold=hold)
+        xy, t, flips, last = (0.0, 0.0), 0.0, 0, None
+        for k in range(int(6 / DT)):
+            rx = xy[0] + 1.2 + (0.05 if k % 4 < 2 else -0.05) if t > 1.0 else 9.0
+            v = m.step(xy, {'amr_01': (rx, 0.0, 0.0, 0.0)}, t, [])
+            moving = math.hypot(*v) > 0.01
+            flips += last is not None and moving != last
+            last = moving
+            xy = (xy[0] + v[0] * DT, xy[1] + v[1] * DT)
+            t += DT
+        return flips
+    assert run(True) <= 2
+    assert run(False) >= 10
+
+
+def test_robot_detour_walks_around_a_robot_that_stays_stopped_in_the_way():
+    # 하역 중인 로봇이 통로에 오래 멈춰 있다: 끄면(기본) 물러난 뒤 로봇이 떠날 때까지 서 있고, 켜면 3 s 기다린 뒤 로봇 옆을
+    # 0.8 m 넘게 띄워 돌아가 목표에 닿는다
+    def run(detour):
+        m = ObstacleMotion(_walker('g', (0.0, 0.0), (6.0, 0.0)), random.Random(0), keep_away_m=1.2, robot_detour=detour)
+        robot = (2.5, 0.0, 0.0, 0.0)
+        xy, t, closest = (0.0, 0.0), 0.0, 9.0
+        for _ in range(int(40 / DT)):
+            v = m.step(xy, {'amr_01': robot}, t, [])
+            xy = (xy[0] + v[0] * DT, xy[1] + v[1] * DT)
+            closest = min(closest, math.dist(xy, robot[:2]))
+            t += DT
+        return xy, closest, m
+    xy, _, m = run(False)
+    assert xy[0] < 2.0 and m.robot_detours == 0
+    xy, closest, m = run(True)
+    assert math.dist(xy, (6.0, 0.0)) < 0.3 and m.robot_detours >= 1
+    assert closest >= 0.75
+
+
+def test_peer_steer_does_not_step_aside_into_a_stopped_robot():
+    # 앞에 다른 손님이 서 있어 옆으로 돌아가거나 비켜 줄 때, 옆에 멈춰 선 로봇(주고받기 중) 쪽으로는 몸 + 여유(PEER_ROBOT_M) 안으로
+    # 들어가지 않는다 (12/5 총괄 안전 검토: keep_away는 목표 쪽 로봇만 봐서 옆·뒤 로봇 쪽으로 비킬 수 있었다)
+    from amr_gazebo.obstacle_motion import PEER_ROBOT_M
+    ms = {'a': ObstacleMotion(_spot_guest('a', (0, 0), (4, 0), 0.6), random.Random(0), keep_away_m=1.2, peer_steer=True),
+          'b': ObstacleMotion(_spot_guest('b', (0.7, 0), (0.7, 0), 0.6), random.Random(1), keep_away_m=1.2,
+                              peer_steer=True)}
+    robots = {'amr_04': (0.0, -0.95, 0.0, 0.0)}
+    xy, t, closest = {'a': (0.0, 0.0), 'b': (0.7, 0.0)}, 0.0, 9.0
+    for _ in range(int(20 / DT)):
+        v = {o: m.step(xy[o], robots, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        closest = min(closest, math.dist(xy['a'], robots['amr_04'][:2]))
+        t += DT
+    assert closest >= PEER_ROBOT_M - 0.02
+    assert xy['a'][0] > 2.0          # 반대쪽(로봇 없는 쪽)으로 돌아 지나간다

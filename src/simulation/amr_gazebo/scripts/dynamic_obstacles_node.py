@@ -32,6 +32,7 @@ from amr_gazebo import handoff_story
 from amr_gazebo.guest_facing import GuestFacing
 from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
 from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, height_hold, parse_yield_overrides, seat_hold
+from amr_gazebo.walk_gait import walk_gait
 
 # 다른 노드 장애물 odom 토픽을 찾는 주기 [s]
 PEER_DISCOVERY_S = 2.0
@@ -76,6 +77,15 @@ class DynamicObstacles(Node):
         # 앉은 손님이 의자 위에서 몸을 돌리지 않고, 다 와서 선 뒤에만 앉고 다 일어난 뒤에만 걷는다 (realism handoff에서 켬).
         # 끄면(기본) 예전과 같다: 의자로 걸어 들어가는 마지막 0.3 s를 앉은 자세로 미끄러졌다 (맥 판 99be6967 일과 손님 9명 모두, 0.15~0.58 m)
         self._seated_still = bool(self.declare_parameter('seated_still', False).value)
+        # 사람처럼 걷기 (realism handoff 시연 판에서 켬). 끄면(기본) 예전과 같다.
+        # - 걷는 손님끼리 비켜 걷기 (obstacle_motion peer_steer: 오른쪽으로 미리 틀기·교차로 양보·자리 앞 줄 서기·오래 막히면 옆으로
+        #   비켜 주기, 돌아서지 않음). 예전: 서서 기다리다 지난 경유점으로 되돌아갔다 (GCP 12/5 시연 판 되걸음 26건 중 22건)
+        # - 로봇 앞 서기에 여유 간격 (keep_away_hold: 경계에서 0.1~0.2 s마다 섰다 걸었다 떨던 것, GCP 10~14번)
+        # - 몸이 향한 쪽으로만 걷기 (walk_gait: 출발할 때 몸 먼저 돌리기, 꺾을 때 곡선. 로봇 비키기 중에는 안 씀)
+        natural_walk = bool(self.declare_parameter('natural_walk', False).value)
+        # 멈춘 로봇이 3 s 넘게 길을 막으면 돌아가기 (obstacle_motion robot_detour, 기본 끔: ① 영향이라 켬/끔 비교 뒤)
+        robot_detour = bool(self.declare_parameter('robot_detour', False).value)
+        self._natural_walk = natural_walk
 
         # 지도 yaml (map_server 형식, map = world인 지도만: 식당 restaurant_gt). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이
         # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
@@ -115,7 +125,8 @@ class DynamicObstacles(Node):
             oid = spec['id']
             self._motions[oid] = ObstacleMotion(spec, random.Random(master.random()),
                                                 keep_away_m=keep_away_m if keep_away_robots else 0.0,
-                                                side_clear=side_clear)
+                                                side_clear=side_clear, peer_steer=natural_walk,
+                                                keep_away_hold=natural_walk, robot_detour=robot_detour)
             self._cmd_pub[oid] = self.create_publisher(Twist, f'/dynamic_obstacles/{oid}/cmd_vel', 10)
             if natural_facing and spec.get('type') == 'customer':
                 self._facing[oid] = GuestFacing(oid, seated_still=self._seated_still)
@@ -173,6 +184,8 @@ class DynamicObstacles(Node):
             + (f', 로봇 {keep_away_m:g} m 안이면 섬: {", ".join(keep_away_robots)}'
                if keep_away_m > 0 and keep_away_robots else '')
             + (', 손님끼리 봄' if self._avoid_peers else '')
+            + (', 사람처럼 걷기 natural_walk' if natural_walk else '')
+            + (', 멈춘 로봇 돌아가기 robot_detour' if robot_detour else '')
             + (f', 비킬 쪽 지도 확인: {free_map}' if free_map else '')
             + ''.join(f', {m.id} 비키기 {m.yield_on}' + (f'(버티기 {m.stubborn_s:g} s)' if m.stubborn_s else '')
                       for m in self._motions.values() if m.yield_on != 'patience')
@@ -289,6 +302,8 @@ class DynamicObstacles(Node):
                         if o != oid and o in self._pose and not m.seated
                         and math.hypot(*self._last_v.get(o, (0.0, 0.0))) < 0.05]
                 bx, by, wz = facing.twist((x, y), yaw, (vx, vy), now * 1e-9, motion.seated, robots, idle, self._dt)
+                if self._natural_walk and not (motion.seated or motion.evading or motion.giving_way):
+                    bx, by, _, _ = walk_gait((vx, vy), yaw, wz, self._dt)
             z_goal = -self._seated_dip if motion.seated else 0.0
             z_gain = 2.0
             if self._seated_still and self._seated_dip > 0.0:

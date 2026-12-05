@@ -51,6 +51,12 @@ peers(step 인자, 다른 손님 위치 목록)를 주면 손님끼리도 본다
 (0.5 ~ 1.5배 무작위: 마주 선 두 손님이 같이 돌아서지 않게) 넘게 막히면 돌아선다. stand 손님은 다른 손님(또는 그 손님이
 비켜 가는 자리) PEER_GAP_M 안인 자리로는 비키지 않고, 제자리로 돌아갈 때 앞에 손님이 있으면 기다린다.
 peers를 안 주면 예전과 같다.
+peer_steer(생성자 인자, 기본 False)를 켜면 routine 손님이 걷는 동안 다른 손님을 서서 기다리거나 돌아서지 않고 사람처럼
+비켜 지나간다 (12/5 시연 판 엉킴: GCP 두 판의 왔다갔다 26건 중 22건이 '막혀 1~3 s 서 있다가 2~4 m 되돌아감'이었다).
+걸을 방향·속도 후보마다 2 s 앞까지 다른 손님(지금 속도로 간다고 봄)과의 거리를 내다봐, 몸이 닿는 후보는 버리고
+목표 쪽 진행·간격·우측 통행·방향 유지로 고른다 (_peer_steer_step). 마주 오면 오른쪽으로 미리 틀고, 교차로에서는 늦게
+닿는 쪽이 속도를 줄이고, 같은 쪽으로 걷는 손님 뒤에서는 따라가고, 머물 자리에 먼저 온 손님이 있으면 뒤에 줄을 선다.
+로봇에 대한 규칙(keep_away·yield_to_robots·비키기)은 그대로다. 시연 판(realism handoff)에서만 켠다.
 
 start_trigger(선택, {robot, x, y, within_m})를 주면 그 로봇 중심이 점 (x, y)에서 within_m 안에 처음 들어올 때까지
 처음 자리에 서 있다가 걷기 시작한다. 장면 녹화에서 사람과 로봇이 만나는 순간을 실행 속도(RTF)와 상관없이 맞춘다
@@ -94,6 +100,36 @@ PEER_GAP_M = 0.6
 PEER_AHEAD_M = 0.7
 # 다른 손님에 막혀 이만큼 [s] (0.5 ~ 1.5배 무작위) 서 있으면 돌아선다 (stand가 제자리로 갈 때는 그냥 간다)
 PEER_PATIENCE_S = 2.0
+# peer_steer: 이 거리 [m] 안의 손님만 본다
+PEER_CONSIDER_M = 2.5
+# peer_steer: 머물 자리 앞 줄 서기를 보는 거리 [m] (자리까지 이만큼 + PEER_GAP_M 안)
+PEER_STEER_LOOK_M = 1.0
+# peer_steer: 앞을 내다보는 시간 [s]와 나눔 수
+PEER_PREDICT_S = 2.0
+PEER_PREDICT_N = 10
+# peer_steer: 몸이 닿는 중심 거리 [m] (몸 반지름 0.25 × 2). 이 안으로 새로 들어가는 후보는 버린다
+PEER_BODY_M = 0.5
+# peer_steer: 편한 간격 [m]과 모자랄 때 비용 무게 (0.75 m = 사람이 지나칠 때 두는 개인 공간 어림, 제가 아는 한)
+PEER_COMFORT_M = 0.75
+PEER_COMFORT_W = 2.0
+# peer_steer: 마주 오는 손님이 있을 때 왼쪽으로 트는 벌점 (우측 통행), 지난 방향에서 바뀐 만큼의 벌점 [1/rad]
+PEER_RIGHT_W = 0.15
+PEER_YIELD_W = 1.5          # 교차로에서 오른쪽에서 오는 손님에게 양보할 때 걸음 벌점 (1이면 서기·걷기 같음)
+PEER_TURN_W = 0.15
+PEER_START_W = 0.2
+# 손님 때문에 섰으면 적어도 이만큼 [s] 서 있고, 다시 걸은 뒤 이만큼 안에는 서기를 덜 고른다 (0.1 s마다 섰다 걸었다 하지 않게)
+PEER_HOLD_S = 0.6
+# peer_steer: 서로 막혀 PEER_PATIENCE_S(무작위 0.5~1.5배, 먼저 참을성이 다한 쪽이 비킨다) 넘게 서 있으면 진행 방향
+# 옆(±75~105°)으로 PEER_ROOM_S 동안 천천히 비켜 길을 내준다 (좁은 통로에서 마주 섬, 같은 자리로 양쪽에서 옴).
+PEER_ROOM_S = 1.5
+PEER_ROOM_HEADINGS = tuple(math.radians(a) for a in (-90, 90, -75, 75, -105, 105))
+# 옆으로도 못 비키기를 두 번(한 사람 통로에서 마주 섬): 뒤로 물러나 길을 내준다 (그때만 되걸음, PEER_BACK_S 동안)
+PEER_BACK_HEADINGS = tuple(math.radians(a) for a in (180, -150, 150))
+PEER_BACK_S = 3.0
+# 머물 자리에 다른 손님이 이 거리 [m] 안이면 그 자리를 쓰는 중 (이웃 의자 0.6 m 간격보다 작게)
+PEER_SPOT_M = 0.4
+# peer_steer: 진행 방향 후보 (+ = 왼쪽)
+PEER_HEADINGS = tuple(math.radians(a) for a in (0, -15, 15, -30, 30, -45, 45, -60, 60))
 # 목표점에 이만큼 가까워지면 다음 점으로 넘어간다 [m]
 REACH_TOLERANCE = 0.15
 # 곡선 표본 간격 [m]
@@ -122,6 +158,9 @@ KEEP_AWAY_GOAL_TRIES = 50
 # 그 목표점은 가까운 로봇에서 keep_away_m보다 이만큼 [m] 더 멀다. 손님은 반경 경계에서 서므로, 여유가 없으면 바로 옆
 # 점이 뽑혀 금방 닿고 다음 무작위 목표가 다시 로봇 쪽이라 또 선다
 KEEP_AWAY_CLEAR_M = 0.5
+# keep_away_hold: 선 뒤 다시 걷는 거리 여유 [m], 다시 걸은 뒤 경계(반경 - 이 여유 밖)에서 다시 서지 않는 시간 [s]
+KEEP_AWAY_RELEASE_M = 0.25
+KEEP_AWAY_REARM_S = 1.0
 # keep_away_m: 움직이는 로봇의 앞쪽·옆(로봇 진행 방향 성분이 거리의 -이 비율보다 큼)에 있으면 진행선에서 옆으로 비킨다
 # (손님이 로봇과 나란히 걷거나 로봇 앞에서 같은 쪽으로 걸으면 로봇 안전 노드가 계속 감속한다: 11/17 1-2 켬, 약 8 s)
 MAKE_WAY_BEHIND = 0.2
@@ -132,6 +171,15 @@ MAKE_WAY_M = 0.8
 MAKE_WAY_LOOK_M = 0.1
 # routine이 로봇에게서 물러날 때 물러나는 길을 이 간격 [m]으로 보며 로봇에서 충분히 먼 첫 점에서 멈춘다
 RETREAT_SAMPLE_M = 0.1
+# robot_detour: 멈춘 로봇(속력 < ROBOT_STOPPED_V)이 이만큼 [s] 넘게 길을 막으면 돌아간다. 돌아가는 길은 모든 로봇 중심에서
+# ROBOT_CLEAR_M 밖, 경유점은 막은 로봇 중심에서 진행 방향 옆으로 ROBOT_PASS_M들
+ROBOT_DETOUR_S = 3.0
+ROBOT_STOPPED_V = 0.05
+ROBOT_CLEAR_M = 0.8
+ROBOT_PASS_M = (0.9, 1.2)
+# peer_steer 걸음·비켜 주기가 로봇 쪽으로 새로 들어가지 않을 손님 중심-로봇 중심 거리 [m]: 로봇 반 길이 0.39 + 손님 몸 0.25
+# + 여유 0.15 (12/5 총괄 안전 검토). keep_away는 목표 쪽 로봇만 보므로 옆·뒤로 비킬 때 멈춘 로봇(주고받기 중)에 닿을 수 있었다
+PEER_ROBOT_M = 0.39 + 0.25 + 0.15
 # 로봇 차체 [m] (amr_description, avoidance_eval robot_length·width). yield_robot_size가 없을 때 쓴다
 ROBOT_LENGTH = 0.6
 ROBOT_WIDTH = 0.4
@@ -165,8 +213,29 @@ class ObstacleMotion:
     """장애물 1개의 이동 상태. step()에 현재 위치를 주면 낼 속도 (vx, vy) [m/s, 월드 기준]를 돌려준다."""
 
     def __init__(self, spec: dict, rng: random.Random, keep_away_m: float = 0.0,
-                 side_clear: Optional[Callable[[Point, Point], bool]] = None):
+                 side_clear: Optional[Callable[[Point, Point], bool]] = None, peer_steer: bool = False,
+                 keep_away_hold: bool = False, robot_detour: bool = False):
         self.id = spec['id']
+        self.peer_steer = bool(peer_steer)
+        # keep_away 여유 간격: 로봇 때문에 섰으면 KEEP_AWAY_RELEASE_M 더 멀어지거나 앞에서 비켜야 다시 걷고, 다시 걸은 뒤
+        # KEEP_AWAY_REARM_S 안에는 반경 경계에서 다시 서지 않는다 (경계에서 0.1~0.2 s마다 섰다 걸었다 떨던 것: 12/5 GCP 10~14번)
+        self.keep_away_hold = bool(keep_away_hold)
+        self._keep_released: Optional[float] = None
+        # robot_detour (기본 끔): 물러난 뒤 멈춰 선 로봇이 길을 ROBOT_DETOUR_S 넘게 막으면 로봇 옆을 ROBOT_CLEAR_M 띄워 돌아간다.
+        # 끄면 예전처럼 로봇이 떠날 때까지 기다린다 (12/5 GCP: 하역 중인 로봇 앞에 31 s·23 s 서 있음). 로봇 주변 사람 배치가
+        # 바뀌므로(① 영향) 켬/끔 비교 뒤 켠다
+        self.robot_detour = bool(robot_detour)
+        self._inway_since: Optional[float] = None
+        self._around: Tuple[str, ...] = ()       # 돌아가는 중인 멈춘 로봇들 (지나서 뒤에 둘 때까지 keep_away에서 뺀다)
+        self.robot_detours = 0
+        self.peer_steering = False                # peer_steer: 다른 손님을 비켜 트는 중
+        self._steer_h: Optional[float] = None      # peer_steer: 지난 주기에 고른 진행 방향 (좌우로 떨지 않게)
+        self._peer_seen: Optional[Tuple[float, List[Point]]] = None   # 지난 주기 손님 위치 (속도 어림)
+        self._room_until: Optional[float] = None     # peer_steer: 오래 막혀 옆으로 비켜 주는 중이면 끝 시각
+        self._room_v: Tuple[float, float] = (0.0, 0.0)
+        self._room_fails = 0
+        self._near_robots = []                       # peer_steer가 지난 주기 본 가까운 로봇 (비켜 주기 검사용)
+        self._peer_go = None
         self.pattern = spec['pattern']
         if self.pattern not in PATTERNS:
             raise ValueError(f'{self.id}: pattern은 {PATTERNS} 중 하나여야 한다: {self.pattern}')
@@ -252,12 +321,14 @@ class ObstacleMotion:
             self.evade_dirs.append((float(d[0]) / n, float(d[1]) / n))
         self.evade_m = float(spec.get('evade_m', EVADE_M))
         self.evading = False                      # stand: 로봇을 피해 비켜 서는 중 (또는 비킨 자리에 서 있는 중)
+        self.giving_way = False                   # 움직이는 로봇 진행선에서 옆으로 비키는 중 (_make_way, 이번 주기)
         self.returning = False                    # stand: 제자리로 돌아가는 중
         self._evade_goal: Optional[Point] = None
         self._evade_speed = EVADE_SPEED
         self.evades = 0                           # 비킨 횟수
         self.peer_waiting = False                 # 다른 손님에 막혀 서 있는 중
         self.peer_turn_backs = 0                  # 다른 손님에 막혀 돌아선 횟수
+        self.peer_room_gives = 0                  # peer_steer: 오래 막혀 옆으로 비켜 준 횟수
         self._peer_since: Optional[float] = None
         self._peer_patience = PEER_PATIENCE_S
         self._peer_pass = False                   # stand: 오래 막혀 그냥 지나가는 중
@@ -327,6 +398,7 @@ class ObstacleMotion:
         if self.keep_away_m > 0 and self._keep_away(xy, robots or {}, t):
             return 0.0, 0.0
         way = self._make_way(xy, robots or {}, t) if self.keep_away_m > 0 else None
+        self.giving_way = way is not None
         if way is not None:
             return way
         if self.yield_to and self._must_wait(xy, robots or {}, t):
@@ -364,10 +436,28 @@ class ObstacleMotion:
             else:
                 seen = {n: r for n, r in robots.items() if n not in self._passing}
         ux, uy = self._goal[0] - xy[0], self._goal[1] - xy[1]
-        blocked = any(math.hypot(rx - xy[0], ry - xy[1]) < self.keep_away_m
+        if self._around:
+            # 멈춘 로봇을 돌아가는 중: 돌아가기 경유점을 지나 그 로봇들이 뒤에 있거나 멀어지면 끝, 움직이기 시작하면 끝
+            if self._detour is None and all(
+                    n not in robots or (robots[n][0] - xy[0]) * ux + (robots[n][1] - xy[1]) * uy < 0.0
+                    or math.hypot(robots[n][0] - xy[0], robots[n][1] - xy[1]) > self.keep_away_m + KEEP_AWAY_CLEAR_M
+                    for n in self._around) \
+                    or any(n in robots and robots[n][3] > ROBOT_STOPPED_V for n in self._around):
+                self._around = ()
+            else:
+                seen = {n: r for n, r in seen.items() if n not in self._around}
+        radius = self.keep_away_m
+        if self.keep_away_hold:
+            if self.keeping_away:
+                radius += KEEP_AWAY_RELEASE_M
+            elif t is not None and self._keep_released is not None and t - self._keep_released < KEEP_AWAY_REARM_S:
+                radius -= KEEP_AWAY_RELEASE_M
+        blocked = any(math.hypot(rx - xy[0], ry - xy[1]) < radius
                       and (rx - xy[0]) * ux + (ry - xy[1]) * uy > 0.0
                       for rx, ry, *_ in seen.values())
         if not blocked:
+            if self.keeping_away:
+                self._keep_released = t
             self.keeping_away = False
             self._keep_since = None
             return False
@@ -482,6 +572,45 @@ class ObstacleMotion:
             self._stuck_since = None
             return True
         return False
+
+    def _try_detour(self, xy: Point, robots: Mapping[str, RobotState], target: Point,
+                    blockers: Mapping[str, RobotState], t: Optional[float]) -> bool:
+        """robot_detour: 막은 로봇이 다 멈춰 있고 ROBOT_DETOUR_S 넘게 기다렸으면 로봇 옆 경유점으로 돌아간다 (True)."""
+        if t is None or any(r[3] > ROBOT_STOPPED_V for r in blockers.values()):
+            self._inway_since = None
+            return False
+        if self._inway_since is None:
+            self._inway_since = t
+        if t - self._inway_since < ROBOT_DETOUR_S:
+            return False
+        dx, dy = target[0] - xy[0], target[1] - xy[1]
+        d = math.hypot(dx, dy)
+        if d < 1e-6:
+            return False
+        nx, ny = -dy / d, dx / d
+        best = None
+        for r in blockers.values():
+            for side in (-1.0, 1.0):          # 오른쪽 먼저 (같으면 오른쪽)
+                for off in ROBOT_PASS_M:
+                    w = (r[0] + side * nx * off, r[1] + side * ny * off)
+                    if any(min(_segment_point_distance(xy, w, q[:2]), _segment_point_distance(w, target, q[:2]))
+                           < ROBOT_CLEAR_M for q in robots.values()):
+                        continue
+                    if self._side_clear is not None and not (self._side_clear(xy, w) and self._side_clear(w, target)):
+                        continue
+                    length = math.dist(xy, w) + math.dist(w, target)
+                    if best is None or length < best[0] - 1e-6:
+                        best = (length, w)
+        if best is None:
+            self._inway_since = t          # 돌아갈 길이 없다: 다시 기다렸다 본다
+            return False
+        self._pi = self._retreat_pi
+        self._detour = self._goal = best[1]
+        self._retreat_from = ()
+        self._around = tuple(sorted(blockers))
+        self._inway_since = None
+        self.robot_detours += 1
+        return True
 
     def _make_way(self, xy: Point, robots: Mapping[str, RobotState],
                   t: Optional[float] = None) -> Optional[Tuple[float, float]]:
@@ -636,8 +765,10 @@ class ObstacleMotion:
                 in_way = any(min(_segment_point_distance(a, b, r[:2]) for a, b in zip(ahead, ahead[1:]))
                              < self.keep_away_m for r in gone.values())
                 if self._retreat(xy, gone, self.keep_away_m + KEEP_AWAY_CLEAR_M):
-                    pass
+                    self._inway_since = None
                 elif in_way:
+                    if self.robot_detour and self._try_detour(xy, robots, path[self._retreat_pi], gone, t):
+                        return _toward(xy, self._goal, self.speed)
                     return 0.0, 0.0
                 else:
                     self._pi = self._retreat_j + 1
@@ -661,13 +792,186 @@ class ObstacleMotion:
         if self.keep_away_m > 0 and self._keep_away(xy, robots, t):
             return 0.0, 0.0
         way = self._make_way(xy, robots, t) if self.keep_away_m > 0 else None
+        self.giving_way = way is not None
         if way is not None:
             return way
         if self.yield_to and self._must_wait(xy, robots, t):
             return 0.0, 0.0
+        if self.peer_steer:
+            if self._detour is None and self._pi + 1 < len(path) and math.dist(xy, path[self._pi]) < 1.0 \
+                    and any(math.dist(p, path[self._pi]) < PEER_SPOT_M for p in peers) \
+                    and (self._side_clear is None or self._side_clear(xy, path[self._pi + 1])):
+                # 다른 손님이 서 있는 중간 경유점: 그 점을 밟으러 들어가지 않고 다음 경유점으로 간다
+                self._pi += 1
+                self._goal = path[self._pi]
+            final = path[-1] if self._detour is None and self._pi == len(path) - 1 else None
+            return self._peer_steer_step(xy, self._goal, peers, t, final, robots=robots)
         if self._peer_wait(xy, self._goal, peers, t):
             return 0.0, 0.0
         return _toward(xy, self._goal, self.speed)
+
+    def _peer_velocities(self, peers: Sequence[Point], t: Optional[float]) -> List[Tuple[float, float]]:
+        """손님마다 지난 주기 가장 가까운 자리에서 어림한 속도 (처음이거나 못 찾으면 0)."""
+        prev, self._peer_seen = self._peer_seen, (t, list(peers))
+        if prev is None or t is None or prev[0] is None or not 0.0 < t - prev[0] < 0.5:
+            return [(0.0, 0.0)] * len(peers)
+        dt = t - prev[0]
+        out = []
+        for p in peers:
+            q = min(prev[1], key=lambda q: math.dist(p, q), default=None)
+            if q is None or math.dist(p, q) > 1.5 * dt + 0.02:     # 사람 걸음(최대 1.5 m/s)보다 멀면 다른 손님
+                out.append((0.0, 0.0))
+            else:
+                out.append(((p[0] - q[0]) / dt, (p[1] - q[1]) / dt))
+        return out
+
+    def _peer_steer_step(self, xy: Point, goal: Point, peers: Sequence[Point],
+                         t: Optional[float], final: Optional[Point] = None,
+                         speed: Optional[float] = None,
+                         robots: Optional[Mapping[str, RobotState]] = None) -> Tuple[float, float]:
+        """peer_steer: goal로 걷되 다른 손님과 몸이 닿지 않게 방향·속도를 고른다 (사람 걷기 모델: 속도 후보 고르기).
+        후보(진행 방향 ±60°, 속도 1·0.7·0.4배)마다 PEER_PREDICT_S 앞까지 손님들(지금 속도로 간다고 보고)과 가장 가까워지는
+        거리를 재어, PEER_BODY_M 안으로 새로 들어가는 후보는 버리고 나머지를 비용(목표 쪽 진행 + 간격 PEER_COMFORT_M 모자람
+        + 마주 오는 손님이 있을 때 왼쪽으로 틀기 + 지난 방향에서 바뀐 정도)으로 고른다. 지도 막힌 쪽으로는 안 튼다.
+        다 막히거나 서서 보내는 것이 낫거나 줄을 서면 서서 기다리고, 참을성이 다하면 옆으로 비켜 준다 (_peer_stuck, 돌아서지 않는다).
+        final: 이번 단계 머물 자리로 가는 마지막 구간이면 그 자리. 다른 손님이 그 자리에 있으면 뒤에서 기다린다 (줄 서기)."""
+        vels = self._peer_velocities(peers, t)
+        dx, dy = goal[0] - xy[0], goal[1] - xy[1]
+        d = math.hypot(dx, dy)
+        if d < 1e-6:
+            return 0.0, 0.0
+        ux, uy = dx / d, dy / d
+        close = [(p, v) for p, v in zip(peers, vels) if math.dist(p, xy) < PEER_CONSIDER_M]
+        near_r = [r for r in (robots or {}).values() if math.hypot(r[0] - xy[0], r[1] - xy[1]) < PEER_CONSIDER_M + 1.0]
+        self._near_robots = near_r
+        if self._room_until is not None:
+            if t is not None and t < self._room_until and self._room_ok(xy, self._room_v, close) \
+                    and _robot_ok(xy, self._room_v, self._room_until - t, near_r):
+                return self._room_v
+            self._room_until = None
+        if final is not None and math.dist(xy, final) < PEER_STEER_LOOK_M + PEER_GAP_M \
+                and any(math.dist(p, final) < min(PEER_SPOT_M, math.dist(xy, final) - 0.05) for p, _ in close) \
+                and min(math.dist(xy, p) for p, _ in close) < PEER_GAP_M + 0.15:
+            # 머물 자리(반납대·정수대·키오스크 앞)에 먼저 온(나보다 자리에 가까운) 손님이 있다: 그 뒤에 서서 차례를 기다린다
+            # 줄은 비켜 주지 않는다 (앞 손님이 떠날 때까지 서서 기다림: 실제 줄 서기)
+            self.peer_steering, self._steer_h, self.peer_waiting = False, None, True
+            return 0.0, 0.0
+        if not close:
+            self.peer_steering = False
+            self.peer_waiting, self._peer_since, self._peer_pass = False, None, False
+            self._steer_h = None
+            return _toward(xy, goal, speed or self.speed)
+        if self.peer_waiting and self._peer_since is not None and t is not None and t - self._peer_since < PEER_HOLD_S:
+            return 0.0, 0.0
+        recent_go = self._peer_go is not None and t is not None and t - self._peer_go < PEER_HOLD_S
+        base = math.atan2(uy, ux)
+        oncoming = any((v[0] * ux + v[1] * uy) < -0.1 and ((p[0] - xy[0]) * ux + (p[1] - xy[1]) * uy) > 0.0
+                       for p, v in close)
+        # 교차: 내 오른쪽에서 내 길을 가로질러 오는 손님이 있으면 내가 양보한다 (둘이 똑같이 피해 나란히 붙는 것을 깬다)
+        yield_right = any(math.dist(p, xy) < 2.0 and ((p[0] - xy[0]) * ux + (p[1] - xy[1]) * uy) > -0.2
+                          and (ux * (p[1] - xy[1]) - uy * (p[0] - xy[0])) < -0.1
+                          and (ux * v[1] - uy * v[0]) > 0.1 for p, v in close)
+        speed = min(speed or self.speed, d / 0.1)
+        now_d = {i: math.dist(p, xy) for i, (p, _) in enumerate(close)}
+        best = None
+        for dh in PEER_HEADINGS:
+            h = base + dh
+            hx, hy = math.cos(h), math.sin(h)
+            if dh and self._side_clear is not None and not self._side_clear(xy, (xy[0] + 0.6 * hx, xy[1] + 0.6 * hy)):
+                continue
+            for f in ((1.0, 0.7, 0.4, 0.0) if dh == 0 else (1.0, 0.7, 0.4)):
+                vx, vy = speed * f * hx, speed * f * hy
+                dmin, bad = PEER_CONSIDER_M, False
+                for i, (p, v) in enumerate(close):
+                    rx, ry, wx, wy = p[0] - xy[0], p[1] - xy[1], v[0] - vx, v[1] - vy
+                    for k in range(1, PEER_PREDICT_N + 1):
+                        tau = k * PEER_PREDICT_S / PEER_PREDICT_N
+                        dd = math.hypot(rx + wx * tau, ry + wy * tau)
+                        dmin = min(dmin, dd)
+                        if dd < PEER_BODY_M and dd < now_d[i] - 0.01:
+                            bad = True          # 몸이 닿을 만큼 새로 가까워진다
+                            break
+                    if bad:
+                        break
+                if bad or (f > 0.0 and not _robot_ok(xy, (vx, vy), PEER_PREDICT_S, near_r)):
+                    continue
+                cost = 1.0 - f * math.cos(dh)
+                if self.peer_waiting and f > 0.0:
+                    cost += PEER_START_W          # 서 있다 다시 걷기: 조금 더 나아야 걷는다 (서기·걷기 떨림 막기)
+                if recent_go and f == 0.0:
+                    cost += 2 * PEER_START_W      # 막 다시 걸었다: 곧바로 또 서지 않는다
+                cost += PEER_COMFORT_W * max(0.0, PEER_COMFORT_M - dmin)
+                if oncoming and dh > 0:
+                    cost += PEER_RIGHT_W          # 마주 오면 오른쪽으로 (왼쪽 틀기에 벌점)
+                if yield_right:
+                    cost += PEER_YIELD_W * f      # 오른쪽에서 가로질러 오는 손님: 서거나 늦춰 먼저 보낸다
+                if self._steer_h is not None:
+                    cost += PEER_TURN_W * abs(_wrap(h - self._steer_h))
+                if best is None or cost < best[0]:
+                    best = (cost, vx, vy, h, dh)
+        if best is not None and best[1] == best[2] == 0.0:
+            # 서서 보내는 것이 가장 낫다 (교차로에서 먼저 오는 손님, 좁은 곳에서 마주 오는 손님)
+            return self._peer_stuck(xy, (ux, uy), close, t, 1.0)
+        if best is not None:
+            self._steer_h = best[3]
+            self.peer_steering = abs(best[4]) > 1e-6 or best[1] ** 2 + best[2] ** 2 < (0.99 * speed) ** 2
+            if self.peer_waiting:
+                self._peer_go = t
+            self.peer_waiting, self._peer_since, self._peer_pass = False, None, False
+            return best[1], best[2]
+        # 어느 쪽으로도 닿지 않고는 못 간다
+        return self._peer_stuck(xy, (ux, uy), close, t, 1.0)
+
+    def _peer_stuck(self, xy: Point, u: Tuple[float, float], close, t: Optional[float],
+                    scale: float) -> Tuple[float, float]:
+        """다른 손님 때문에 선다. 참을성(PEER_PATIENCE_S × 무작위 0.5~1.5 × scale)이 다하면 옆으로 비켜 준다
+        (_room_v, PEER_ROOM_S 동안). 비킬 곳이 없으면 시계를 다시 시작해 다시 기다린다 (상대가 먼저 비킨다)."""
+        self.peer_steering, self._steer_h = False, None
+        if not self.peer_waiting or self._peer_since is None:
+            self.peer_waiting, self._peer_since = True, t
+            self._peer_patience = PEER_PATIENCE_S * self._rng.uniform(0.5, 1.5) * scale
+            return 0.0, 0.0
+        if t is None or t - self._peer_since < self._peer_patience:
+            return 0.0, 0.0
+        self._peer_since = t
+        base = math.atan2(u[1], u[0])
+        best = None
+        back = self._room_fails >= 2
+        dur = PEER_BACK_S if back else PEER_ROOM_S
+        for dh in (PEER_BACK_HEADINGS if back else PEER_ROOM_HEADINGS):
+            h = base + dh
+            v = (0.4 * self.speed * math.cos(h), 0.4 * self.speed * math.sin(h))
+            if self._side_clear is not None and not self._side_clear(xy, (xy[0] + 0.6 * math.cos(h),
+                                                                          xy[1] + 0.6 * math.sin(h))):
+                continue
+            if not self._room_ok(xy, v, close) or not _robot_ok(xy, v, dur, self._near_robots):
+                continue
+            gain = min(math.dist((xy[0] + v[0] * dur, xy[1] + v[1] * dur),
+                                 (p[0] + pv[0] * dur, p[1] + pv[1] * dur)) for p, pv in close)
+            if best is None or gain > best[0] + 1e-6:
+                best = (gain, v)
+        if best is None:
+            self._room_fails += 1
+            return 0.0, 0.0
+        self._room_fails = 0
+        self.peer_waiting, self._peer_since = False, None
+        self.peer_room_gives += 1
+        if back:
+            self.peer_turn_backs += 1
+        self._room_until, self._room_v = t + dur, best[1]
+        return best[1]
+
+    @staticmethod
+    def _room_ok(xy: Point, v: Tuple[float, float], close) -> bool:
+        """v로 PEER_ROOM_S 걷는 동안 어느 손님과도 몸(PEER_BODY_M) 안으로 새로 들어가지 않는다."""
+        for p, pv in close:
+            now = math.dist(p, xy)
+            for k in range(1, 6):
+                tau = k * PEER_ROOM_S / 5
+                dd = math.hypot(p[0] + pv[0] * tau - xy[0] - v[0] * tau, p[1] + pv[1] * tau - xy[1] - v[1] * tau)
+                if dd < PEER_BODY_M and dd < now - 0.01:
+                    return False
+        return True
 
     def _dwell(self, xy: Point, robots: Mapping[str, RobotState], peers: Sequence[Point],
                t: Optional[float]) -> Optional[Tuple[float, float]]:
@@ -689,6 +993,9 @@ class ObstacleMotion:
             return _toward(xy, self._evade_goal, self._evade_speed)
         if self.returning:
             if math.dist(xy, self._home) > REACH_TOLERANCE:
+                if self.peer_steer:
+                    # 비켰다 돌아오는 길: 그 사이 다른 손님이 이 자리에 들어왔으면 뒤에서 기다린다 (걸어 들어가지 않는다)
+                    return self._peer_steer_step(xy, self._home, peers, t, self._home, EVADE_SPEED, robots=robots)
                 if self._peer_wait(xy, self._home, peers, t):
                     return 0.0, 0.0
                 return _toward(xy, self._home, EVADE_SPEED)
@@ -900,6 +1207,20 @@ def _parse_trigger(oid: str, spec) -> Optional[Tuple[str, Point, float]]:
     return spec['robot'], (float(spec['x']), float(spec['y'])), within
 
 
+def _robot_ok(xy: Point, v: Tuple[float, float], dur: float, robots: Sequence[RobotState]) -> bool:
+    """v로 dur 동안 걸을 때 어느 로봇(지금 방향·속력으로 간다고 봄)과도 중심 거리 PEER_ROBOT_M 안으로 새로 들어가지 않는다.
+    이미 그 안에 있으면 더 가까워지지만 않으면 된다 (멀어지는 걸음은 허락)."""
+    for r in robots:
+        rvx, rvy = r[3] * math.cos(r[2]), r[3] * math.sin(r[2])
+        now = math.hypot(r[0] - xy[0], r[1] - xy[1])
+        for k in range(1, 6):
+            tau = k * max(dur, 0.0) / 5
+            dd = math.hypot(r[0] + rvx * tau - xy[0] - v[0] * tau, r[1] + rvy * tau - xy[1] - v[1] * tau)
+            if dd < PEER_ROBOT_M and dd < now - 0.01:
+                return False
+    return True
+
+
 def peer_ahead(xy: Point, goal: Point, peers: Sequence[Point]) -> bool:
     """xy에서 goal 쪽으로 걸을 때 PEER_AHEAD_M 앞, 진행선 옆 PEER_GAP_M 안에 다른 손님이 있는지.
     그 손님이 goal보다 PEER_GAP_M 넘게 뒤면(그 앞에서 멈출 거면) 막히지 않은 것으로 본다."""
@@ -926,6 +1247,15 @@ def _lateral(robot: RobotState, p: Point) -> float:
     """점 p가 로봇 진행선(로봇 중심을 지나 yaw 방향 직선)에서 떨어진 거리 [m]."""
     c, s = math.cos(robot[2]), math.sin(robot[2])
     return abs(-s * (p[0] - robot[0]) + c * (p[1] - robot[1]))
+
+
+def _wrap(a: float) -> float:
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def ux_uy(goal: Point, xy: Point) -> Tuple[float, float]:
+    d = math.dist(goal, xy)
+    return ((goal[0] - xy[0]) / d, (goal[1] - xy[1]) / d) if d > 1e-9 else (1.0, 0.0)
 
 
 def _toward(xy: Point, goal: Point, speed: float) -> Tuple[float, float]:

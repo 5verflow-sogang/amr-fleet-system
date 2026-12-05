@@ -137,6 +137,7 @@ def _system(context):
                                config=obstacles, keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
                                avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map'),
                                yield_overrides=arg('guest_yield'), natural_facing=arg('guest_natural_facing'),
+                               robot_detour=arg('guest_robot_detour'), natural_walk=arg('guest_natural_walk'),
                                guest_look=arg('guest_look'), handoff_stations_file=handoff_stations,
                                handoff_robots=robot_names))
     if arg('staff_file') not in ('', 'none'):
@@ -252,6 +253,12 @@ def generate_launch_description():
          '손님·직원끼리 서로 본다: 앞에 다른 손님이 있으면 서고, 다른 손님 자리로 비키지 않는다 (식당 시연 true). false면 서로 겹쳐 지나간다'),
         ('guest_natural_facing', 'false',
          '손님 몸 방향을 사람처럼: 걸을 때 빨리 돌고, 서 있으면 로봇·옆 손님·카운터를 본다 (궤적은 그대로). 기본 false: gpu_lidar는 메시 겉모습을 보므로 몸을 돌리면 라이다 모양이 바뀐다 → 관문 판 뒤에 켠다'),
+        ('guest_natural_walk', 'auto',
+         '손님끼리 사람처럼 걷기 (amr_gazebo dynamic_obstacles natural_walk). auto = realism handoff 판에서만 켬(지금), '
+         'true/false = 강제 — 같은 SHA 켬/끔 비교 판용'),
+        ('guest_robot_detour', 'false',
+         '손님이 물러난 뒤 멈춘 로봇이 3 s 넘게 길을 막으면 로봇 옆을 0.8 m 넘게 띄워 돌아간다 (amr_gazebo obstacle_motion). '
+         '기본 false = 로봇이 떠날 때까지 기다림(예전). 로봇 주변 사람 배치가 바뀌므로 켬/끔 비교 판 뒤에 켠다'),
         ('realism', 'off',
          '시연 월드 사람·물건 층 (amr_gazebo world.launch.py, 쉼표): handoff(음식·빈 그릇 주고받기 — 그릇은 Gazebo 플러그인, 손님·handoff_done은 '
          '손님 노드)·staff(매장 직원 6 + 퇴식구 직원)·kiosk(테이블 주문 태블릿)·follow=<로봇>(따라가는 카메라). off면 원래 월드. '
