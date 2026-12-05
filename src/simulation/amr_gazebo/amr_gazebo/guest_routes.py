@@ -355,6 +355,18 @@ def load_spec(path) -> dict:
     if twice:
         raise ValueError(f'{path.name}: 손님 id가 겹친다 {twice}')
     defaults.update(spec.get('defaults') or {})
+    # guest_overrides: {손님 id: {키: 값}} — include한 손님의 겉모습(look)·속도 등만 이 파일에서 바꾼다 (섞은 손님, 12/5).
+    # 길(steps)·자리는 바꿀 수 없다 (바꾸면 다른 손님이다)
+    over = spec.get('guest_overrides') or {}
+    unknown = sorted(set(over) - set(ids))
+    if unknown:
+        raise ValueError(f'{path.name}: guest_overrides에 없는 손님 {unknown}')
+    for g_i, g in enumerate(guests):
+        if g['id'] in over:
+            bad = sorted(set(over[g['id']]) & {'id', 'start', 'steps', 'loop_from'})
+            if bad:
+                raise ValueError(f'{path.name}: guest_overrides {g["id"]}에서 {bad}는 못 바꾼다')
+            guests[g_i] = {**g, **over[g['id']]}
     out = {'places': places, 'guests': guests, 'defaults': defaults}
     for k in ('avoid_stations', 'stay_seated'):
         if spec.get(k):

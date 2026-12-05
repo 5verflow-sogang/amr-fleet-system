@@ -191,3 +191,20 @@ def test_generated_seated_guests_face_their_table(name):
 def test_read_pgm_with_comment():
     raw = b'P5\n# c\n2 1\n255\n' + bytes([0, 254])
     assert _read_pgm(raw) == (2, 1, 255, bytes([0, 254]))
+
+
+def test_guest_overrides_change_look_and_speed_only(tmp_path):
+    from amr_gazebo.guest_routes import load_spec
+    (tmp_path / 'base.yaml').write_text(
+        'places: {a: [0.5, 0.5], b: [1.5, 0.5]}\n'
+        'guests:\n  - {id: g1, start: a, steps: [{go: b, wait_s: [1, 2]}, {go: a, wait_s: [1, 2]}], loop_from: 0}\n',
+        encoding='utf-8')
+    (tmp_path / 'mix.yaml').write_text(
+        'include: [base.yaml]\nguest_overrides: {g1: {look: ef0, speed_range_mps: [0.3, 0.45]}}\n', encoding='utf-8')
+    g = load_spec(tmp_path / 'mix.yaml')['guests'][0]
+    assert g['look'] == 'ef0' and g['speed_range_mps'] == [0.3, 0.45] and g['steps'][0]['go'] == 'b'
+    assert 'look' not in load_spec(tmp_path / 'base.yaml')['guests'][0]
+    for bad in ('{nobody: {look: m0}}', '{g1: {steps: []}}'):
+        (tmp_path / 'bad.yaml').write_text(f'include: [base.yaml]\nguest_overrides: {bad}\n', encoding='utf-8')
+        with pytest.raises(ValueError):
+            load_spec(tmp_path / 'bad.yaml')
