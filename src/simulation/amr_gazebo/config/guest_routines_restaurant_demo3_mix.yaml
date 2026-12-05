@@ -7,6 +7,7 @@
 #   m 남자 0~3 · f 여자 0~3 · k 어린이(키 1.14 m) 0~1 · ef 지팡이 할머니 0~1 · em 할아버지(굽은 등) 0~1
 # 받는 사람 규칙(handoff_story: 테이블 1 m 안 앉은 손님 중 로봇에 가장 가까운 사람)이 아이를 고르지 않게, 아이는 로봇 반대쪽(남쪽)
 # 의자에만 앉힌다 — 아이 손은 쟁반(1.06 m)에 안 닿는다. 북쪽(로봇 쪽) 의자는 모두 어른이다.
+# 옷 색: 2 m 안(같은 식탁·옆 식탁) 손님끼리 셔츠 색이 비슷하지 않게 골랐다 (RGB 거리 ≥ 70, 12/5 총괄 '분홍·빨강·초록 겹침').
 # 노인 속도: 기본 손님 0.5~0.8 m/s의 약 0.6배 (지팡이 걷기 보폭 0.21 m/1.58 s와 맞음). 아이는 판 내내 앉아 있어 속도를 안 쓴다.
 # 주의: 머무는 자리(아이·엄마 의자)가 늘어 기본 손님 길이 조금 바뀐다 → 켬/끔은 같은 SHA에서 다시 잰다.
 include: [guest_routines_restaurant_demo3.yaml]
@@ -21,16 +22,16 @@ guest_overrides:
   # t15 혼자 온 회사원 김 대리
   party_t15_ne: {look: m0}
   # t02·t03 옆 회사 팀 (남녀 섞임). t03은 기본 손님 routine_05(셀프 코너)·routine_07(옆 테이블 일행과 대화)
-  party_t02_ne: {look: f0}
+  party_t02_ne: {look: f1}
   party_t02_nw: {look: m1}
   party_t02_se: {look: f2}
-  routine_05: {look: m2}
-  routine_07: {look: f3}
+  routine_05: {look: m3}
+  routine_07: {look: f1}
   # t10 대학생 둘
   party_t10_ne: {look: f1}
   party_t10_nw: {look: m3}
   # t01 노부부: 로봇 쪽(북) 의자 할아버지가 일어나 받는다 (이야기 12:15), 남쪽 할머니
-  party_t01_ne: {look: em0}
+  party_t01_ne: {look: em1}
   party_t01_se: {look: ef0}
   # t05 친구 넷
   party_t05_ne: {look: f3}
@@ -41,7 +42,7 @@ guest_overrides:
   routine_02: {look: f2}
   routine_08: {look: m1}
   # t09 가족: 아빠(물 가지러) + 북서 엄마 party_t09_nw + 남쪽 아이 둘
-  routine_03: {look: m2}
+  routine_03: {look: m1}
   # t14 회사원
   routine_04: {look: m3}
   routine_10: {look: f0}
@@ -64,7 +65,7 @@ guests:
     steps:
       - {go: t09_nw, wait_s: [3600, 3600]}
     loop_from: 0
-    look: f3
+    look: f2
     note: "t09 엄마 (북서 의자) — 주문 r04 떡볶이·김밥"
 
   - id: party_t09_sw

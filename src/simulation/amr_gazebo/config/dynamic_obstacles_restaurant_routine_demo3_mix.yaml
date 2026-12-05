@@ -87,7 +87,7 @@ obstacles:
   yield_robot_size: [0.565, 0.537]
   yield_patience_s: 3.0
   yield_progress_m: 0.1
-  look: m2
+  look: m1
   spawn:
     x: 0.97
     y: -1.0
@@ -147,7 +147,7 @@ obstacles:
   yield_robot_size: [0.565, 0.537]
   yield_patience_s: 3.0
   yield_progress_m: 0.1
-  look: m2
+  look: m3
   spawn:
     x: -3.32
     y: 2.0
@@ -215,7 +215,7 @@ obstacles:
   yield_robot_size: [0.565, 0.537]
   yield_patience_s: 3.0
   yield_progress_m: 0.1
-  look: f3
+  look: f1
   spawn:
     x: -2.08
     y: -1.0
@@ -357,7 +357,7 @@ obstacles:
   yield_robot_size: [0.565, 0.537]
   yield_patience_s: 3.0
   yield_progress_m: 0.1
-  look: f0
+  look: f1
   spawn:
     x: -5.13
     y: 2.0
@@ -462,7 +462,7 @@ obstacles:
   yield_robot_size: [0.565, 0.537]
   yield_patience_s: 3.0
   yield_progress_m: 0.1
-  look: em0
+  look: em1
   spawn:
     x: -8.3
     y: 2.0
@@ -609,7 +609,7 @@ obstacles:
   yield_robot_size: [0.565, 0.537]
   yield_patience_s: 3.0
   yield_progress_m: 0.1
-  look: f3
+  look: f2
   spawn:
     x: -0.27
     y: -1.0
