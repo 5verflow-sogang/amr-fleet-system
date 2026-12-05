@@ -314,7 +314,7 @@ class DynamicObstacles(Node):
                 if motion.seated and math.hypot(vx, vy) > SEATED_STILL_MOVING:
                     z_goal = 0.0            # 아직 의자로 걸어 들어가는 중: 서서 걷는다
                 elif not motion.seated and z_now < -0.5 * self._seated_dip:
-                    bx = by = 0.0           # 아직 일어나는 중: 다 일어난 뒤에 걷는다 (한두 주기)
+                    bx = by = wz = 0.0      # 아직 일어나는 중: 다 일어난 뒤에 돌고 걷는다 (한두 주기, 12/5 의자 위에서 10° 돎)
                 elif motion.seat is not None and oid not in self._sat:
                     # 의자에 왔다: 선 채 자리로 들어가고 식탁 축으로 돈 뒤 앉는다 (의자 위에서 미끄러지거나 돌지 않게,
                     # obstacle_motion.sit_ready). 앉은 뒤로는 그대로 둔다 (로봇이 와도 비키지 않음 — _dwell)
