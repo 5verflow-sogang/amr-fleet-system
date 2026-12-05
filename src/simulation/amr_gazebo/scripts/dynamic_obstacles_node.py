@@ -314,7 +314,7 @@ class DynamicObstacles(Node):
                     bx, by, _ = body_twist(ex * k, ey * k, yaw)
                 err = math.atan2(math.sin(math.atan2(face[1] - y, face[0] - x) - yaw),
                                  math.cos(math.atan2(face[1] - y, face[0] - x) - yaw))
-                w_max = handoff_story.HANDOFF_TURN_MAX
+                w_max = self._story.turn_max(oid, now * 1e-9)   # 물러서기(C안 뒷걸음)는 1.2 rad/s
                 wz = max(-w_max, min(w_max, handoff_story.HANDOFF_TURN_GAIN * err))
             self._last_v[oid] = (vx, vy)
             t = Twist()

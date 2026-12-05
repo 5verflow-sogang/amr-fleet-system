@@ -34,9 +34,25 @@ RANGES: Dict[str, Tuple[float, float]] = {
 #   0 일어섬(stand_up) → step_out 로봇 쪽 한 걸음 → dip 손 뻗기(몸을 내림, reach_in) → 그릇 x1~x3 → undip(reach_out)
 #   → step_back 의자로 → done '받았어요/보내기' · 앉기 시작 → end 평소대로
 GUEST = {'step_out': (1.4, 2.2), 'dip': 2.3, 'x1': 3.7, 'x2': 4.4, 'x3': 5.1, 'undip': 5.2,
-         'step_back': (6.6, 7.4), 'done': 7.8, 'sit': 8.6, 'end': 8.9}
-# sit: 받은 손님은 의자 앞에 선 채 식탁에 그릇을 놓고(done ~ done + 0.7 s, handoff.hpp kXferS) 그 뒤에 앉는다 — 들고 있는 채
-# 앉으면 actor가 sit_down으로 가 손이 쟁반을 떠나 쟁반이 떠 보인다 (12/5 guest-mix, realism carry). 로봇 쪽 done은 그대로
+         'step_back': (6.6, 7.4), 'done': 7.8}
+# 물러서기 (12/5 연우 C안): 받은 손님은 몸을 돌려 걷지 않고 의자 쪽으로 한 걸음(STEP_M) 뒷걸음하며 BACK_TURN_RATE로 식탁 쪽을 본다
+# (actor walk_back, guest-mix). 식탁을 다 보고 선 뒤(place) 그릇을 놓고(kXferS) 앉는다 — 들고 있는 채 앉으면 손이 쟁반을 떠난다.
+# 도는 각도가 손님마다 달라(로봇 쪽 의자 180°, 옆 의자 약 60°) place·sit·end는 손님마다 guest_times로 정한다. 로봇 done 7.8은 그대로
+BACK_TURN_RATE = 1.2     # 뒷걸음하며 식탁 쪽으로 도는 최고 [rad/s] (handoff.hpp kGBackTurnRate)
+PLACE_MARGIN_S = 0.45    # 각도/속도 뒤 놓기까지 여유: 돌기 이득 4의 끝 꼬리(0.3 → 0.03 rad 약 0.6 s)를 기다린다 (kGPlaceMargin)
+XFER_S = 0.7             # 손 → 식탁 그릇 옮김 (handoff.hpp kXferS)
+SIT_AFTER_S = 0.1        # 다 놓은 뒤 앉기까지
+SIT_S = 0.3              # 앉기 시작 → 대본 끝
+
+
+def guest_times(turn: float) -> Tuple[float, float, float]:
+    """뒷걸음하며 돌 각도 [rad] → (놓기 시작, 앉기 시작, 끝) [대본 s]. handoff.hpp guest_place_el과 같다"""
+    place = GUEST['step_back'][0] + max(GUEST['step_back'][1] - GUEST['step_back'][0], abs(turn) / BACK_TURN_RATE) + PLACE_MARGIN_S
+    sit = place + XFER_S + SIT_AFTER_S
+    return place, sit, sit + SIT_S
+
+
+GUEST['end'] = guest_times(math.pi)[2]   # 가장 늦은 끝 (180° 도는 손님) — 손님이 아직 바쁜가 볼 때
 STATION_R = 0.6          # 로봇이 정차 자리 이만큼 안이면 거기 선 것 (handoff.hpp kStationR)
 STATION_FAR_R = 1.0      # 그 안에 없으면 이 안의 가장 가까운 자리 (handoff.hpp kStationFarR, 12/5 총괄 C)
 SAFETY_S = 45.0          # 단계 시작부터 이만큼 handoff_done이 없으면 직원이 대신 받은 것으로 by staff (원인 무관, 12/5 총괄)
@@ -102,6 +118,11 @@ def table_center(station: Tuple[float, float, float]) -> Tuple[float, float]:
     return x + TABLE_BACK_M * math.cos(yaw), y + TABLE_BACK_M * math.sin(yaw)
 
 
+def axis_yaw_of(seat: Tuple[float, float], face: Tuple[float, float]) -> float:
+    """seat_face가 돌려준 볼 점 → 그 방향 [rad]"""
+    return math.atan2(face[1] - seat[1], face[0] - seat[0])
+
+
 def seat_face(seat: Tuple[float, float], table: Tuple[float, float]) -> Tuple[float, float]:
     """의자에 앉은 사람이 보는 점: 식탁 가운데 쪽을 가장 가까운 축(0·90·180·270°)으로 맞춘 1 m 앞.
     앉은 손님 몸은 식탁 축을 본다 (guest_facing seated_still) — 식탁 가운데(모서리 의자는 약 26° 비스듬)를 보고 앉으면
@@ -124,6 +145,7 @@ class Handoff:
     robot_xy: Optional[Tuple[float, float]] = None   # 단계 시작 때 실제 로봇 자리 (Nav2 도착 허용만큼 정차 자리와 어긋남)
     done_sent: bool = False
     late: Optional[float] = None      # 늦게 와 앉은 손님: 이 시각에 대본을 시작한다 (늦음 없음)
+    back_turn: Optional[float] = None  # 뒷걸음하며 돌 각도 (물러서기 시작 때 한 번 정함)
     forced_at: Optional[float] = None  # 안전망: 이 시각에 직원이 대신 받은 것으로 냄 (SAFETY_S)
 
     def duration(self) -> float:
@@ -154,6 +176,8 @@ class Story:
     stations: Dict[str, Tuple[float, float, float]]
     active: Dict[str, Handoff] = field(default_factory=dict)      # 로봇 → 지금 주고받기
     returning: Dict[str, Tuple[Tuple[float, float], float, Tuple[float, float]]] = field(default_factory=dict)
+    finishing: Dict[str, Handoff] = field(default_factory=dict)
+    # 손님 → 받은 주고받기: 로봇이 done 뒤 떠나도 손님은 자기 대본(뒷걸음·놓기·앉기)을 끝까지 한다 (12/5 C안: 놓기가 done 뒤)
     # 손님 → (의자, 끝 시각, 볼 점): 로봇이 받기 전에 떠나 동작을 거둔 손님이 의자로 돌아가 앉는다
     _last: Dict[str, Tuple[str, int, str]] = field(default_factory=dict)
     orders: Dict[str, Tuple[str, Optional[float]]] = field(default_factory=dict)
@@ -208,7 +232,9 @@ class Story:
         cur = self.active.get(robot)
         if cur is not None and not (state == 1 and phase == cur.phase and task == cur.task):
             del self.active[robot]          # 로봇이 떠남: 사람은 동작을 거둔다 (done은 안 낸다)
-            if cur.guest and cur.start() <= t < cur.start() + GUEST['end']:
+            if cur.guest and cur.done_sent and cur.forced_at is None and cur.start() <= t < cur.start() + GUEST['end']:
+                self.finishing[cur.guest] = cur  # 다 받고 떠남: 손님은 뒷걸음·놓기·앉기를 이어 한다
+            elif cur.guest and cur.start() <= t < cur.start() + GUEST['end']:
                 # 일어나 있던 손님은 의자로 돌아가 앉는다 (12/5 새 눈: 그 자리에 0.45 m 앞에 앉아 버림)
                 self.returning[cur.guest] = (cur.seat, t + RETURN_S,
                                              seat_face(cur.seat, table_center(self.stations[cur.station])))
@@ -248,7 +274,7 @@ class Story:
                   guests: Dict[str, Tuple[float, float, bool]]) -> Tuple[Optional[str], Tuple[float, float]]:
         """그 테이블(가운데 TABLE_SEAT_R 안)에 앉은 손님 중 로봇에 가장 가까운 손님. 다른 주고받기 중이거나 의자로 돌아가는 손님은 뺀다"""
         cx, cy = table_center(self.stations[station])
-        busy = {h.guest for h in self.active.values() if h.guest} | set(self.returning)
+        busy = {h.guest for h in self.active.values() if h.guest} | set(self.returning) | set(self.finishing)
         near = [(math.hypot(gx - xy[0], gy - xy[1]), gid)
                 for gid, (gx, gy, seated) in guests.items()
                 if seated and gid not in busy and math.hypot(gx - cx, gy - cy) < TABLE_SEAT_R]
@@ -295,7 +321,11 @@ class Story:
                 del self.returning[guest]
             else:
                 return seat, look, (0.0 if until - t > 1.0 else -GUEST_SEATED_DIP_M)
-        for h in self.active.values():
+        fin = self.finishing.get(guest)
+        if fin is not None and t - fin.start() >= GUEST['end']:
+            del self.finishing[guest]
+            fin = None
+        for h in list(self.active.values()) + ([fin] if fin is not None else []):
             if h.guest != guest:
                 continue
             el = t - h.start()
@@ -321,10 +351,25 @@ class Story:
                 return out, (sx, sy), -GUEST_REACH_DIP_M
             if el < GUEST['step_back'][0]:
                 return out, (sx, sy), 0.0
-            if el < GUEST['sit']:
-                return seat, table, 0.0                              # 의자로 가며 식탁 쪽으로 돌고, 선 채 그릇을 놓는다
-            return seat, table, -GUEST_SEATED_DIP_M                  # 놓은 뒤 앉는다
+            if h.back_turn is None:                                  # 물러서기 시작: 로봇을 보던 방향 → 식탁 축
+                face = math.atan2(sy - out[1], sx - out[0])
+                h.back_turn = math.atan2(math.sin(axis_yaw_of(seat, table) - face), math.cos(axis_yaw_of(seat, table) - face))
+            _, sit, end = guest_times(h.back_turn)
+            if el >= end:
+                return None
+            if el < sit:
+                return seat, table, 0.0                              # 뒷걸음하며 식탁 쪽으로 돌고, 선 채 그릇을 놓는다
+            return None, table, -GUEST_SEATED_DIP_M                  # 놓은 뒤 그 자리에 앉는다 (끌지 않음, lively와 같은 꼴)
         return None
+
+    def turn_max(self, guest: str, t: float) -> float:
+        """그 손님 몸 돌기 최고 [rad/s]: 물러서기(뒷걸음)부터 앉기 전까지 BACK_TURN_RATE, 그 밖 HANDOFF_TURN_MAX"""
+        for h in list(self.active.values()) + list(self.finishing.values()):
+            if h.guest == guest and h.back_turn is not None:
+                el = t - h.start()
+                if GUEST['step_back'][0] <= el < guest_times(h.back_turn)[1]:
+                    return BACK_TURN_RATE
+        return HANDOFF_TURN_MAX
 
     def due(self, t: float) -> List[Handoff]:
         """지금 handoff_done을 낼 주고받기 (한 번씩). 손님 동작인데 받는 손님이 아직 없으면(직원 대신도 아니면) 안 낸다"""
