@@ -13,6 +13,8 @@
   <!-- 바퀴 joint_states 발행 속도 줄이기 (src/joint_state_throttle_node.cpp) -->
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
+  <depend>amr_msgs</depend>  <!-- 로봇 위 상태 표시 (robot_status_system.cpp) -->
+  <depend>yaml-cpp</depend>
 
   <!-- 동적 장애물 노드 (scripts/dynamic_obstacles_node.py) -->
   <exec_depend>rclpy</exec_depend>
