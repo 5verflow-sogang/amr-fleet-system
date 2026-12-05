@@ -48,6 +48,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_assignment_filter test/test_assignment_filter.cpp)
   target_include_directories(test_assignment_filter PRIVATE include)
+  ament_add_gtest(test_process_finder test/test_process_finder.cpp)
+  target_include_directories(test_process_finder PRIVATE include)
   ament_add_gtest(test_task_cycle test/test_task_cycle.cpp)
   target_link_libraries(test_task_cycle amr_bt_nodes)
   target_compile_definitions(test_task_cycle PRIVATE
@@ -62,6 +64,8 @@ if(BUILD_TESTING)
   add_launch_test(test/test_bt_actions.launch.py TIMEOUT 120)
   # 사람과 주고받기 (handoff_confirm): 실제 launch 파일 + 쉼표 설정 목록, 자리채움 이동
   add_launch_test(test/test_handoff.launch.py TIMEOUT 90)
+  # Nav2 응답 없음 2번 잇따름 → 자기 nav2_container만 SIGKILL (12/5)
+  add_launch_test(test/test_nav_kill.launch.py TIMEOUT 90)
 endif()
 
 ament_package()
