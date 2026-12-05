@@ -106,7 +106,9 @@ BT::NodeStatus ReportPhase::tick()
     throw BT::RuntimeError("ReportPhase: phase 포트가 없다: ", phase.error());
   }
   ctx_->phase = phase.value();
-  if (ctx_->phase == "loading") {
+  // 싣기 시작 = 실음 (2 s 머묾뿐이라). 사람과 주고받기를 켜면 직원이 싣는 데 오래 걸리고 그동안 실패·취소될 수 있어,
+  // 실제로 실었다는 신호를 받고 싣기가 끝날 때(Dwell) 켠다 - 안 그러면 다시 받을 때 픽업을 건너뛰고 빈 채 테이블로 간다
+  if (ctx_->phase == "loading" && !ctx_->handoff_confirm) {
     ctx_->loaded = true;
   }
   ctx_->report(TaskStatus::STATE_IN_PROGRESS, ctx_->phase, ErrorInfo(), false);
@@ -350,8 +352,13 @@ BT::NodeStatus Dwell::onRunning()
   const auto done = ctx_->handoff_done.find(key_);
   if (done != ctx_->handoff_done.end()) {
     // 사람이 손을 뗀 뒤 handoff_leave_s 있다가 떠난다. 닿기 전에 누른 신호는 닿은 때부터 센다
-    return now >= std::max(done->second, started_) + ctx_->handoff_leave_s ?
-           BT::NodeStatus::SUCCESS : BT::NodeStatus::RUNNING;
+    if (now < std::max(done->second, started_) + ctx_->handoff_leave_s) {
+      return BT::NodeStatus::RUNNING;
+    }
+    if (ctx_->phase == "loading") {
+      ctx_->loaded = true;      // 사람이 실었다 (ReportPhase 설명)
+    }
+    return BT::NodeStatus::SUCCESS;
   }
   if (!called_ && ctx_->handoff_timeout_s > 0.0 && now - started_ >= ctx_->handoff_timeout_s) {
     // 직원 호출 한 번: 관제 예외 관리가 TASK_TIMEOUT 진행 보고를 직원 호출로 받는다. 떠나지 않고 계속 기다린다

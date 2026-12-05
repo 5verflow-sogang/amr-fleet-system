@@ -786,34 +786,48 @@ TEST_F(TaskCycleTest, HandoffTimeoutCallsStaffOnceAndKeepsWaiting)
   EXPECT_EQ(events.back().state, TaskStatus::STATE_COMPLETED);
 }
 
-// 기다리는 중 서버 취소: 싣기부터는 짐을 실은 것으로 보아 거절한다(지금과 같다). 작업 상한이 지나면 FAILED로 끝난다
-TEST_F(TaskCycleTest, HandoffWaitEndsOnTaskTimeout)
+// 매장에서 직원을 기다리는 동안은 아직 안 실었다: 서버 취소를 받고, 작업 상한으로 실패하면 짐 없음으로 끝난다
+// (다시 받으면 매장부터 - 빈 채로 테이블에 가지 않는다). 직원 신호 뒤부터 실음
+TEST_F(TaskCycleTest, HandoffStallWaitIsNotLoadedUntilStaffSignals)
 {
   ctx->handoff_confirm = true;
   ctx->handoff_timeout_s = 0.0;               // 호출 끔
   ctx->task_timeout_s = 100.0;
-  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY));
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY, "stall_1", "t05"));
   run(50.0);
   ASSERT_EQ(ctx->phase, "loading");
-  EXPECT_TRUE(ctx->carrying());
+  EXPECT_FALSE(ctx->carrying());
   run(100.0);
   EXPECT_FALSE(ctx->busy());
   EXPECT_EQ(events.back().state, TaskStatus::STATE_FAILED);
   EXPECT_EQ(events.back().code, ErrorInfo::TASK_TIMEOUT);
   EXPECT_EQ(events.back().phase, "loading");
+  EXPECT_TRUE(ctx->held_cargo.empty());
+  events.clear();
+  ctx->task_timeout_s = 1800.0;
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  run(10.0);
+  EXPECT_EQ(phases().front(), P + "move_to_pickup");
+  ASSERT_EQ(ctx->phase, "loading");
+  ctx->note_handoff("task_1", "loading", clock);
+  run(3.0);
+  EXPECT_EQ(ctx->phase, "move_to_dropoff");
+  EXPECT_TRUE(ctx->carrying());
 }
 
-// 하던 작업이 취소돼 사라지면(짐 실기 전 단계가 아닌 경우에도 노드가 cancel_task를 부르면) 기다림을 끝내고 FAILED
+// 매장에서 기다리는 중 서버 취소: 아직 안 실었으니 받는다 (노드의 carrying 확인을 지난다) → 기다림을 끝내고 FAILED
 TEST_F(TaskCycleTest, HandoffWaitFailsWhenTaskCanceled)
 {
   ctx->handoff_confirm = true;
   ctx->assign(make_task("task_3", Task::TYPE_DELIVERY));
   run(10.0);
   ASSERT_EQ(ctx->phase, "loading");
+  EXPECT_FALSE(ctx->carrying());
   ASSERT_TRUE(amr_bt::cancel_task(tree, *ctx, "task_3", amr_bt::canceled_error()));
   EXPECT_EQ(events.back().state, TaskStatus::STATE_FAILED);
   EXPECT_EQ(events.back().phase, "loading");
   EXPECT_FALSE(ctx->busy());
+  EXPECT_TRUE(ctx->held_cargo.empty());
 }
 
 // #396: 실은 채 실패한 배송을 다시 받으면 픽업을 건너뛰고, 내리기에서 사람 신호를 기다린다
