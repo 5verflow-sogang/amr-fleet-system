@@ -1,0 +1,15 @@
+# 테이블 키오스크 + 사람과 주고받기 장면 (kiosk_scene.py, 시나리오 kiosk_handoff). 요청은 kiosk_smoke.yaml과 같다 (끔과 비교).
+# 로봇 amr_bt handoff_confirm 켬: 싣기·내리기에서 사람이 끝냈다는 신호(/fleet/handoff_done)를 받고 2 s 뒤 떠난다.
+# 사람 몫 (계약_주고받기.md 12/5 시작값, 월드 직원·손님이 생기기 전 가짜):
+#   매장 싣기 = 직원 8~15 s, 테이블 꺼내기 = 손님 키오스크 '받았어요' 6~12 s,
+#   테이블 그릇 올리기 = 손님 '보내기' 8~20 s, 퇴식구 내리기 = 직원 8~15 s
+# 통과: 품목 3개 done + 손님 화면 단계 뒤로 감 0 + 로봇이 신호 전에 그 단계를 떠난 수 0 (scene.json verdict)
+cook_s: 10
+requests:
+  - {at_s: 0, table: t05, kind: order, stalls: [stall_1, stall_4]}
+  - {at_s: 2, table: t11, kind: collect}
+  - {at_s: 4, table: t05, kind: staff}
+handoff:
+  seed: 1
+  guest: {unloading: [6, 12], loading: [8, 20]}
+  staff: {loading: [8, 15], unloading: [8, 15]}
