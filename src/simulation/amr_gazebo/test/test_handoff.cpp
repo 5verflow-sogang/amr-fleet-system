@@ -494,11 +494,29 @@ TEST(Handoff, IdleResumesAtHomeAfterTask)
   idle.pause(-1.0);                                             // 일 대본 중 (고리 한가운데)
   const Pose q = idle.at(t + 1.0 / 30, 1.0 / 30, std::nullopt);
   EXPECT_LT(std::hypot(q.x - home.x, q.y - home.y), 1e-6);
-  EXPECT_LE(std::abs(wrap(q.yaw - (-1.0))), kIdleTurnRate / 30 + 1e-6);   // 방향도 튀지 않고 돌기 시작
+  EXPECT_LE(std::abs(wrap(q.yaw - (-1.0))), kIdleScriptTurnRate / 30 + 1e-6);   // 방향도 튀지 않고 돌기 시작
   double moved = 0; Pose last = q;
   for (double u = t + 2.0 / 30; u < t + 2 * kIdlePeriodS; u += 1.0 / 30) {
     const Pose s = idle.at(u, 1.0 / 30, std::nullopt);
     moved += std::hypot(s.x - last.x, s.y - last.y); last = s;
   }
   EXPECT_GT(moved, 1.0);                                        // 다음 고리부터 다시 정리하러 간다
+}
+
+// 12/5 총괄 ③: 한가 동작은 사람 속도로 돈다 — 대본 돌기 180°/s, 로봇 쪽 돌아보기 kIdleTurnRate (약 70°/s) 넘지 않음
+TEST(Handoff, IdleTurnsAtHumanSpeed)
+{
+  const Pose home{0.0, -6.9, 0.0, M_PI / 2};
+  const std::vector<Pose> spots{{-0.45, -7.1, 0.0, -2.55}, {0.45, -7.1, 0.0, -0.59}};
+  for (auto st : {Idle::Style::kTidy, Idle::Style::kLook}) {
+    Idle idle("staff_return", home, spots, st);
+    Pose last = idle.at(0.0, 0.0, std::nullopt);
+    double wmax = 0.0;
+    for (double t = 1.0 / 30; t < 3 * kIdlePeriodS; t += 1.0 / 30) {
+      const Pose p = idle.at(t, 1.0 / 30, std::nullopt);
+      wmax = std::max(wmax, std::abs(wrap(p.yaw - last.yaw)) * 30); last = p;
+    }
+    EXPECT_LE(wmax, kIdleScriptTurnRate + 1e-6);
+  }
+  EXPECT_LE(kIdleTurnRate, 1.6);                                // 90°/s 이하
 }

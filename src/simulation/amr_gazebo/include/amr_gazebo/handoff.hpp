@@ -51,6 +51,8 @@ constexpr double kRelookS = 0.25;     // 받을 손님이 없으면 이 간격�
 // 직원 대본 (s). actor 사이 동작(reach_in·reach_out) 1.2 s + 동작 고르기 0.2 s
 constexpr double kWalk = 1.1;         // 걷기 m/s
 constexpr double kTurnS = 0.25;       // 서서 돌기
+constexpr double kIdleScriptTurnRate = M_PI;  // 한가 동작의 서서 돌기 최고 rad/s (180°/s). 주고받기 대본은 kTurnS 고정 그대로 —
+                                              // 늦게 돌면 떠나는 로봇 옆에서 늦게 비킨다 (WalkOutStaffClearsDepartingRobots, 12/5 총괄 ③)
 constexpr double kReachInS = 1.4;
 constexpr double kReachOutS = 1.4;
 constexpr double kXferS = 0.7;        // 손 ↔ 쟁반·윗면 그릇 옮김
@@ -223,7 +225,8 @@ public:
   {
     Key k = k_.back();
     if (std::abs(wrap(yaw - k.yaw)) < 0.05) {return;}
-    k.t += kTurnS; k.yaw = k.yaw + wrap(yaw - k.yaw); k_.push_back(k);
+    const double e = wrap(yaw - k.yaw);
+    k.t += turn_rate_ > 0.0 ? std::max(kTurnS, std::abs(e) / turn_rate_) : kTurnS; k.yaw = k.yaw + e; k_.push_back(k);
   }
   void walk(double x, double y)
   {
@@ -234,6 +237,7 @@ public:
   }
   void dip() {Key k = k_.back(); k.dip = true; k_.push_back(k); k.t += kReachInS; k.r = 1.0; k_.push_back(k);}
   void shift(double dt) {for (auto & k : k_) {k.t += dt;}}
+  void set_turn_rate(double r) {turn_rate_ = r;}   // 0 = 돌기마다 kTurnS
   void undip() {Key k = k_.back(); k.dip = false; k_.push_back(k); k.t += kReachOutS; k.r = 0.0; k_.push_back(k);}
 
   // t에서 몸 자세 (z = 몸 내림이면 1, 아니면 0)와 팔 뻗음 r
@@ -251,6 +255,7 @@ public:
 
 private:
   std::vector<Key> k_;
+  double turn_rate_{0.0};
 };
 
 // 보이는 그릇 하나 (없으면 shown false)
@@ -580,15 +585,13 @@ public:
     Pose p = home_;
     if (!script_.empty() && t >= start_ && t <= script_.end()) {p = script_.at(t);}
     const bool at_home = std::hypot(p.x - home_.x, p.y - home_.y) < 0.05 && p.z < 0.5;
-    double want = p.yaw;
+    double want = p.yaw, rate = kIdleScriptTurnRate;
     if (at_home && robot && std::hypot(robot->first - p.x, robot->second - p.y) < kIdleLookR) {
-      want = std::atan2(robot->second - p.y, robot->first - p.x);
+      want = std::atan2(robot->second - p.y, robot->first - p.x); rate = kIdleTurnRate;
     }
-    if (!at_home) {yaw_ = p.yaw;}
-    else {
-      const double e = wrap(want - yaw_), m = kIdleTurnRate * std::max(0.0, dt);
-      yaw_ = wrap(yaw_ + std::clamp(e, -m, m));
-    }
+    // 방향은 늘 따라가되 한 번에 튀지 않게 (로봇 보던 방향에서 대본으로 돌아갈 때도)
+    const double e = wrap(want - yaw_), m = rate * std::max(0.0, dt);
+    yaw_ = wrap(yaw_ + std::clamp(e, -m, m));
     p.yaw = yaw_;
     return p;
   }
@@ -601,6 +604,7 @@ private:
   {
     start_ = c0;
     Script s(c0, home_.x, home_.y, home_.yaw);
+    s.set_turn_rate(kIdleScriptTurnRate);
     if (st_ == Style::kTidy && !spots_.empty()) {
       const Pose & sp = spots_[static_cast<size_t>(((n % static_cast<int>(spots_.size())) + spots_.size()) % spots_.size())];
       s.walk(sp.x, sp.y); s.turn(sp.yaw);
