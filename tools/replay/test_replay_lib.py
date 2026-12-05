@@ -112,3 +112,11 @@ def test_pose_vector():
     s = pose_vector({'b': (1, 2, math.pi / 2, -0.07), 'a': (0, 0, 0, 0)})
     assert s.startswith('pose: [{name: "a"') and 'z: -0.0700' in s
     assert 'w: 0.707107' in s
+
+
+def test_load_gt_keeps_every_guest_prefix():
+    # 재생 월드는 gt 손님을 접두 거르기 없이 다 넣는다 — 시연 3 앉은 일행(party_*)도 (12/5)
+    r = json.dumps({'t': 1.0, 'robots': {}, 'guests': {g: [0, 0, 0, 0.99, -0.03] for g in
+                                                       ('party_t01_ne', 'routine_01', 'crowd_01')}})
+    _, guests, _, _ = load_gt([r, r.replace('"t": 1.0', '"t": 1.1')])
+    assert sorted(guests) == ['crowd_01', 'party_t01_ne', 'routine_01']

@@ -83,3 +83,29 @@ def test_replay_track_faces_heading_and_marks_seated():
     assert walk[5] == 0.0
     assert out[-1]['guests']['routine_01'][5] == grt.SEATED_Z
     assert out[-1]['guests']['staff_01'] == [5, 5, 1.0, 5.9, 0]   # 직원은 그대로
+
+
+def test_replay_scripts_keep_party_guests():
+    # 시연 3의 앉은 일행(party_*)이 재생 손님에서 빠지지 않는다 (12/5 guest-mix 발견). 직원(staff_*)은 계속 뺀다
+    import importlib.util
+    import json
+    import os
+    import subprocess
+    import sys
+    import tempfile
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    row = {'t': 0.0, 'robots': {}, 'guests': {g: [0, 0, 0, 0, 0] for g in
+                                              ('party_t05_ne', 'routine_01', 'crowd_02', 'staff_01')}}
+    with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False) as f:
+        f.write(json.dumps(row) + '\n')
+    out = subprocess.run([sys.executable, os.path.join(here, 'scripts', 'guest_replay_sdf.py'), f.name],
+                         capture_output=True, text=True, check=True).stdout
+    os.unlink(f.name)
+    for g in ('party_t05_ne', 'routine_01', 'crowd_02'):
+        assert f'<model name="{g}"' in out, g
+    assert 'staff_01' not in out
+    spec = importlib.util.spec_from_file_location('grt', os.path.join(here, 'scripts', 'guest_replay_track.py'))
+    grt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(grt)
+    out = grt.rewrite([dict(row, guests=dict(row['guests']))], {})
+    assert len(out[0]['guests']['party_t05_ne']) == 6 and len(out[0]['guests']['staff_01']) == 5

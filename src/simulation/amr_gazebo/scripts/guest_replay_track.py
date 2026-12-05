@@ -28,7 +28,7 @@ from amr_gazebo.guest_facing import MOVING_SPEED, GuestFacing  # noqa: E402
 
 SEAT_R = 0.3          # 앉는 자리 끝점에서 이 거리 [m] 안에 멈춰 있으면 앉음
 SEATED_Z = -0.03      # 앉은 손님 몸 z (actor 플러그인 seated_z -0.015보다 낮게)
-CUSTOMER = ('crowd_', 'routine_')
+CUSTOMER = ('crowd_', 'routine_', 'party_')     # party_ = 시연 3 앉은 일행 (12/5 빠지던 것)
 
 
 def seats_of(spec_path):
