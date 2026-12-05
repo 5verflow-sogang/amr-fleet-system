@@ -69,8 +69,13 @@ class Driver:
                 cls = msg_class(ev['type'])
                 self.pubs[ev['topic']] = (self.node.create_publisher(cls, ev['topic'], qos), cls)
         self.sim = -1.0
+        # Gazebo는 반복마다(1 kHz) 시각을 낸다 — 밀린 시각을 쌓지 않게 최신 하나만 받는다 (12/5 첫 시험: 신뢰성 깊이 10으로 받다가
+        # 빨리 돌리기가 시뮬 20 s당 86 → 278 s로 점점 느려졌다)
+        from rclpy.qos import HistoryPolicy
         self.node.create_subscription(Clock, CLOCK_TOPIC,
-                                      lambda m: setattr(self, 'sim', m.clock.sec + m.clock.nanosec * 1e-9), 10)
+                                      lambda m: setattr(self, 'sim', m.clock.sec + m.clock.nanosec * 1e-9),
+                                      QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
+                                                 reliability=ReliabilityPolicy.BEST_EFFORT))
         self.img = None
         self.node.create_subscription(Image, CAM_TOPIC, lambda m: setattr(self, 'img', m),
                                       QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE))
@@ -128,13 +133,23 @@ class Driver:
             self.spin(0.02)          # 플러그인 구독 스레드가 받고 나서 걷는다 (다음 PreUpdate에 반영)
         return n
 
-    def advance(self, t):
-        """판 시각 t까지: 자세(t)를 놓고 t 한 반복 앞까지 돌린 뒤 t까지의 메시지를 내고 마지막 한 반복 — 플러그인은 판처럼
-        메시지를 그 시각에, 그 시각 로봇 자세로 받는다 (주고받기 정차 자리 판정·대본 시작)."""
-        self.place(t)
+    def advance(self, t, place=True):
+        """판 시각 t까지. 그 사이에 작업 단계(task_status) 메시지가 있으면 자세(t)를 놓고 t 한 반복 앞까지 돌린 뒤 내고 마지막 한
+        반복 — 주고받기 플러그인이 판처럼 그 시각·그 로봇 자세로 받는다 (정차 자리 판정·대본 시작). 아니면 내고 한 번에 돌린다
+        (ign service 한 번이 약 0.3 s라 걸음마다 부르는 수를 줄인다)."""
+        if place:
+            self.place(t)
         n = steps_to(t, self.origin, self.a.dt, self.done)
-        if n == 0:
+        phase_msg = False
+        for e in self.events[self.ev_i:]:
+            if e['t'] > t:
+                break
+            if e['topic'] == '/fleet/task_status':
+                phase_msg = True
+                break
+        if n == 0 or not phase_msg:
             self.publish_until(t)
+            self.step(n)
             return
         self.step(n - 1)
         self.publish_until(t)
@@ -163,12 +178,13 @@ class Driver:
         # 빨리 돌리기 걸음 = 고른 간격 + 작업 단계 메시지 시각 (주고받기 대본이 판과 같은 시각·자리에서 시작하게)
         ff_end = a.start - 1.0 / a.fps
         cur = self.done * a.dt + self.origin
-        ff = sorted(set(t for t in times(cur, ff_end, a.ffwd) if t > cur)
-                    | {e['t'] for e in self.events if e['topic'] == '/fleet/task_status' and cur < e['t'] <= ff_end})
+        phase_t = {e['t'] for e in self.events if e['topic'] == '/fleet/task_status' and cur < e['t'] <= ff_end}
+        ff = sorted(set(t for t in times(cur, ff_end, a.ffwd) if t > cur) | phase_t | {ff_end})
         w0 = time.time()
         for i, t in enumerate(ff):
-            self.advance(t)
-            if i % 100 == 0:
+            # 자세는 작업 단계 시각(주고받기가 로봇 자리를 읽는다)과 마지막에만 놓는다 — 카메라가 없으니 그 사이는 안 보인다
+            self.advance(t, place=(t in phase_t or t == ff_end))
+            if i % 20 == 0:
                 print(f'  빨리 돌리기 {t:.1f}/{a.start:.1f} s (벽 {time.time() - w0:.0f} s)', flush=True)
         # 카메라 넣기
         cam = tuple(a.cam)
@@ -188,20 +204,23 @@ class Driver:
         shots = times(a.start, a.end, 1.0 / a.fps)
         log = open(os.path.join(a.out, 'stamps.tsv'), 'w')
         log.write(f'# 재생 0초 = 판 {self.origin:.3f} s. 판 시각 = image_sim_t + 이 값\n')
-        log.write('frame\trun_t\timage_run_t\tcopied\n')
+        log.write('frame\trun_t\timage_run_t\tcopied\ttries\twall_s\n')
         missed = 0
         last = None
         w0 = time.time()
         for k, t in enumerate(shots):
             prev = self.done * a.dt
             self.img = None
+            f0 = time.time()
             self.advance(t)
-            got = self.take(prev, 2.0)
+            got = self.take(prev, a.wait)
+            tries = 0
             for _ in range(3):                   # 이 걸음에 카메라가 안 그렸으면 1 ms씩 더 돌려 받는다
                 if got is not None:
                     break
+                tries += 1
                 self.step(1)
-                got = self.take(prev, 2.0)
+                got = self.take(prev, a.wait)
             copied = got is None
             if copied:                           # 끝내 없으면 앞 사진을 그 자리에 (영상 길이·시각이 판과 어긋나지 않게)
                 missed += 1
@@ -212,7 +231,8 @@ class Driver:
                 arr, stamp = got
                 last = got
             cv2.imwrite(os.path.join(a.out, f'f{k:05d}.jpg'), arr, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            log.write(f'{k}\t{t:.3f}\t{stamp + self.origin:.3f}\t{int(copied)}\n')
+            log.write(f'{k}\t{t:.3f}\t{stamp + self.origin:.3f}\t{int(copied)}\t{tries}\t{time.time() - f0:.2f}\n')
+            log.flush()
             if k % 30 == 0:
                 print(f'  촬영 {k}/{len(shots)} (판 {t:.2f} s, 벽 {time.time() - w0:.0f} s)', flush=True)
         log.close()
@@ -242,13 +262,14 @@ def main():
     ap.add_argument('--start', type=float, required=True, help='촬영 시작 (판 시뮬레이션 시각 s)')
     ap.add_argument('--end', type=float, required=True)
     ap.add_argument('--from', dest='t_from', type=float, help='재생 시작 (기본 gt 첫 시각: 그릇·상태가 판 처음부터 쌓인다)')
-    ap.add_argument('--ffwd', type=float, default=0.2, help='촬영 앞 빨리 돌리기 간격 [s]')
+    ap.add_argument('--ffwd', type=float, default=2.0, help='촬영 앞 빨리 돌리기 간격 [s] (작업 단계 메시지 시각에는 따로 멈춘다)')
     ap.add_argument('--cam', type=float, nargs=3, required=True, metavar=('X', 'Y', 'Z'))
     ap.add_argument('--look', type=float, nargs=3, metavar=('X', 'Y', 'Z'), help='카메라가 볼 점')
     ap.add_argument('--rpy', type=float, nargs=3, default=(0.0, 0.5, 0.0), help='--look 대신 카메라 각도 [rad]')
     ap.add_argument('--fov', type=float, default=60.0, help='가로 화각 [도]')
     ap.add_argument('--size', default='1920x1080')
     ap.add_argument('--fps', type=float, default=30.0)
+    ap.add_argument('--wait', type=float, default=5.0, help='한 장 사진을 기다리는 벽시계 [s] (CPU 렌더는 1080p 한 장이 몇 초)')
     ap.add_argument('--dt', type=float, default=0.001, help='월드 max_step_size [s]')
     Driver(ap.parse_args()).run()
 
