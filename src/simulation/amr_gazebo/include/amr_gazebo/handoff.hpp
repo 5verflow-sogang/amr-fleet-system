@@ -560,7 +560,11 @@ private:
     }
     if (!seat_set_) {seat_set_ = seat_spot(b);}
     const Pose to = seat_set_ ? seat_dst_ : dst;
-    if (t < place_t_ + kXferS) {return Item{true, carry(held_of(b, 0.0, hold_), to, (t - place_t_) / kXferS, 0.04)};}
+    if (t < place_t_ + kXferS) {
+      // 놓는 동안은 '든 사람'에서 뺀다: actor가 carry_out(앞 0.7 s 허리 굽혀 식탁에 놓기)을 쟁반 움직임과 같은 때 돈다 (12/5 guest-mix)
+      holder_.clear();
+      return Item{true, carry(held_of(b, 0.0, hold_), to, (t - place_t_) / kXferS, 0.04)};
+    }
     finish(t);
     return std::nullopt;
   }

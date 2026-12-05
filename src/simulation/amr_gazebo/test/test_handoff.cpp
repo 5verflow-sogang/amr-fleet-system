@@ -573,7 +573,7 @@ TEST(Handoff, HolderWhileCarrying)
   }
   ASSERT_GT(first, 0.0); EXPECT_GT(last - first, 1.0);
   EXPECT_TRUE(r.holder().empty());                             // 다 실은 뒤엔 없음
-  // 손님: 받기 시작부터 자리에 놓을 때까지, 이름은 찾은 손님 몸
+  // 손님: 받기 시작부터 식탁에 놓기 시작할 때까지(뒷걸음 끝 뒤 몸이 멈추면), 이름은 찾은 손님 몸
   Robot g;
   g.on_status("k2", 1, "loading", 0.0, kAtStall, "stall_3", kS);
   g.update(30.0, kAtStall, guest(false));
@@ -583,7 +583,7 @@ TEST(Handoff, HolderWhileCarrying)
   for (double t = 50.0; t < g.start() + kGDone + kXferS + 1.0; t += 0.05) {
     g.update(t, kAtTable, named);
     if (t < g.start() + kGX1 - 0.1) {EXPECT_TRUE(g.holder().empty()) << t;}
-    if (t > g.start() + kGX2 && t < g.start() + kGDone) {EXPECT_EQ(g.holder(), "g04_ne") << t; EXPECT_FALSE(g.holder_is_staff()); held = true;}
+    if (t > g.start() + kGX2 && t < g.start() + kGStepBack1) {EXPECT_EQ(g.holder(), "g04_ne") << t; EXPECT_FALSE(g.holder_is_staff()); held = true;}
   }
   EXPECT_TRUE(held);
   EXPECT_TRUE(g.holder().empty());
@@ -703,13 +703,17 @@ TEST(Handoff, GuestPlacesAfterBackStepAndTurnEvenIfRobotLeft)
       return Pose{out.x + 0.26 * u, out.y - 0.37 * u, 0.0, wrap(out.yaw - a)};
     };
   View v;
-  bool robot_left = false, placed_early = false;
+  bool robot_left = false, placed_early = false, placing_seen = false;
   for (now = s + kGX1 - 0.3; now < s + guest_place_el(M_PI) + kXferS + 0.5; now += 0.02) {
     if (!robot_left && now >= s + kGDone + 0.1) {                 // 로봇이 done 뒤 떠난다
       r.on_status("k1", 1, "move_to_base", now, kAtTable, "", kS);
       robot_left = true;
     }
     v = r.update(now, kAtTable, named, body);
+    if (now > s + kGX2 && v.food.shown && r.holder().empty()) {   // 놓는 동안: 그릇은 움직이지만 '든 사람'은 없다 (actor carry_out)
+      placing_seen = true;
+      EXPECT_GE(now, turn_end) << now - s;
+    }
     if (now >= s + kGX2 && now < turn_end) {
       ASSERT_TRUE(v.food.shown) << now - s;                     // 도는 동안은 손에 (떠나는 순간 식탁으로 뛰지 않음)
       placed_early |= r.take_placed().has_value();
@@ -721,6 +725,7 @@ TEST(Handoff, GuestPlacesAfterBackStepAndTurnEvenIfRobotLeft)
     if (el < kGStepBack0 - 0.01 || el > kGStepBack1 + kGBackSignalS + 0.01) {EXPECT_EQ(r.walking_back(now), "") << el;}
   }
   EXPECT_FALSE(placed_early);
+  EXPECT_TRUE(placing_seen);
   EXPECT_FALSE(v.food.shown);
   EXPECT_TRUE(r.take_placed());                                   // 다 돈 뒤 놓았다
   EXPECT_LT(turn_end + 0.3, s + guest_place_el(M_PI));            // 손님 노드 앉기 시각보다 앞에 놓기 시작 (아래 시험)
