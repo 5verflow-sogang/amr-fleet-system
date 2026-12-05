@@ -316,14 +316,17 @@ def _mix_texture(s: Skel, body: str, var, style: str, path):
     Image.fromarray(out.astype(np.uint8)).save(path)
 
 
-def _mix_write(tree, path, texture, extra_png=()):
-    """_write와 같되 몸 그림만 바꾸고 다른 재질 그림(손가방)은 원본 폴더를 가리킨다."""
+def _mix_write(tree, path, texture):
+    """_write와 같되 몸 그림만 바꾼다. 몸 재질 밖의 조각(여자 손가방)은 뺀다 — 손가방에는 따로 뼈가 없어 앉을 때
+    손목에 붙은 채 가슴 앞에 떠 보였다 (12/5 가까이 찍은 판). 그러면 다른 재질 그림도 필요 없다."""
     root = copy.deepcopy(tree.getroot())
+    for mesh in root.iter(f'{{{NS["c"]}}}mesh'):
+        for extra in mesh.findall('c:polylist', NS)[1:]:
+            mesh.remove(extra)
     _add_root_joint(root)
     for e in root.iter(f'{{{NS["c"]}}}init_from'):
         if e.text and e.text.endswith('.png'):
-            name = os.path.basename(e.text)
-            e.text = f'../source/{name}' if name in extra_png else f'../materials/textures/{texture}'
+            e.text = f'../materials/textures/{texture}'
     ET.ElementTree(root).write(path, xml_declaration=True, encoding='utf-8')
 
 
@@ -333,10 +336,9 @@ def gen_mix(style: str):
     for body, spec in MIX_SPEC.items():
         s = Skel(spec['src'])
         tree = ET.parse(spec['src'])
-        extra = ('Handbag.png',) if body == 'f' else ()
         for k, var in enumerate(spec['var']):
             _mix_texture(s, body, var, style, os.path.join(OUT, 'materials', 'textures', f'guest_{body}{k}.png'))
-            _mix_write(tree, os.path.join(OUT, 'meshes', f'guest_{body}{k}.dae'), f'guest_{body}{k}.png', extra)
+            _mix_write(tree, os.path.join(OUT, 'meshes', f'guest_{body}{k}.dae'), f'guest_{body}{k}.png')
         if body == 'm':
             continue      # 남자 동작은 anim_<동작>.dae
         st = spec['stoop']
@@ -359,15 +361,15 @@ def gen_mix(style: str):
             _set_anim(root, s, [bend(s.locals_at(t)) for t in ts], ts)
             _mix_write(ET.ElementTree(root), os.path.join(OUT, 'meshes', f'anim_{body}_walk.dae'), ref)
         else:
-            _mix_write(tree, os.path.join(OUT, 'meshes', f'anim_{body}_walk.dae'), ref, extra)
+            _mix_write(tree, os.path.join(OUT, 'meshes', f'anim_{body}_walk.dae'), ref)
         for name, frames in loops.items():
             root = copy.deepcopy(tree.getroot())
             _set_anim(root, s, frames, np.linspace(0, LOOP_S, LOOP_KEYS))
-            _mix_write(ET.ElementTree(root), os.path.join(OUT, 'meshes', f'anim_{body}_{name}.dae'), ref, extra)
+            _mix_write(ET.ElementTree(root), os.path.join(OUT, 'meshes', f'anim_{body}_{name}.dae'), ref)
         for name, frames in trans.items():
             root = copy.deepcopy(tree.getroot())
             _set_anim(root, s, frames, np.linspace(0, TRANS_S, TRANS_KEYS))
-            _mix_write(ET.ElementTree(root), os.path.join(OUT, 'meshes', f'anim_{body}_{name}.dae'), ref, extra)
+            _mix_write(ET.ElementTree(root), os.path.join(OUT, 'meshes', f'anim_{body}_{name}.dae'), ref)
     print(f'{OUT}: 섞은 손님 ({style}) 몸 ' + ', '.join(f'{b}×{len(v["var"])}' for b, v in MIX_SPEC.items()))
 
 
