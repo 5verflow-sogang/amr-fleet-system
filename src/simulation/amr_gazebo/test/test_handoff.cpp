@@ -579,3 +579,25 @@ TEST(Handoff, HolderWhileCarrying)
   EXPECT_TRUE(held);
   EXPECT_TRUE(g.holder().empty());
 }
+
+// 12/5 총괄 안전 검토 ③: 로봇이 3.5 m 안이면 tidy 고리를 시작하지 않는다 (제자리에서 로봇을 봄)
+TEST(Handoff, IdleTidyWaitsWhileRobotNear)
+{
+  const Pose home{0.0, -6.9, 0.0, M_PI / 2};
+  const std::vector<Pose> spots{{-0.45, -7.1, 0.0, -2.55}, {0.45, -7.1, 0.0, -0.59}};
+  const std::pair<double, double> docked{-1.15, -6.6};
+  Idle idle("staff_return", home, spots, Idle::Style::kTidy);
+  double far = 0.0;
+  for (double t = 0.0; t < 3 * kIdlePeriodS; t += 1.0 / 30) {
+    const Pose p = idle.at(t, 1.0 / 30, docked);
+    far = std::max(far, std::hypot(p.x - home.x, p.y - home.y));
+  }
+  EXPECT_LT(far, 1e-6);
+  // 로봇이 떠나면 다음 고리부터 다시 나간다
+  double moved = 0.0;
+  for (double t = 3 * kIdlePeriodS; t < 5 * kIdlePeriodS; t += 1.0 / 30) {
+    const Pose p = idle.at(t, 1.0 / 30, std::nullopt);
+    moved = std::max(moved, std::hypot(p.x - home.x, p.y - home.y));
+  }
+  EXPECT_GT(moved, 0.45);
+}

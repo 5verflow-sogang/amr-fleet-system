@@ -602,7 +602,12 @@ public:
   {
     const int n = static_cast<int>(std::floor((t - phase_) / kIdlePeriodS));
     if (paused_) {paused_ = false; n_ = n; script_ = Script();}   // 일 마친 뒤: 이번 고리는 제자리에서 기다리고 다음 고리부터
-    if (n != n_) {n_ = n; script_ = build(n * kIdlePeriodS + phase_, n);}
+    if (n != n_) {
+      n_ = n; script_ = build(n * kIdlePeriodS + phase_, n);
+      // tidy는 퇴식구 정차 자리 옆(약 0.5~0.9 m)으로 걸어간다: 로봇이 kIdleLookR 안이면 이번 고리는 나가지 않고 제자리에서 본다
+      // (12/5 총괄 안전 검토 ③ — 다가오는·서 있는 로봇 옆으로 걸어 나가지 않음)
+      if (st_ == Style::kTidy && robot && std::hypot(robot->first - home_.x, robot->second - home_.y) < kIdleLookR) {script_ = Script();}
+    }
     Pose p = home_;
     if (!script_.empty() && t >= start_ && t <= script_.end()) {p = script_.at(t);}
     const bool at_home = std::hypot(p.x - home_.x, p.y - home_.y) < 0.05 && p.z < 0.5;
