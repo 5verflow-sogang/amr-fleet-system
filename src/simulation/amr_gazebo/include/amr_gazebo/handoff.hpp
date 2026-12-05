@@ -2,8 +2,8 @@
 //
 // 누가 무엇을 하나는 로봇이 선 정차 자리(stations_restaurant.yaml 이름)와 판 /fleet/task_status 단계로 정한다
 // (작업 이름에 기대지 않는다 — 키오스크·장면·관제 어디서 낸 작업이든 같다). 계약 ~/Downloads/시연이야기_1205/계약_주고받기.md:
-//   매장 stall_N    loading   = 매장 직원이 카운터 뒤에서 몸을 숙여 손을 뻗어 쟁반에 올림 (12/5 연우, 손이 안 닿는 만큼은
-//                               그릇이 미끄러져 옮겨진다; realism staffout이면 카운터 옆 틈으로 나와 로봇 옆에서)  (kStallLoad)
+//   매장 stall_N    loading   = 매장 직원이 카운터 옆 틈으로 나와 로봇 옆에서 쟁반에 올리고 '출발'을 누름 (12/5 연우 (가);
+//                               realism staffreach면 카운터 뒤에서 손만 뻗고 안 닿는 만큼 그릇이 미끄러진다)  (kStallLoad)
 //   테이블 tNN      unloading = 앉아 있던 손님이 일어나 한 걸음 와서 쟁반의 음식을 식탁에 옮기고 앉음       (kTableUnload)
 //   테이블 tNN      loading   = 같은 동작으로 식탁의 빈 그릇을 쟁반에 올림                             (kTableLoad)
 //   퇴식구 return_N unloading = 퇴식구 직원이 로봇 옆으로 와 빈 그릇을 받아 선반에 넣음                  (kReturnUnload)
