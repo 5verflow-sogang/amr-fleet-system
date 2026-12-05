@@ -15,6 +15,7 @@ import importlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -108,7 +109,34 @@ class Driver:
             raise SystemExit('multi_step 3번 실패')
         self.done += n
         want = self.done * self.a.dt - self.a.dt / 2
-        self.wait(lambda: self.sim >= want, 60, f'재생 시각 {want:.3f} s')
+        # 렌더 한 장이 CPU로 약 10 s라 시각이 늦게 올 수 있다. 오래 안 오면 월드 통계로 실제 시각을 읽고, 정말 덜 걸었을 때만
+        # 남은 걸음을 다시 보낸다 (12/5: 시각 메시지만 보고 다시 보냈다가 0.1~0.2 s 앞서 나감)
+        for attempt in range(4):
+            try:
+                self.wait(lambda: self.sim >= want, 40, f'재생 시각 {want:.3f} s')
+                return
+            except SystemExit:
+                real = self.stats_time()
+                print(f'  시각 안 옴 {attempt + 1}: 받은 {self.sim:.3f} s, 통계 {real} s, 목표 {want:.3f} s', flush=True)
+                if real is None or attempt == 3:
+                    raise
+                if real >= want:
+                    self.sim = real
+                    return
+                left = int(round((self.done * self.a.dt - real) / self.a.dt))
+                self.ign('control', 'ignition.msgs.WorldControl', f'pause: true, multi_step: {left}')
+
+    def stats_time(self):
+        """월드 통계 토픽에서 실제 시뮬레이션 시각 [s] (멈춰 있어도 나온다). 못 읽으면 None."""
+        try:
+            r = subprocess.run(['ign', 'topic', '-e', '-n', '1', '-t', f'/world/{self.world}/stats'],
+                               capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            return None
+        m = re.search(r'sim_time\s*\{\s*(?:sec:\s*(\d+))?\s*(?:nsec:\s*(\d+))?', r.stdout)
+        if not m:
+            return None
+        return int(m.group(1) or 0) + int(m.group(2) or 0) * 1e-9
 
     # ------------------------------------------------------------ 기록
     def place(self, t):
