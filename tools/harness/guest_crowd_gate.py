@@ -14,7 +14,14 @@
   jitter       같은 자리 제자리걸음·왔다갔다: 4 s 동안 옮긴 거리 < 0.3 m인데 걸은 길 > 1.0 m. 그동안 로봇이 ROBOT_NEAR_M 안에
                있었으면 jitter_robot으로 따로 센다 (손님이 로봇을 비키는 규칙 yield_to_robots·keep_away는 이 관문 대상이 아니다)
   crab         옆걸음(몸과 진행 방향 60~120°)·뒷걸음(>120°)이 1 s 넘게: 속력 > 0.25 m/s일 때 (몸 = gt yaw)
-관문: overlap 0 · deadlock 0 · jitter 0 · crab 0 (pass·jitter_robot은 숫자만 낸다).
+  flicker      서기·걷기 떨림: 2 s 안에 서기(0.1 s 속력 < 0.05)와 걷기(> 0.2) 사이를 FLICKER_N번 넘게 오감 (12/5 GCP
+               '가까워 선다 / 멀어져 다시 걷는다' 0.1~0.2 s마다 번갈아 10~14번)
+  freeze       머무는 자리가 아닌 곳에서 FREEZE_S 넘게 서 있음 (로봇·손님 앞 기다림 포함. 사람은 2~5 s 뒤 돌아가거나 다른 일).
+               로봇 2 m 안이면 freeze_robot, 1 m 안 다른 손님이 자기 머무는 자리에 있으면 줄 서기 freeze_queue(관문 아님).
+               freeze_3s = 3 s 넘게 선 모든 횟수(참고)
+  start_turn   걷기 시작할 때(서 있다 0.5 s 안) 몸과 진행 방향 차이 > 45° (사람은 몸을 먼저 돌리고 걷는다)
+관문: overlap 0 · deadlock 0 · jitter 0 · crab 0 · flicker 0 · freeze 0 · freeze_robot 0 · start_turn 0
+(pass·jitter_robot·freeze_queue·freeze_3s는 숫자만 낸다).
 """
 
 import argparse
@@ -36,6 +43,9 @@ CRAB_V = 0.25
 CRAB_S = 1.0
 SKIP = ('staff', 'hall_staff')
 ROBOT_NEAR_M = 1.6
+FLICKER_N = 4           # 2 s 안에 서기↔걷기를 이보다 많이 바꾸면 떨림
+FREEZE_S = 5.0
+START_TURN = math.radians(45.0)
 
 
 def _wrap(a):
@@ -145,6 +155,62 @@ def analyse(rows, ids, dwell):
                 i += 1
     for g in ids:
         tt = [p[0] for p in T[g]]
+        raw = [p[1:4] for p in T[g]]
+        inst = [0.0] + [math.dist(raw[k][:2], raw[k - 1][:2]) / max(tt[k] - tt[k - 1], 1e-6) for k in range(1, len(raw))]
+        # 서기·걷기 떨림: 0.1 s 속력으로 상태(서기 0 / 걷기 1, 사이는 앞 상태 유지)가 바뀐 시각
+        state, flips = None, []
+        for k, v in enumerate(inst):
+            ns = 0 if v < STOP_V else (1 if v > 0.2 else state)
+            if state is not None and ns != state:
+                flips.append(tt[k])
+            state = ns
+        k0 = 0
+        flag_t = []
+        for k in range(len(flips)):
+            while flips[k] - flips[k0] > 2.0:
+                k0 += 1
+            if k - k0 + 1 > FLICKER_N:
+                flag_t.append(flips[k])
+        for s_, e_ in _episodes([True] * len(flag_t), flag_t, gap_s=2.0):
+            i = tt.index(s_)
+            ev['flicker'].append({'t': round(s_, 1), 'dur': round(e_ - s_, 1), 'a': g,
+                                  'flips': sum(1 for f in flips if s_ - 2.0 <= f <= e_),
+                                  'xy': [round(T[g][i][1], 2), round(T[g][i][2], 2)]})
+        # 서서 굳음: 0.5 s 속력 < STOP_V, 머무는 자리 밖
+        still = [sp[g][i] < STOP_V and not at_dwell(g, i) for i in range(len(T[g]))]
+        for s_, e_ in _episodes(still, tt, min_s=3.0, gap_s=0.3):
+            i = tt.index(s_)
+            r = min(rows, key=lambda r: abs(r['t'] - s_))
+            here = (T[g][i][1], T[g][i][2])
+            rn = min(((math.dist(here, v[:2]), n) for n, v in r['robots'].items()), default=(None, None))
+            # 줄 서기: 1 m 안의 다른 손님이 자기 머무는 자리에 있다 (반납대·자판기 앞 차례 기다림, 사람도 그렇게 선다)
+            queue = any(math.dist(here, (T[o][i][1], T[o][i][2])) < 1.0 and at_dwell(o, i)
+                        for o in ids if o != g and i < len(T[o]))
+            kind = 'freeze_3s' if e_ - s_ <= FREEZE_S else (
+                'freeze_queue' if queue else 'freeze_robot' if rn[0] is not None and rn[0] < 2.0 else 'freeze')
+            ev[kind].append(
+                {'t': round(s_, 1), 'dur': round(e_ - s_, 1), 'a': g, 'xy': [round(T[g][i][1], 2), round(T[g][i][2], 2)],
+                 'robot': rn[1], 'robot_d': None if rn[0] is None else round(rn[0], 2)})
+        # 걷기 시작할 때 몸 방향: 서 있다가(0.5 s 속력 < STOP_V) 걷기(> WALK_V)로 넘어간 뒤 0.5 s 동안 몸-진행 차이 최대
+        i = 1
+        while i < len(T[g]):
+            if sp[g][i - 1] < STOP_V and sp[g][i] >= STOP_V:
+                k = i
+                while k < len(T[g]) and sp[g][k] <= WALK_V and tt[k] - tt[i] < 1.5:
+                    k += 1
+                if k < len(T[g]) and sp[g][k] > WALK_V:
+                    worst = 0.0
+                    for m in range(k, len(T[g])):
+                        if tt[m] - tt[k] > 0.5:
+                            break
+                        if sp[g][m] > WALK_V:
+                            worst = max(worst, abs(_wrap(math.atan2(T[g][m][5], T[g][m][4]) - T[g][m][3])))
+                    if worst > START_TURN:
+                        ev['start_turn'].append({'t': round(tt[k], 1), 'a': g, 'deg': round(math.degrees(worst)),
+                                                 'xy': [round(T[g][k][1], 2), round(T[g][k][2], 2)]})
+                i = k + 1
+                continue
+            i += 1
         # 제자리걸음·왔다갔다
         flags = []
         for i in range(len(T[g])):
@@ -215,6 +281,12 @@ def summary(ev):
         'jitter_robot': len(ev.get('jitter_robot', [])),
         'crab_side': len(ev.get('crab_side', [])),
         'crab_back': len(ev.get('crab_back', [])),
+        'flicker': len(ev.get('flicker', [])),
+        'freeze': len(ev.get('freeze', [])),
+        'freeze_robot': len(ev.get('freeze_robot', [])),
+        'freeze_queue': len(ev.get('freeze_queue', [])),
+        'freeze_3s': sum(len(ev.get(k, [])) for k in ('freeze_3s', 'freeze', 'freeze_robot', 'freeze_queue')),
+        'start_turn': len(ev.get('start_turn', [])),
         'pass': len(passes),
         'pass_needed': sum(p['needed'] for p in passes),
         'pass_needed_right': sum(p['right'] for p in passes if p['needed']),
@@ -223,7 +295,8 @@ def summary(ev):
         'pass_switched': sum(p['switched'] for p in passes),
         'pass_turn_m_median': sorted(turned)[len(turned) // 2] if turned else None,
     }
-    s['gate'] = 'PASS' if all(s[k] == 0 for k in ('overlap', 'deadlock', 'jitter', 'crab_side', 'crab_back')) else 'FAIL'
+    s['gate'] = 'PASS' if all(s[k] == 0 for k in ('overlap', 'deadlock', 'jitter', 'crab_side', 'crab_back',
+                                                         'flicker', 'freeze', 'freeze_robot', 'start_turn')) else 'FAIL'
     return s
 
 
@@ -242,7 +315,8 @@ def main():
     s = summary(ev)
     print(json.dumps(s, ensure_ascii=False))
     if a.events:
-        for k in ('overlap', 'deadlock', 'jitter', 'jitter_robot', 'crab_side', 'crab_back', 'pass'):
+        for k in ('overlap', 'deadlock', 'jitter', 'jitter_robot', 'crab_side', 'crab_back', 'flicker', 'freeze', 'freeze_robot', 'freeze_queue', 'freeze_3s',
+                  'start_turn', 'pass'):
             for e in sorted(ev.get(k, []), key=lambda e: e['t']):
                 print(k, json.dumps(e, ensure_ascii=False))
     if a.json:
