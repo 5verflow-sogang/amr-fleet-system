@@ -1,0 +1,96 @@
+// 손님·직원 actor 애니메이션 고르기 (src/guest_actor_system.cpp). Gazebo 없이 시험한다 (test/test_actor_anim.cpp).
+//
+// 하고 싶은 동작(want)은 몸 z와 움직임으로 정한다:
+//   z < reach_z  → "reach"  (선 채로 두 손을 앞으로 뻗어 쟁반을 건네고 받음, realism handoff — 노드·플러그인이 몸을 더 내림)
+//   z < seated_z → "sit"
+//   움직임       → "walk",  아니면 "idle"
+// 고리 동작(idle·walk·sit·reach) 사이는 사이 동작을 한 번 거친다:
+//   sit → (stand_up) → idle/walk/reach,   reach → (reach_out) → idle/walk/sit,
+//   idle·walk → (sit_down) → sit,          idle·walk → (reach_in) → reach
+// 앉은 손님이 손을 뻗을 때: sit → stand_up → reach_in → reach → reach_out → sit_down → sit
+#pragma once
+
+#include <algorithm>
+#include <string>
+
+namespace amr_gazebo
+{
+namespace actor_anim
+{
+
+inline bool is_transition(const std::string & a)
+{
+  return a == "sit_down" || a == "stand_up" || a == "reach_in" || a == "reach_out";
+}
+
+// 사이 동작이 끝나면 놓이는 고리 동작
+inline std::string settled(const std::string & a)
+{
+  if (a == "sit_down") {return "sit";}
+  if (a == "reach_in") {return "reach";}
+  if (a == "stand_up" || a == "reach_out") {return "idle";}
+  return a;
+}
+
+// 지금 고리 동작 cur에서 want로 가려면 다음에 틀 것 (사이 동작이거나 want 그대로)
+inline std::string next(const std::string & cur, const std::string & want)
+{
+  if (cur == want) {return want;}
+  if (cur == "sit") {return "stand_up";}
+  if (cur == "reach") {return "reach_out";}
+  if (want == "sit") {return "sit_down";}
+  if (want == "reach") {return "reach_in";}
+  return want;
+}
+
+inline std::string want_of(double z, bool moving, double seated_z, double reach_z)
+{
+  if (z < reach_z) {return "reach";}
+  if (z < seated_z) {return "sit";}
+  return moving ? "walk" : "idle";
+}
+
+struct State
+{
+  std::string anim{"idle"};
+  double t{0.0};      // 애니메이션 시각
+  double left{0.0};   // 사이 동작 남은 시간
+};
+
+// 한 스텝. dist = 이번 스텝 몸 이동 거리 (걷기 박자), walk_gain = 1 / walk_anim_speed × cadence_gain
+inline void step(State & s, const std::string & want, bool moving, double dt, double dist, double walk_gain,
+                 double transition_s)
+{
+  auto set = [&](const std::string & a) {
+      if (is_transition(a)) {s.t = 0.0; s.left = transition_s;}
+      s.anim = a;     // 고리 동작은 시각을 이어서 (서기↔걷기 박자가 튀지 않게)
+    };
+  if (s.left > 0.0 && s.anim == "stand_up" && moving && want == "walk") {
+    // 일어서는 중에 몸이 벌써 걷기 시작하면 일어선 동작 그대로 미끄러지지 않게 바로 걷는다
+    s.left = 0.0;
+    set("walk");
+    return;
+  }
+  if (s.left > 0.0) {
+    s.left -= dt;
+    s.t = std::min(s.t + dt, transition_s - 1e-3);
+    if (s.left > 0.0) {return;}
+    s.left = 0.0;
+    s.anim = settled(s.anim);
+    s.t = 0.0;
+    const std::string n = next(s.anim, want);
+    if (n != s.anim) {set(n);}
+    return;
+  }
+  const std::string n = next(s.anim, want);
+  if (n != s.anim) {
+    set(n);
+  } else if (s.anim == "walk") {
+    s.t += dist * walk_gain;
+  } else {
+    s.t += dt;
+  }
+}
+
+}  // namespace actor_anim
+}  // namespace amr_gazebo

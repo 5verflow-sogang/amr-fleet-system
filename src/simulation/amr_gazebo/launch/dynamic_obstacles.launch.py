@@ -99,6 +99,10 @@ def _obstacles(context):
                 'natural_facing': LaunchConfiguration('natural_facing').perform(context).lower() == 'true',
                 # actor 손님: 앉은 손님 몸을 이만큼 내려 actor 시스템에 앉음을 알린다 (amr_guest_actor seated_z -0.015)
                 'seated_dip_m': 0.03 if look == 'actor' else 0.0,
+                # realism handoff: 손님이 일어나 음식을 받고 빈 그릇을 올리며 /fleet/handoff_done을 낸다 (amr_gazebo.handoff_story)
+                'handoff_stations_file': LaunchConfiguration('handoff_stations_file').perform(context),
+                'handoff_robots': [r.strip() for r in LaunchConfiguration('handoff_robots').perform(context).split(',')
+                                   if r.strip()] or [''],
                 'use_sim_time': use_sim_time,
             }],
             output='screen',
@@ -118,6 +122,12 @@ def generate_launch_description():
             'seed', default_value='0',
             description='속도·무작위 경로 seed. 0이면 실행마다 무작위'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument(
+            'handoff_stations_file', default_value='',
+            description='realism handoff 정차 자리 파일. 주면 손님이 음식·빈 그릇을 주고받고 /fleet/handoff_done을 낸다. 비우면 끔'),
+        DeclareLaunchArgument(
+            'handoff_robots', default_value='amr_01,amr_02,amr_03,amr_04,amr_05',
+            description='realism handoff: /fleet/task_status를 볼 로봇 이름 (쉼표)'),
         DeclareLaunchArgument(
             'keep_away_m', default_value='0.0',
             description='로봇 중심이 이 반경 [m] 안이고 그쪽으로 걷는 중이면 장애물이 선다. 0이면 끔'),

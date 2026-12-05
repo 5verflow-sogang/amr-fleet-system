@@ -8,6 +8,11 @@
 
 avoid_peers(파라미터)를 켜면 손님끼리 본다: /dynamic_obstacles/<id>/ground_truth/odom을 모두 찾아(다른 이동 노드가 띄운
 손님 포함, 식당은 손님 파일과 staff 파일을 따로 띄운다) 각 장애물에 다른 손님 위치와, 같은 노드 손님이 비켜 가는 자리를 준다.
+
+handoff_stations_file(파라미터, realism handoff)을 주면 음식·빈 그릇 주고받기의 사람 쪽을 맡는다 (amr_gazebo.handoff_story):
+/fleet/task_status에서 로봇이 테이블에서 loading·unloading에 들어가면 그 테이블에 앉은 손님이 일어나 로봇을 보고 손을 뻗고
+(몸을 더 내려 actor가 안다), 동작이 끝나면 /fleet/handoff_done(String JSON)을 낸다. 매장·퇴식구 직원 동작의 handoff_done도
+같은 시각표로 여기서 낸다 (직원 몸·그릇은 Gazebo 플러그인 fleet_handoff_system). 새 프로세스 없음.
 """
 
 import re
@@ -23,6 +28,7 @@ from std_msgs.msg import String
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
+from amr_gazebo import handoff_story
 from amr_gazebo.guest_facing import GuestFacing
 from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
 from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, height_hold, parse_yield_overrides
@@ -127,6 +133,25 @@ class DynamicObstacles(Node):
         if self._avoid_peers:
             self.create_timer(PEER_DISCOVERY_S, self._discover_peers)
 
+        # 음식·빈 그릇 주고받기 (realism handoff): 정차 자리 파일을 주면 켠다
+        self._story = None
+        stations_file = self.declare_parameter('handoff_stations_file', '').value
+        handoff_robots = [s for s in self.declare_parameter(
+            'handoff_robots', ['amr_01', 'amr_02', 'amr_03', 'amr_04', 'amr_05']).value if s]
+        if stations_file:
+            from amr_msgs.msg import TaskStatus
+            from rclpy.qos import QoSProfile, ReliabilityPolicy
+            self._story = handoff_story.Story(handoff_story.load_stations(stations_file))
+            self._done_pub = self.create_publisher(String, '/fleet/handoff_done', 10)
+            self.create_subscription(TaskStatus, '/fleet/task_status', self._on_task_status,
+                                     QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE))
+            for name in handoff_robots:
+                if name not in set(yield_to) | set(keep_away_robots) | triggers:
+                    self.create_subscription(Odometry, f'/{name}/ground_truth/odom',
+                                             lambda msg, name=name: self._on_robot(name, msg), 10)
+            self.get_logger().info(f'음식 주고받기: 정차 자리 {len(self._story.stations)}곳 ({stations_file}), '
+                                   f'로봇 {", ".join(handoff_robots)} → /fleet/handoff_done')
+
         # 시뮬레이션 시간 기준 (use_sim_time). sim이 멈추면 명령도 멈춘다
         self.create_timer(1.0 / rate, self._control)
         self.get_logger().info(
@@ -177,6 +202,19 @@ class DynamicObstacles(Node):
             motion.hear(now)
             self.get_logger().info(f'{oid}: {name} 알림을 듣고 비킨다 (t = {now:.2f} s)')
 
+    def _on_task_status(self, msg):
+        robot = self._robots.get(msg.robot_id)
+        if robot is None:
+            return
+        t = self.get_clock().now().nanoseconds * 1e-9
+        guests = {oid: (*self._pose[oid][:2], m.seated) for oid, m in self._motions.items() if oid in self._pose}
+        h, note = self._story.on_status(msg.robot_id, msg.task_id, msg.state, msg.phase, t, robot[:2], guests)
+        if note:
+            self.get_logger().warn(note)
+        elif h is not None:
+            who = h.guest or '직원'
+            self.get_logger().info(f'주고받기 시작: {h.robot} {h.phase} @ {h.station} ({h.kind}, {who}, t = {t:.2f} s)')
+
     def _control(self):
         now = self.get_clock().now().nanoseconds
         robots = {name: r[:4] for name, r in self._robots.items() if now - r[4] < ROBOT_TIMEOUT_NS}
@@ -218,11 +256,24 @@ class DynamicObstacles(Node):
                         if o != oid and o in self._pose and not m.seated
                         and math.hypot(*self._last_v.get(o, (0.0, 0.0))) < 0.05]
                 bx, by, wz = facing.twist((x, y), yaw, (vx, vy), now * 1e-9, motion.seated, robots, idle, self._dt)
+            z_goal = -self._seated_dip if motion.seated else 0.0
+            face = self._story.guest_reaching(oid, now * 1e-9) if self._story else None
+            if face is not None:
+                # 주고받기: 그 자리에서 로봇을 보고 손을 뻗는다 (몸을 더 내리면 actor가 일어나 손을 뻗는다)
+                bx = by = 0.0
+                err = math.atan2(math.sin(math.atan2(face[1] - y, face[0] - x) - yaw),
+                                 math.cos(math.atan2(face[1] - y, face[0] - x) - yaw))
+                wz = max(-1.5, min(1.5, 2.5 * err))
+                z_goal = -handoff_story.GUEST_REACH_DIP_M
             self._last_v[oid] = (vx, vy)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
-            t.linear.z = height_hold(self._z.get(oid, 0.0), -self._seated_dip if motion.seated else 0.0)
+            t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal)
             self._cmd_pub[oid].publish(t)
+        if self._story is not None:
+            for h in self._story.due(now * 1e-9):
+                self._done_pub.publish(String(data=h.message()))
+                self.get_logger().info(f'handoff_done: {h.message()} (t = {now * 1e-9:.2f} s)')
 
     def stop_all(self):
         # VelocityControl은 마지막 명령을 유지하므로 끝낼 때 0을 보낸다

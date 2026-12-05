@@ -13,6 +13,7 @@
   <!-- 바퀴 joint_states 발행 속도 줄이기 (src/joint_state_throttle_node.cpp) -->
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
+  <depend>amr_msgs</depend>  <!-- fleet_handoff_system (/fleet/task_status) -->
 
   <!-- 동적 장애물 노드 (scripts/dynamic_obstacles_node.py) -->
   <exec_depend>rclpy</exec_depend>
@@ -40,7 +41,7 @@
   <export>
     <build_type>ament_cmake</build_type>
     <!-- ros_gz_sim이 models/를 리소스 경로에 추가해 월드에서 model://<이름>으로 쓸 수 있게 한다 -->
-    <!-- plugin_path: 손님 actor 시스템(libamr_guest_actor.so)을 Gazebo가 찾게 한다 -->
+    <!-- plugin_path: Gazebo 시스템 플러그인(libamr_guest_actor.so 손님 actor·libamr_fleet_handoff_system.so 판 월드 겉모습)을 Gazebo가 찾게 한다 -->
     <gazebo_ros gazebo_model_path="${prefix}/models" plugin_path="${prefix}/lib"/>
   </export>
 </package>
