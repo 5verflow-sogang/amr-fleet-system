@@ -3,11 +3,15 @@
 식당 전체에 노드 하나다 (로봇별 프로세스를 늘리지 않는다, DDS 참가자 한계). 요청·상태는 JSON 문자열이다 - 화면이 rosbridge로
 바로 주고받고, 요청 꼴이 바뀌어도 amr_msgs를 다시 빌드하지 않게 한다.
 
-    받음  /kiosk/requests  std_msgs/String  {"request_id", "table": "t05", "kind": "order"|"collect"|"staff", "stalls": ["stall_1"]}
+    받음  /kiosk/requests  std_msgs/String  {"request_id", "table": "t05", "kind": "order"|"collect"|"staff"|"handoff",
+                                              "stalls": ["stall_1"], "task_id": "..." (handoff)}
           /kiosk/staff_ack std_msgs/String  {"table": "t05"}  직원 화면이 호출을 끈다
           /fleet/task_table, /fleet/task_status
     냄    /fleet/task_requests amr_msgs/Task  (kiosk_<테이블>_<주문>_<매장|collect>)
           /kiosk/status   std_msgs/String  kiosk.Kiosk.snapshot() - 1 s마다, 요청을 받으면 바로
+          /fleet/handoff_done std_msgs/String  손님이 '받았어요'·'보내기'를 누름 (by guest, 계약_주고받기.md)
+
+조리(cook_s): 주문을 받고 cook_s 뒤에 배달 작업을 낸다 (파라미터 cook_s가 0 이상이면 kiosk 파일 값을 덮는다).
 
 관제 서버(fleet_manager)가 /fleet/task_requests를 구독하기 전에 낸 작업은 사라지므로(작업 생성기와 같다) 그때 온 주문은
 server_unavailable로 돌려주고 손님 화면이 "잠시 뒤 다시"를 보인다.
@@ -15,6 +19,7 @@ server_unavailable로 돌려주고 손님 화면이 "잠시 뒤 다시"를 보�
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import rclpy
@@ -47,10 +52,13 @@ class TableKiosk(Node):
         self._origin = list(self.declare_parameter('map_origin_in_world', [0.0, 0.0, 0.0]).value)
         self._server_node = self.declare_parameter('server_node', 'fleet_manager').value
         status_period_s = self.declare_parameter('status_period_s', 1.0).value
+        cook_s = float(self.declare_parameter('cook_s', -1.0).value)     # 음수 = kiosk 파일 값
 
         self._stations = load_stations(stations_file)
         with open(kiosk_file, encoding='utf-8') as f:
             config = load_config(yaml.safe_load(f) or {}, self._stations)
+        if cook_s >= 0:
+            config = dataclasses.replace(config, cook_s=cook_s)
         self._kiosk = Kiosk(config, self._stations)
 
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
@@ -59,6 +67,7 @@ class TableKiosk(Node):
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._task_pub = self.create_publisher(Task, '/fleet/task_requests', qos)
         self._status_pub = self.create_publisher(String, '/kiosk/status', latched)
+        self._handoff_pub = self.create_publisher(String, '/fleet/handoff_done', qos)
         self.create_subscription(String, '/kiosk/requests', self._on_request, qos)
         self.create_subscription(String, '/kiosk/staff_ack', self._on_staff_ack, qos)
         self.create_subscription(FleetTaskTable, '/fleet/task_table', self._on_table, qos)
@@ -66,7 +75,8 @@ class TableKiosk(Node):
         self.create_timer(status_period_s, self._publish_status)
         self.get_logger().info(
             f'테이블 키오스크 시작: 테이블 {len(config.tables)}곳 {list(config.tables)}, '
-            f'매장 {list(config.stalls.values())}, 퇴식구 {list(config.returns)}, 스테이션 {stations_file}')
+            f'매장 {list(config.stalls.values())}, 퇴식구 {list(config.returns)}, 조리 {config.cook_s:g} s, '
+            f'스테이션 {stations_file}')
 
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
@@ -93,6 +103,8 @@ class TableKiosk(Node):
             return
         for spec in tasks:
             self._task_pub.publish(self._to_msg(spec))
+        if result.get('signal'):
+            self._handoff_pub.publish(String(data=json.dumps(result['signal'])))
         text = (f'키오스크 {result.get("table")} {result.get("kind")}: {result["code"]}'
                 + (f' 주문 {result["order_id"]}' if result.get('order_id') else '')
                 + (f' → 작업 {[t["task_id"] for t in tasks]}' if tasks else '')
@@ -125,6 +137,9 @@ class TableKiosk(Node):
         now = self._now()
         ready = self._server_ready()
         if ready:
+            for spec in self._kiosk.due_cooked(now):
+                self.get_logger().info(f'키오스크 조리 끝 → 작업 {spec["task_id"]}')
+                self._task_pub.publish(self._to_msg(spec))
             # 서버가 다시 떠서 장부가 비었거나 처음 Task를 잃은 작업을 같은 id로 다시 낸다 (서버는 같은 id를 무시)
             for spec in self._kiosk.due_resends(now):
                 self.get_logger().warn(f'키오스크 작업 {spec["task_id"]}가 작업표에 안 보여 다시 냄')

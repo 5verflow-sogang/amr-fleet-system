@@ -1,5 +1,6 @@
 """테이블 키오스크 (amr_fleet_manager/kiosk.py): 요청 → 작업, 작업표·상태 → 손님 단계. rclpy 없이."""
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -12,11 +13,15 @@ from amr_fleet_manager.task_gen import load_stations
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
 
 
-@pytest.fixture
-def kiosk():
+def make_kiosk(cook_s=0.0):
     stations = load_stations(str(CONFIG / 'stations_restaurant.yaml'))
     data = yaml.safe_load((CONFIG / 'kiosk_restaurant.yaml').read_text(encoding='utf-8'))
-    return Kiosk(load_config(data, stations), stations)
+    return Kiosk(dataclasses.replace(load_config(data, stations), cook_s=cook_s), stations)
+
+
+@pytest.fixture
+def kiosk():
+    return make_kiosk()     # 조리 없이 (작업이 바로 나간다). 조리는 아래 cooking 시험
 
 
 def order(k, table='t05', stalls=('stall_1',), rid='r1', now=10.0, ready=True):
@@ -238,3 +243,89 @@ def test_restore_rejects_unknown_stall_names(kiosk):
     kiosk.on_table([('kiosk_t05_0123abcd_<img src=x onerror=alert(1)>', '', STATE_PENDING,
                      '<img src=x onerror=alert(1)>', 't05')], 1.0)
     assert not kiosk.orders
+
+
+# ---- 조리 (cook_s) ----
+
+def test_config_file_cooks_thirty_seconds():
+    stations = load_stations(str(CONFIG / 'stations_restaurant.yaml'))
+    data = yaml.safe_load((CONFIG / 'kiosk_restaurant.yaml').read_text(encoding='utf-8'))
+    assert load_config(data, stations).cook_s == 30.0
+
+
+def test_order_cooks_before_the_delivery_task_goes_out():
+    k = make_kiosk(cook_s=30.0)
+    result, tasks = order(k, stalls=['stall_1', 'stall_4'], now=10.0)
+    assert result['code'] == 'accepted' and tasks == []
+    items = k.snapshot(11.0)['tables']['t05']['orders'][0]['items']
+    assert [(i['stage'], i['ready_at']) for i in items] == [('cooking', 40.0), ('cooking', 40.0)]
+    assert k.due_cooked(39.0) == []
+    k2 = make_kiosk(cook_s=30.0)
+    order(k2, now=10.0)
+    assert k2.due_resends(35.0) == []
+    out = k.due_cooked(40.0)
+    assert [t['pickup_station_id'] for t in out] == ['stall_1', 'stall_4'] and all(t['created'] == 40.0 for t in out)
+    assert k.due_cooked(41.0) == []                               # 한 번만
+    items = k.snapshot(41.0)['tables']['t05']['orders'][0]['items']
+    assert [i['stage'] for i in items] == ['received', 'received'] and 'ready_at' not in items[0]
+
+
+def test_collect_does_not_cook():
+    k = make_kiosk(cook_s=30.0)
+    result, tasks = k.handle({'request_id': 'c', 'table': 't11', 'kind': 'collect'}, 10.0)
+    assert result['code'] == 'accepted' and len(tasks) == 1
+
+
+# ---- 손님 주고받기 ('받았어요'·'보내기' → /fleet/handoff_done) ----
+
+def handoff(k, task_id, table='t05', rid='h1', now=60.0):
+    return k.handle({'request_id': rid, 'table': table, 'kind': 'handoff', 'task_id': task_id}, now)
+
+
+def test_guest_receives_food_only_when_the_robot_is_at_the_table(kiosk):
+    _, tasks = order(kiosk)
+    tid = tasks[0]['task_id']
+    kiosk.on_status(tid, 'amr_02', STATE_IN_PROGRESS, 'loading', 20.0)
+    result, out = handoff(kiosk, tid, now=21.0)
+    assert result['code'] == 'invalid' and 'signal' not in result and out == []      # 아직 매장
+    assert kiosk.snapshot(21.0)['tables']['t05']['orders'][0]['items'][0]['handoff'] is None
+    kiosk.on_status(tid, 'amr_02', STATE_IN_PROGRESS, 'move_to_dropoff', 30.0)
+    kiosk.on_status(tid, 'amr_02', STATE_IN_PROGRESS, 'unloading', 50.0)
+    assert kiosk.snapshot(51.0)['tables']['t05']['orders'][0]['items'][0]['handoff'] == 'waiting'
+    result, _ = handoff(kiosk, tid, rid='h2', now=55.0)
+    assert result['code'] == 'accepted'
+    assert result['signal'] == {'robot_id': 'amr_02', 'task_id': tid, 'phase': 'unloading', 'by': 'guest',
+                                'station': 't05'}
+    assert kiosk.snapshot(56.0)['tables']['t05']['orders'][0]['items'][0]['handoff'] == 'sent'
+    again, _ = handoff(kiosk, tid, rid='h3', now=56.0)
+    assert again['code'] == 'duplicate' and 'signal' not in again
+
+
+def test_guest_sends_dishes_for_collect_at_loading(kiosk):
+    _, tasks = kiosk.handle({'request_id': 'c', 'table': 't11', 'kind': 'collect'}, 10.0)
+    tid = tasks[0]['task_id']
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'docking', 30.0)     # 테이블 앞에 섬
+    result, _ = handoff(kiosk, tid, table='t11', now=31.0)
+    assert result['code'] == 'accepted' and result['signal']['phase'] == 'loading'
+    # 퇴식구 하역은 직원 몫: 손님 차례가 아니다
+    kiosk.on_status(tid, 'amr_01', STATE_IN_PROGRESS, 'unloading', 60.0)
+    assert kiosk.snapshot(61.0)['tables']['t11']['orders'][0]['items'][0]['handoff'] is None
+
+
+def test_handoff_from_another_table_or_unknown_task_is_invalid(kiosk):
+    _, tasks = order(kiosk)
+    tid = tasks[0]['task_id']
+    kiosk.on_status(tid, 'amr_02', STATE_IN_PROGRESS, 'unloading', 50.0)
+    assert handoff(kiosk, tid, table='t06')[0]['code'] == 'invalid'
+    assert handoff(kiosk, 'kiosk_t05_00000000_stall_9', rid='x')[0]['code'] == 'invalid'
+
+
+def test_new_robot_needs_a_new_handoff(kiosk):
+    _, tasks = order(kiosk)
+    tid = tasks[0]['task_id']
+    kiosk.on_status(tid, 'amr_02', STATE_IN_PROGRESS, 'unloading', 50.0)
+    assert handoff(kiosk, tid)[0]['code'] == 'accepted'
+    kiosk.on_status(tid, 'amr_03', STATE_PENDING, '', 70.0)                # 다른 로봇이 맡음
+    kiosk.on_status(tid, 'amr_03', STATE_IN_PROGRESS, 'unloading', 90.0)
+    result, _ = handoff(kiosk, tid, rid='h9', now=91.0)
+    assert result['code'] == 'accepted' and result['signal']['robot_id'] == 'amr_03'

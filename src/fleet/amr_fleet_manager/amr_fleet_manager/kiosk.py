@@ -4,6 +4,9 @@
 - 주문(order): 매장(stall) 하나 이상을 고른다. 매장마다 배달 작업 1건(매장 픽업 → 이 테이블 하역)을 낸다.
   푸드코트는 한 주문이 여러 매장에 걸치고 로봇 한 대는 한 번에 한 매장만 들르므로(Task 픽업 1곳) 매장마다 나눈다.
 - 빈 그릇 회수(collect): 이 테이블 → 가장 가까운 퇴식구 작업 1건. 이미 진행 중인 회수가 있으면 새로 내지 않는다(같은 테이블 두 번 누름).
+- 조리: 주문을 받으면 매장이 cook_s 동안 조리한 뒤에 배달 작업을 낸다 (로봇이 매장 앞에서 조리를 기다리며 길을 막지 않게).
+- 주고받기(handoff): 로봇이 테이블에 닿으면 손님이 음식을 꺼내고 '받았어요'(배달), 빈 그릇을 올리고 '보내기'(회수)를 누른다.
+  /fleet/handoff_done 신호(by guest)가 되어 로봇(amr_bt handoff_confirm)이 떠난다. 매장·퇴식구 쪽은 직원 몫이다.
 - 직원 호출(staff): 로봇 일이 아니다. 호출을 기록해 상태에 싣고 직원 화면(관제 대시보드)이 받게 한다.
 - 내 주문 보기: 작업표(/fleet/task_table)와 작업 상태(/fleet/task_status)로 작업마다 손님 말 단계를 만든다.
 
@@ -27,7 +30,7 @@ PREFIX = 'kiosk_'
 TASK_ID_RE = re.compile(r'^kiosk_(?P<table>[A-Za-z0-9]+)_(?P<order>[0-9a-f]{8})_(?P<what>.+)$')
 
 # 손님에게 보이는 단계 (화면 문구는 kiosk.html). 순서가 곧 진행 정도다
-STAGES = ('received', 'assigned', 'loading', 'coming', 'arrived', 'done')
+STAGES = ('cooking', 'received', 'assigned', 'loading', 'coming', 'arrived', 'done')
 FAILED = 'failed'
 
 
@@ -44,6 +47,8 @@ class KioskConfig:
     recent_results: int = 20                # 상태에 싣는 최근 요청 결과 수
     resend_after_s: float = 10.0            # 낸 작업이 이만큼 작업표에 안 보이면 같은 작업을 다시 낸다 (서버 재시작·유실)
     max_resends: int = 3                    # 그래도 안 보이면 failed (직원이 가져다준다)
+    # 주문을 받은 뒤 배달 작업을 내기까지 [s] (매장 조리 시간). 0이면 바로 낸다. 실제 값은 시연 이야기가 정한다
+    cook_s: float = 0.0
 
 
 @dataclass
@@ -64,12 +69,16 @@ class TaskView:
     sent_at: float = 0.0
     resends: int = 0
     lost: bool = False                      # 다시 내도 작업표에 안 나타났다
+    cook_until: Optional[float] = None      # 조리 중이면 끝나는 시각 (그때 작업을 낸다)
+    handoff_sent: bool = False              # 손님이 '받았어요'·'보내기'를 눌렀다 (이 로봇의 이 머묾)
     _stage: str = 'received'
 
     def terminal(self) -> bool:
         return self.state in (STATE_COMPLETED, STATE_FAILED) or self.lost
 
     def stage(self) -> str:
+        if self.cook_until is not None:
+            return 'cooking'
         if self.state == STATE_COMPLETED:
             return 'done'
         if self.state == STATE_FAILED or self.lost:
@@ -86,6 +95,17 @@ class TaskView:
 
     def reset_progress(self):
         self.phase, self.loaded, self.phase_robot = '', False, ''
+        self.handoff_sent = False
+
+    def guest_phase(self) -> Optional[str]:
+        """손님이 끝낼 차례면 그 단계 (배달 = 테이블 하역 unloading, 회수 = 테이블 적재 loading). 아니면 None.
+        도킹 중에도 차례로 본다 - 로봇이 손님 앞에 섰다 (신호는 로봇이 그 단계에 들어가면 쓴다)."""
+        stage = self.stage()
+        if self.kind == 'order' and stage == 'arrived':
+            return 'unloading'
+        if self.kind == 'collect' and stage == 'loading':
+            return 'loading'
+        return None
 
 
 @dataclass
@@ -157,6 +177,8 @@ class Kiosk:
                 return {**base, 'code': 'duplicate', 'message': '이미 직원을 불렀다'}, []
             self.staff_calls[table] = now
             return {**base, 'code': 'accepted'}, []
+        if kind == 'handoff':
+            return self._handoff(table, str(request.get('task_id') or ''), base), []
         if kind not in ('order', 'collect'):
             return {**base, 'code': 'invalid', 'message': f'모르는 요청: {kind}'}, []
         if not server_ready:
@@ -182,20 +204,50 @@ class Kiosk:
             return {**base, 'code': 'invalid', 'message': f'매장은 {self.config.max_stalls}곳까지'}, []
         made = [(self._task(table, order_id, s, TYPE_DELIVERY, ITEM_SMALL, s, table, self.config.deliver_priority, now), s)
                 for s in stalls]
-        self._add_order(order_id, table, kind, now, made)
-        return {**base, 'code': 'accepted', 'order_id': order_id, 'stalls': stalls}, [t for t, _ in made]
+        cook = self.config.cook_s > 0
+        self._add_order(order_id, table, kind, now, made, cook_until=now + self.config.cook_s if cook else None)
+        return {**base, 'code': 'accepted', 'order_id': order_id, 'stalls': stalls}, [] if cook else [t for t, _ in made]
+
+    def _handoff(self, table: str, task_id: str, base: dict) -> dict:
+        """손님이 '받았어요'(배달)·'보내기'(회수)를 눌렀다 → 결과에 /fleet/handoff_done 신호(signal)를 싣는다."""
+        view = self.tasks.get(task_id)
+        base = {**base, 'task_id': task_id}
+        if view is None or (parse_task_id(task_id) or ('',))[0] != table:
+            return {**base, 'code': 'invalid', 'message': '이 테이블 주문이 아니다'}
+        phase = view.guest_phase()
+        if phase is None or not view.assignee:
+            return {**base, 'code': 'invalid', 'message': '로봇이 아직 테이블에 없다'}
+        if view.handoff_sent:
+            return {**base, 'code': 'duplicate', 'message': '이미 보냈다'}
+        view.handoff_sent = True
+        return {**base, 'code': 'accepted', 'signal': {
+            'robot_id': view.assignee, 'task_id': task_id, 'phase': phase, 'by': 'guest', 'station': table}}
 
     def _task(self, table, order_id, what, task_type, item, pickup, dropoff, priority, now) -> dict:
         return {'task_id': f'{PREFIX}{table}_{order_id}_{what}', 'task_type': task_type, 'item_type': item,
                 'pickup_station_id': pickup, 'dropoff_station_id': dropoff, 'priority': priority, 'created': now}
 
-    def _add_order(self, order_id, table, kind, now, made):
+    def _add_order(self, order_id, table, kind, now, made, cook_until=None):
         order = Order(order_id, table, kind, now)
         for task, stall in made:
             order.tasks.append(task['task_id'])
-            self.tasks[task['task_id']] = TaskView(task['task_id'], kind, stall, now, stage_since=now, spec=task,
-                                                   sent_at=now)
+            view = TaskView(task['task_id'], kind, stall, now, stage_since=now, spec=task, sent_at=now,
+                            cook_until=cook_until)
+            view._stage = view.stage()
+            self.tasks[task['task_id']] = view
         self.orders[order_id] = order
+
+    def due_cooked(self, now: float) -> list[dict]:
+        """조리가 끝난 품목의 배달 작업 (이제 낸다). 노드가 서버를 찾았을 때만 부른다 - 못 찾으면 조리는 끝나도 기다린다."""
+        out = []
+        for view in self.tasks.values():
+            if view.cook_until is not None and now >= view.cook_until:
+                view.cook_until = None
+                view.sent_at = now
+                view.spec = {**view.spec, 'created': now}
+                self._set(view, now=now)
+                out.append(view.spec)
+        return out
 
     def active_collect(self, table: str) -> Optional[str]:
         for order in self.orders.values():
@@ -277,7 +329,7 @@ class Kiosk:
         노드가 서버를 찾았을 때만 부른다."""
         out = []
         for view in self.tasks.values():
-            if view.spec is None or view.terminal():
+            if view.spec is None or view.terminal() or view.cook_until is not None:
                 continue
             last = max(view.seen_at or 0.0, view.sent_at)
             if now - last < self.config.resend_after_s:
@@ -316,6 +368,9 @@ class Kiosk:
                 'task_id': v.task_id, 'stall': v.stall,
                 'name': self.config.stalls.get(v.stall, '퇴식구' if v.kind == 'collect' else v.stall),
                 'stage': v.stage(), 'robot': v.assignee, 'since': round(v.stage_since, 1),
+                # 손님 차례: waiting(누를 차례) · sent(눌렀다) · None
+                'handoff': ('sent' if v.handoff_sent else 'waiting') if v.guest_phase() and v.assignee else None,
+                **({'ready_at': round(v.cook_until, 1)} if v.cook_until is not None else {}),
             } for v in views]
             tables.setdefault(order.table, {'orders': [], 'staff_call': None})['orders'].append(
                 {'order_id': order.order_id, 'kind': order.kind, 'created': round(order.created, 1), 'items': items})
@@ -346,6 +401,6 @@ def load_config(data: dict, stations: dict) -> KioskConfig:
     patterns = data.get('tables') or ['t*']
     tables = tuple(sorted(n for n in stations if any(fnmatch.fnmatchcase(n, p) for p in patterns)))
     returns = tuple(sorted(n for n in stations if fnmatch.fnmatchcase(n, data.get('returns', 'return_*'))))
-    keys = ('deliver_priority', 'collect_priority', 'max_stalls', 'keep_done_s', 'staff_call_s', 'recent_results')
+    keys = ('deliver_priority', 'collect_priority', 'max_stalls', 'keep_done_s', 'staff_call_s', 'recent_results', 'cook_s')
     return KioskConfig(stalls={str(k): str(v) for k, v in (data.get('stalls') or {}).items()},
                        tables=tables, returns=returns, **{k: data[k] for k in keys if k in data})

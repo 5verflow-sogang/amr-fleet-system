@@ -26,6 +26,9 @@ def generate_launch_description():
             'map_origin_in_world', default_value='[0.0, 0.0, 0.0]',
             description='world에서 본 map 원점 [x, y, yaw] (실수로). 식당 정답 지도는 map = world'),
         DeclareLaunchArgument('use_sim_time', default_value='false', description='Gazebo와 함께면 true'),
+        DeclareLaunchArgument(
+            'cook_s', default_value='-1.0',
+            description='매장 조리 시간 [s] (주문 뒤 이만큼 있다 배달 작업을 낸다). 음수면 kiosk_file 값'),
         Node(
             package='amr_fleet_manager',
             executable='table_kiosk',
@@ -34,6 +37,7 @@ def generate_launch_description():
                 'kiosk_file': ParameterValue(LaunchConfiguration('kiosk_file'), value_type=str),
                 'map_origin_in_world': ParameterValue(LaunchConfiguration('map_origin_in_world'), value_type=List[float]),
                 'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
+                'cook_s': ParameterValue(LaunchConfiguration('cook_s'), value_type=float),
             }],
             output='screen',
         ),
