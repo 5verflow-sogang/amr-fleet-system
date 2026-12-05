@@ -142,3 +142,31 @@ def test_handoff_dip_crosses_sit_band_faster_than_actor_settle():
             in_band += dt if -0.05 < z < -0.015 else 0.0
         assert in_band < 0.1, (z0, goal, in_band)
         assert abs(z - goal) < 1e-3
+
+
+def test_ordered_table_guests_keep_their_seats_until_food_and_30s_after():
+    # 12/5 총괄: 주문한 테이블 손님은 작업이 나와서 하역 끝 + 30 s까지 일과로 떠나지 않는다
+    s = hs.Story(STATIONS)
+    seat = GUESTS['routine_01'][:2]                       # t04 서쪽 의자
+    assert s.holds(seat, 0.0) is None
+    s.on_table([('d1', 0, 'stall_3', 't04', 0)], 10.0)     # 배달 대기: 벌써 지킨다
+    assert s.holds(seat, 10.0) == 't04' and s.holds(GUESTS['far'][:2], 10.0) is None
+    s.on_table([('d1', 0, 'stall_3', 't04', 1)], 40.0)
+    s.on_table([('d1', 0, 'stall_3', 't04', 2)], 80.0)     # 하역 끝
+    s.on_table([('d1', 0, 'stall_3', 't04', 2)], 95.0)     # 다시 와도 끝난 시각은 80
+    assert s.holds(seat, 109.0) == 't04' and s.holds(seat, 110.5) is None
+    s.on_table([('d1', 0, 'stall_3', 't04', 2)], 111.0)   # 표에 완료 행이 남아도 다시 잡지 않는다 (12/5 노드 시험에서 찾음)
+    assert s.holds(seat, 111.0) is None and s.orders == {}
+    s.on_table([('d0', 0, 'stall_3', 't04', 2)], 112.0)   # 노드가 늦게 떠 처음 본 완료 작업도
+    assert s.awaited(112.0) == []
+
+
+def test_collect_holds_pickup_table_failed_and_staff_stations_ignored():
+    s = hs.Story(STATIONS)
+    s.on_table([('c1', 3, 't05', 'return_1', 1),          # 회수: pickup 테이블이 기다린다
+                ('x1', 0, 'stall_3', 't04', 3),           # 실패: 놓는다
+                ('r1', 2, '', 'stall_1', 1)], 0.0)        # 복귀·매장: 테이블 아님
+    assert s.awaited(0.0) == ['t05']
+    # 표에서 빠진 작업 (끝남으로 본다): HOLD_AFTER_S 뒤 놓는다
+    s.on_table([], 5.0)
+    assert s.awaited(34.0) == ['t05'] and s.awaited(35.5) == []

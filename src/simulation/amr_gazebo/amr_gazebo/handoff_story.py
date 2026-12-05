@@ -42,6 +42,7 @@ HANDOFF_Z_GAIN = 30.0
 HANDOFF_Z_MAX_V = 1.5
 STEP_M = 0.45            # 의자에서 로봇 쪽 한 걸음 (의자 → 로봇 앞면 약 0.88 m, 장면표 W5)
 RETURN_S = 2.5           # 거둔 손님이 의자로 돌아가 앉는 시간 (한 걸음 0.45 m + 앉기)
+HOLD_AFTER_S = 30.0      # 주문한 테이블 손님은 작업이 끝나고도 이만큼 더 앉아 있다 (12/5 총괄: 하역 끝 + 30 s)
 STEP_KEEP_M = 0.62       # 한 걸음 뒤 로봇 가운데까지 최소 (로봇 반길이 0.28 + 0.34)
 
 
@@ -122,6 +123,44 @@ class Story:
     returning: Dict[str, Tuple[Tuple[float, float], float, Tuple[float, float]]] = field(default_factory=dict)
     # 손님 → (의자, 끝 시각, 볼 점): 로봇이 받기 전에 떠나 동작을 거둔 손님이 의자로 돌아가 앉는다
     _last: Dict[str, Tuple[str, int, str]] = field(default_factory=dict)
+    orders: Dict[str, Tuple[str, Optional[float]]] = field(default_factory=dict)
+    # 작업 id → (기다리는 테이블, 끝난 시각 또는 None): 주문한 테이블 손님은 자리를 지킨다 (12/5 총괄 10:2x)
+
+    def on_table(self, rows, t: float) -> None:
+        """/fleet/task_table 한 번. rows: (task_id, task_type, pickup, dropoff, state).
+        배달(0)은 dropoff 테이블, 회수(3)는 pickup 테이블이 손님을 기다린다. 대기·진행(0·1) 동안 + 완료(2) 뒤 HOLD_AFTER_S.
+        실패(3)는 바로 놓는다."""
+        seen = set()
+        for task, typ, pickup, dropoff, state in rows:
+            station = dropoff if typ == 0 else pickup if typ == 3 else ''
+            if station not in self.stations or kind_of(station, 'unloading') != 'table_unload':
+                continue
+            seen.add(task)
+            prev = self.orders.get(task)
+            if state in (0, 1):
+                self.orders[task] = (station, None)
+            elif state == 2:
+                if prev is not None:     # 처음부터 끝난 작업·이미 놓은 작업은 다시 잡지 않는다 (표에 완료 행이 남는다)
+                    self.orders[task] = (station, prev[1] if prev[1] is not None else t)
+            else:
+                self.orders.pop(task, None)
+        for task, (station, done) in list(self.orders.items()):
+            if done is not None and t - done >= HOLD_AFTER_S:
+                del self.orders[task]
+            elif task not in seen and done is None:
+                self.orders[task] = (station, t)       # 표에서 빠짐: 끝난 것으로 보고 HOLD_AFTER_S 뒤 놓는다
+
+    def awaited(self, t: float) -> List[str]:
+        """지금 손님이 자리를 지켜야 하는 테이블 정차 자리들"""
+        return sorted({st for st, done in self.orders.values() if done is None or t - done < HOLD_AFTER_S})
+
+    def holds(self, xy: Tuple[float, float], t: float) -> Optional[str]:
+        """앉은 손님 자리 xy가 기다리는 테이블에 속하면 그 테이블 (일과대로 떠나지 않는다), 아니면 None"""
+        for st in self.awaited(t):
+            cx, cy = table_center(self.stations[st])
+            if math.hypot(xy[0] - cx, xy[1] - cy) < TABLE_SEAT_R:
+                return st
+        return None
 
     def on_status(self, robot: str, task: str, state: int, phase: str, t: float,
                   robot_xy: Tuple[float, float], guests: Dict[str, Tuple[float, float, bool]]) -> Tuple[Optional[Handoff], str]:

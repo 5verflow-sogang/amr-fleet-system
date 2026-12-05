@@ -141,12 +141,16 @@ class DynamicObstacles(Node):
         handoff_robots = [s for s in self.declare_parameter(
             'handoff_robots', ['amr_01', 'amr_02', 'amr_03', 'amr_04', 'amr_05']).value if s]
         if stations_file:
-            from amr_msgs.msg import TaskStatus
+            from amr_msgs.msg import FleetTaskTable, TaskStatus
             from rclpy.qos import QoSProfile, ReliabilityPolicy
             self._story = handoff_story.Story(handoff_story.load_stations(stations_file))
             self._done_pub = self.create_publisher(String, '/fleet/handoff_done', 10)
             self.create_subscription(TaskStatus, '/fleet/task_status', self._on_task_status,
                                      QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE))
+            # 주문한 테이블 손님은 음식이 올 때까지 자리를 지킨다 (12/5 총괄): 작업 표에서 기다리는 테이블을 본다
+            self._held = {}
+            self.create_subscription(FleetTaskTable, '/fleet/task_table', self._on_task_table,
+                                     QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))
             for name in handoff_robots:
                 if name not in set(yield_to) | set(keep_away_robots) | triggers:
                     self.create_subscription(Odometry, f'/{name}/ground_truth/odom',
@@ -217,6 +221,11 @@ class DynamicObstacles(Node):
             who = h.guest or '직원'
             self.get_logger().info(f'주고받기 시작: {h.robot} {h.phase} @ {h.station} ({h.kind}, {who}, t = {t:.2f} s)')
 
+    def _on_task_table(self, msg):
+        t = self.get_clock().now().nanoseconds * 1e-9
+        self._story.on_table([(r.task.task_id, r.task.task_type, r.task.pickup_station_id,
+                               r.task.dropoff_station_id, r.state) for r in msg.records], t)
+
     def _control(self):
         now = self.get_clock().now().nanoseconds
         robots = {name: r[:4] for name, r in self._robots.items() if now - r[4] < ROBOT_TIMEOUT_NS}
@@ -234,7 +243,18 @@ class DynamicObstacles(Node):
                 # 다른 손님 위치 + 같은 노드 손님이 비켜 가는 자리 (앞 손님이 이번 주기에 고른 자리도 보인다)
                 peers = [p for o, p in spots.items() if o != oid] + \
                     [m.claimed for o, m in self._motions.items() if o != oid and m.claimed is not None]
-            vx, vy = motion.step((x, y), robots, now * 1e-9, peers)
+            held = None
+            if self._story is not None and motion.seated:
+                held = self._story.holds((x, y), now * 1e-9)
+                if held != self._held.get(oid):
+                    self.get_logger().info(f'{oid}: ' + (f'{held} 주문 — 음식이 올 때까지 자리를 지킨다' if held
+                                                         else f'{self._held.get(oid)} 주문 끝 — 일과로 돌아간다')
+                                           + f' (t = {now * 1e-9:.2f} s)')
+                    self._held[oid] = held
+            if held:
+                vx, vy = 0.0, 0.0       # 일과(일어나 떠나기)를 멈춘다: 앉은 채로 있다
+            else:
+                vx, vy = motion.step((x, y), robots, now * 1e-9, peers)
             if motion.started != started:
                 # 장면 편집이 이 시각을 찾는다 (손님이 나오는 순간)
                 self.get_logger().info(f'{oid}: 출발 신호 — {motion.start_trigger[0]}이 들어와 걷기 시작한다 '
