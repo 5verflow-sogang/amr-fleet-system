@@ -1,0 +1,24 @@
+# 식당 시연 3 + 현실 이야기 (12/5 총괄 통합). 시연 판에서 켜는 '이야기' 스위치는 모두 여기 한 곳에만 적는다 (CLAUDE.local 2-1).
+# demo_s3(충전 켬/끔 장면·배터리·카메라)는 그대로 물려받고, 아래만 더한다:
+#   - realism: 매장 직원 6 + 퇴식구 직원 · 테이블 키오스크 15 · 음식/빈 그릇 주고받기 (amr_gazebo realism_world, sim-realism)
+#   - bt_params에 amr_bt_handoff.yaml: 로봇이 싣기·내리기에서 사람 신호(/fleet/handoff_done)를 받고 2 s 뒤 떠난다 (table-kiosk)
+#   - guests: 시연 3 배달 테이블(t15·t02·t10·t01·t05)에 받을 손님이 앉은 파일 (sim-realism W2)
+#   - look·robot_status: 실제 서빙 로봇 겉모습 + 로봇 위 상태 표시 (robot-look, A안 바닥 빛)
+# 켬/끔(충전 정책)은 demo_s3와 같이 fleet_params 하나만 다르다:
+#   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml --label story_on
+#   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml --label story_off
+# 관문(판마다, 하나라도 없으면 무효): amr_bt 'handoff_confirm' 켬 줄 ×5 · 손님 노드 '/fleet/handoff_done' 줄 · realism 항목 줄 ·
+#   gz 로그 'amr_robot_status: amr_NN 표시 붙임' ×5·'→ 상태' 줄 · 받는손님_세기.py '받는 손님 없음' 0 · DDS 참가자 수 · 자동 충전 [opportunity|legacy] · 기존 demo_s3 관문(jemalloc ×5, 굳음 감시 ×5, mp4, bag).
+# 길이: 사람 손(싣기 10~16 · 꺼내기 8~12 s)이 배달마다 약 20 s 더해져 몰림 끝이 늦어진다 → 첫 판으로 재고 정한다 (지금 값은 추정).
+name: demo_s3_story
+extends: demo_s3
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
+packages: amr_bringup
+timeout_s: 9000
+params:
+  realism: handoff,staff,kiosk
+  bt_params: amr_bt_battery_demo_s3.yaml,amr_bt_handoff.yaml
+  guests: dynamic_obstacles_restaurant_routine_demo3.yaml
+  look: realistic
+  robot_status: "true"
+  duration_s: 480
