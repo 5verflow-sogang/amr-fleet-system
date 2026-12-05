@@ -159,13 +159,15 @@ guests:
 
   # ---- 배달 테이블(t03·t04·t09·t14)의 주인 = 받는 손님: 첫 자리에 주문이 들어올 때까지 앉아 있는다 (replace, 12/5 손님엉킴).
   # 앉아 있는 동안 주문이 들어오면 handoff_story가 음식 + 30 s까지 붙잡는다. 주문 시각 = 기동 약 5 s + 한가 90 s + 9 s × 순번
-  # (r04 t09 약 122 s, r07 t03 약 149 s, r06 t04 약 140 s, r08 t14 약 158 s) → 첫 머무름 180~240 s. 전에는 10~180 s 뒤 물·자판기로
+  # (r04 t09 약 122 s, r07 t03 약 149 s, r06 t04 약 140 s, r08 t14 약 158 s) → 첫 머무름 320~380 s (12/5 총괄 시연 설정 검토: 자리
+  # 지키기는 sim 141.5~177.5 s에 들어와 180~240이면 여유가 2.5 s뿐 — 기동이 늦으면 먼저 떠 로봇이 빈 테이블에 45 s 섰다. 마지막
+  # 하역 약 280 s보다 길게). 전에는 10~180 s 뒤 물·자판기로
   # 떠나 로봇이 빈 테이블에서 기다리다 지나가던 걷는 손님(routine_02·10)이 음식을 받았다. 그 뒤 일과는 기본과 같다
   - id: routine_03
     replace: true
     start: t09_e
     steps:
-      - {go: t09_e, wait_s: [180, 240]}
+      - {go: t09_e, wait_s: [320, 380]}
       - {go: water_2, wait_s: [5, 10]}
       - {go: t09_e, wait_s: [60, 150]}
     loop_from: 1
@@ -175,7 +177,7 @@ guests:
     replace: true
     start: t14_w
     steps:
-      - {go: t14_w, wait_s: [180, 240]}
+      - {go: t14_w, wait_s: [320, 380]}
       - {go: vending, wait_s: [10, 20]}
       - {go: t14_w, wait_s: [60, 120]}
     loop_from: 1
@@ -185,7 +187,7 @@ guests:
     replace: true
     start: t03_w
     steps:
-      - {go: t03_w, wait_s: [180, 240]}
+      - {go: t03_w, wait_s: [320, 380]}
       - {go: self_corner, wait_s: [10, 20]}
       - {go: t03_w, wait_s: [40, 90]}
     loop_from: 1
@@ -195,7 +197,7 @@ guests:
     replace: true
     start: t04_w
     steps:
-      - {go: t04_w, wait_s: [180, 240]}
+      - {go: t04_w, wait_s: [320, 380]}
       - {go: water_1, wait_s: [5, 10]}
       - {go: t04_w, wait_s: [90, 180]}
     loop_from: 1
