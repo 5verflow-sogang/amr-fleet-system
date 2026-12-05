@@ -17,9 +17,9 @@ lane_mask:
   narrow_cost: 252
   tube_half_width: 0.8
   inputs_sha256:
-    lanes: 4380ac438885cc537f65bd2275b5ac52acbae753ba26da314f3bc3074def7e65
+    lanes: 057ec4029572f49f3c10429836fde64223ab0a6919566ac0ba717232b2374ad7
     restaurant_gt: 1af29ff248f4bd85f03e595ca36c19b6c3dcfa357f17c6b426dc735bfe6013c1
-    restaurant_gt_image: d32d4568d751804b75ec590199146bcda50dc5e30fef2c6cbc308cfcacd303b0
+    restaurant_gt_image: cbd738471ea1a26eaace1c1e3cd39e58a31be54ad20b78eaab750e696cf5f2fb
     restaurant_loc: 2d25a311df366718995e6ab7a71c47c2cd1cfd3bc4195147d4691c5cb269749a
-    restaurant_loc_image: 36cf9b0a2b891eb37f3907118619b38793c355bd45a544dcdb2d32c7c605c10d
+    restaurant_loc_image: c374a7b212f1e8c3ade0734f12263a74e4ba7f43219892c26b0dd749432bd2f2
     stations: 146796efc261bc61ce80c7f780dc0c013c5c2dedf02d4d3dc30e47c541844f88
