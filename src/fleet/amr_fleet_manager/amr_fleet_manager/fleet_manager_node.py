@@ -616,11 +616,15 @@ class FleetManager(Node):
     def _call_lost_cargo(self):
         """잃은 짐(묶어 둔 로봇이 끝내 안 돌아옴·고장에서 못 돌아옴·프로그램이 되풀이해 죽음): 직원을 불러 그 음식·그릇을
         치우게 한다. 배송은 이미 큐로(새로 조리), 빈 그릇 회수는 닫혔다 (dispatcher._give_up_cargo)."""
+        # 목록을 한 번에 꺼내므로 항목마다 감싼다: 한 항목의 예외로 남은 잃은 짐의 직원 호출이 사라지지 않게 (12/5 새 눈 검토 7번)
         for task_id, robot_id, reason in self._dispatcher.take_lost_cargo(self._now_sec()):
-            self.get_logger().error(f'{robot_id}의 짐 실은 {task_id}를 잃음({reason}): 직원 호출, 배송이면 다른 로봇이 새로 만든 음식을 나른다')
-            if self._exceptions is not None and robot_id in self._dispatcher.robots:
-                self._run_exceptions(self._exceptions.on_lost_cargo(
-                    self._now_sec(), self._snapshot(robot_id), task_id, reason))
+            self._guard(self._call_one_lost_cargo)(task_id, robot_id, reason)
+
+    def _call_one_lost_cargo(self, task_id: str, robot_id: str, reason: str):
+        self.get_logger().error(f'{robot_id}의 짐 실은 {task_id}를 잃음({reason}): 직원 호출, 배송이면 다른 로봇이 새로 만든 음식을 나른다')
+        if self._exceptions is not None and robot_id in self._dispatcher.robots:
+            self._run_exceptions(self._exceptions.on_lost_cargo(
+                self._now_sec(), self._snapshot(robot_id), task_id, reason))
 
     def _on_staff_ack(self, msg: String):
         robot_id = msg.data.strip()
@@ -663,9 +667,14 @@ class FleetManager(Node):
         now = self._now_sec()
         alive = [rid for rid, r in self._dispatcher.robots.items()
                  if now - r.last_seen <= self._dispatcher.config.robot_timeout_s]
+        # 로봇 하나씩 감싼다: 한 로봇의 상태 조합이 매번 예외를 내도 나머지 로봇의 직원 호출·붙잡기 풀기는 돈다 (12/5 새 눈 검토 7번,
+        # update()는 로봇마다 따로 판단하므로 하나씩 불러도 결과가 같다)
         for rid in alive:
-            self._adopt_hold(rid)
-        self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid) for rid in alive]))
+            self._guard(self._check_exceptions_of)(now, rid)
+
+    def _check_exceptions_of(self, now: float, rid: str):
+        self._adopt_hold(rid)
+        self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid)]))
 
     def _adopt_hold(self, robot_id: str):
         """장부만 붙잡고 예외 관리에 기록이 없는 실은 작업(실패 보고 없이 넘겨받은 작업 등)을 맞춘다: 간격을 두고 다시 낸다."""
