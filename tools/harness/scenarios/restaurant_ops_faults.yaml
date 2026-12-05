@@ -1,0 +1,122 @@
+# 운용 고장 넣기 1시간 판 (12/5 식당 운용 설계 B단계, ~/Downloads/주행설계_1202/식당운용_설계_1205.md).
+# restaurant_soak_ab(시연 설정 운용 판)와 같고, 1시간 동안 복구 길을 일부러 한 번씩 밟는다 (tools/harness/ops_faults.py):
+#   600 s 못 가는 주문 · 900 s 짐 실은 로봇 Nav2 굳힘(SIGSTOP) · 1800 s 짐 실은 로봇 Nav2 죽임 · 2700 s 짐 실은 로봇 amr_bt 죽임.
+# 통과: 사람 손 없이 모두 회복 — 굳은·죽은 로봇이 다시 일을 받음, 음식 두 번(같은 task_id에 loading 두 번) 0, 사라진 주문 0,
+#   못 가는 주문은 간격 재시도 + 직원 호출 1번, 다른 로봇이 굳은 로봇 때문에 멈춘 최장 시간 기록, 메모리 기울기.
+#   label=ops_faults  params="slot=c1"
+# 이 판을 통과한 뒤 4시간 판(restaurant_soak_ab) 한 번.
+name: restaurant_ops_faults
+# A/B·운용 판정용 (12/3): restaurant_soak와 같고 bag에 amcl_pose·odom만 더한다 (~/Downloads/주행설계_1202/스크립트/ab_eval.py)
+packages: amr_bringup
+num_robots: 5
+use_sim_time: true
+seed_base: 1
+# 시뮬레이션 14400 s를 RTF 0.25(16코어 실측)까지 견딘다 (57600 s + 기동). s1 VM 최대 실행 시간 20시간 안
+# 시뮬레이션 3600 s를 RTF 0.25까지 (14400 s + 기동)
+timeout_s: 18000
+params:
+  num_robots: 5
+  spawn_interval_s: 25
+  delay_ms: 100
+  loss_pct: 0
+  duration_s: 3600
+  # 고장 차례 (ops_faults.py --plan, 이름@시뮬 초)
+  faults: "unreachable@600,nav2_hang@900,nav2_kill@1800,bt_kill@2700"
+  guests: dynamic_obstacles_restaurant_routine.yaml
+  guests_on: "true"
+  # 손님 몸 방향·겉모습 (12/5 연우 결정 사람 변경 반영): 시연(demo_restaurant)과 같게. gpu_lidar가 메시를 보므로 운용도 같은 손님으로 잰다
+  guest_natural_facing: "true"
+  guest_look: actor
+  # 안 비키는 손님 섞기 (12/3 v3 목표 문장: 직원 호출 수를 잰다). 비우면 손님 파일 그대로(모두 3 s 기다리다 비킴).
+  # 예: params="guest_yield=routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
+  #   announce = 로봇 알림을 3 m 안에서 들어야 비킴, never:150 = 로봇 앞에서 150 s 버팀 (60 s 직원 호출 뒤 직원이 와 안내한 셈)
+  # 12/5 기본 = 12/3 목표 문장 섞기 (B-v3 맥 운용판 900 s에서 돎): 알림 들어야 비킴 3명, 150 s 버팀 2명, 나머지 5명 3 s 뒤 비킴.
+  # 값에 '='가 있어 GCP 워크플로 params로는 못 넘긴다(값 정규식) → 기본값으로 둔다. 끄려면 로컬에서 --set guest_yield=
+  guest_yield: "routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
+  # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
+  localization: amcl
+  tracking: "true"
+  safety: "true"
+  charging: "true"
+  charge_low_percent: "30.0"
+  # 충전 정책 (12/4 설계 ~/Downloads/주행설계_1202/충전정책_식당_1204.md): 놀 때 충전기에서 채우는 수시 충전(opportunity)
+  # 프로필을 얹는다. 그 전 판들은 이 줄이 없어 기본값 legacy(30 % 밑 놀 때만)로 돌았다 — 고른 게 아니라 물려받은 값.
+  # legacy 기준선은 --set fleet_params=fleet_manager_restaurant.yaml --set min_in_service=3 (빈 값은 launch가 거절)
+  # 식당 시연 설정(우선순위 aging·대치 양보)을 먼저, 그 위에 수시 충전 — 측정 조건 = 시연·운용 조건
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+  # 프로필 값(fleet_manager_foodcourt.yaml 2, 수요 추정 + 예비 1대가 올림)과 같게 적는다. 비우면 "min_in_service:="가 되어
+  # ros2 launch가 기동을 거절한다(12/4 bv3_long 첫 시도 malformed launch argument). legacy 판은 3
+  min_in_service: "2"
+  # 로봇별 시작 배터리 (amr_bt config 파일). 충전 흐름 확인은 amr_bt_battery_charge_check.yaml (12/3)
+  bt_params: amr_bt_battery_soak.yaml
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (Fleet 서버 기본값 그대로, 끄려면 0). 11/30 실행은 이 둘이 없어, 배달 뒤 테이블 앞에
+  # 선 로봇을 같은 테이블로 온 로봇이 밀어 넣어 5시간 넘게 못 나왔다 (완료 94 / 주행 실패 183)
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
+  # 구역 클라이언트 켬 (12/2). 서버의 대치 양보(traffic.standoff, #352)는 구역 클라이언트가 받아 움직이는데 꺼져 있어서,
+  # 12/2 스모크에서 서버가 "대치 해소"를 8번 냈지만 비킨 로봇이 없었다.
+  zone_client: "true"
+  # 구역 파일은 빈 것(구역 없음): 대치 양보만 켜고 구역 허가는 켜지 않는다 (restaurant_headon의 standoff 실행과 같은 방식).
+  # 구역 허가는 11/29 restaurant_permit_tp에서 처리량이 절반이었고(5대 완료 끔 12·12·15건, 켬 4·7·7건) 그 뒤 다시 재지
+  # 않았다. 둘을 같이 켜면 소크에서 무엇 때문에 달라졌는지 가를 수 없다 (#397 리뷰).
+  # 구역 허가까지 켜려면 식당 구역 파일(amr_fleet_manager config/zones_restaurant.yaml의 설치 경로)을 준다
+  zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
+processes:
+  - name: stack
+    cmd: >-
+      ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization}
+      tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
+      delay_ms:={delay_ms} loss_pct:={loss_pct}
+      zone_client:={zone_client} zones_file:={zones_file} zone_stop_margin_m:=1.0
+      robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
+      map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
+      dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_yield:="{guest_yield}" guest_natural_facing:={guest_natural_facing} guest_look:={guest_look}
+      guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
+      stations_file:=stations_restaurant.yaml bt_params_file:={bt_params}
+      charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
+      fleet_params_file:={fleet_params}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
+    ready_topic: /fleet/heartbeat
+    ready_cmds:
+      - for i in $(seq -f %02g 1 {num_robots}); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done
+      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
+    ready_timeout_s: 600
+    settle_s: 5
+  - name: gt_poses
+    # 로봇·손님 실제 위치 10 Hz (위에서 본 운용 영상·로봇-손님 간격용, demo_restaurant와 같은 도구)
+    cmd: python3 /repo/tools/harness/record_gt_poses.py --out {run_dir}/gt_poses.jsonl --rate 10
+    settle_s: 1
+  - name: ops_faults
+    # 시뮬 시각에 고장을 넣고 {run_dir}/faults.jsonl에 남긴다 (스택과 같은 컨테이너: /proc에서 로봇별 프로세스를 찾는다)
+    cmd: python3 /repo/tools/harness/ops_faults.py --out {run_dir}/faults.jsonl --plan "{faults}"
+    settle_s: 1
+  - name: cpu_monitor
+    cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
+    settle_s: 1
+  - name: rosbag
+    # Fleet 토픽 + 로봇마다 주행 원인을 가를 토픽(scan·local costmap·전역 경로·최종 cmd_vel·안전 상태).
+    # 막힌 로봇을 재현 없이 bag으로 진단하려고 넣는다. 로봇 1대 실측 약 80 KB/s(scan 56, 경로 18, costmap 5) - 5대·4시간 약 6 GB.
+    # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
+    cmd: >-
+      ros2 bag record -o {run_dir}/rosbag
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason|amcl_pose|odom))$'
+    settle_s: 3
+  - name: task_generator
+    cmd: >-
+      ros2 launch amr_fleet_manager task_generator.launch.py seed:={seed} schedule_out:={run_dir}/tasks.json use_sim_time:=true
+      map_origin_in_world:="[0.0, 0.0, 0.0]"
+      stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
+      scenario_file:=/repo/tools/harness/tasks/restaurant_soak.yaml
+driver:
+  mode: wait
+  use_sim_time: true
+  duration_s: "{duration_s}"
+postprocess:
+  - name: fleet_metrics
+    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms} --num-robots {num_robots}
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[c]pu_monitor.py" || true
