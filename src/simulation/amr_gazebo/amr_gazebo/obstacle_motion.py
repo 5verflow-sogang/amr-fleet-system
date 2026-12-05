@@ -1334,17 +1334,30 @@ def height_hold(z: float, z_ref: float, gain: float = 2.0, max_rate: float = 0.3
     return max(-max_rate, min(max_rate, gain * (z_ref - z)))
 
 
+# seated_still 앉기 전 맞추기 (dynamic_obstacles_node): 의자 자리 이만큼 [m] 안, 식탁 축에서 이만큼 [rad] 안이면 앉는다.
+# 이만큼 [s] 맞춰도 안 되면(0.5 m 의자는 몸 구가 식탁 위판에 닿아 자리까지 못 감) 그 자리에서 앉는다
+SIT_ALIGN_M = 0.02
+SIT_ALIGN_YAW = math.radians(8.0)
+SIT_ALIGN_MAX_S = 3.0
+
+
 def seat_hold(xy: Point, seat: Point, gain: float = 4.0, max_speed: float = 0.3,
               dead_m: float = 0.003) -> Tuple[float, float]:
-    """앉은 손님을 의자 자리로 되돌리는 월드 기준 속도 (m/s). 손님 몸(구)은 의자 쪽 식탁 위판에 밀려 앉은 채 뒤로
-    흘러갔다 (12/5 식탁 가운데에서 0.5 m 의자 12개: 30 s 5.4 cm, 평형 약 10 cm → actor 엉덩이가 등받이를 3 cm 뚫음).
-    사람은 앉아서 미끄러지지 않으니 앉아 있는 동안 자리를 지킨다 (seated_still 켬일 때만, dynamic_obstacles_node)."""
+    """앉기 전 의자 자리로 들어가는 월드 기준 속도 (m/s). 손님은 경유점 REACH_TOLERANCE(0.15 m) 안에서 멈추므로 그 자리에서
+    앉으면 의자 앞에 비스듬히 앉았다가 앉은 채 미끄러지고 돈다 (12/5 맥 시연 판 routine_01: 의자 8 cm 앞·31° 비스듬)."""
     ex, ey = seat[0] - xy[0], seat[1] - xy[1]
     d = math.hypot(ex, ey)
     if d < dead_m:
         return 0.0, 0.0
     v = min(max_speed, gain * d)
     return v * ex / d, v * ey / d
+
+
+def sit_ready(xy: Point, seat: Point, yaw: float, axis: float, waited_s: float) -> bool:
+    """서서 자리·방향을 다 맞췄거나 SIT_ALIGN_MAX_S 동안 맞췄으면 앉는다. 앉은 뒤로는 몸을 붙잡지 않는다 — 앉은 몸을 식탁
+    쪽으로 끌면 0.5 m 의자에서 몸이 위판을 타고 올라가 앉음 높이 띠를 벗어난다 (12/5 맥 480 s 판: z -0.03 → -0.016)."""
+    da = math.atan2(math.sin(axis - yaw), math.cos(axis - yaw))
+    return (math.dist(xy, seat) < SIT_ALIGN_M and abs(da) < SIT_ALIGN_YAW) or waited_s >= SIT_ALIGN_MAX_S
 
 
 def body_twist(vx: float, vy: float, yaw: float, yaw_gain: float = 2.0,

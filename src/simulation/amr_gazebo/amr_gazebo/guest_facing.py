@@ -71,6 +71,11 @@ class GuestFacing:
         self._per = [7.0 + (h & 0x7) * 0.9, 11.0 + ((h >> 3) & 0x7) * 1.1, 4.3 + ((h >> 6) & 0x3) * 0.7]
         self.mode = 'idle'
 
+    def seated_axis(self, yaw: float) -> float:
+        """seated_still로 앉았을 때 볼 의자 축 (마지막으로 걸어온 방향을 가장 가까운 0·90·180·270°로)."""
+        base = yaw if self.base is None else self.base
+        return round(base / (math.pi / 2)) * (math.pi / 2)
+
     def glance(self, t: float) -> float:
         """-1 ~ 1 근처의 느린 흔들림. 큰 두 사인 + 짧은 한 사인 (사람 고개 돌리기처럼 가끔 크게)."""
         a = math.sin(2 * math.pi * t / self._per[0] + self._ph[0])
@@ -94,8 +99,7 @@ class GuestFacing:
         near = min(((math.dist(xy, r[:2]), r) for r in robots.values()), default=(math.inf, None), key=lambda p: p[0])
         if seated and self.seated_still:
             self.mode = 'seated'
-            axis = round(self.base / (math.pi / 2)) * (math.pi / 2)
-            return axis + GLANCE_SEATED_STILL * self.glance(t), False
+            return self.seated_axis(yaw) + GLANCE_SEATED_STILL * self.glance(t), False
         if seated:
             if near[1] is not None and near[0] < SEATED_LOOK_M:
                 to = math.atan2(near[1][1] - xy[1], near[1][0] - xy[0])
