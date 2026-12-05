@@ -19,7 +19,7 @@ const Pose kAtReturn{-1.15, -6.6, 0.0, -M_PI / 2};
 const Pose kGuest{0.62, 2.35, 0.0, 2.3};               // t04 북동 의자에서 한 걸음 나와 로봇을 봄
 // 직원 길 (realism_world.staff_paths 결과와 같은 모양)
 const StaffPath kStallReach{"staff_stall_3", {{1.5, 5.614}}, 0, -M_PI / 2};
-const StaffPath kStallOut{"staff_stall_3", {{1.5, 5.614}, {3.0, 5.614}, {3.0, 4.454}, {2.22, 4.1}}, 0, -M_PI / 2};
+const StaffPath kStallOut{"staff_stall_3", {{1.5, 5.614}, {3.0, 5.614}, {3.0, 4.454}, {2.22, 4.3}}, 0, -M_PI / 2};
 const StaffPath kReturn{"staff_return", {{0.0, -6.9}, {-0.45, -6.75}, {-0.45, -7.6}}, 1, M_PI / 2};
 
 GuestLookup guest(bool there)
@@ -108,12 +108,12 @@ TEST(Handoff, StallStaffWalksOutBesideRobot)
   ASSERT_TRUE(v.food.shown);
   EXPECT_NEAR(v.food.pose.x, 3.0, 0.35);
   EXPECT_NEAR(v.food.pose.z, kCarryZ, 0.05);
-  // 놓을 때: 로봇 옆 (2.22, 4.1), 로봇 쪽(-x)을 보고 손 뻗음 — 로봇 몸에서 0.4 m 넘게 떨어짐
+  // 놓을 때: 로봇 옆 (2.22, 4.3), 로봇 쪽을 보고 손 뻗음 — 로봇 몸에서 0.4 m 넘게 떨어짐
   const auto sp = r.staff_pose(d - 0.1);
   ASSERT_TRUE(sp);
-  EXPECT_NEAR(sp->second.x, 2.22, 1e-6); EXPECT_NEAR(sp->second.y, 4.1, 1e-6);
+  EXPECT_NEAR(sp->second.x, 2.22, 1e-6); EXPECT_NEAR(sp->second.y, 4.3, 1e-6);
   EXPECT_EQ(sp->second.z, 1.0);
-  EXPECT_NEAR(std::abs(sp->second.yaw), M_PI, 0.35);
+  EXPECT_NEAR(std::abs(sp->second.yaw), M_PI, 0.6);            // 쟁반(로봇 쪽 서남)을 본다
   EXPECT_GT(sp->second.x - 0.27 - kAtStall.x, 0.4);
   v = r.update(d + 0.01, kAtStall, guest(true));
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);
@@ -181,6 +181,59 @@ TEST(Handoff, LateGuestTakesFoodWhenReaching)
   v = r.update(r.start() + kGX3 + 0.01, kAtTable, guest(true));
   EXPECT_FALSE(v.food.shown);
   ASSERT_TRUE(v.food_left.shown);                                    // 식탁 위에 놓였다
+}
+
+// 12/5 총괄 1~3 (연우 (가)): 나온 직원이 로봇 출발을 막지 않는다. 로봇은 신호 + handoff_leave_s(2 s)에 떠난다.
+// 사람 대기(stop_reason WAIT_GUEST) = 길 앞 2.0 m 안, 길에서 몸 반폭 0.27 + 0.45 = 0.72 m 안인 사람 트랙.
+// 떠나는 길은 정차 자리 → 배달 테이블 직선으로 본다 (직원 쪽으로 가장 가까운 동남쪽 t05 (3.4, 2.9)).
+// 이웃 stall_4 (4.5, 4.0) 로봇이 서쪽 t04 (0.35, 2.9)로 떠나는 길도 직원 대본 내내 본다.
+TEST(Handoff, WalkOutStaffClearsDepartingRobots)
+{
+  auto side = [](double ox, double oy, double gx, double gy, const Pose & p, double & along) {
+      const double dx = gx - ox, dy = gy - oy, l = std::hypot(dx, dy);
+      const double rx = p.x - ox, ry = p.y - oy;
+      along = (rx * dx + ry * dy) / l;
+      return std::fabs(rx * dy - ry * dx) / l;
+    };
+  for (const char * task : {"a1", "k7", "sst153", "q2"}) {
+    Robot r;
+    r.on_status(task, 1, "loading", 0.0, kAtStall, "stall_3", kS, &kStallOut);
+    const double leave = r.done_at() + 2.0;
+    for (double t = r.start(); t <= r.staff_busy_until(); t += 0.05) {
+      auto sp = r.staff_pose(t);
+      if (!sp) {continue;}
+      const Pose p = sp->second;
+      double along = 0.0;
+      // 싣는 동안 로봇 옆에 서도 몸이 로봇 모서리(0.39)에 닿지 않는다
+      EXPECT_GT(std::hypot(p.x - 1.5, p.y - 4.0), 0.39 + 0.25 + 0.1) << task << " t " << t;
+      if (t >= leave) {
+        EXPECT_GT(std::hypot(p.x - 1.5, p.y - 4.0), 1.1) << task << " t " << t;
+        const double lat = side(1.5, 4.0, 3.4, 2.9, p, along);
+        EXPECT_TRUE(along <= 0.0 || along >= 2.0 || lat > 0.8) << task << " t " << t << " 옆 " << lat;
+      }
+      const double lat4 = side(4.5, 4.0, 0.35, 2.9, p, along);
+      EXPECT_TRUE(along <= 0.0 || along >= 2.0 || lat4 > 0.8) << task << " t " << t << " stall_4 옆 " << lat4;
+    }
+  }
+}
+
+// 로봇이 정차 자리에서 비켜 서면(Nav2 도착 0.25 m + 위치 오차) 직원도 실제 로봇 옆에 선다. 카운터 쪽으로는 안 따라간다
+TEST(Handoff, WalkOutStaffFollowsActualRobotStop)
+{
+  StaffPath path = kStallOut;
+  path.anchored = true; path.ax = 1.5; path.ay = 4.0; path.ayaw = M_PI / 2;
+  struct Case {double dx, dy, ex, ey;};
+  for (const Case & c : {Case{0.0, 0.0, 2.22, 4.3}, Case{0.25, -0.2, 2.47, 4.1}, Case{-0.25, 0.15, 1.97, 4.3}}) {
+    Robot r;
+    const Pose at{1.5 + c.dx, 4.0 + c.dy, 0.0, M_PI / 2};
+    r.on_status("k1", 1, "loading", 0.0, at, "stall_3", kS, &path);
+    const auto sp = r.staff_pose(r.done_at() - 0.1);
+    ASSERT_TRUE(sp);
+    EXPECT_NEAR(sp->second.x, c.ex, 1e-6) << c.dx << " " << c.dy;
+    EXPECT_NEAR(sp->second.y, c.ey, 1e-6) << c.dx << " " << c.dy;
+    EXPECT_GT(std::hypot(sp->second.x - at.x, sp->second.y - at.y), 0.39 + 0.25 + 0.05);   // 로봇 모서리에 안 닿음
+    EXPECT_LT(sp->second.y + 0.25, 4.63);                                                  // 카운터 앞면 안 넘음
+  }
 }
 
 TEST(Handoff, ReturnRoundTrip)

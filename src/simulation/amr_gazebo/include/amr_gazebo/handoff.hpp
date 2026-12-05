@@ -2,8 +2,8 @@
 //
 // 누가 무엇을 하나는 로봇이 선 정차 자리(stations_restaurant.yaml 이름)와 판 /fleet/task_status 단계로 정한다
 // (작업 이름에 기대지 않는다 — 키오스크·장면·관제 어디서 낸 작업이든 같다). 계약 ~/Downloads/시연이야기_1205/계약_주고받기.md:
-//   매장 stall_N    loading   = 매장 직원이 카운터 뒤에서 몸을 숙여 손을 뻗어 쟁반에 올림 (12/5 연우, 손이 안 닿는 만큼은
-//                               그릇이 미끄러져 옮겨진다; realism staffout이면 카운터 옆 틈으로 나와 로봇 옆에서)  (kStallLoad)
+//   매장 stall_N    loading   = 매장 직원이 카운터 옆 틈으로 나와 로봇 옆에서 쟁반에 올리고 '출발'을 누름 (12/5 연우 (가);
+//                               realism staffreach면 카운터 뒤에서 손만 뻗고 안 닿는 만큼 그릇이 미끄러진다)  (kStallLoad)
 //   테이블 tNN      unloading = 앉아 있던 손님이 일어나 한 걸음 와서 쟁반의 음식을 식탁에 옮기고 앉음       (kTableUnload)
 //   테이블 tNN      loading   = 같은 동작으로 식탁의 빈 그릇을 쟁반에 올림                             (kTableLoad)
 //   퇴식구 return_N unloading = 퇴식구 직원이 로봇 옆으로 와 빈 그릇을 받아 선반에 넣음                  (kReturnUnload)
@@ -73,7 +73,12 @@ struct Surface { double cx, cy, yaw, hx, hy, top; };
 struct Station { std::string name; double x, y, yaw; };
 
 // 직원 길: 정차 자리마다 (직원 이름, 점들[0 = 제자리], 그릇 집는 점 번호). 놓는 점 = 마지막
-struct StaffPath { std::string staff; std::vector<std::pair<double, double>> pts; int pick{0}; double home_yaw{0}; };
+// anchor = 그 정차 자리 (x, y, yaw). 있으면 매장 직원이 로봇 옆에 서는 점(마지막 점)을 로봇이 실제로 선 자리만큼 옮긴다
+struct StaffPath
+{
+  std::string staff; std::vector<std::pair<double, double>> pts; int pick{0}; double home_yaw{0};
+  bool anchored{false}; double ax{0}, ay{0}, ayaw{0};
+};
 
 enum class Kind { kNone, kStallLoad, kTableUnload, kTableLoad, kReturnUnload };
 
@@ -367,7 +372,17 @@ private:
     } else {
       s.turn_to(tr.x, tr.y); s.dip(); pick0 = s.t(); s.hold(kXferS); s.undip();
     }
-    for (size_t i = pick + 1; i < q.size(); ++i) {s.walk(q[i].first, q[i].second);}
+    for (size_t i = pick + 1; i < q.size(); ++i) {
+      double x = q[i].first, y = q[i].second;
+      if (active_ == Kind::kStallLoad && p.anchored && i + 1 == q.size() && q.size() > 1) {
+        // 로봇은 정차 자리에서 조금 비켜 선다(Nav2 도착 0.25 m + 위치 오차). 직원은 실제 로봇 옆에 선다: 옆 방향은 그대로 따라가고,
+        // 카운터 쪽으로는 따라가지 않는다(몸이 카운터에 들어감) — 12/5 연우 (가)
+        const double dx = robot.x - p.ax, dy = robot.y - p.ay, c = std::cos(p.ayaw), sn = std::sin(p.ayaw);
+        const double fwd = std::min(0.0, dx * c + dy * sn), lat = -dx * sn + dy * c;
+        x += fwd * c - lat * sn; y += fwd * sn + lat * c;
+      }
+      s.walk(x, y);
+    }
     const Pose dst = active_ == Kind::kStallLoad ? tr : (have_dst_ ? dst_ : tr);
     s.turn_to(dst.x, dst.y); s.dip(); place0 = s.t(); s.hold(kXferS);
     if (active_ == Kind::kStallLoad) {s.hold(kPressS);}

@@ -62,7 +62,7 @@ def test_all_items_visual_only(src, stations):
     assert len(list(p.iter('station'))) == len(stations)
     paths = {t.text.split()[0]: t.text.split() for t in p.iter('staff_path')}
     assert set(paths) == {f'stall_{i}' for i in range(1, 7)} | {'return_1', 'return_2'}
-    assert len(paths['stall_3']) == 6                           # 기본: 카운터 뒤 제자리에서 팔 뻗기 (점 하나)
+    assert len(paths['stall_3']) == 12                          # 기본 (가): 제자리 → 틈 → 카운터 앞 → 로봇 옆 (점 넷)
     assert paths['return_1'][1] == 'staff_return' and paths['return_1'][2] == '1' and len(paths['return_1']) == 10
     tops = {round(float(s.text.split()[5]), 3) for s in p.iter('surface')}
     assert {0.727, 0.9, 0.935} <= tops                          # 식탁·카운터·퇴식 선반
@@ -83,25 +83,48 @@ def test_staff_and_kiosk_positions(src, stations):
 
 def test_staff_paths(src, stations):
     staff = rw.staff_poses(src)
-    # 기본(12/5 10:0x 연우): 매장 직원은 카운터 뒤 제자리에서만
+    # 기본 (12/5 연우 (가)): 카운터 +x 틈(x 3.0)으로 나와 로봇 옆(2.22, 4.3)에서. 모든 매장이 서로 다른 틈, 손님 통로(3.45) 위
     paths = rw.staff_paths(src, stations, staff)
     name, pick, _, pts = paths['stall_3']
-    assert name == 'staff_stall_3' and pick == 0 and len(pts) == 1
-    # staffout(09:50 안): 카운터 +x 틈(x 3.0)으로 나와 로봇 옆(2.22, 4.1)에서. 모든 매장이 서로 다른 틈, 손님 통로(3.45) 위
-    out = rw.staff_paths(src, stations, staff, out=True)
-    _, pick, _, pts = out['stall_3']
-    assert pick == 0 and len(pts) == 4
+    assert name == 'staff_stall_3' and pick == 0 and len(pts) == 4
     assert abs(pts[1][0] - 3.0) < 0.01 and abs(pts[2][0] - 3.0) < 0.01 and abs(pts[2][1] - 4.454) < 0.01
-    assert abs(pts[3][0] - 2.22) < 1e-6 and abs(pts[3][1] - 4.1) < 1e-6
-    gaps = [out[f'stall_{i}'][3][1][0] for i in range(1, 7)]
+    assert abs(pts[3][0] - 2.22) < 1e-6 and abs(pts[3][1] - 4.3) < 1e-6
+    gaps = [paths[f'stall_{i}'][3][1][0] for i in range(1, 7)]
     assert len(set(gaps)) == 6 and all(g < 11.8 for g in gaps)  # 동쪽 벽 12.0 안
-    assert all(p[3][-1][1] - 0.25 > 3.45 for p in out.values() if p[0].startswith('staff_stall'))
+    assert all(p[3][-1][1] - 0.25 > 3.45 for p in paths.values() if p[0].startswith('staff_stall'))
+    # 로봇 옆에 선 몸(반지름 0.25)이 카운터 앞면(4.63)에 안 닿는다
+    assert all(p[3][-1][1] + 0.25 < 4.63 for p in paths.values() if p[0].startswith('staff_stall'))
+    # (나) staffreach: 카운터 뒤 제자리에서만
+    reach = rw.staff_paths(src, stations, staff, out=False)
+    assert reach['stall_3'][1] == 0 and len(reach['stall_3'][3]) == 1
     # 퇴식구: 제자리 → 로봇 옆(정차 자리 x에서 0.45 m) → 선반 옆
     name, pick, _, pts = paths['return_1']
     assert name == 'staff_return' and pick == 1
     assert abs(pts[1][0] + 0.45) < 1e-6 and abs(pts[1][1] + 6.75) < 1e-6
     assert abs(pts[2][0] + 0.45) < 1e-6 and abs(pts[2][1] + 7.6) < 1e-6
     assert abs(paths['return_2'][3][1][0] - 0.45) < 1e-6
+
+
+def test_walkout_staff_keeps_off_other_robot_stops(src, stations):
+    # 12/5 총괄 4: 나온 직원 길(선분)이 다른 로봇 정차 자리에서 0.85 m 넘게 (로봇 몸 모서리 0.39 + 직원 몸 0.25 + 여유 0.2)
+    # — 가장 가까운 곳은 stall_4 직원 틈(x 6.0)과 대기 자리 wait_1 (6.9, 5.2) 0.9 m
+    from amr_gazebo.guest_routes import _seg_point_dist
+    paths = rw.staff_paths(src, stations, rw.staff_poses(src))
+    for st, (_, _, _, pts) in paths.items():
+        if not st.startswith('stall_'):
+            continue
+        for other, (ox, oy, _) in stations.items():
+            if other != st:
+                d = min(_seg_point_dist(a, b, (ox, oy)) for a, b in zip(pts, pts[1:]))
+                assert d > 0.85, (st, other, round(d, 2))
+
+
+def test_staffreach_keeps_stall_staff_behind_counter(src, stations):
+    world = rw.build(src, rw.parse('handoff,staffreach'), ROBOTS, stations)
+    paths = {l.split('>')[1].split()[0]: l.split('>')[1].split('<')[0].split()
+             for l in world.splitlines() if '<staff_path>' in l}
+    assert len(paths['stall_3']) == 6 and len(paths['return_1']) == 10       # 매장만 점 하나, 퇴식구는 그대로
+    assert rw.parse('staffout') == {'staffout': True}                        # 옛 이름도 받는다 (= staff)
 
 
 def test_handoff_needs_stations(src):
