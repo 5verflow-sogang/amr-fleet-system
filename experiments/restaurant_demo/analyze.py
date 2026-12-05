@@ -36,6 +36,9 @@ RUN_STAMP = re.compile(r'_(\d{8}-\d{6})_(\d+)(?:_fail(\d+))?$')
 FLAT_RUN = re.compile(r'^(?P<scene_dir>demo_.+-(?:on|off))_\d{8}-\d{6}_\d+(?:_fail\d+)?$')
 REPO = Path(__file__).resolve().parents[2]
 STATIONS = REPO / 'src/fleet/amr_fleet_manager/config/stations_restaurant.yaml'
+# 혼잡도 구역 범위. 녹화에 /fleet/congestion이 있으면 그 메시지의 범위를 쓰고(그 실행의 구역), 없으면 이 파일
+ZONES = REPO / 'src/fleet/amr_fleet_manager/config/congestion_zones_restaurant.yaml'
+CONGESTION_TOPIC = '/fleet/congestion'
 # 2차 측정 주문의 목표 자리 (tools/harness/tasks/demo_s11.yaml, demo_s12.yaml의 0초 요청 pickup)
 TARGETS = {'1-1': 'stall_6', '1-2': 'stall_5'}
 MOVED_MIN_M = 0.1          # 로봇 전체 이동이 이보다 작으면 "이동 0 m" 무효 (정답 위치라 서 있으면 0이다)
@@ -159,6 +162,44 @@ def read_bag(bag):
     return table, statuses, poses, last
 
 
+def read_congestion(bag):
+    """bag → ([(시각, {구역: 혼잡도})], {구역: 범위}). 토픽이 없으면 ([], {})."""
+    import rosbag2_py
+    from amr_msgs.msg import ZoneCongestionArray
+    from rclpy.serialization import deserialize_message
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id=''), rosbag2_py.ConverterOptions('cdr', 'cdr'))
+    if CONGESTION_TOPIC not in {m.name for m in reader.get_all_topics_and_types()}:
+        return [], {}
+    reader.set_filter(rosbag2_py.StorageFilter(topics=[CONGESTION_TOPIC]))
+    samples, areas = [], {}
+    while reader.has_next():
+        _, data, recv = reader.read_next()
+        m = deserialize_message(data, ZoneCongestionArray)
+        samples.append((_sec(m.header.stamp) or recv * 1e-9, {z.zone_id: round(float(z.value), 3) for z in m.zones}))
+        for z in m.zones:
+            areas.setdefault(z.zone_id, [float(v) for v in z.area])
+    return samples, areas
+
+
+def zone_areas(from_bag):
+    """구역 범위: 녹화에서 받은 것, 없으면 지금 레포의 구역 파일."""
+    if from_bag:
+        return from_bag
+    zones = yaml.safe_load(ZONES.read_text(encoding='utf-8'))['zones']
+    return {z['id']: [float(v) for v in z['area']] for z in zones}
+
+
+def route_check(scene, mode, order, poses, bag, end):
+    """주문을 맡은 로봇이 간 길(구역별 m), 주문 시점 혼잡도, 장면 전제와 다른 점."""
+    samples, areas = read_congestion(bag)
+    robot = order.get('robot')
+    t1 = order.get('arrive_s') or end
+    route = dm.route_zones(poses.get(robot, []), order['request_s'], t1, zone_areas(areas)) if robot else {}
+    return {'route_m': route, 'congestion_at_request': dm.congestion_at(samples, order['request_s']),
+            'premise_issues': dm.premise_issues(scene, mode, robot, route)}
+
+
 def analyze_run(scene_dir, run, station, act2, stop_kw, targets=None, stations=None):
     """scene_dir = 장면 폴더 이름(str) 또는 폴더. targets·stations가 있으면 1-1·1-2 2차 지표(order)도 낸다."""
     scene_name_ = scene_dir if isinstance(scene_dir, str) else scene_dir.name
@@ -182,6 +223,8 @@ def analyze_run(scene_dir, run, station, act2, stop_kw, targets=None, stations=N
             raise SystemExit(f'정차 자리 파일에 {target}이 없다')
         order = dm.order_metrics(tasks, statuses, poses, target, stations[target], end=last, **stop_kw)
         out['order'] = order
+        if order:
+            out['route'] = route_check(scene, mode, order, poses, bag, last)
         out['moved_m'] = dm.moved_m(poses)
         out['invalid'] = invalid_reason(base['meta'], bag, order, out['moved_m'])
     if scene == '1-2':

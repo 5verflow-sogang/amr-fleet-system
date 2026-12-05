@@ -45,6 +45,7 @@
 | 검정 | 윌콕슨 부호순위(정확 분포, 양측, 차이 0 제외, 못 든 실행은 하한값)와 부호검정(양측, 비김 제외). scipy 없이 계산한다 |
 | KPI | 켬 중앙값이 끔보다 30% 이상 짧고(`--gain`), 켬에서 못 든 실행 0건 |
 | 커밋 | 쓴 실행의 `git_sha`가 둘 이상이거나 `-dirty`면 표 위에 경고 |
+| 장면 전제 (12/4) | 실행마다 주문을 맡은 로봇이 요청 → 도착까지 지난 구역별 거리(`route.route_m`)와 주문 시점 혼잡도(`route.congestion_at_request`, `/fleet/congestion`)를 남기고 `demo_metrics.PREMISE`(1-1 끔 1호·서쪽 통로, 켬 3호·서쪽 통로 피함, 1-2 끔 1호·서쪽 통로, 켬 우회 통로·서쪽 통로 피함)와 다르면 `route.premise_issues`에 적는다. 집계 "장면 전제 확인" 표. 측정값은 그대로 두고 표시만 한다. 지도 위 같은 전제는 `tools/harness/tests/test_scene_premise.py`가 CI에서 본다 |
 
 seed는 `meta.json`의 `scene_seed`(없으면 `seed`)다. 하네스 로컬 폴더(`results/demo_s11-on_<시각>_<nn>[_failN]/`)를 그대로 줘도 된다.
 장면 3 배터리 최저값(계획 A)은 #343이 dev에 들어온 뒤 더한다.

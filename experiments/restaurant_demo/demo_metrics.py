@@ -23,6 +23,13 @@
   못 들면 "녹화 끝 이상"으로 두고 하한(녹화 끝 − 요청)을 낸다 (censored)
 - 멈춘 횟수·시간은 "주문 → 도킹 시작"까지만 센다. 도킹을 못 했으면 주문 뒤 300 s까지 (녹화 길이에 따라 달라지지 않게)
 - 로봇 전체 이동 거리: 모든 로봇 자세 차분의 합. 0 m면 무효 실행이다 (계획 3.1)
+
+장면 전제 확인 (12/4, route_zones·premise_issues)
+- 간 길: 주문을 맡은 로봇이 요청부터 도착(못 들면 녹화 끝)까지 구역(혼잡도 구역)마다 지난 거리 [m]. 연속한 두 자세가 같은
+  구역 안일 때만 센다
+- 주문 시점 혼잡도: 요청 시각 직전(없으면 가장 가까운) /fleet/congestion의 구역별 값
+- 전제: 장면·켬끔마다 PREMISE의 로봇·길과 맞는지. 구역을 PREMISE_PASS_M 넘게 지나면 "그 구역으로 갔다"로 본다
+  (지도 위 같은 전제는 tools/harness/tests/test_scene_premise.py가 본다). 다르면 이유를 낸다 - 측정은 그대로 두고 표에 표시만 한다
 """
 
 from __future__ import annotations
@@ -286,3 +293,59 @@ def order_metrics(tasks: dict[str, TableTask], statuses: Sequence[dict], robot_s
     if track and window_end > task.request:
         row.update(stops(track, task.request, window_end, arrived=dock is not None, **stop_kw))
     return row
+
+
+# ---------------------------------------------------------------- 장면 전제 확인 (간 길, 주문 시점 혼잡도)
+PREMISE_PASS_M = 1.0
+# 장면·켬끔 → 기대: robot(맡을 로봇), via(PREMISE_PASS_M 넘게 지날 구역), avoid(PREMISE_PASS_M 넘게 지나면 안 되는 구역).
+# 1-1 끔은 1호가 몰림 서쪽 통로로, 켬은 3호가 몰림 없이. 1-2 끔은 1호가 서쪽 통로(지름길)로, 켬은 우회 통로 aisle_1로
+PREMISE = {
+    ('1-1', 'off'): {'robot': 'amr_01', 'via': ('west_aisle',)},
+    ('1-1', 'on'): {'robot': 'amr_03', 'avoid': ('west_aisle',)},
+    ('1-2', 'off'): {'robot': 'amr_01', 'via': ('west_aisle',)},
+    ('1-2', 'on'): {'robot': 'amr_01', 'via': ('aisle_1',), 'avoid': ('west_aisle',)},
+}
+
+
+def zone_at(areas: dict[str, Sequence[float]], x: float, y: float) -> Optional[str]:
+    """areas = {구역: [x_min, x_max, y_min, y_max]} → (x, y)가 든 구역 (없으면 None)."""
+    for zone, (x0, x1, y0, y1) in areas.items():
+        if x0 <= x <= x1 and y0 <= y <= y1:
+            return zone
+    return None
+
+
+def route_zones(track: Sequence[tuple], start: float, end: float, areas: dict) -> dict[str, float]:
+    """track = [(t, x, y)] → start~end 동안 구역마다 지난 거리 [m] (소수 둘째 자리). 두 자세가 같은 구역일 때만 센다."""
+    out: dict[str, float] = {}
+    pts = [(x, y) for t, x, y in track if start <= t <= end]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        z = zone_at(areas, x0, y0)
+        if z is not None and z == zone_at(areas, x1, y1):
+            out[z] = out.get(z, 0.0) + math.hypot(x1 - x0, y1 - y0)
+    return {z: round(m, 2) for z, m in sorted(out.items(), key=lambda kv: -kv[1])}
+
+
+def congestion_at(samples: Sequence[tuple], t: float) -> dict[str, float]:
+    """samples = [(시각, {구역: 혼잡도})] (시각 순) → t 직전 값. t 전 값이 없으면 가장 이른 값, 없으면 {}."""
+    before = [s for s in samples if s[0] <= t]
+    if before:
+        return dict(before[-1][1])
+    return dict(samples[0][1]) if samples else {}
+
+
+def premise_issues(scene: str, mode: str, robot: Optional[str], route_m: dict[str, float]) -> list[str]:
+    """PREMISE와 다른 점 (없으면 []). 전제가 없는 장면·켬끔은 []."""
+    want = PREMISE.get((scene, mode))
+    if want is None:
+        return []
+    issues = []
+    if want.get('robot') and robot != want['robot']:
+        issues.append(f"맡은 로봇 {robot or '없음'} (기대 {want['robot']})")
+    for zone in want.get('via', ()):
+        if route_m.get(zone, 0.0) <= PREMISE_PASS_M:
+            issues.append(f'{zone}을 안 지남 ({route_m.get(zone, 0.0):.1f} m)')
+    for zone in want.get('avoid', ()):
+        if route_m.get(zone, 0.0) > PREMISE_PASS_M:
+            issues.append(f'{zone}을 지남 ({route_m[zone]:.1f} m)')
+    return issues
