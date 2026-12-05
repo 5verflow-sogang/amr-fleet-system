@@ -328,7 +328,7 @@ def load_spec(path) -> dict:
     """일과 설정 파일. include(같은 폴더의 다른 일과 설정)가 있으면 그 places·guests를 앞에 잇고 defaults를 물려받는다.
 
     몰림 설정이 식당 기본 손님을 그대로 품을 때 쓴다 (기본 손님 + 몰림 손님을 한 파일로 띄워 모두 혼잡도에 센다).
-    자리·손님 이름이 겹치면 오류다.
+    자리·손님 이름이 겹치면 오류다. 단 replace: true인 손님은 include한 같은 id 손님을 그 자리에서 바꾼다.
     """
     path = Path(path)
     spec = yaml.safe_load(path.read_text(encoding='utf-8'))
@@ -339,7 +339,17 @@ def load_spec(path) -> dict:
         guests += base['guests']
         defaults.update(base.get('defaults') or {})
     _merge_new(places, spec.get('places') or {}, f'{path.name}: 자리')
-    guests += spec.get('guests') or []
+    for g in spec.get('guests') or []:
+        if g.get('replace'):
+            # replace: true — include한 같은 id 손님을 이 정의로 통째로 바꾼다 (순서 유지). 시연 3이 기본 손님 몇 명의
+            # 자리만 바꿀 때 (12/5: 걷는 손님이 배달 테이블 의자에 앉아 받는 손님·자리 지키기에 잡혔다)
+            g = {k: v for k, v in g.items() if k != 'replace'}
+            at = [i for i, b in enumerate(guests) if b['id'] == g['id']]
+            if not at:
+                raise ValueError(f'{path.name}: replace할 손님 {g["id"]}이 include에 없다')
+            guests[at[0]] = g
+        else:
+            guests.append(g)
     ids = [g['id'] for g in guests]
     twice = sorted({i for i in ids if ids.count(i) > 1})
     if twice:

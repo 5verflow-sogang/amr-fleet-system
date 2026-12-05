@@ -5,6 +5,11 @@
 # t03(셋)·t09(넷)는 기본 손님이 오가는 자리라 이 파일에 넣지 않는다 (의자가 겹친다). 1-2 판(우회 통로 aisle_1)에는 쓰지 않는다.
 # 만들기: scripts/gen_guest_routines.py 머리말 (이 파일 → --out dynamic_obstacles_restaurant_routine_demo3.yaml).
 # 주의: 머무는 자리가 늘어 기본 손님 길도 조금 바뀐다(생성기가 머무는 자리를 비켜 길을 뽑는다) → 시연 3 켬/끔은 다시 잰다.
+# 배달 테이블(tasks/demo_s3.yaml: t01·t02·t03·t04·t05·t09·t10·t14·t15)의 의자에는 판 시작부터 그 자리에 앉은 손님(주인)만 앉는다
+# (12/5 손님엉킴): 걷다 와 앉는 기본 손님도 handoff_story에는 '테이블 가운데 1 m 안에 앉은 손님'이라 받는 손님·자리 지키기에
+# 잡혔다 — GCP 판 routine_02가 t04에 231~243 s, routine_10이 t14에 250~258 s 앉았다가 '음식 기다림' 뒤 떠났다.
+# 그래서 아래 replace 손님 셋(routine_02·07·10)은 기본 손님과 같고 자리만 배달 안 받는 서쪽 테이블(t07·t08·t13)로 옮겼고,
+# 그 테이블 주인(routine_03·04·05·08)은 주문이 들어올 때까지 첫 자리에 앉아 있게 첫 머무름만 늘렸다 (test_demo3_guests.py).
 include: [guest_routines_restaurant.yaml]
 # 손님 길이 로봇 정차 자리 0.6 m 안을 지나지 않게 (12/5 총괄: 기본 손님 길이 t04·t02·t01·t14 정차 자리 0.05~0.07 m를 지남)
 avoid_stations: {file: src/fleet/amr_fleet_manager/config/stations_restaurant.yaml, radius_m: 0.6}
@@ -23,6 +28,10 @@ places:
   t05_nw: {at: [2.35, 1.95], seat: [2.78, 2.0]}
   t05_se: {at: [4.45, 1.35], seat: [4.02, 1.4]}
   t05_sw: {at: [2.35, 1.35], seat: [2.78, 1.4]}
+  # 배달 안 받는 서쪽 테이블의 빈 의자 (기본 손님 자리 옮김용, 의자 모델 t07_chair_e2·t08_chair_w2·t13_chair_w2)
+  t07_e: {at: [-4.7, -1.05], seat: [-5.13, -1.0]}
+  t08_w: {at: [-3.75, -1.05], seat: [-3.32, -1.0]}
+  t13_w: {at: [-3.75, -4.05], seat: [-3.32, -4.0]}
 guests:
   - id: party_t15_ne
     start: t15_ne
@@ -107,3 +116,80 @@ guests:
       - {go: t05_sw, wait_s: [3600, 3600]}
     loop_from: 0
     note: "t05 친구 넷 — 주문 r09 라면·튀김"
+
+  # ---- 기본 손님 중 배달 테이블 의자를 쓰던 걷는 손님: 일과는 그대로, 자리만 서쪽 빈 테이블로 (replace, 12/5 손님엉킴)
+  - id: routine_02
+    replace: true
+    start: kiosk_2
+    steps:
+      - {go: kiosk_2, wait_s: [15, 30]}
+      - {go: t07_e, wait_s: [60, 120]}
+      - {go: return_cart, wait_s: [5, 10]}
+      - {go: kiosk_2, wait_s: [10, 20]}
+      - {go: t07_e, wait_s: [60, 120]}
+    loop_from: 2
+    note: "#1 결제 후 착석, 그릇 반납 뒤 추가 주문 (시연 3: t04_e → t07_e, t04는 배달 테이블)"
+
+  - id: routine_07
+    replace: true
+    start: t08_e
+    steps:
+      - {go: t08_e, wait_s: [30, 60]}
+      - {go: t13_w, wait_s: [10, 25]}
+      - {go: t08_e, wait_s: [40, 80]}
+    loop_from: 1
+    note: "#13 옆 테이블 일행과 대화 (시연 3: t03_e → t13_w, t03은 배달 테이블)"
+
+  - id: routine_10
+    replace: true
+    start: t08_w
+    steps:
+      - {go: t08_w, wait_s: [20, 60]}
+      - {go: vending, wait_s: [15, 30]}
+      - {go: t08_w, wait_s: [60, 120]}
+    loop_from: 1
+    note: "#24 자판기 앞에서 고민 (시연 3: t14_e → t08_w, t14는 배달 테이블)"
+
+  # ---- 배달 테이블(t03·t04·t09·t14)의 주인 = 받는 손님: 첫 자리에 주문이 들어올 때까지 앉아 있는다 (replace, 12/5 손님엉킴).
+  # 앉아 있는 동안 주문이 들어오면 handoff_story가 음식 + 30 s까지 붙잡는다. 주문 시각 = 기동 약 5 s + 한가 90 s + 9 s × 순번
+  # (r04 t09 약 122 s, r07 t03 약 149 s, r06 t04 약 140 s, r08 t14 약 158 s) → 첫 머무름 180~240 s. 전에는 10~180 s 뒤 물·자판기로
+  # 떠나 로봇이 빈 테이블에서 기다리다 지나가던 걷는 손님(routine_02·10)이 음식을 받았다. 그 뒤 일과는 기본과 같다
+  - id: routine_03
+    replace: true
+    start: t09_e
+    steps:
+      - {go: t09_e, wait_s: [180, 240]}
+      - {go: water_2, wait_s: [5, 10]}
+      - {go: t09_e, wait_s: [60, 150]}
+    loop_from: 1
+    note: "#17 앉아 있다가 물 받고 다시 앉기 (시연 3: t09 주문 r04를 앉아서 기다린다)"
+
+  - id: routine_04
+    replace: true
+    start: t14_w
+    steps:
+      - {go: t14_w, wait_s: [180, 240]}
+      - {go: vending, wait_s: [10, 20]}
+      - {go: t14_w, wait_s: [60, 120]}
+    loop_from: 1
+    note: "#23 자판기 음료 (시연 3: t14 주문 r08을 앉아서 기다린다)"
+
+  - id: routine_05
+    replace: true
+    start: t03_w
+    steps:
+      - {go: t03_w, wait_s: [180, 240]}
+      - {go: self_corner, wait_s: [10, 20]}
+      - {go: t03_w, wait_s: [40, 90]}
+    loop_from: 1
+    note: "#20 셀프 코너 반찬 (시연 3: t03 주문 r07을 앉아서 기다린다)"
+
+  - id: routine_08
+    replace: true
+    start: t04_w
+    steps:
+      - {go: t04_w, wait_s: [180, 240]}
+      - {go: water_1, wait_s: [5, 10]}
+      - {go: t04_w, wait_s: [90, 180]}
+    loop_from: 1
+    note: "#10 식사, 가끔 물 (시연 3: t04 주문 r06을 앉아서 기다린다)"
