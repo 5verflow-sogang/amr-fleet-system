@@ -105,7 +105,9 @@ def _obstacles(context):
                 # realism handoff(가까이서 찍는 시연 판)에서만: 앉은 손님이 의자 위에서 몸을 돌리거나 앉은 채 미끄러지지 않는다
                 'seated_still': bool(LaunchConfiguration('handoff_stations_file').perform(context)),
                 # 같은 시연 판에서만: 사람처럼 걷기 (손님끼리 비켜 걷기·로봇 앞 서기 여유 간격, dynamic_obstacles_node)
-                'natural_walk': bool(LaunchConfiguration('handoff_stations_file').perform(context)),
+                'natural_walk': (bool(LaunchConfiguration('handoff_stations_file').perform(context))
+                                 if LaunchConfiguration('natural_walk').perform(context).lower() == 'auto'
+                                 else LaunchConfiguration('natural_walk').perform(context).lower() == 'true'),
                 'handoff_robots': [r.strip() for r in LaunchConfiguration('handoff_robots').perform(context).split(',')
                                    if r.strip()] or [''],
                 'use_sim_time': use_sim_time,
@@ -149,6 +151,10 @@ def generate_launch_description():
             'yield_overrides', default_value='',
             description='손님 몇 명의 비키기를 바꾼다: id=patience|announce|never[:stubborn_s], 쉼표로 구분 '
                         '(예: routine_03=announce,routine_07=never:120). 비우면 yaml 그대로'),
+        DeclareLaunchArgument(
+            'natural_walk', default_value='auto',
+            description='손님끼리 사람처럼 걷기(peer_steer·keep_away_hold·walk_gait). auto = 음식 주고받기 판(handoff_stations_file)에서만 켬, '
+                        'true/false = 강제 (같은 SHA 켬/끔 비교 판용)'),
         DeclareLaunchArgument(
             'robot_detour', default_value='false',
             description='손님이 물러난 뒤 멈춘 로봇이 3 s 넘게 길을 막으면 로봇 옆을 0.8 m 넘게 띄워 돌아간다 '

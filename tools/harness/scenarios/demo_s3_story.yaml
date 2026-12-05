@@ -25,4 +25,6 @@ params:
   robot_status: "true"
   # 멈춘 로봇 앞 손님 돌아가기 (sim-guest-crowd). 켬/끔 비교 판 전이라 끔: --set guest_robot_detour=true 로 켠 판과 비교
   guest_robot_detour: "false"
+  # 손님끼리 사람처럼 걷기 (auto = 이 판에선 켬). 끔 비교 판: --set guest_natural_walk=false
+  guest_natural_walk: auto
   duration_s: 480
