@@ -9,7 +9,7 @@ import zlib
 
 VARIANTS = 8
 ANIMATIONS = ('walk', 'idle', 'sit', 'sit_down', 'stand_up', 'reach', 'reach_in', 'reach_out')
-# lively 판(seated_still)만 더 넣는 앉은 동작 (amr_guest_actor가 손님·바퀴마다 고른다, guest_actor_pose.sit_act)
+# lively 판(판 인자 guest_lively)만 더 넣는 앉은 동작 (amr_guest_actor가 손님·바퀴마다 고른다, guest_actor_pose.sit_act)
 LIVELY_ANIMATIONS = ('sit_eat', 'sit_talk_l', 'sit_talk_r', 'sit_talk_f', 'sit_rest', 'sit_down_t', 'stand_up_t')
 SUFFIX = '_look'
 
@@ -18,18 +18,20 @@ def variant_of(oid: str) -> int:
     return zlib.crc32(oid.encode()) % VARIANTS
 
 
-SEAT_SNAP_M = 0.25  # 앉은 손님을 이 안의 의자 자리에 그린다 (seated_still 판만, 아래 actor_sdf seat_snap)
+SEAT_SNAP_M = 0.25  # 앉은 손님을 이 안의 의자 자리에 그린다 (판 인자 guest_seat_snap, 아래 actor_sdf seat_snap)
 
 
-def actor_sdf(oid: str, variant: int = None, seat_snap: bool = False) -> str:
-    """seat_snap: 앉아 있는 동안 가까운 의자 자리에 그린다 (amr_guest_actor seat_snap_m). 기본 끔 — gpu_lidar는 actor 메시를
-    보므로 켜면 앉은 손님 정강이의 라이다 점이 최대 약 11 cm 옮겨진다. seated_still(시연 realism 주고받기)과 함께만 켠다."""
+def actor_sdf(oid: str, variant: int = None, seat_snap: bool = False, lively: bool = False) -> str:
+    """두 스위치 모두 기본 끔, 판 인자 guest_seat_snap·guest_lively로만 켠다 (시연 스위치는 시나리오 한 곳: demo_s3_story).
+    seat_snap: 앉아 있는 동안 가까운 의자 자리에 그린다 (amr_guest_actor seat_snap_m). gpu_lidar는 actor 메시를
+    보므로 켜면 앉은 손님 정강이의 라이다 점이 최대 약 11 cm 옮겨진다.
+    lively: 손님마다 앉은 동작 박자·처음 위상을 다르게, 앉음을 먹기·대화·쉬기로 섞는다 (애니메이션 7개를 더 넣음).
+    다리는 sit 그대로라 라이다 점은 그대로다."""
     k = variant_of(oid) if variant is None else variant
-    # lively: 손님마다 앉은 동작 박자·처음 위상을 다르게, 앉음을 먹기·대화·쉬기로 섞는다 (amr_guest_actor, 같은 seated_still 판만)
-    snap = f'<seat_snap_m>{SEAT_SNAP_M}</seat_snap_m><lively>true</lively>' if seat_snap else ''
+    snap = (f'<seat_snap_m>{SEAT_SNAP_M}</seat_snap_m>' if seat_snap else '') + ('<lively>true</lively>' if lively else '')
     anims = ''.join(
         f'<animation name="{a}"><filename>model://guest_actor/meshes/anim_{a}.dae</filename>'
-        f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS + (LIVELY_ANIMATIONS if seat_snap else ()))
+        f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS + (LIVELY_ANIMATIONS if lively else ()))
     return (
         '<?xml version="1.0"?><sdf version="1.8">'
         f'<actor name="{oid}{SUFFIX}"><pose>0 0 0 0 0 0</pose>'

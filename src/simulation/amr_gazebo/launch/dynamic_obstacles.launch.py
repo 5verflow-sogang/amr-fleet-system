@@ -15,7 +15,7 @@ import os
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -44,15 +44,19 @@ def _obstacles(context):
         specs = [s for s in specs if s['id'] in only]
 
     actions, bridge_args, remappings = [], [], []
-    # 앉은 손님을 의자 자리에 그리기(겉모습, 라이다 점도 옮김)는 seated_still(주고받기 판)과 같이만 켠다
-    seated_still = bool(LaunchConfiguration('handoff_stations_file').perform(context))
+    # 앉은 손님 겉모습 스위치 둘 (기본 끔, 시나리오가 판 인자로 켬 — 12/5 총괄 '시연 스위치는 시나리오 한 곳'):
+    #   seat_snap 의자 자리에 그리기(라이다 정강이 점도 최대 약 11 cm 옮김) · lively 앉은 동작 섞기(다리 그대로)
+    seat_snap = LaunchConfiguration('seat_snap').perform(context).lower() == 'true'
+    lively = LaunchConfiguration('lively').perform(context).lower() == 'true'
+    n_actor = 0
     for spec in specs:
         oid, spawn = spec['id'], spec['spawn']
         model = MODELS[spec['type']]
         if look == 'actor' and spec['type'] == 'customer':
             model = 'dynamic_customer_body'
+            n_actor += 1
             actions.append(Node(package='ros_gz_sim', executable='create',
-                                arguments=['-string', actor_sdf(oid, seat_snap=seated_still), '-name', f'{oid}_look'],
+                                arguments=['-string', actor_sdf(oid, seat_snap=seat_snap, lively=lively), '-name', f'{oid}_look'],
                                 output='screen'))
         actions.append(Node(
             package='ros_gz_sim',
@@ -74,6 +78,9 @@ def _obstacles(context):
             (f'/model/{oid}/odometry', f'/dynamic_obstacles/{oid}/ground_truth/odom'),
         ]
 
+    if n_actor:   # 판 관문 줄 (stack.log): 시나리오 스위치가 실제로 켜졌나
+        actions.append(LogInfo(msg=f'guest_actor: seat_snap={"on" if seat_snap else "off"} '
+                                   f'lively={"on" if lively else "off"} (손님 {n_actor})'))
     return actions + [
         Node(
             package='ros_gz_bridge',
@@ -158,6 +165,14 @@ def generate_launch_description():
             'natural_walk', default_value='auto',
             description='손님끼리 사람처럼 걷기(peer_steer·keep_away_hold·walk_gait). auto = 음식 주고받기 판(handoff_stations_file)에서만 켬, '
                         'true/false = 강제 (같은 SHA 켬/끔 비교 판용)'),
+        DeclareLaunchArgument(
+            'seat_snap', default_value='false',
+            description='guest_look actor: 앉은 손님을 0.25 m 안 의자 자리에 그린다 (겉모습). gpu_lidar가 actor 메시를 보므로 '
+                        '켜면 정강이 라이다 점이 최대 약 11 cm 옮겨진다 — 기본 끔, 시연 시나리오(demo_s3_story)만 켬'),
+        DeclareLaunchArgument(
+            'lively', default_value='false',
+            description='guest_look actor: 앉은 손님마다 박자·위상을 다르게, 앉음을 먹기·대화·쉬기로 섞는다 (다리 그대로). '
+                        '기본 끔, 시연 시나리오(demo_s3_story)만 켬'),
         DeclareLaunchArgument(
             'robot_detour', default_value='false',
             description='손님이 물러난 뒤 멈춘 로봇이 3 s 넘게 길을 막으면 로봇 옆을 0.8 m 넘게 띄워 돌아간다 '

@@ -55,6 +55,9 @@ params:
   guest_robot_detour: "false"
   # 손님끼리 사람처럼 걷기: auto = realism handoff 판에서만 켬. 켬/끔 비교 판은 --set guest_natural_walk=false
   guest_natural_walk: auto
+  # 앉은 손님 겉모습 (guest_look actor): 의자 자리에 그리기(라이다 정강이 점 최대 약 11 cm 옮김)·앉은 동작 섞기. 기본 끔, demo_s3_story만 켬
+  guest_seat_snap: "false"
+  guest_lively: "false"
   # 판 월드 스위치 층 (amr_gazebo world.launch.py realism): off / handoff,staff,kiosk. 기본 끔
   realism: "off"
   # 로봇 겉모습 (amr_description look): classic(지금) / realistic(실제 서빙 로봇처럼 흰 둥근 몸·앞 탑 화면·얼굴 머리, 시각만 바뀜).
@@ -134,7 +137,7 @@ processes:
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
       $(test -n "{bt_params}" && echo bt_params_file:={bt_params}) $(test -n "{charging}" && echo charging:={charging})
       $(test -n "{min_in_service}" && echo min_in_service:={min_in_service}) $(test -n "{charge_low_percent}" && echo charge_low_percent:={charge_low_percent})
-      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing} guest_robot_detour:={guest_robot_detour} guest_natural_walk:={guest_natural_walk} guest_look:={guest_look} realism:={realism} look:={look} robot_status:={robot_status}
+      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing} guest_robot_detour:={guest_robot_detour} guest_natural_walk:={guest_natural_walk} guest_seat_snap:={guest_seat_snap} guest_lively:={guest_lively} guest_look:={guest_look} realism:={realism} look:={look} robot_status:={robot_status}
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       zone_client:=true zones_file:=$(test "{permit_zones}" = true && echo $(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml || echo /repo/experiments/restaurant_headon/zones_none.yaml)
       stations_file:=stations_restaurant.yaml

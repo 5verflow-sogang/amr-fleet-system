@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from amr_gazebo.guest_actor_pose import Skel, idle, sit
-from amr_gazebo.guest_actor_sdf import ANIMATIONS, VARIANTS, actor_sdf, variant_of
+from amr_gazebo.guest_actor_sdf import ANIMATIONS, LIVELY_ANIMATIONS, VARIANTS, actor_sdf, variant_of
 
 PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MESHES = os.path.join(PKG, 'models', 'guest_actor', 'meshes')
@@ -17,11 +17,15 @@ def test_actor_sdf_follows_its_body_and_has_all_animations():
     assert actor.get('name') == 'routine_01_look'
     assert actor.find("plugin[@name='amr_gazebo::GuestActor']/target").text == 'routine_01'
     assert [a.get('name') for a in actor.findall('animation')] == list(ANIMATIONS)
-    # 의자 자리에 그리기는 기본 끔 (라이다가 actor 메시를 본다), seated_still 판만 켠다
-    assert actor.find("plugin[@name='amr_gazebo::GuestActor']/seat_snap_m") is None
-    snap = ET.fromstring(actor_sdf('routine_01', seat_snap=True)).find("actor/plugin[@name='amr_gazebo::GuestActor']")
-    assert float(snap.find('seat_snap_m').text) == pytest.approx(0.25)
-    assert snap.find('lively').text == 'true' and actor.find("plugin[@name='amr_gazebo::GuestActor']/lively") is None
+    # 의자 자리에 그리기·lively는 기본 끔 (라이다가 actor 메시를 본다), 판 인자 guest_seat_snap·guest_lively로 따로 켠다
+    plug = "plugin[@name='amr_gazebo::GuestActor']"
+    assert actor.find(f'{plug}/seat_snap_m') is None and actor.find(f'{plug}/lively') is None
+    snap = ET.fromstring(actor_sdf('routine_01', seat_snap=True)).find('actor')
+    assert float(snap.find(f'{plug}/seat_snap_m').text) == pytest.approx(0.25)
+    assert snap.find(f'{plug}/lively') is None and [a.get('name') for a in snap.findall('animation')] == list(ANIMATIONS)
+    live = ET.fromstring(actor_sdf('routine_01', lively=True)).find('actor')
+    assert live.find(f'{plug}/lively').text == 'true' and live.find(f'{plug}/seat_snap_m') is None
+    assert [a.get('name') for a in live.findall('animation')] == list(ANIMATIONS) + list(LIVELY_ANIMATIONS)
     # 같은 손님은 늘 같은 옷, 20명이면 여러 가지가 섞인다
     assert variant_of('routine_01') == variant_of('routine_01')
     assert len({variant_of(f'routine_{i:02d}') for i in range(1, 11)} | {variant_of(f'crowd_{i:02d}') for i in range(1, 11)}) >= 5

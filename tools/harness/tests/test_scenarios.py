@@ -347,3 +347,13 @@ def test_scene3_story_on_off_is_fleet_params_only_and_story_switches_reach_stack
     assert [a for a in args if not a.startswith('fleet_params_file:=')] == \
         [a for a in off_args if not a.startswith('fleet_params_file:=')]
     assert 'fleet_params_file:=fleet_manager_restaurant.yaml' in off_args
+
+
+def test_seated_guest_look_switches_are_off_except_scene3_story():
+    # 앉은 손님 의자 자리 그리기(라이다 정강이 점 최대 약 11 cm 옮김)·lively는 기본 끔, 시연 3 이야기 판에서만 켠다
+    # (12/5 총괄 안전 새 눈: handoff 판이면 저절로 켜지던 것 → 시연 스위치는 시나리오 한 곳)
+    on = _stack_launch_args(_demo_procs('demo_s3_story'))
+    assert 'guest_seat_snap:=true' in on and 'guest_lively:=true' in on
+    for name in ('demo_restaurant', 'demo_s3'):
+        args = _stack_launch_args(_demo_procs(name))
+        assert 'guest_seat_snap:=false' in args and 'guest_lively:=false' in args, name
