@@ -2512,3 +2512,24 @@ def test_loaded_retry_is_given_up_when_its_robot_is_quarantined():
     d.quarantine.add('amr_01')
     assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == [('amr_02', 't1')]
     assert not d.tasks['t1'].loaded and not d.tasks['t1'].retry_robot
+
+
+def test_table_tasks_drops_finished_after_keep_window():
+    """작업표: 끝난 작업은 finished_keep_s 동안만 싣는다 (0이면 모두). 4시간 운용에서 작업표가 끝없이 커졌다 (12/4)."""
+    d = make()
+    d.update_robot(robot('amr_01'), '', now=0.0)
+    d.add_task(task('t1'))
+    d.add_task(task('t2'))
+    order = d.assign(0.0)[0][0]
+    d.on_ack(order.robot_id, order.assignment_id, True)
+    d.on_status(order.task_id, order.robot_id, STATE_COMPLETED, now=1.0)
+    other = ({'t1', 't2'} - {order.task_id}).pop()
+
+    def ids(now, keep):
+        return {t.info.task_id for t in d.table_tasks(now, keep)}
+
+    assert ids(100.0, 0.0) == {'t1', 't2'}                 # 기본: 끝난 작업도 계속 싣는다
+    assert ids(100.0, 60.0) == {'t1', 't2'}                # 끝난 것을 처음 본 때부터 센다
+    assert ids(159.0, 60.0) == {'t1', 't2'}
+    assert ids(160.0, 60.0) == {other}                     # 60 s 뒤에는 안 끝난 작업만
+    assert ids(9999.0, 0.0) == {'t1', 't2'}
