@@ -254,6 +254,7 @@ private:
         n.in.have_status = true;
         n.in.task_state = m->state;
         n.in.phase = m->phase;
+        n.in.error_code = m->error.code;
         // robot_states보다 task_status가 먼저 오면 그 작업을 지금 작업으로 본다
         if (m->state <= TaskStatus::STATE_IN_PROGRESS && n.in.current_task_id != m->task_id) {
           n.in.current_task_id = m->task_id;

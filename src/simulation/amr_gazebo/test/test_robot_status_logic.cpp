@@ -104,6 +104,16 @@ TEST(RobotStatus, PeopleFirst)
   EXPECT_EQ(decide(in).state, "stopped");
 }
 
+TEST(RobotStatus, HandoffTimeoutCallsStaff)
+{
+  // 사람 신호를 60 s 넘게 못 받으면 IN_PROGRESS + 오류 코드 (table-kiosk handoff_timeout) → 직원을 불렀어요
+  auto in = busy(TYPE_DELIVERY, "unloading");
+  in.error_code = 204;
+  EXPECT_EQ(decide(in).state, "staff_call");
+  in.phase = "move_to_dropoff";   // 가는 중의 오류 코드는 표시를 바꾸지 않는다 (재시도 중)
+  EXPECT_EQ(decide(in).state, "deliver");
+}
+
 TEST(RobotStatus, UnknownTaskContent)
 {
   auto in = busy(TYPE_DELIVERY, "move_to_dropoff");

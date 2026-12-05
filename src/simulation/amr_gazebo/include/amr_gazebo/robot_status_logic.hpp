@@ -36,6 +36,7 @@ struct Inputs
   bool have_status = false;
   uint8_t task_state = STATE_PENDING;
   std::string phase;
+  uint16_t error_code = 0;     // 마지막 task_status의 error.code (IN_PROGRESS인데 0이 아니면 사람 손을 너무 오래 기다림)
   // 멈춘 까닭 (StopReason.reason, detail)
   std::string stop_reason, stop_detail;
   bool yield_active = false;   // WAIT_GUEST가 yield_on_s 넘게 이어졌거나, 풀린 뒤 yield_hold_s 안
@@ -88,6 +89,12 @@ inline Display decide(const Inputs & in, int battery_step = 5)
     return d;
   }
   if (in.stop_reason == "WAIT_GUEST" && starts_with(in.stop_detail, "직원 호출")) {
+    d.state = "staff_call";
+    return d;
+  }
+  // 싣기·내리기에서 사람 신호를 너무 오래 기다림 (handoff_confirm: IN_PROGRESS + TASK_TIMEOUT → 관제 직원 호출, 로봇은 계속 기다림)
+  if (in.have_status && in.task_state == STATE_IN_PROGRESS && in.error_code != 0 &&
+      (in.phase == "loading" || in.phase == "unloading")) {
     d.state = "staff_call";
     return d;
   }
