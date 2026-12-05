@@ -8,7 +8,7 @@
 #   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml --label story_on
 #   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml --label story_off
 # 관문(판마다, 하나라도 없으면 무효): amr_bt 'handoff_confirm' 켬 줄 ×5 · 손님 노드 '/fleet/handoff_done' 줄 · realism 항목 줄 ·
-#   gz 로그 'amr_robot_status: amr_NN 표시 붙임' ×5·'→ 상태' 줄 · 받는손님_세기.py '받는 손님 없음' 0 · DDS 참가자 수 · 자동 충전 [opportunity|legacy] · 기존 demo_s3 관문(jemalloc ×5, 굳음 감시 ×5, mp4, bag).
+#   stack.log '[robot_status_display]: amr_0N →' 5대(gz -v 2라 ignmsg 안 찍힘)·libamr_*.so 셋 · 받는손님_세기.py '받는 손님 없음' 0 · DDS 참가자 수 · 자동 충전 [opportunity|legacy] · 기존 demo_s3 관문(jemalloc ×5, 굳음 감시 ×5, mp4, bag).
 # 길이: 사람 손(싣기 10~16 · 꺼내기 8~12 s)이 배달마다 약 20 s 더해져 몰림 끝이 늦어진다 → 첫 판으로 재고 정한다 (지금 값은 추정).
 name: demo_s3_story
 extends: demo_s3
@@ -16,6 +16,8 @@ extends: demo_s3
 packages: amr_bringup
 timeout_s: 9000
 params:
+  # GCP 워크플로는 이 파일 자체의 params 이름만 받는다 (extends 값 안 봄) → --set fleet_params로 켬/끔을 바꾸려면 여기 있어야 한다
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
   realism: handoff,staff,kiosk
   bt_params: amr_bt_battery_demo_s3.yaml,amr_bt_handoff.yaml
   guests: dynamic_obstacles_restaurant_routine_demo3.yaml

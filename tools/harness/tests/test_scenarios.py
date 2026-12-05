@@ -330,3 +330,20 @@ def test_restaurant_demos_always_run_zone_client_for_standoff_yield():
         stack = _demo_procs(name)['stack']['cmd']
         assert 'zone_client:=true' in stack and 'zone_client:=false' not in stack
         assert 'zones_none.yaml' in stack and 'zones_restaurant.yaml' in stack
+
+
+def test_scene3_story_on_off_is_fleet_params_only_and_story_switches_reach_stack():
+    # GCP 워크플로는 장면 파일 자체 params만 받는다: 켬/끔을 바꾸는 fleet_params가 여기 있어야 한다 (12/5 새 눈)
+    assert {'fleet_params', 'realism', 'bt_params', 'guests', 'look', 'robot_status', 'duration_s'} <= _own_params('demo_s3_story')
+    on = _demo_procs('demo_s3_story', fleet_params='fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml')
+    off = _demo_procs('demo_s3_story', fleet_params='fleet_manager_restaurant.yaml')
+    args = _stack_launch_args(on)
+    for want in ('realism:=handoff,staff,kiosk', 'look:=realistic', 'robot_status:=true',
+                 'bt_params_file:=amr_bt_battery_demo_s3.yaml,amr_bt_handoff.yaml',
+                 'fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml'):
+        assert want in args, want
+    assert any('dynamic_obstacles_restaurant_routine_demo3.yaml' in a for a in args)
+    off_args = _stack_launch_args(off)
+    assert [a for a in args if not a.startswith('fleet_params_file:=')] == \
+        [a for a in off_args if not a.startswith('fleet_params_file:=')]
+    assert 'fleet_params_file:=fleet_manager_restaurant.yaml' in off_args
