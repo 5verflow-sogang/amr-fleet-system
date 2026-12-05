@@ -1400,3 +1400,65 @@ def test_peer_steer_off_keeps_the_old_wait_and_turn_back_rule():
     log, ms = _crowd([_walker('stand', (2.0, 0.0), (2.0, 0.0), wait=60.0),
                       _walker('walk', (0.0, 0.0), (4.0, 0.0))], 6.0, steer=False)
     assert ms['walk'].peer_turn_backs >= 1
+
+
+def _spot_guest(oid, start, spot, speed=0.7):
+    return {'id': oid, 'type': 'customer', 'pattern': 'routine', 'speed_range_mps': [speed, speed],
+            'spawn': {'x': start[0], 'y': start[1]},
+            'steps': [{'name': 's0', 'path': [list(start)], 'wait_s': [0, 0], 'evade_dirs': []},
+                      {'name': 's1', 'path': [list(spot)], 'wait_s': [999, 999], 'evade_dirs': [[0, 1]]}],
+            'loop_from': 1}
+
+
+def test_peer_steer_guest_returning_after_a_robot_does_not_walk_into_the_guest_who_took_its_spot():
+    # 같은 자리(반납대)를 쓰는 두 손님: 먼저 온 손님이 로봇을 비켜 간 사이 뒤 손님이 그 자리에 들어가면, 돌아오는 손님은
+    # 뒤에서 기다린다 (새 눈 검토 12/5: 옛 규칙으로 돌아와 0.28 m로 겹쳐 섰다)
+    ms = {'first': ObstacleMotion(_spot_guest('first', (0, 0), (0, 0)), random.Random(0), keep_away_m=1.2,
+                                  peer_steer=True),
+          'late': ObstacleMotion(_spot_guest('late', (-4, 0), (0, 0)), random.Random(1), keep_away_m=1.2,
+                                 peer_steer=True)}
+    xy, t, gap = {'first': (0.0, 0.0), 'late': (-4.0, 0.0)}, 0.0, 9.0
+    for _ in range(int(60 / DT)):
+        robots = {'amr_01': (4 - (t - 15), 0.0, math.pi, 0.5)} if 15 <= t <= 22 else {}
+        v = {o: m.step(xy[o], robots, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        gap = min(gap, math.dist(xy['first'], xy['late']))
+        t += DT
+    assert ms['first'].evades >= 1
+    assert gap >= 0.5
+
+
+def test_peer_steer_two_guests_heading_for_the_same_spot_do_not_stand_forever():
+    # 넓은 곳에서 같은 자리로 양쪽에서 동시에 온 두 손님: 서로 서서 보내다가 참을성이 먼저 다한 쪽이 옆으로 비켜 주고,
+    # 다른 손님이 그 자리에 들어간다 (예전: 자리 0.5 m 앞에서 둘 다 영원히 섰다)
+    specs = [_spot_guest('a', (-3, 0), (0, 0), 0.8), _spot_guest('b', (3, 0), (0, 0), 0.8)]
+    ms = {s['id']: ObstacleMotion(s, random.Random(i + 7), keep_away_m=1.2, peer_steer=True) for i, s in enumerate(specs)}
+    xy, t, gap = {'a': (-3.0, 0.0), 'b': (3.0, 0.0)}, 0.0, 9.0
+    for _ in range(int(30 / DT)):
+        v = {o: m.step(xy[o], {}, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        gap = min(gap, math.dist(xy['a'], xy['b']))
+        t += DT
+    assert ms['a'].dwelling or ms['b'].dwelling
+    assert gap >= 0.5
+    assert ms['a'].peer_room_gives + ms['b'].peer_room_gives >= 1
+
+
+def test_keep_away_hold_does_not_flicker_at_the_radius():
+    # 로봇이 keep_away 경계(1.2 m)에서 앞뒤로 조금씩 움직여도(±5 cm) 손님은 섰다 걸었다를 0.1 s마다 바꾸지 않는다.
+    # 끄면(기본) 예전처럼 경계를 넘을 때마다 바뀐다
+    def run(hold):
+        m = ObstacleMotion(_walker('g', (0.0, 0.0), (6.0, 0.0)), random.Random(0), keep_away_m=1.2,
+                           keep_away_hold=hold)
+        xy, t, flips, last = (0.0, 0.0), 0.0, 0, None
+        for k in range(int(6 / DT)):
+            rx = xy[0] + 1.2 + (0.05 if k % 4 < 2 else -0.05) if t > 1.0 else 9.0
+            v = m.step(xy, {'amr_01': (rx, 0.0, 0.0, 0.0)}, t, [])
+            moving = math.hypot(*v) > 0.01
+            flips += last is not None and moving != last
+            last = moving
+            xy = (xy[0] + v[0] * DT, xy[1] + v[1] * DT)
+            t += DT
+        return flips
+    assert run(True) <= 2
+    assert run(False) >= 10
