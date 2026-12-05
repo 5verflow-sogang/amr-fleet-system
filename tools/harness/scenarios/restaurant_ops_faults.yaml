@@ -88,6 +88,9 @@ processes:
       # 판을 버리던 것), timeout -k 5로 TERM을 무시하는 ros2 CLI를 KILL한다 (시연 갈래 90f3d42b·2caef55f와 같은 고침, 12/5)
       - for i in $(seq -f %02g 1 {num_robots}); do test -f {run_dir}/.ready_bt_$i && continue; timeout -k 5 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; touch {run_dir}/.ready_bt_$i; done
       - timeout -k 5 20 ros2 lifecycle get /map_server | grep -q '^active'
+      # AMCL이 로봇마다 active인가 (localization=amcl일 때만). 안 켜진 채 시작하면 13시간을 돌리고도 위치·지표가 통째로 빠진다
+      # (#409 리뷰). bt 확인과 같이 확인한 로봇은 건너뛴다
+      - test "{localization}" != amcl || for i in $(seq -f %02g 1 {num_robots}); do test -f {run_dir}/.ready_amcl_$i && continue; timeout -k 5 20 ros2 lifecycle get /amr_$i/amcl | grep -q '^active' || exit 1; touch {run_dir}/.ready_amcl_$i; done
       # jemalloc이 nav2_container 프로세스에 실제로 실렸나 (12/4: 설정했는데 프로세스엔 안 실려 두 판이 무효). launch 로그 줄은 의도일 뿐이라
       # /proc/PID/maps를 본다. 로봇 수만큼 아니면 기동 실패로 다시 돈다 (판정 관문: {run_dir}/jemalloc_check.txt)
       - n=0; for p in $(pgrep -f '__node:=nav2_container'); do grep -q libjemalloc /proc/$p/maps 2>/dev/null && n=$((n+1)); done; echo "nav2_container jemalloc 실림 $n/{num_robots}" | tee {run_dir}/jemalloc_check.txt; test $n -ge {num_robots}
