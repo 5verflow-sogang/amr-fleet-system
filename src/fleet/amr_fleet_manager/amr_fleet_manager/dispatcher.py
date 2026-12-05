@@ -302,6 +302,10 @@ class TaskEntry:
     # 짐을 실은 채 retry_robot에 묶여 다시 낼 때를 기다린 시간 합 [s]과 마지막으로 본 시각 (loaded_blocked_give_up_s)
     bound_s: float = 0.0
     bound_seen: Optional[float] = None
+    # 기다린 시간을 세기 시작한 로봇 자리: 1 m 넘게 옮겨졌으면(직원이 밀어 줌·나아감) 다른 자리의 막힘이라 처음부터 센다
+    bound_xy: Optional[tuple] = None
+    # 'blocked'로 포기한 횟수. 두 번째면 막힌 것은 로봇 자리가 아니라 그 주문의 목적지라 보고 다시 조리하지 않고 닫는다
+    blocked_give_ups: int = 0
     # 로봇 프로그램 재시작으로 같은 로봇에게 '이미 실음'으로 다시 낸 횟수
     orphan_loaded: int = 0
     # 이 작업의 짐을 잃은 것으로 포기한 로봇들 (_give_up_cargo). 그 로봇에게는 이 작업을 다시 맡기지 않고(옛 짐을 든 채
@@ -1795,6 +1799,7 @@ class Dispatcher:
         task.loaded = True
         task.departed = departed
         task.retry_robot = robot_id
+        self._reset_bound_clocks(task)
 
     def _give_up_cargo(self, task: TaskEntry, reason: str, now: float) -> None:
         """묶어 둔 짐을 잃은 것으로 본다 (포기는 _assign_loaded_retries 이 한 곳에서만). 한 번에 함께:
@@ -1802,8 +1807,7 @@ class Dispatcher:
         회수(빈 그릇)는 닫기 - 그릇은 그 로봇 위에 있어 다른 로봇을 빈 테이블로 보낼 이유가 없다 (직원이 치운다)."""
         robot_id = task.retry_robot
         self._lost_cargo.append((task.info.task_id, robot_id, reason))
-        task.error_s, task.error_seen = 0.0, None
-        task.bound_s, task.bound_seen = 0.0, None
+        self._reset_bound_clocks(task)
         task.retry_robot = ''
         task.loaded = False
         task.departed = False
@@ -1815,6 +1819,20 @@ class Dispatcher:
             self._cargo_to_clear[robot_id] = now + self.config.lost_cargo_clear_s
         if task.info.task_type == TYPE_COLLECT:
             task.state = STATE_FAILED
+        if reason == 'blocked':
+            task.blocked_give_ups += 1
+            if task.blocked_give_ups >= 2:
+                # 두 로봇이 같은 주문에서 600 s씩 묶였다: 목적지(테이블 앞)가 막혔다. 다시 조리해 또 보내면 11분마다 음식 하나·
+                # 직원 호출 하나가 되풀이되고, 다섯 대가 다 lost_robots에 들면 아무도 못 받는 PENDING으로 조용히 남는다
+                # (12/5 새 눈 검토 3번). 주문을 닫고 직원이 손님에게 직접 (호출은 이번 포기로 이미 난다)
+                task.state = STATE_FAILED
+
+    @staticmethod
+    def _reset_bound_clocks(task: TaskEntry) -> None:
+        """짐 묶임 포기 시계(고장 모드 합·묶여 기다림 합)를 처음으로. 새 로봇·새 묶임마다 (12/5 새 눈 검토 1번: 안 지우면
+        앞 로봇이 쌓은 시간을 다음 로봇이 물려받아 첫 실패에 바로 포기했다)."""
+        task.error_s, task.error_seen = 0.0, None
+        task.bound_s, task.bound_seen, task.bound_xy = 0.0, None, None
 
     def _clearing(self, now: float) -> set[str]:
         """일반 작업을 주지 않는 로봇: 짐을 포기해 직원이 치우기를 기다리는 로봇(lost_cargo_clear_s), 포기한 작업을 아직 하고
@@ -2161,8 +2179,13 @@ class Dispatcher:
             robot = self.robots.get(t.retry_robot)
             if robot is not None and robot.info.mode != MODE_ERROR:
                 # 멀쩡한 로봇에 묶여 기다린 시간만 (고장 모드 시간은 error_s가 따로 센다: 둘이 겹치면 고장 길이 늘 늦어 'fault'가 안 난다)
+                if t.bound_xy is not None and math.dist(robot.info.xy, t.bound_xy) > 1.0:
+                    t.bound_s = 0.0      # 1 m 넘게 옮겨졌다(직원·나아감): 다른 자리의 막힘이라 처음부터 (새 눈 검토 2번)
+                    t.bound_seen = None
                 if t.bound_seen is not None:
                     t.bound_s += max(now - t.bound_seen, 0.0)
+                else:
+                    t.bound_xy = robot.info.xy
                 t.bound_seen = now
             else:
                 t.bound_seen = None
@@ -2293,6 +2316,7 @@ class Dispatcher:
             task.retry_robot = ''
             task.loaded = False
             task.departed = False
+            self._reset_bound_clocks(task)
         robot = self.robots.get(robot_id)
         if robot is not None and robot.task_id == task_id:
             robot.task_id = ''

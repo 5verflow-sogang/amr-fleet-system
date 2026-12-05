@@ -525,3 +525,68 @@ def test_fault_time_is_not_counted_as_blocked_so_fault_reason_stays_reachable():
     # 고장 모드 동안은 error_s만 센다: 둘이 겹치면 blocked가 늘 먼저라 'fault'가 안 나고 고장 판 판정이 흐려진다
     d, _, gave_up_at = _loaded_no_path_cycles(600.0, 2000.0, fault_from=100.0)
     assert d.reason == 'fault' and 690.0 <= gave_up_at <= 710.0  # 100 s부터 고장 600 s (그 전 기다림 약 60 s는 blocked 쪽)
+
+
+def _bound_loaded(d, rid, now, xy=(30.0, 30.0)):
+    """rid가 t1을 싣고 떠난 뒤 실패해 그 로봇에 묶인다 (held)."""
+    d.update_robot(robot(rid, xy), '', now)
+    [c] = [x for x in d.assign(now)[0] if x.task_id == 't1']
+    assert c.robot_id == rid
+    d.on_ack(rid, c.assignment_id, True, now=now)
+    for p in ('move_to_pickup', 'loading', 'move_to_dropoff'):
+        d.on_status('t1', rid, STATE_IN_PROGRESS, now=now, phase=p)
+    d.on_status('t1', rid, STATE_FAILED, now=now, phase='move_to_dropoff')
+
+
+def test_blocked_wait_is_not_inherited_by_the_next_robot_after_a_reject():
+    # 새 눈 검토 1번: A호가 540 s 쌓은 뒤 다시 낸 명령을 거절 → 큐로 → B호가 첫 실패에 바로 포기하던 것
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, loaded_blocked_give_up_s=600.0))
+    d.add_task(task('t1'))
+    _bound_loaded(d, 'amr_01', 0.0)
+    for k in range(1, 541):
+        d.update_robot(robot('amr_01', (30.0, 30.0)), '', float(k))
+        d.assign(float(k))
+    assert d.tasks['t1'].bound_s >= 539.0
+    d.release_hold('amr_01')
+    [c] = [x for x in d.assign(541.0)[0] if x.task_id == 't1']
+    d.on_ack('amr_01', c.assignment_id, False, now=541.5)           # 거절 → _release → 큐
+    assert d.tasks['t1'].bound_s == 0.0 and d.tasks['t1'].bound_seen is None
+    d.update_robot(robot('amr_01', (99.0, 99.0), mode=ERROR), '', 542.0)
+    _bound_loaded(d, 'amr_02', 542.0, xy=(1.0, 0.0))
+    for k in range(543, 610):
+        d.update_robot(robot('amr_02', (1.0, 0.0)), '', float(k))
+        d.update_robot(robot('amr_01', (99.0, 99.0), mode=ERROR), '', float(k))
+        d.assign(float(k))
+    assert d.take_lost_cargo() == []                               # 67 s 묶임으로는 포기 안 함
+
+
+def test_blocked_wait_restarts_when_the_robot_is_moved_more_than_a_meter():
+    # 새 눈 검토 2번: 직원이 밀어 주거나 로봇이 나아가면 다른 자리의 막힘이다
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, loaded_blocked_give_up_s=600.0))
+    d.add_task(task('t1'))
+    _bound_loaded(d, 'amr_01', 0.0)
+    for k in range(1, 500):
+        d.update_robot(robot('amr_01', (30.0, 30.0)), '', float(k))
+        d.assign(float(k))
+    for k in range(500, 700):
+        d.update_robot(robot('amr_01', (32.0, 30.0)), '', float(k))  # 2 m 옮겨짐
+        d.assign(float(k))
+    assert d.take_lost_cargo() == [] and 190.0 <= d.tasks['t1'].bound_s <= 200.0
+
+
+def test_second_blocked_give_up_closes_the_order_instead_of_cooking_again():
+    # 새 눈 검토 3번: 목적지가 막히면 로봇마다 600 s 묶이고 음식을 또 만드는 고리 → 두 번째에 닫는다
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, loaded_blocked_give_up_s=30.0,
+                                    lost_cargo_clear_s=10_000.0))
+    d.add_task(task('t1'))
+    _bound_loaded(d, 'amr_01', 0.0)
+    for k in range(1, 40):
+        d.update_robot(robot('amr_01', (30.0, 30.0)), '', float(k))
+        d.assign(float(k))
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'blocked')] and d.tasks['t1'].state == STATE_PENDING
+    _bound_loaded(d, 'amr_02', 40.0, xy=(1.0, 0.0))
+    for k in range(41, 80):
+        d.update_robot(robot('amr_02', (1.0, 0.0)), '', float(k))
+        d.update_robot(robot('amr_01', (30.0, 30.0)), '', float(k))
+        d.assign(float(k))
+    assert d.take_lost_cargo() == [('t1', 'amr_02', 'blocked')] and d.tasks['t1'].state == STATE_FAILED
