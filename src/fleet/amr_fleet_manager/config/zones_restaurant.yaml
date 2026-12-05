@@ -14,39 +14,59 @@ zones:
   - id: lane_ns_01
     one_way: true
     capacity: 2
-    area_world: [-4.65, -3.8, -2.15, -0.45]
+    area_world: [-4.65, -3.8, -5.15, -3.45]
     description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
   - id: lane_ns_02
     one_way: true
     capacity: 2
-    area_world: [-1.6, -0.75, -5.15, -3.45]
+    area_world: [-4.65, -3.8, -2.15, -0.45]
     description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
   - id: lane_ns_03
     one_way: true
     capacity: 2
-    area_world: [-1.6, -0.75, -2.15, -0.45]
+    area_world: [-4.65, -3.8, 0.85, 2.55]
     description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
   - id: lane_ns_04
     one_way: true
     capacity: 2
-    area_world: [-1.6, -0.75, 0.85, 2.55]
-    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.44 m². 안의 정차 자리 없음
+    area_world: [-1.6, -0.75, -5.15, -3.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
   - id: lane_ns_05
     one_way: true
     capacity: 2
+    area_world: [-1.6, -0.75, -2.15, -0.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.45 m². 안의 정차 자리 없음
+  - id: lane_ns_06
+    one_way: true
+    capacity: 2
+    area_world: [-1.6, -0.75, 0.85, 2.55]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.44 m². 안의 정차 자리 없음
+  - id: lane_ns_07
+    one_way: true
+    capacity: 2
+    area_world: [1.45, 2.3, -5.15, -3.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.44 m². 안의 정차 자리 없음
+  - id: lane_ns_08
+    one_way: true
+    capacity: 2
     area_world: [1.45, 2.3, -2.15, -0.45]
+    description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.44 m². 안의 정차 자리 없음
+  - id: lane_ns_09
+    one_way: true
+    capacity: 2
+    area_world: [1.45, 2.3, 0.85, 2.55]
     description: 남북 통로 폭 1.35~1.35 m, 길이 1.70 m, 1.44 m². 안의 정차 자리 없음
   - id: lane_ew_01
     one_way: true
     capacity: 2
     area_world: [5.4, 7.7, -0.1, 0.45]
     description: 동서 통로 폭 0.97~1.05 m, 길이 2.30 m, 1.26 m². 안의 정차 자리 없음
-  - id: lane_ns_06
+  - id: lane_ns_10
     one_way: true
     capacity: 2
     area_world: [7.7, 8.2, -2.55, 0]
     description: 남북 통로 폭 0.97~0.97 m, 길이 2.55 m, 1.27 m². 안의 정차 자리 없음
-  - id: lane_ns_07
+  - id: lane_ns_11
     one_way: true
     capacity: 2
     area_world: [7.7, 8.2, 0.3, 2.9]
