@@ -178,6 +178,11 @@ class DispatcherConfig:
     # 큐로 되돌려 다른 로봇이 새로 조리한 음식을 나르고, 노드가 직원을 부른다(음식 회수). Nav2가 다시 뜨면(respawn) 수십 초면
     # 풀리므로 이보다 길면 그 로봇은 이번 운용에서 못 돌아온다고 본다. 0이면 끈다 (기본: 예전처럼 영영 기다림)
     loaded_error_give_up_s: float = 0.0
+    # 짐을 실은 채 멀쩡한(고장 모드 아님) 그 로봇에 묶여(retry_robot) 다시 낼 때를 기다린 시간 합 [s]이 이만큼이면 그 짐은 잃은 것으로 본다 (포기 이유
+    # 'blocked'). 로봇이 멀쩡한데(IDLE) 같은 자리에서 길 없음(NAV_NO_PATH)을 되풀이하면 고장 모드도 끊김도 아니라 위 세 한도에
+    # 안 걸려 60 s마다 같은 로봇에 다시 내기를 판 끝까지 했다 (12/5 4시간 새 눈 검토 C-1). 기다린 시간만 센다(로봇이 다시 받아
+    # 달리는 동안은 안 셈): 재시도 간격이 60 s로 굳으면 600 s는 약 열 번 실패다. 0이면 끈다 (기본: 예전처럼 영영 다시 냄)
+    loaded_blocked_give_up_s: float = 0.0
     # 짐 실은 로봇의 상태가 끊긴 뒤 reclaim_timeout_s에 더해 이만큼 [s] 더 그 로봇에 짐을 묶어 둔다. 그 안에 돌아오면
     # (와이파이 잠깐 끊김·BT 재시작) 같은 로봇이 이어서 나르고, 넘으면 짐을 잃은 것으로 보고 포기한다 (_give_up_cargo).
     # 12/5 새 눈 검토: 예전엔 끊기자마자 큐로 보내 잠깐 끊겼다 돌아온 로봇과 새로 실은 로봇 위에 같은 음식이 있었다
@@ -223,6 +228,8 @@ class DispatcherConfig:
             raise ValueError(f'orphan_loaded_max는 0 이상이어야 한다: {self.orphan_loaded_max}')
         if not self.loaded_error_give_up_s >= 0:
             raise ValueError(f'loaded_error_give_up_s는 0 이상이어야 한다: {self.loaded_error_give_up_s}')
+        if not self.loaded_blocked_give_up_s >= 0:
+            raise ValueError(f'loaded_blocked_give_up_s는 0 이상이어야 한다: {self.loaded_blocked_give_up_s}')
         if not self.orphan_timeout_s >= 0:
             raise ValueError(f'orphan_timeout_s는 0 이상이어야 한다: {self.orphan_timeout_s}')
         if not self.stall_s >= 0:
@@ -292,6 +299,9 @@ class TaskEntry:
     # 굳음 감시의 쉬기(60→300 s) 사이사이 IDLE로 돌아와 끊김 없는 시간으로는 상한에 닿지 않아 합으로 잰다 (12/5 새 눈 검토 2번)
     error_s: float = 0.0
     error_seen: Optional[float] = None
+    # 짐을 실은 채 retry_robot에 묶여 다시 낼 때를 기다린 시간 합 [s]과 마지막으로 본 시각 (loaded_blocked_give_up_s)
+    bound_s: float = 0.0
+    bound_seen: Optional[float] = None
     # 로봇 프로그램 재시작으로 같은 로봇에게 '이미 실음'으로 다시 낸 횟수
     orphan_loaded: int = 0
     # 이 작업의 짐을 잃은 것으로 포기한 로봇들 (_give_up_cargo). 그 로봇에게는 이 작업을 다시 맡기지 않고(옛 짐을 든 채
@@ -1793,6 +1803,7 @@ class Dispatcher:
         robot_id = task.retry_robot
         self._lost_cargo.append((task.info.task_id, robot_id, reason))
         task.error_s, task.error_seen = 0.0, None
+        task.bound_s, task.bound_seen = 0.0, None
         task.retry_robot = ''
         task.loaded = False
         task.departed = False
@@ -1821,7 +1832,7 @@ class Dispatcher:
         return self._cargo_to_clear.pop(robot_id, None) is not None
 
     def take_lost_cargo(self, now: float = float('inf')) -> list[tuple[str, str, str]]:
-        """잃은 짐 (task_id, robot_id, 이유 'lost'|'fault'|'restarts')을 꺼낸다. 노드가 직원을 부른다 (음식 회수, 새로 조리).
+        """잃은 짐 (task_id, robot_id, 이유 'lost'|'fault'|'restarts'|'blocked')을 꺼낸다. 노드가 직원을 부른다 (음식 회수, 새로 조리).
         now는 예전 호출 모양을 위해 남긴다 (끊김을 미루는 것은 이제 묶어 두기가 한다)."""
         out, self._lost_cargo = self._lost_cargo, []
         return out
@@ -2142,11 +2153,22 @@ class Dispatcher:
         commands, rows = [], []
         reserved = self._charge_reserved()
         for t in self.tasks.values():
-            if not t.retry_robot or t.assignee or t.state != STATE_PENDING:
+            if not t.retry_robot:
+                continue
+            if t.assignee or t.state != STATE_PENDING:
+                t.bound_seen = None                  # 그 로봇이 다시 받아 달리는 동안은 기다린 시간으로 세지 않는다
                 continue
             robot = self.robots.get(t.retry_robot)
+            if robot is not None and robot.info.mode != MODE_ERROR:
+                # 멀쩡한 로봇에 묶여 기다린 시간만 (고장 모드 시간은 error_s가 따로 센다: 둘이 겹치면 고장 길이 늘 늦어 'fault'가 안 난다)
+                if t.bound_seen is not None:
+                    t.bound_s += max(now - t.bound_seen, 0.0)
+                t.bound_seen = now
+            else:
+                t.bound_seen = None
             # 포기는 여기 한 곳: 로봇 없음·격리 / 소식이 reclaim_timeout_s + lost_call_delay_s 넘게 끊김 / 프로그램이
-            # orphan_loaded_max번 넘게 다시 뜸 / 고장 모드 시간 합이 loaded_error_give_up_s. 그 전에는 그 로봇에 묶어 둔다
+            # orphan_loaded_max번 넘게 다시 뜸 / 고장 모드 시간 합이 loaded_error_give_up_s / 묶여 기다린 시간 합이
+            # loaded_blocked_give_up_s (멀쩡한 로봇의 길 없음 되풀이). 그 전에는 그 로봇에 묶어 둔다
             # (예외 관리를 끈 현장은 예전처럼 reclaim_timeout_s에 바로)
             silent_limit = self.config.reclaim_timeout_s + (self.config.lost_call_delay_s if self._binds_cargo() else 0.0)
             gone = robot is None or t.retry_robot in self.quarantine or (
@@ -2163,6 +2185,9 @@ class Dispatcher:
                         gone, reason = True, 'fault'
                 else:
                     t.error_seen = None
+            if (not gone and self.config.loaded_blocked_give_up_s > 0
+                    and t.bound_s >= self.config.loaded_blocked_give_up_s):
+                gone, reason = True, 'blocked'
             if gone:
                 self._give_up_cargo(t, reason, now)
                 continue

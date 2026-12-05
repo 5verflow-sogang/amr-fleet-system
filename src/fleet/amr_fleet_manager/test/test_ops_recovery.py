@@ -446,3 +446,82 @@ def test_lost_cargo_after_a_fault_call_at_the_same_spot_is_one_call():
     assert [a.detail for a in calls] == ['robot_fault']
     assert m.on_lost_cargo(700.0, s, 't1', 'fault') == []
     assert m.staff_calls == 1
+
+
+# ---- 짐 실은 멀쩡한 로봇의 길 없음 되풀이 (12/5 4시간 새 눈 검토 C-1) ----
+
+def _loaded_no_path_cycles(give_up_s, until, fault_from=None):
+    """amr_01이 t1을 싣고 떠난 뒤 길 없음으로 실패하고, 예외 관리가 retry_s 뒤 풀면 다시 받아 5 s 만에 또 실패하기를 되풀이한다.
+    로봇은 IDLE(멀쩡) - fault_from 뒤로는 고장 모드. (Dispatcher, 다시 낸 수, 포기한 시각)"""
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, loaded_blocked_give_up_s=give_up_s,
+                                    loaded_error_give_up_s=600.0))
+    d.update_robot(robot('amr_01', (30.0, 30.0)), '', 0.0)
+    d.add_task(task('t1'))
+    [c] = d.assign(0.0)[0]
+    d.on_ack('amr_01', c.assignment_id, True, now=0.5)
+    for p in ('move_to_pickup', 'loading', 'move_to_dropoff'):
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0, phase='move_to_dropoff')
+    resends, gave_up_at, release_at, fail_at = 0, None, 62.0, None
+    now = 2.0
+    while now < until:
+        now += 1.0
+        mode = ERROR if fault_from is not None and now >= fault_from else 0
+        d.update_robot(robot('amr_01', (30.0, 30.0), mode=mode), '', now)
+        if release_at is not None and now >= release_at:
+            d.release_hold('amr_01')                             # 예외 관리 다시 내기 간격(60 s로 굳음)이 끝났다
+            release_at = None
+        cmds = [x for x in d.assign(now)[0] if x.task_id == 't1']
+        lost = d.take_lost_cargo()
+        if lost:
+            gave_up_at, d.reason = now, lost[0][2]
+            break
+        if cmds:
+            assert cmds[0].robot_id == 'amr_01'
+            resends += 1
+            d.on_ack('amr_01', cmds[0].assignment_id, True, now=now)
+            d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=now, phase='move_to_dropoff')
+            fail_at = now + 5.0
+        if fail_at is not None and now >= fail_at:
+            d.on_status('t1', 'amr_01', STATE_FAILED, now=now, phase='move_to_dropoff')   # NAV_NO_PATH
+            fail_at, release_at = None, now + 60.0
+    return d, resends, gave_up_at
+
+
+def test_healthy_robot_failing_no_path_with_food_is_given_up_after_waiting_600s():
+    d, resends, gave_up_at = _loaded_no_path_cycles(600.0, 2000.0)
+    assert d.reason == 'blocked'
+    # 기다린 시간만 센다: 실패마다 60 s 기다림 + 5 s 달림 → 600 s 기다림은 약 열 번째 기다림 끝 (달린 시간만큼 늦다)
+    assert gave_up_at is not None and 600.0 <= gave_up_at <= 700.0
+    assert 8 <= resends <= 10
+    t1 = d.tasks['t1']
+    assert t1.retry_robot == '' and not t1.loaded and 'amr_01' in t1.lost_robots
+    d.update_robot(robot('amr_02', (1.0, 0.0)), '', gave_up_at + 1.0)
+    [c] = [x for x in d.assign(gave_up_at + 1.0)[0] if x.task_id == 't1']
+    assert c.robot_id == 'amr_02'                                # 새로 만든 음식은 다른 로봇이 나른다
+
+
+def test_give_up_reason_is_blocked():
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, loaded_blocked_give_up_s=30.0))
+    d.update_robot(robot('amr_01', (30.0, 30.0)), '', 0.0)
+    d.add_task(task('t1'))
+    [c] = d.assign(0.0)[0]
+    d.on_ack('amr_01', c.assignment_id, True, now=0.5)
+    for p in ('move_to_pickup', 'loading', 'move_to_dropoff'):
+        d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
+    d.on_status('t1', 'amr_01', STATE_FAILED, now=2.0, phase='move_to_dropoff')
+    for k in range(3, 40):
+        d.update_robot(robot('amr_01', (30.0, 30.0)), '', float(k))
+        d.assign(float(k))                                       # held: 예외 관리가 안 풀어 줌 (직원 기다림)
+    assert d.take_lost_cargo() == [('t1', 'amr_01', 'blocked')]
+
+
+def test_blocked_limit_off_keeps_resending_to_the_same_robot():
+    _, resends, gave_up_at = _loaded_no_path_cycles(0.0, 2000.0)
+    assert gave_up_at is None and resends >= 25                  # 기본 0 = 예전 그대로 (판 끝까지 같은 로봇)
+
+
+def test_fault_time_is_not_counted_as_blocked_so_fault_reason_stays_reachable():
+    # 고장 모드 동안은 error_s만 센다: 둘이 겹치면 blocked가 늘 먼저라 'fault'가 안 나고 고장 판 판정이 흐려진다
+    d, _, gave_up_at = _loaded_no_path_cycles(600.0, 2000.0, fault_from=100.0)
+    assert d.reason == 'fault' and 690.0 <= gave_up_at <= 710.0  # 100 s부터 고장 600 s (그 전 기다림 약 60 s는 blocked 쪽)

@@ -245,6 +245,7 @@ class FleetManager(Node):
             unloaded_backoff_first_s=self.declare_parameter('assignment.unloaded_backoff_first_s', 60.0).value,
             unloaded_backoff_max_s=self.declare_parameter('assignment.unloaded_backoff_max_s', 300.0).value,
             loaded_error_give_up_s=self.declare_parameter('assignment.loaded_error_give_up_s', 0.0).value,
+            loaded_blocked_give_up_s=self.declare_parameter('assignment.loaded_blocked_give_up_s', 0.0).value,
             lost_call_delay_s=self.declare_parameter('assignment.lost_call_delay_s', 30.0).value,
             orphan_loaded_max=self.declare_parameter('assignment.orphan_loaded_max', 2).value,
             lost_cargo_clear_s=self.declare_parameter('assignment.lost_cargo_clear_s', 300.0).value,

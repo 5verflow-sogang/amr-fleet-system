@@ -328,7 +328,7 @@ class ExceptionManager:
                              task_id=task_id, detail=f'handoff_timeout_{phase}')]
 
     def on_lost_cargo(self, now: float, snap: RobotSnapshot, task_id: str, reason: str) -> list[Action]:
-        """관제가 그 로봇에 묶어 둔 짐을 포기했다 (dispatcher._give_up_cargo: lost·fault·restarts): 직원 호출 한 번 -
+        """관제가 그 로봇에 묶어 둔 짐을 포기했다 (dispatcher._give_up_cargo: lost·fault·restarts·blocked): 직원 호출 한 번 -
         그 로봇 위 음식·그릇을 치운다. 배송은 다른 로봇이 새로 만든 음식을 나른다 (12/5).
         (작업, 로봇)마다 한 번. 그 로봇에 이미 부른 직원이 아직 확인 전이면(고장 호출 등) 그 직원이 음식도 보므로 더 부르지 않는다."""
         key = (task_id, snap.robot_id)
