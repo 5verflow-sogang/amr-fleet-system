@@ -30,6 +30,12 @@ void FleetPeerLayer::onInitialize()
   declareParameter("padding", rclcpp::ParameterValue(0.1));
   declareParameter("timeout", rclcpp::ParameterValue(2.0));
   declareParameter("max_extrapolation", rclcpp::ParameterValue(1.0));
+  // 이만큼 제자리에 있던 로봇만 벽(LETHAL)으로, 지나가는 로봇은 moving_cost로 그린다 (min_still_s 0 = 모두 벽, 예전과 같다).
+  // 전역 costmap용 (12/5): 지나가는 로봇을 벽으로 그리면 NavFn이 먼 길로 바꿨다가 그 로봇이 빠지면 되돌아와 U턴을 두 번 했다.
+  // moving_cost를 벽 아래 비용으로 두면 짧게 돌아갈 수 있을 때만 돌고(좁은 틈의 마주 오는 로봇), 먼 길로는 뒤집지 않는다
+  declareParameter("min_still_s", rclcpp::ParameterValue(0.0));
+  declareParameter("still_radius", rclcpp::ParameterValue(0.10));
+  declareParameter("moving_cost", rclcpp::ParameterValue(static_cast<int>(nav2_costmap_2d::LETHAL_OBSTACLE)));
 
   std::string topic;
   PeerTracker::Config config;
@@ -41,6 +47,11 @@ void FleetPeerLayer::onInitialize()
   node->get_parameter(getFullName("padding"), padding_);
   node->get_parameter(getFullName("timeout"), config.timeout_s);
   node->get_parameter(getFullName("max_extrapolation"), config.max_extrapolation_s);
+  node->get_parameter(getFullName("min_still_s"), config.min_still_s);
+  node->get_parameter(getFullName("still_radius"), config.still_radius_m);
+  int moving_cost = nav2_costmap_2d::LETHAL_OBSTACLE;
+  node->get_parameter(getFullName("moving_cost"), moving_cost);
+  moving_cost_ = static_cast<unsigned char>(std::clamp(moving_cost, 0, static_cast<int>(nav2_costmap_2d::LETHAL_OBSTACLE)));
   if (robot_id_.empty()) {
     robot_id_ = robotIdFromNamespace(node->get_namespace());
   }
@@ -52,8 +63,8 @@ void FleetPeerLayer::onInitialize()
     std::bind(&FleetPeerLayer::onState, this, std::placeholders::_1));
   current_ = true;
   RCLCPP_INFO(
-    node->get_logger(), "FleetPeerLayer: %s 구독, 나(%s)는 빼고 그린다 (enabled %d)",
-    topic.c_str(), robot_id_.c_str(), enabled_);
+    node->get_logger(), "FleetPeerLayer: %s 구독, 나(%s)는 빼고 그린다 (enabled %d, 제자리 %.1f s 넘은 로봇은 벽, 지나가는 로봇 비용 %d)",
+    topic.c_str(), robot_id_.c_str(), enabled_, config.min_still_s, static_cast<int>(moving_cost_));
 }
 
 void FleetPeerLayer::onState(amr_msgs::msg::RobotState::ConstSharedPtr msg)
@@ -73,6 +84,7 @@ void FleetPeerLayer::updateBounds(
   double * min_x, double * min_y, double * max_x, double * max_y)
 {
   polygons_.clear();
+  polygon_costs_.clear();
   own_footprint_.clear();
   auto node = node_.lock();
   if (!enabled_ || !node) {
@@ -120,7 +132,11 @@ void FleetPeerLayer::updateBounds(
   const double s = std::sin(tyaw);
 
   for (const auto & p : peers) {
-    const PeerPose in_costmap{tx + c * p.x - s * p.y, ty + s * p.x + c * p.y, p.yaw + tyaw};
+    const unsigned char cost = p.still ? nav2_costmap_2d::LETHAL_OBSTACLE : moving_cost_;
+    if (cost == 0) {
+      continue;
+    }
+    const PeerPose in_costmap{tx + c * p.x - s * p.y, ty + s * p.x + c * p.y, p.yaw + tyaw, p.still};
     auto polygon = footprintCorners(in_costmap, half_length_, half_width_, padding_);
     for (const auto & pt : polygon) {
       bmin_x = std::min(bmin_x, pt.x);
@@ -129,6 +145,7 @@ void FleetPeerLayer::updateBounds(
       bmax_y = std::max(bmax_y, pt.y);
     }
     polygons_.push_back(std::move(polygon));
+    polygon_costs_.push_back(cost);
   }
 
   // 내 차체(costmap footprint, 패딩 포함)를 costmap 좌표로
@@ -158,7 +175,9 @@ void FleetPeerLayer::updateCosts(
   }
   std::vector<nav2_costmap_2d::MapLocation> corners;
   std::vector<nav2_costmap_2d::MapLocation> cells;
-  for (const auto & polygon : polygons_) {
+  for (std::size_t k = 0; k < polygons_.size(); ++k) {
+    const auto & polygon = polygons_[k];
+    const unsigned char cost = polygon_costs_[k];
     corners.clear();
     cells.clear();
     for (const auto & pt : polygon) {
@@ -180,7 +199,10 @@ void FleetPeerLayer::updateCosts(
       if (pointInPolygon(own_footprint_, wx, wy)) {
         continue;
       }
-      master_grid.setCost(cell.x, cell.y, nav2_costmap_2d::LETHAL_OBSTACLE);
+      // 지나가는 로봇 비용은 더 높은 칸(벽·정적 장애물)을 낮추지 않는다
+      if (cost == nav2_costmap_2d::LETHAL_OBSTACLE || master_grid.getCost(cell.x, cell.y) < cost) {
+        master_grid.setCost(cell.x, cell.y, cost);
+      }
     }
   }
 }

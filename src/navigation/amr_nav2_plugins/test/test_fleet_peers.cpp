@@ -59,6 +59,51 @@ TEST(PeerTracker, NoExtrapolationWhenClockBehind)
   EXPECT_NEAR(tracker.predict(10.4)[0].x, 0.25, 1e-9);
 }
 
+// 전역 costmap용 제자리 표시 (12/5): 지나가는 로봇은 still=false, 제자리에 min_still_s 넘게 있던 로봇만 still
+TEST(PeerTracker, MinStillMarksMovingPeerNotStill)
+{
+  PeerTracker::Config config;
+  config.min_still_s = 2.0;
+  PeerTracker tracker(config);
+  // 0.6 m/s로 통로를 가로지르는 로봇 (상태 2 Hz): 내내 안 보인다
+  for (int i = 0; i <= 8; ++i) {
+    tracker.update("amr_04", 0.5 * i, 0.0, -0.3 * i, -1.57);
+    const auto poses = tracker.predict(0.5 * i + 0.1);
+    ASSERT_EQ(poses.size(), 1u);
+    EXPECT_FALSE(poses[0].still) << "t " << 0.5 * i;
+  }
+}
+
+TEST(PeerTracker, MinStillShowsParkedPeerAfterDelay)
+{
+  PeerTracker::Config config;
+  config.min_still_s = 2.0;
+  PeerTracker tracker(config);
+  // 매장 앞에서 싣는 중 (위치가 몇 cm씩 흔들려도 제자리)
+  tracker.update("amr_03", 10.0, 4.57, 3.79, 1.57);
+  tracker.update("amr_03", 10.5, 4.60, 3.80, 1.57);
+  tracker.update("amr_03", 11.5, 4.55, 3.77, 1.57);
+  EXPECT_FALSE(tracker.predict(11.9)[0].still);  // 1.9 s
+  tracker.update("amr_03", 12.0, 4.58, 3.79, 1.57);
+  const auto poses = tracker.predict(12.1);      // 2.1 s
+  ASSERT_EQ(poses.size(), 1u);
+  EXPECT_TRUE(poses[0].still);
+  EXPECT_NEAR(poses[0].x, 4.58 + 0.02 * 0.1 / 0.5, 0.01);
+  // 떠나면 (제자리 반경 밖) 바로 지나가는 로봇
+  tracker.update("amr_03", 12.5, 4.58, 3.60, 1.57);
+  EXPECT_FALSE(tracker.predict(12.6)[0].still);
+}
+
+TEST(PeerTracker, MinStillZeroKeepsOldBehaviour)
+{
+  PeerTracker tracker;  // 기본 0: 모두 still (지역 costmap은 움직이는 로봇도 벽)
+  tracker.update("amr_04", 0.0, 0.0, 0.0, 0.0);
+  tracker.update("amr_04", 0.5, 0.3, 0.0, 0.0);
+  const auto poses = tracker.predict(0.6);
+  ASSERT_EQ(poses.size(), 1u);
+  EXPECT_TRUE(poses[0].still);
+}
+
 TEST(Footprint, RotatedRectangleWithPadding)
 {
   const auto corners = footprintCorners(PeerPose{1.0, 2.0, M_PI / 2}, 0.3, 0.2, 0.05);
