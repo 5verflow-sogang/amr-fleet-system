@@ -1,6 +1,6 @@
 # 시연 3 섞은 손님 (guest_mix, 12/5, 기본 끔) → dynamic_obstacles_restaurant_routine_demo3_mix.yaml.
 # 시연 3 손님(guest_routines_restaurant_demo3.yaml)을 그대로 include하고 ① 손님마다 몸(look)을 정하고 ② 노인 걷기 속도를 낮추고
-# ③ 이야기의 가족 테이블(t04 엄마·아빠·아이, t09 부모·아이 둘)에 남쪽 의자 아이와 북서 의자 엄마를 더한다.
+# ③ 이야기의 가족 테이블(t04 아빠·아이, t09 부모·아이 둘)에 남쪽 의자 아이와 북서 의자 엄마를 더한다.
 # 이 파일을 쓰지 않으면(시연 3 기본 손님 파일) 판은 이전과 같다. 쓰려면 시연 시나리오의 guests를 이 결과 파일로 바꾼다.
 #
 # 몸 look '<몸><k>' (amr_gazebo/guest_actor_sdf.py MIX_BODIES, 출처 models/guest_actor/source/ATTRIBUTION.md):
@@ -21,12 +21,11 @@ places:
 guest_overrides:
   # t15 혼자 온 회사원 김 대리
   party_t15_ne: {look: m0}
-  # t02·t03 옆 회사 팀 (남녀 섞임). t03은 기본 손님 routine_05(셀프 코너)·routine_07(옆 테이블 일행과 대화)
+  # t02·t03 옆 회사 팀 (남녀 섞임). t03 = 기본 손님 routine_05 (r07을 앉아서 받는다)
   party_t02_ne: {look: f1}
   party_t02_nw: {look: m1}
   party_t02_se: {look: f2}
   routine_05: {look: m3}
-  routine_07: {look: f1}
   # t10 대학생 둘
   party_t10_ne: {look: f1}
   party_t10_nw: {look: m3}
@@ -38,19 +37,26 @@ guest_overrides:
   party_t05_nw: {look: m0}
   party_t05_se: {look: f1}
   party_t05_sw: {look: m3}
-  # t04 가족: 엄마(키오스크 주문·그릇 반납) · 아빠(식사, 가끔 물) + 남쪽 아이 party_t04_sw
-  routine_02: {look: f2}
-  routine_08: {look: m1}
+  # t04 가족: 아빠 routine_08 (r06을 앉아서 받는다, 가끔 물) + 남쪽 아이 party_t04_sw
+  routine_08: {look: m0}
   # t09 가족: 아빠(물 가지러) + 북서 엄마 party_t09_nw + 남쪽 아이 둘
   routine_03: {look: m1}
-  # t14 회사원
+  # t14 회사원 (r08을 앉아서 받는다)
   routine_04: {look: m3}
+  # 서쪽 빈 테이블로 옮긴 걷는 손님 (12/5 손님엉킴): t07 키오스크 주문·그릇 반납 여자, t08↔t13 옆 테이블과 대화하는 남자,
+  # t08 자판기 앞에서 고민하는 여자
+  routine_02: {look: f3}
+  routine_07: {look: m1}
   routine_10: {look: f0}
+  # 오른쪽 6인석 벤치 (판 내내 앉아 먹는 손님): L01 친구 둘 마주 앉음, L03 휴대폰, L04 노트북
+  party_L01_w: {look: f0}
+  party_L01_e: {look: m3}
+  party_L03_e: {look: f3}
+  party_L04_w: {look: m2}
   # 혼자 온 손님들: 키오스크 주문 뒤 t12 (여), 그릇 반납·다시 들어오는 할아버지, 2인석에서 물 뜨러 가는 지팡이 할머니
   routine_01: {look: f1}
   routine_06: {look: em1, speed_range_mps: [0.3, 0.45]}
   routine_09: {look: ef1, speed_range_mps: [0.3, 0.45]}
-  # 자판기 앞에서 고민 (routine_10과 같은 t14 일행) — 위에 있음
 guests:
   - id: party_t04_sw
     start: t04_sw
