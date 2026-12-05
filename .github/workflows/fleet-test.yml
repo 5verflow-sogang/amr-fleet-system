@@ -13,7 +13,7 @@
 #   a      n2d-standard-16 (템플릿 그대로). Gazebo 시나리오
 #   b1~b4  c2d-standard-8. 가짜 로봇 시나리오(fleet_fake)를 나눠 돌릴 때 (연구 1)
 #   c1·c2  n2-standard-16. 식당 시연 녹화(demo_*) 켬/끔 한 쌍 (서울 N2D 한도 16 증설이 거절돼 N2, 한도 200)
-#   s1     n2-standard-32 일반(비 Spot) VM, 최대 20시간. 연속 4시간 운용(test-plan I15)만. 다른 슬롯과 합쳐 80을 넘으면
+#   s1     n2-standard-32 일반(비 Spot) VM, 최대 30시간. 연속 4시간 운용(test-plan I15)만. 다른 슬롯과 합쳐 80을 넘으면
 #          VM 생성이 실패하니 다른 실험이 적을 때(밤) 돌린다
 # a + c 둘 + b 넷 = 80 vCPU.
 # 지연을 재는 실험은 기계가 다르면 값이 달라지므로 한 실험의 조건은 같은 종류 슬롯(b끼리)에서 돌린다.
@@ -165,7 +165,7 @@ jobs:
           gcloud compute instance-templates describe "$TEMPLATE" --project "$PROJECT_ID" --format=json \
             | jq -er '.properties.metadata.items[] | select(.key == "startup-script") | .value' > startup.sh
           if [ "$SLOT" = s1 ]; then
-            # s1(연속 운용)만 일반 VM, 최대 20시간: Spot은 중간에 회수될 수 있고 템플릿 최대 실행 시간(5시간)이 짧다.
+            # s1(연속 운용)만 일반 VM, 최대 30시간: Spot은 중간에 회수될 수 있고 템플릿 최대 실행 시간(5시간)이 짧다.
             # gcloud --provisioning-model=STANDARD는 템플릿의 preemptible: true와 충돌해 거절되고 --no-preemptible도
             # 먹지 않아(11/29 확인), API로 scheduling 전체를 넘긴다. 디스크·서비스 계정·네트워크는 템플릿 그대로
             jq -n --arg name "$NAME" --arg mt "zones/$ZONE/machineTypes/$MACHINE" \
@@ -174,7 +174,7 @@ jobs:
               '{name: $name, machineType: $mt,
                 scheduling: {provisioningModel: "STANDARD", preemptible: false, automaticRestart: false,
                              onHostMaintenance: "MIGRATE", instanceTerminationAction: "DELETE",
-                             maxRunDuration: {seconds: "72000"}},
+                             maxRunDuration: {seconds: "108000"}},
                 metadata: {items: [{key: "jit-config", value: $jit}, {key: "startup-script", value: $ss}]},
                 labels: {purpose: "fleet-runner", run: $run, scenario: $scenario, slot: $slot}}' > vm.json
             # -f를 쓰지 않는다: API가 거절하면 이유(.error.message)가 응답 본문에만 있다
@@ -214,8 +214,10 @@ jobs:
   fleet-test:
     needs: start-runner
     runs-on: [self-hosted, linux, "${{ needs.start-runner.outputs.name }}"]
-    # 자체 러너 작업은 GitHub 기준 최대 5일. s1(연속 운용)은 VM 최대 실행 시간(20시간)보다 조금 짧게
-    timeout-minutes: ${{ needs.start-runner.outputs.slot == 's1' && 1180 || 240 }}
+    # 자체 러너 작업은 GitHub 기준 최대 5일. s1(연속 운용)은 VM 최대 실행 시간(30시간)보다 1시간 짧게(결과 업로드 몫).
+    # 30시간: 4시간 운용 판이 RTF 0.15대까지 끝나게 (시나리오 timeout_s 26시간 + 빌드·기동 재시도·후처리). 20시간일 때는 필요 RTF
+    # 0.222가 실측 0.21과 붙어, 넘기면 후처리를 건너뛰어 판 전체가 무효였다. 비용은 실제로 돈 시간만큼
+    timeout-minutes: ${{ needs.start-runner.outputs.slot == 's1' && 1740 || 240 }}
     outputs:
       dest: ${{ steps.upload.outputs.dest }}
     env:
