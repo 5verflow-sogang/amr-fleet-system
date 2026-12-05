@@ -348,7 +348,11 @@ def gen_mix(style: str):
             'sit': [sit(s, 1.0, t, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)],
             'reach': [reach(s, t, 1.0, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)],
         }
+        for kd in SIT_KINDS:      # lively 판 앉은 동작 (남자와 같음)
+            loops[f'sit_{kd}'] = [sit_act(s, kd, t, LOOP_S) for t in np.linspace(0, LOOP_S, LOOP_KEYS)]
         trans = {
+            'sit_down_t': [sit_table(s, ease(f), 0.0, LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
+            'stand_up_t': [sit_table(s, ease(f), 0.0, LOOP_S) for f in np.linspace(1, 0, TRANS_KEYS)],
             'sit_down': [sit(s, ease(f), 0.0, LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
             'stand_up': [sit(s, ease(f), 0.0, LOOP_S) for f in np.linspace(1, 0, TRANS_KEYS)],
             'reach_in': [reach(s, 0.0, ease(f), LOOP_S) for f in np.linspace(0, 1, TRANS_KEYS)],
