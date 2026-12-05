@@ -1,24 +1,37 @@
-"""판 월드를 '진짜같이' 꾸민 월드 파일을 만든다 (world.launch.py realism:=...). 원래 월드 파일은 바꾸지 않는다.
+"""시연 월드에 사람이 일하는 모습을 붙인 월드 파일을 만든다 (world.launch.py realism:=...). 원래 월드 파일은 바꾸지 않는다.
 
-항목 (쉼표로 고름, 기본 off = 원래 월드 그대로). 라이다(0.38 m)·CCTV에 보일 수 있는 것만 여기 스위치로 둔다.
-라이다 위로만 보이는 층(장식·조명 기즈모 끔·그림자)은 worlds/restaurant.sdf에 늘 켜져 있다.
-  handoff  쟁반 음식: 판 /fleet/task_status에 맞춰 카운터 → 쟁반 → 식탁 (플러그인 amr_fleet_handoff_system).
-           접시는 충돌체 없음·0.73 m 이상.                                ① 없음 ② 작음 ③ 판 사건 연동 (Gazebo 안 구독, 새 프로세스 없음)
-  staff    카운터마다 직원 한 명 (카운터 뒤, 서 있는 사람 메시, 충돌체 없음).
-           ① 로봇 라이다는 카운터(0.9 m)에 가려 못 볼 것(모름). CCTV YOLO는 사람으로 센다 — 혼잡도 구역(y ≤ 4.63) 밖이지만
-           발이 가려 바닥 투영이 당겨지면 매장 앞 구역에 들어갈 수 있음 → 입구 시험에서 켬/끔 비교  ② 작음  ③ 없음
+12/5 연우: "테이블마다 키오스크, 매장마다 직원. 매장에선 직원이 음식을 로봇에 싣고, 테이블에선 배달이면 손님이 음식을 내리고
+회수면 빈 그릇을 올린다." 계약 ~/Downloads/시연이야기_1205/계약_주고받기.md. 바탕 = 옛 식당 월드(restaurant.sdf, 기둥 있음).
+
+항목 (쉼표로 고름, 기본 off = 원래 월드 그대로). 표시 = ① 로봇 라이다(0.38 m)·CCTV에 보이나 ② RTF ③ 판 사건 연동
+  handoff  음식·빈 그릇 모형이 카운터 → 쟁반 → 식탁, 식탁 → 쟁반 → 퇴식 선반으로 옮겨진다 (플러그인 amr_fleet_handoff_system이
+           Gazebo 안에서 /fleet/task_status 구독). 그릇은 충돌체 없음·0.73 m 이상.         ① 안 보임 ② 작음 ③ 있음
+           사람 쪽(손님이 일어나 받기·/fleet/handoff_done)은 dynamic_obstacles_node가 같은 시각표(handoff_story.TIMING)로 한다 —
+           system.launch가 realism에 handoff가 있으면 손님 노드에 정차 자리 파일을 넘긴다.
+  staff    매장 카운터 뒤마다 직원 한 명(6) + 퇴식구 직원 한 명: 걷고 서고 손 뻗는 사람 actor (손님과 같은 models/guest_actor).
+           몸은 보이지 않는 static 모델(충돌체 없음), 플러그인이 내려 손을 뻗게 한다.
+           ① 매장 직원: 로봇 라이다는 카운터(0.9 m)에 가려 못 봄(모름 → 판 /scan으로 확인). 퇴식구 직원: 선반 사이(x 0)에 서서
+              라이다에 보인다(현실과 같음, 정차 자리 ±1.15 m에서 몸까지 약 0.9 m). CCTV YOLO는 둘 다 사람으로 센다(label 1) — 현실과 같음.
+           ② actor 7개 (손님 20 + 7)  ③ 손 뻗기만
+  kiosk    4인 테이블 t01~t15마다 주문 태블릿 거치대 (로봇 반대쪽 끝, 상판 위). ① 안 보임(0.73 m 위) ② 작음 ③ 없음
   follow=<로봇>  그 로봇을 따라가는 카메라 (토픽 /realism/follow/image).     ① 없음 ② 카메라 1대 렌더 ③ 로봇 자세만 읽음
 """
 import math
 import os
 import re
 
+from amr_gazebo import handoff_story
+from amr_gazebo.guest_actor_sdf import actor_element
+
 FOLLOW_TOPIC = '/realism/follow/image'
-ITEMS = ('handoff', 'staff', 'follow')
+ITEMS = ('handoff', 'staff', 'kiosk', 'follow')
+STAFF_BACK_M = 0.25          # 카운터 뒷면에서 직원 몸 가운데까지
+STAFF_REACH_Z = -0.07        # 손 뻗는 직원 몸 높이 (amr_guest_actor reach_z -0.05 아래)
+RETURN_STAFF = 'staff_return'
 
 
 def parse(spec):
-    """'handoff,staff,follow=amr_02' → {'handoff': True, 'staff': True, 'follow': 'amr_02'}. off·빈 값 → {}"""
+    """'handoff,staff,kiosk,follow=amr_02' → {'handoff': True, ..., 'follow': 'amr_02'}. off·빈 값 → {}"""
     spec = (spec or '').strip()
     if spec in ('', 'off', 'false'):
         return {}
@@ -38,7 +51,7 @@ def _rot(x, y, a):
 
 
 def _models(src):
-    """정적 모델 (이름, x, y, z, yaw, 몸체) 목록"""
+    """정적 모델 (이름, x, y, z, yaw, 몸체) 목록 (pose가 있는 것만)"""
     out = []
     for m in re.finditer(r'<model name="([^"]+)">(.*?)</model>', src, re.S):
         p = re.search(r'<pose>([^<]+)</pose>', m.group(2))
@@ -49,10 +62,14 @@ def _models(src):
 
 
 def surfaces(src):
-    """접시를 놓을 윗면: 높이 0.65~1.0 m·넓이 0.2 m² 넘는 충돌 상자 (식탁·카운터) + 퇴식대. [(cx, cy, yaw, hx, hy, top)]"""
+    """그릇을 놓을 윗면 [(cx, cy, yaw, hx, hy, top)]: 높이 0.65~1.0 m·넓이 0.2 m² 넘는 충돌 상자 (식탁·카운터)
+    + 퇴식 선반(dish_return_rack_N, 위에서 둘째 칸 0.935 m — 쟁반 높이와 비슷)"""
     out = []
     for name, X, Y, Z, A, body in _models(src):
-        if 'chair' in name:
+        if 'chair' in name or 'bench' in name:
+            continue
+        if name.startswith('dish_return_rack_'):
+            out.append((X, Y, A, 0.4, 0.34, 0.935))
             continue
         for c in re.finditer(r'<collision name="[^"]*">(?:<pose>([^<]+)</pose>)?<geometry><box><size>([^<]+)</size>', body):
             lx, ly, lz = map(float, (c.group(1) or '0 0 0 0 0 0').split()[:3])
@@ -61,25 +78,44 @@ def surfaces(src):
             if 0.65 < top < 1.0 and sx * sy > 0.2:
                 dx, dy = _rot(lx, ly, A)
                 out.append((round(X + dx, 4), round(Y + dy, 4), round(A, 6), sx / 2, sy / 2, round(top, 4)))
-    for inc in re.finditer(r'<include><uri>model://restaurant_dish_return</uri><name>[^<]+</name><pose>([^<]+)</pose>', src):
-        X, Y, _, _, _, A = map(float, inc.group(1).split())
-        out.append((X, Y, A, 0.3, 0.3, 0.9))
     return out
 
 
-def staff_poses(src, back=0.45):
-    """카운터(stall_N_counter)마다 주방(stall_N_kitchen) 쪽으로 카운터 반폭 + back m, 카운터를 보고 선다. [(이름, x, y, yaw)]"""
+def staff_poses(src, back=STAFF_BACK_M):
+    """매장 카운터(stall_N_counter)마다 주방(stall_N_kitchen) 쪽으로 카운터 반폭 + back m, 카운터를 보고 선다.
+    퇴식구 직원은 선반 둘(dish_return_rack_1·2) 가운데, 선반 앞면에서 0.2 m 앞에 북쪽(홀)을 보고 선다. [(이름, x, y, yaw)]"""
     ms = {n: (x, y, b) for n, x, y, _, _, b in _models(src)}
     out = []
     for n, (x, y, body) in sorted(ms.items()):
-        k = ms.get(n.replace('_counter', '_kitchen')) if n.endswith('_counter') else None
+        k = ms.get(n.replace('_counter', '_kitchen')) if n.startswith('stall_') and n.endswith('_counter') else None
         if not k:
             continue
         ux, uy = k[0] - x, k[1] - y
         d = math.hypot(ux, uy) or 1.0
         box = re.search(r'<box><size>([^<]+)</size>', body)
         half = min(map(float, box.group(1).split()[:2])) / 2 if box else 0.37
-        out.append((f'staff_{n}', round(x + ux / d * (half + back), 3), round(y + uy / d * (half + back), 3),
+        out.append(('staff_' + n[:-len('_counter')], round(x + ux / d * (half + back), 3),
+                    round(y + uy / d * (half + back), 3), round(math.atan2(-uy, -ux), 4)))
+    racks = sorted((x, y) for n, (x, y, _) in ms.items() if n.startswith('dish_return_rack_'))
+    if len(racks) >= 2:
+        x = (racks[0][0] + racks[-1][0]) / 2
+        y = racks[0][1] + 0.35 + 0.2
+        out.append((RETURN_STAFF, round(x, 3), round(y, 3), round(math.pi / 2, 4)))
+    return out
+
+
+def kiosk_poses(src, stations):
+    """4인 테이블 tNN마다 주문 태블릿: 로봇 정차 반대쪽 끝(가운데에서 0.42 m), 상판 위, 화면은 테이블 가운데 쪽. [(이름, x, y, z, yaw)]"""
+    ms = {n: (x, y, b) for n, x, y, _, _, b in _models(src)}
+    out = []
+    for name, (sx, sy, syaw) in sorted(stations.items()):
+        if not (len(name) == 3 and name[0] == 't' and name[1:].isdigit()) or name not in ms:
+            continue
+        cx, cy, body = ms[name]
+        top = re.search(r'<collision name="top"><pose>[^<]*?([\d.]+) 0 0 0</pose><geometry><box><size>[^<]*? ([\d.]+)</size>', body)
+        z = (float(top.group(1)) + float(top.group(2)) / 2) if top else 0.727
+        ux, uy = math.cos(syaw), math.sin(syaw)          # 로봇이 보는 쪽 = 테이블 쪽
+        out.append((f'kiosk_{name}', round(cx + ux * 0.42, 3), round(cy + uy * 0.42, 3), round(z, 3),
                     round(math.atan2(-uy, -ux), 4)))
     return out
 
@@ -90,8 +126,15 @@ def _cyl(name, x, y, z, r, h, rgb):
             f'</cylinder></geometry><material><ambient>{c} 1</ambient><diffuse>{c} 1</diffuse></material></visual>')
 
 
+def _box(name, pose, size, rgb, emissive=None):
+    c = ' '.join(f'{v:.3f}' for v in rgb)
+    em = f'<emissive>{" ".join(f"{v:.3f}" for v in emissive)} 1</emissive>' if emissive else ''
+    return (f'<visual name="{name}"><pose>{pose}</pose><geometry><box><size>{size}</size></box></geometry>'
+            f'<material><ambient>{c} 1</ambient><diffuse>{c} 1</diffuse>{em}</material></visual>')
+
+
 _W = (0.95, 0.94, 0.92)
-DISHES = {  # 원점 = 쟁반 윗면 가운데
+DISHES = {  # 원점 = 쟁반(또는 윗면) 가운데
     'a': [_cyl('bowl_rice', -0.08, 0.10, 0.035, 0.065, 0.07, _W), _cyl('rice', -0.08, 0.10, 0.071, 0.058, 0.004, (0.98, 0.98, 0.95)),
           _cyl('bowl_soup', -0.08, -0.08, 0.035, 0.075, 0.07, (0.25, 0.18, 0.12)), _cyl('soup', -0.08, -0.08, 0.068, 0.068, 0.004, (0.75, 0.35, 0.15)),
           _cyl('plate_side', 0.10, 0.0, 0.008, 0.09, 0.016, _W), _cyl('side', 0.10, 0.0, 0.022, 0.06, 0.014, (0.35, 0.6, 0.25))],
@@ -103,6 +146,17 @@ DISHES = {  # 원점 = 쟁반 윗면 가운데
               _cyl('stack3', -0.08, 0.08, 0.040, 0.11, 0.016, (0.9, 0.88, 0.85)), _cyl('bowl1', 0.10, -0.08, 0.035, 0.07, 0.07, (0.25, 0.18, 0.12)),
               _cyl('cup', 0.12, 0.14, 0.05, 0.035, 0.10, (0.8, 0.85, 0.9))],
 }
+# 쟁반 (그릇 아래 깔리는 갈색 쟁반, 음식·빈 그릇 공통)
+_TRAY = _box('tray', '0 0 -0.004 0 0 0', '0.42 0.32 0.008', (0.42, 0.27, 0.15))
+
+# 주문 태블릿 거치대: 원점 = 상판 위, +x = 화면이 보는 쪽. 받침 → 기둥 → 70° 세운 화면(검은 테·밝은 화면)
+KIOSK = ''.join([
+    _box('base', '0 0 0.006 0 0 0', '0.12 0.10 0.012', (0.18, 0.18, 0.2)),
+    _box('stem', '-0.01 0 0.06 0 0 0', '0.02 0.03 0.1', (0.18, 0.18, 0.2)),
+    _box('bezel', '0 0 0.15 0 -0.35 0', '0.012 0.24 0.17', (0.08, 0.08, 0.09)),
+    _box('screen', '0.007 0 0.15 0 -0.35 0', '0.002 0.22 0.15', (0.85, 0.92, 1.0), emissive=(0.35, 0.45, 0.6)),
+    _box('menu_band', '0.0085 0 0.205 0 -0.35 0', '0.001 0.22 0.03', (0.95, 0.55, 0.15), emissive=(0.5, 0.25, 0.05)),
+])
 
 
 def _free_model(name, visuals, pose='0 0 -5 0 0 0'):
@@ -112,27 +166,44 @@ def _free_model(name, visuals, pose='0 0 -5 0 0 0'):
             f'{visuals}</link></model>')
 
 
-def build(src, opts, robots):
-    """원래 월드 SDF 글 → 스위치 층을 붙인 월드 SDF 글. opts = parse() 결과"""
+def _staff_elements(name, x, y, yaw, variant):
+    """보이지 않는 static 몸(충돌체 없음, 플러그인이 내리고 돌림) + 그 몸을 따라가는 actor"""
+    body = (f'    <model name="{name}"><static>true</static><pose>{x} {y} 0 0 0 {yaw}</pose>'
+            '<link name="link"/></model>')
+    return body + '\n    ' + actor_element(name, variant)
+
+
+def build(src, opts, robots, stations=None):
+    """원래 월드 SDF 글 → 항목을 붙인 월드 SDF 글. opts = parse() 결과, stations = 정차 자리 {이름: (x, y, yaw)}"""
     if not opts:
         return src
-    s = src
+    if (opts.get('handoff') or opts.get('kiosk')) and not stations:
+        raise ValueError('realism handoff·kiosk는 정차 자리(stations_restaurant.yaml)가 필요하다')
     add = []
-    if opts.get('staff'):
-        for name, x, y, yaw in staff_poses(src):
-            add.append(f'    <model name="{name}"><static>true</static><pose>{x} {y} 0 0 0 {yaw}</pose><link name="link">'
-                       '<visual name="visual"><pose>0 0 0 0 0 1.5707963</pose><geometry><mesh>'
-                       '<uri>model://dynamic_customer/meshes/FemaleVisitor.obj</uri></mesh></geometry></visual></link></model>')
+    staff = staff_poses(src) if opts.get('staff') else []
+    for i, (name, x, y, yaw) in enumerate(staff):
+        add.append(_staff_elements(name, x, y, yaw, (i * 3 + 1) % 8))
+    if opts.get('kiosk'):
+        for name, x, y, z, yaw in kiosk_poses(src, stations):
+            add.append(f'    <model name="{name}"><static>true</static><pose>{x} {y} {z} 0 0 {yaw}</pose>'
+                       f'<link name="link">{KIOSK}</link></model>')
     follow = opts.get('follow')
     if opts.get('handoff') or follow:
         plugin = ['    <plugin filename="amr_fleet_handoff_system" name="amr_gazebo::FleetHandoff">',
                   '      <topic>/fleet/task_status</topic>']
         if opts.get('handoff'):
             for i, r in enumerate(robots):
-                add.append(_free_model(f'food_{r}', ''.join(DISHES['abc'[i % 3]])))
-                add.append(_free_model(f'dirty_{r}', ''.join(DISHES['dirty'])))
+                food = _TRAY + ''.join(DISHES['abc'[i % 3]])
+                dirty = _TRAY + ''.join(DISHES['dirty'])
+                add += [_free_model(f'food_{r}', food), _free_model(f'dirty_{r}', dirty),
+                        _free_model(f'food_left_{r}', food), _free_model(f'dirty_left_{r}', dirty)]
                 plugin.append(f'      <robot>{r}</robot>')
             plugin += [f'      <surface>{" ".join(map(str, f))}</surface>' for f in surfaces(src)]
+            plugin += [f'      <station>{n} {x} {y} {a}</station>' for n, (x, y, a) in sorted(stations.items())]
+            plugin += [f'      <timing>{k} {" ".join(map(str, v))}</timing>' for k, v in handoff_story.TIMING.items()]
+            plugin += [f'      <staff>{name}</staff>' for name, *_ in staff]
+            plugin.append(f'      <reach_z>{STAFF_REACH_Z}</reach_z>')
+            plugin.append(f'      <guest_reach_z>{-0.05}</guest_reach_z>')
         if follow:
             add.append(_free_model('realism_follow',
                                    '<sensor name="follow" type="camera"><pose>0 0 0 0 0.36 0</pose><always_on>true</always_on>'
@@ -142,17 +213,20 @@ def build(src, opts, robots):
             plugin += [f'      <follow_robot>{follow}</follow_robot>', '      <follow_model>realism_follow</follow_model>']
         plugin.append('    </plugin>')
         add.append('\n'.join(plugin))
-    return s.replace('</world>', '\n'.join(add) + '\n  </world>', 1)
+    if not add:
+        return src
+    return src.replace('</world>', '\n'.join(add) + '\n  </world>', 1)
 
 
-def write(world_path, spec, robots, out_dir):
+def write(world_path, spec, robots, out_dir, stations_file=''):
     """꾸민 월드를 out_dir에 쓰고 경로를 돌려준다. spec이 off면 world_path 그대로"""
     opts = parse(spec)
     if not opts:
         return world_path
+    stations = handoff_story.load_stations(stations_file) if stations_file else None
     src = open(world_path, encoding='utf-8').read()
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, 'realism_' + os.path.basename(world_path))
     with open(out, 'w', encoding='utf-8') as f:
-        f.write(build(src, opts, robots))
+        f.write(build(src, opts, robots, stations))
     return out

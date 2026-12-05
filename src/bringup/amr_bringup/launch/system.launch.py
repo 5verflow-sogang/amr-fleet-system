@@ -65,6 +65,7 @@ from launch_ros.actions import Node
 
 from amr_bringup.robots import load_robots, world_to_map, world_to_map_tf_args
 from amr_bringup.stack import LOCALIZATION_CHOICES, NAV2_PROFILE, Options, robot_stack
+from amr_gazebo import realism_world
 
 # 식당이면 관제 예외 관리를 늘 켠다: 탈출 노드 escape.yaml이 사다리 넘기기·직원 호출을 꺼 두어 (v3) 둘은 짝이다
 V3_EXCEPTIONS_FLEET_PARAMS = 'fleet_manager_v3_exceptions.yaml'
@@ -114,8 +115,17 @@ def _system(context):
 
     obstacles = gazebo_config(arg('dynamic_obstacles_file'))
 
+    # realism handoff·kiosk: 정차 자리 파일 (Fleet과 같은 파일). 손님 노드(사람 동작·handoff_done)와 월드(그릇·키오스크)가 같이 쓴다
+    realism_stations = ''
+    if {'handoff', 'kiosk'} & set(realism_world.parse(arg('realism'))):
+        name = arg('stations_file') or 'stations_restaurant.yaml'
+        realism_stations = name if os.path.isabs(name) else \
+            os.path.join(get_package_share_directory('amr_fleet_manager'), 'config', name)
+    handoff_stations = realism_stations if realism_world.parse(arg('realism')).get('handoff') else ''
+
     actions = [_launch('amr_gazebo', 'world.launch.py', gui=arg('gui'), world=arg('world'),
-                       realism=arg('realism'), realism_robots=','.join(r.name for r in robots))]
+                       realism=arg('realism'), realism_robots=','.join(r.name for r in robots),
+                       realism_stations=realism_stations)]
     if opt.localization != 'off':
         # world → map 정적 TF. 지도 원점(map_origin_in_world)을 여기 한 곳에서만 발행하고, world 좌표 설정
         # (zones.yaml 등)을 쓰는 노드는 이 TF로 바꾼다. 원점 값을 노드마다 복사하지 않기 위해서다
@@ -127,7 +137,8 @@ def _system(context):
                                config=obstacles, keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
                                avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map'),
                                yield_overrides=arg('guest_yield'), natural_facing=arg('guest_natural_facing'),
-                               guest_look=arg('guest_look')))
+                               guest_look=arg('guest_look'), handoff_stations_file=handoff_stations,
+                               handoff_robots=robot_names))
     if arg('staff_file') not in ('', 'none'):
         # 직원은 손님 파일과 따로 띄워 혼잡도 노드가 세지 않게 한다. 이동 노드·브리지 이름이 겹치지 않게 name을 바꾼다
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
@@ -238,8 +249,9 @@ def generate_launch_description():
         ('guest_natural_facing', 'false',
          '손님 몸 방향을 사람처럼: 걸을 때 빨리 돌고, 서 있으면 로봇·옆 손님·카운터를 본다 (궤적은 그대로). 기본 false: gpu_lidar는 메시 겉모습을 보므로 몸을 돌리면 라이다 모양이 바뀐다 → 관문 판 뒤에 켠다'),
         ('realism', 'off',
-         '판 월드 스위치 층 (amr_gazebo world.launch.py): handoff(쟁반 음식, /fleet/task_status 연동)·staff(카운터 직원)·'
-         'follow=<로봇>(따라가는 카메라). off면 원래 월드. 장식·그림자는 식당 월드에 늘 켜짐'),
+         '시연 월드 사람·물건 층 (amr_gazebo world.launch.py, 쉼표): handoff(음식·빈 그릇 주고받기 — 그릇은 Gazebo 플러그인, 손님·handoff_done은 '
+         '손님 노드)·staff(매장 직원 6 + 퇴식구 직원)·kiosk(테이블 주문 태블릿)·follow=<로봇>(따라가는 카메라). off면 원래 월드. '
+         '항목별 라이다·CCTV·RTF 영향은 amr_gazebo/realism_world.py 머리말'),
         ('guest_look', 'mesh',
          '손님 겉모습: mesh(예전 서 있는 메시) / actor(걷기·서기·앉기 하는 사람 8가지, 움직임은 같다)'),
         ('guest_map', '',

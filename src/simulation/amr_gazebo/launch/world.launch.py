@@ -26,11 +26,12 @@ def _launch_gazebo(context):
     if not os.path.isabs(world):
         world = os.path.join(pkg_share, 'worlds', world)
 
-    # realism:=handoff,staff,... — 꾸민 월드를 /tmp에 만들어 띄운다 (amr_gazebo/realism_world.py, 기본 off = 원래 월드)
+    # realism:=handoff,staff,kiosk,... — 사람·물건을 붙인 월드를 /tmp에 만들어 띄운다 (amr_gazebo/realism_world.py, 기본 off = 원래 월드)
     realism = LaunchConfiguration('realism').perform(context)
     opts = realism_world.parse(realism)
     robots = [r for r in LaunchConfiguration('realism_robots').perform(context).split(',') if r]
-    world = realism_world.write(world, realism, robots, '/tmp/amr_realism')
+    world = realism_world.write(world, realism, robots, '/tmp/amr_realism',
+                                LaunchConfiguration('realism_stations').perform(context))
 
     gz_args = f'{world} -r -v {LaunchConfiguration("verbosity").perform(context)}'
     if LaunchConfiguration('gui').perform(context).lower() != 'true':
@@ -62,8 +63,11 @@ def generate_launch_description():
             description='Gazebo 로그 레벨 (0~4)'),
         DeclareLaunchArgument(
             'realism', default_value='off',
-            description='판 월드 스위치 층 (쉼표): handoff,staff,follow=<로봇>. off면 원래 월드. '
-                        '항목별 라이다·RTF·판 연동 영향은 amr_gazebo/realism_world.py 머리말'),
+            description='시연 월드 사람·물건 층 (쉼표): handoff,staff,kiosk,follow=<로봇>. off면 원래 월드. '
+                        '항목별 라이다·CCTV·RTF·판 연동 영향은 amr_gazebo/realism_world.py 머리말'),
+        DeclareLaunchArgument(
+            'realism_stations', default_value='',
+            description='realism handoff·kiosk 정차 자리 파일 (stations_restaurant.yaml 절대 경로, system.launch가 넘김)'),
         DeclareLaunchArgument(
             'realism_robots', default_value='amr_01,amr_02,amr_03,amr_04,amr_05',
             description='realism handoff: 쟁반 음식을 붙일 로봇 이름'),

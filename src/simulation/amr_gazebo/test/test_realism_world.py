@@ -1,13 +1,16 @@
-"""판 월드 진짜같이: 늘 켜진 층(restaurant.sdf 장식·기즈모 끔·그림자)과 스위치 층(realism_world.py, 기본 off).
-붙인 것은 모두 충돌체가 없다"""
+"""시연 월드 사람·물건 층 (amr_gazebo.realism_world, world.launch.py realism:=...). 기본 off = 원래 월드 그대로,
+붙인 것은 모두 충돌체가 없다 (로봇·손님 물리에 안 닿음)"""
 import os
 import xml.etree.ElementTree as ET
 
 import pytest
 
+from amr_gazebo import handoff_story
 from amr_gazebo import realism_world as rw
 
-WORLD = os.path.join(os.path.dirname(__file__), '..', 'worlds', 'restaurant.sdf')
+HERE = os.path.dirname(__file__)
+WORLD = os.path.join(HERE, '..', 'worlds', 'restaurant.sdf')
+STATIONS_FILE = os.path.join(HERE, '..', '..', '..', 'fleet', 'amr_fleet_manager', 'config', 'stations_restaurant.yaml')
 ROBOTS = ['amr_01', 'amr_02', 'amr_03', 'amr_04', 'amr_05']
 
 
@@ -16,9 +19,14 @@ def src():
     return open(WORLD, encoding='utf-8').read()
 
 
-def added_models(out, src):
-    before = {m.get('name') for m in ET.fromstring(src).iter('model')}
-    return [m for m in ET.fromstring(out).iter('model') if m.get('name') not in before]
+@pytest.fixture(scope='module')
+def stations():
+    return handoff_story.load_stations(STATIONS_FILE)
+
+
+def added(out, src, tag):
+    before = {m.get('name') for m in ET.fromstring(src).iter(tag)}
+    return [m for m in ET.fromstring(out).iter(tag) if m.get('name') not in before]
 
 
 def test_off_keeps_world(src, tmp_path):
@@ -31,47 +39,53 @@ def test_parse_rejects_unknown():
     with pytest.raises(ValueError):
         rw.parse('handoff,sparkle')
     with pytest.raises(ValueError):
-        rw.parse('decor')                             # 장식은 월드에 늘 켜짐 (스위치 아님)
-    with pytest.raises(ValueError):
         rw.parse('follow')
-    assert rw.parse('handoff,follow=amr_02') == {'handoff': True, 'follow': 'amr_02'}
+    assert rw.parse('handoff,staff,kiosk') == {'handoff': True, 'staff': True, 'kiosk': True}
 
 
-def test_always_on_layer_in_world(src):
-    root = ET.fromstring(src)
-    lights = [l for l in root.iter('light') if l.get('type') == 'point']
-    assert lights and all(l.findtext('visualize') == 'false' for l in lights)
-    assert root.find('.//scene/shadows').text == 'true'
-    assert [i.findtext('uri') for i in root.iter('include')].count('model://restaurant_map_decor') == 1
-    decor = ET.parse(os.path.join(os.path.dirname(WORLD), '..', 'models', 'restaurant_map_decor', 'model.sdf')).getroot()
-    assert decor.find('.//collision') is None and len(list(decor.iter('visual'))) == 128
-
-
-def test_switch_layer_adds_visual_only_models(src):
-    out = rw.build(src, rw.parse('handoff,staff,follow=amr_02'), ROBOTS)
-    root = ET.fromstring(out)                         # 올바른 XML
-    new = added_models(out, src)
-    names = {m.get('name') for m in new}
-    assert {f'food_{r}' for r in ROBOTS} <= names and {f'dirty_{r}' for r in ROBOTS} <= names
-    assert 'realism_follow' in names
-    assert sum(n.startswith('staff_stall_') for n in names) == 6
-    assert all(m.find('.//collision') is None for m in new)     # 판 몸(라이다 충돌·로봇 접촉)에 안 닿음
+def test_all_items_visual_only(src, stations):
+    out = rw.build(src, rw.parse('handoff,staff,kiosk,follow=amr_02'), ROBOTS, stations)
+    root = ET.fromstring(out)                                   # 올바른 XML
+    models = added(out, src, 'model')
+    names = {m.get('name') for m in models}
+    for r in ROBOTS:
+        assert {f'food_{r}', f'dirty_{r}', f'food_left_{r}', f'dirty_left_{r}'} <= names
+    assert sum(n.startswith('kiosk_t') for n in names) == 15
+    assert {f'staff_stall_{i}' for i in range(1, 7)} | {'staff_return'} <= names
+    assert all(m.find('.//collision') is None for m in models)  # 몸·그릇·키오스크 모두 충돌체 없음
+    actors = {a.get('name') for a in added(out, src, 'actor')}
+    assert actors == {f'staff_stall_{i}_look' for i in range(1, 7)} | {'staff_return_look'}
     plugin = [p for p in root.iter('plugin') if p.get('name') == 'amr_gazebo::FleetHandoff']
     assert len(plugin) == 1
-    assert [r.text for r in plugin[0].iter('robot')] == ROBOTS
-    assert plugin[0].findtext('follow_robot') == 'amr_02'
-    assert len(list(plugin[0].iter('surface'))) >= 13          # 식탁 13개 이상 + 카운터 + 퇴식대
+    p = plugin[0]
+    assert [r.text for r in p.iter('robot')] == ROBOTS
+    assert len(list(p.iter('station'))) == len(stations)
+    assert {t.text.split()[0] for t in p.iter('timing')} == set(handoff_story.TIMING)
+    assert len(list(p.iter('staff'))) == 7
+    tops = {round(float(s.text.split()[5]), 3) for s in p.iter('surface')}
+    assert {0.727, 0.9, 0.935} <= tops                          # 식탁·카운터·퇴식 선반
 
 
-def test_staff_only_has_no_plugin(src):
-    out = rw.build(src, rw.parse('staff'), ROBOTS)
-    assert 'FleetHandoff' not in out and 'food_amr_01' not in out
+def test_staff_and_kiosk_positions(src, stations):
+    staff = {n: (x, y, yaw) for n, x, y, yaw in rw.staff_poses(src)}
+    x, y, yaw = staff['staff_stall_1']                          # 카운터 (-4.5, 5.0) 뒤 = 주방 쪽(+y), 카운터를 봄(-y)
+    assert abs(x + 4.5) < 0.05 and abs(y - (5.0 + 0.37 + rw.STAFF_BACK_M)) < 0.05 and abs(yaw + 1.5708) < 0.05
+    x, y, yaw = staff['staff_return']                           # 선반 둘 가운데, 홀을 봄
+    assert abs(x) < 0.05 and -7.2 < y < -6.9 and abs(yaw - 1.5708) < 0.05
+    for rx in (-1.15, 1.15):                                    # 퇴식 정차 자리에서 직원 몸까지 0.8 m 넘게 (돌 때 몸 모서리 0.39 m)
+        assert ((rx - x) ** 2 + (-6.6 - y) ** 2) ** 0.5 > 0.8
+    kiosks = {n: (x, y, z, yaw) for n, x, y, z, yaw in rw.kiosk_poses(src, stations)}
+    x, y, z, yaw = kiosks['kiosk_t01']                          # t01 (-8.8, 1.7) 남쪽 끝, 상판 위, 화면은 북쪽(테이블 가운데)
+    assert abs(x + 8.8) < 1e-6 and abs(y - (1.7 - 0.42)) < 1e-6 and abs(z - 0.727) < 1e-6 and abs(yaw - 1.5708) < 1e-3
 
 
-def test_surfaces_and_staff_positions(src):
-    s = rw.surfaces(src)
-    tops = sorted({round(f[5], 2) for f in s})
-    assert 0.73 in tops and 0.9 in tops                        # 식탁 0.727·카운터 0.9
-    staff = dict((n, (x, y, yaw)) for n, x, y, yaw in rw.staff_poses(src))
-    x, y, yaw = staff['staff_stall_1_counter']                 # 카운터 (-4.5, 5.0) 뒤 = 주방 쪽(+y), 카운터를 봄(-y)
-    assert abs(x + 4.5) < 0.05 and abs(y - (5.0 + 0.37 + 0.45)) < 0.05 and abs(yaw + 1.5708) < 0.05
+def test_handoff_needs_stations(src):
+    with pytest.raises(ValueError):
+        rw.build(src, rw.parse('handoff'), ROBOTS)
+    out = rw.build(src, rw.parse('staff'), ROBOTS)              # 직원만: 플러그인 없음 (손 뻗기 없이 서 있기만)
+    assert 'FleetHandoff' not in out and 'staff_stall_1_look' in out
+
+
+def test_write_uses_stations_file(tmp_path):
+    out = rw.write(WORLD, 'handoff,kiosk', ROBOTS, str(tmp_path), STATIONS_FILE)
+    assert out != WORLD and 'kiosk_t15' in open(out, encoding='utf-8').read()
