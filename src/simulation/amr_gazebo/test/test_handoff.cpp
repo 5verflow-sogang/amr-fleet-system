@@ -19,7 +19,7 @@ const Pose kAtReturn{-1.15, -6.6, 0.0, -M_PI / 2};
 const Pose kGuest{0.62, 2.35, 0.0, 2.3};               // t04 북동 의자에서 한 걸음 나와 로봇을 봄
 // 직원 길 (realism_world.staff_paths 결과와 같은 모양)
 const StaffPath kStallReach{"staff_stall_3", {{1.5, 5.614}}, 0, -M_PI / 2};
-const StaffPath kStallOut{"staff_stall_3", {{1.5, 5.614}, {3.0, 5.614}, {3.0, 4.454}, {2.22, 4.3}}, 0, -M_PI / 2};
+const StaffPath kStallOut{"staff_stall_3", {{1.5, 5.614}, {2.345, 5.614}, {2.345, 4.454}, {2.22, 4.3}}, 0, -M_PI / 2};
 const StaffPath kReturn{"staff_return", {{0.0, -6.9}, {-0.45, -6.75}, {-0.45, -7.6}}, 1, M_PI / 2};
 
 GuestLookup guest(bool there)
@@ -101,12 +101,12 @@ TEST(Handoff, StallStaffWalksOutBesideRobot)
   double walk_t = -1;
   for (double t = r.start(); t < d; t += 0.05) {
     const auto sp = r.staff_pose(t);
-    if (sp && std::abs(sp->second.x - 3.0) < 0.01 && sp->second.y < 5.2 && sp->second.y > 4.6) {walk_t = t; break;}
+    if (sp && std::abs(sp->second.x - 2.345) < 0.01 && sp->second.y < 5.2 && sp->second.y > 4.6) {walk_t = t; break;}
   }
   ASSERT_GT(walk_t, 0);
   View v = r.update(walk_t, kAtStall, guest(true));
   ASSERT_TRUE(v.food.shown);
-  EXPECT_NEAR(v.food.pose.x, 3.0, 0.35);
+  EXPECT_NEAR(v.food.pose.x, 2.345, 0.35);
   EXPECT_NEAR(v.food.pose.z, kCarryZ, 0.05);
   // 놓을 때: 로봇 옆 (2.22, 4.3), 로봇 쪽을 보고 손 뻗음 — 로봇 몸에서 0.4 m 넘게 떨어짐
   const auto sp = r.staff_pose(d - 0.1);
@@ -207,7 +207,9 @@ TEST(Handoff, WalkOutStaffClearsDepartingRobots)
       // 싣는 동안 로봇 옆에 서도 몸이 로봇 모서리(0.39)에 닿지 않는다
       EXPECT_GT(std::hypot(p.x - 1.5, p.y - 4.0), 0.39 + 0.25 + 0.1) << task << " t " << t;
       if (t >= leave) {
-        EXPECT_GT(std::hypot(p.x - 1.5, p.y - 4.0), 1.1) << task << " t " << t;
+        // 떠날 때 로봇 모서리(0.39) + 몸(0.25) + 여유 0.25. 카운터 끝 칸으로 돌아가는 길(12/5)은 +2 s에 칸 입구(0.96 m)라
+        // 옛 틈 길(1.16 m)보다 가깝다 — 둘 다 안전 노드 근접 저속(식당 0.4 m) 밖, 바깥 경고(1.5 m) 안으로 같은 띠
+        EXPECT_GT(std::hypot(p.x - 1.5, p.y - 4.0), 0.39 + 0.25 + 0.25) << task << " t " << t;
         const double lat = side(1.5, 4.0, 3.4, 2.9, p, along);
         EXPECT_TRUE(along <= 0.0 || along >= 2.0 || lat > 0.8) << task << " t " << t << " 옆 " << lat;
       }
