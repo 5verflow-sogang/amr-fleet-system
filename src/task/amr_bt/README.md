@@ -20,6 +20,7 @@
 | Publish | `/fleet/task_status` | `amr_msgs/msg/TaskStatus` | 상태·단계가 바뀔 때 |
 | Publish | `/fleet/robot_states` | `amr_msgs/msg/RobotState` | `state_rate_hz`(2 Hz) |
 | Subscribe | `zone_client/state` | `std_msgs/msg/String` | 구역 상태 (#137). `waiting`·`blocked`·`backing`이면 이동을 멈춘다 |
+| Subscribe | `<prefix>/handoff_done` | `std_msgs/msg/String` | `handoff_confirm`일 때만. 사람이 싣기·내리기를 끝냄 (JSON `robot_id`·`task_id`·`phase`·`by`·`station`) |
 | Subscribe | `kidnap_recovery/state` | `std_msgs/msg/String` | 위치 복구 상태 (#79). `tracking`이 아니면 이동을 멈춘다 |
 | Action client | `navigate_to_pose` | `nav2_msgs/action/NavigateToPose` | `MoveTo` (`use_nav2`). `map` 기준 pickup·dropoff 자세 |
 | Action client | `docking/dock` | `amr_msgs/action/Dock` | `Dock` (`use_docking`). 한 번 호출에 한 번 시도 |
@@ -127,6 +128,15 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 - 3번 다 실패하면 마지막 결과의 `error_code`(900번대, ErrorInfo와 같은 값)와 `"docking at <station> failed 3 times: ..."`로 FAILED를 보낸다. 서버는 FAILED 작업을 다른 로봇에 다시 할당한다(대체 작업, `amr_fleet_manager` `failed_retries`)
 - `docking` 단계 보고는 재시도해도 한 번이다
 
+### 사람과 주고받기 (`Dwell`, `handoff_confirm`)
+
+- 끄면(기본) 싣기·내리기는 `dwell_s`만 흘린다 (지금과 같다, 구독도 안 만든다)
+- 켜면 `loading`·`unloading`에서 시간 대신 사람 신호를 기다린다: `<prefix>/handoff_done`의 이 로봇·이 작업·이 단계. 받은 뒤 `handoff_leave_s`(2 s, 손을 뗄 시간) 있다 떠난다. 닿기 전에 온 신호는 닿은 때부터 센다
+- `handoff_timeout_s`(60 s, 0 = 끔)를 넘기면 직원 호출을 한 번 알리고(`IN_PROGRESS` + `TASK_TIMEOUT` 진행 보고, 관제 예외 관리가 `staff_call`로 남김) **떠나지 않고** 계속 기다린다. 직원이 끝내면 직원이 같은 신호(`by: staff`)를 낸다
+- 싣기부터는 짐을 실은 것으로 보아 서버 취소를 거절하는 규칙(`carrying`)은 그대로다. 작업 전체 상한(`task_timeout_s`)은 기다림에도 걸린다
+- 실은 채 실패한 작업을 다시 받으면(#396) 픽업을 건너뛰고 내리기에서 기다린다. 이미 받은 신호는 600 s 남긴다
+- 계약: `~/Downloads/시연이야기_1205/계약_주고받기.md` (식당 시연). 신호를 내는 쪽 = 월드 직원·손님(시뮬레이션), 테이블 키오스크 화면
+
 ### 노드 추가로 확장하기 (명세 KPI "BT 확장 시 기존 코드 수정 3개 파일 이내")
 
 노드는 새 파일 한 쌍(헤더·소스)에 만들고, 기존 파일은 세 곳만 고친다. `CheckBattery`(위 가상 배터리)를 이 방법으로 추가해 쟀다.
@@ -170,6 +180,9 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 | `server_wait_s` | `10.0` | 액션 서버가 없을 때 기다리는 시간 [s]. 넘으면 그 시도는 실패 |
 | `stub_move_s` / `stub_dock_s` | `5.0` / `1.0` | 자리채움 이동·도킹 시간 [s] |
 | `dwell_s` | `2.0` | 싣기·내리기 시간 [s] (가상 적재·하역 이벤트) |
+| `handoff_confirm` | `false` | 싣기·내리기에서 사람 신호를 기다린다 (위 "사람과 주고받기") |
+| `handoff_timeout_s` | `60.0` | 신호 없이 이만큼이면 직원 호출 한 번, 계속 기다림 (0 = 끔) |
+| `handoff_leave_s` | `2.0` | 신호를 받은 뒤 떠나기까지 [s] |
 | `nav_timeout_s` | `300.0` | 멈춘 시간을 뺀 이동 시간 상한 [s] |
 | `nav_retries` | `2` | Nav2 실패 때 다시 보내는 횟수 |
 | `pause_timeout_s` | `60.0` | 구역(`waiting`·`blocked`·`backing`)으로 한 번 멈춘 채 기다리는 상한 [s] |

@@ -21,6 +21,7 @@
 #include "amr_bt/assignment_filter.hpp"
 #include "amr_bt/battery.hpp"
 #include "amr_bt/bt_nodes.hpp"
+#include "amr_bt/handoff_signal.hpp"
 #include "amr_bt/task_context.hpp"
 #include "amr_msgs/action/dock.hpp"
 #include "amr_msgs/msg/error_info.hpp"
@@ -325,6 +326,10 @@ public:
     ctx_->report = [this](uint8_t state, const std::string & phase, const ErrorInfo & error,
         bool end) {publish_status(state, phase, error, end);};
     ctx_->dwell_s = declare_parameter<double>("dwell_s", 2.0);
+    // 사람과 주고받기 (TaskContext 설명). 끄면 구독도 만들지 않는다 (지금과 같다)
+    ctx_->handoff_confirm = declare_parameter<bool>("handoff_confirm", false);
+    ctx_->handoff_timeout_s = declare_parameter<double>("handoff_timeout_s", 60.0);
+    ctx_->handoff_leave_s = declare_parameter<double>("handoff_leave_s", 2.0);
     ctx_->nav_timeout_s = declare_parameter<double>("nav_timeout_s", 300.0);
     ctx_->nav_retries = static_cast<int>(declare_parameter<int64_t>("nav_retries", 2));
     ctx_->pause_timeout_s = declare_parameter<double>("pause_timeout_s", 60.0);
@@ -380,6 +385,15 @@ public:
         kidnap_stamp_ = now();
         on_state("kidnap_recovery", ctx_->kidnap_state, msg.data);
       });
+
+    if (ctx_->handoff_confirm) {
+      handoff_sub_ = create_subscription<std_msgs::msg::String>(
+        prefix + "/handoff_done", qos,
+        [this](const std_msgs::msg::String & msg) {on_handoff(msg.data);});
+    }
+    RCLCPP_INFO(
+      get_logger(), "사람과 주고받기: handoff_confirm=%s handoff_timeout_s=%.1f handoff_leave_s=%.1f",
+      ctx_->handoff_confirm ? "true" : "false", ctx_->handoff_timeout_s, ctx_->handoff_leave_s);
 
     // 노드 시계 기준 (use_sim_time이면 시뮬레이션 시간)
     tick_timer_ = rclcpp::create_timer(
@@ -547,6 +561,25 @@ private:
     }
   }
 
+  // 사람이 싣기·내리기를 끝냈다 (/fleet/handoff_done). 이 로봇 것만 남긴다. 지금 하는 작업이 아니어도 남긴다:
+  // 실은 채 실패한 작업을 다시 받으면(#396) 이미 끝낸 내리기를 또 기다리지 않게
+  void on_handoff(const std::string & data)
+  {
+    const auto s = parse_handoff(data);
+    if (!s) {
+      RCLCPP_WARN(get_logger(), "handoff_done을 못 읽음: %s", data.substr(0, 200).c_str());
+      return;
+    }
+    if (s->robot_id != robot_id_) {
+      return;
+    }
+    const bool current = ctx_->busy() && ctx_->task->task_id == s->task_id && ctx_->phase == s->phase;
+    ctx_->note_handoff(s->task_id, s->phase, now().seconds());
+    RCLCPP_INFO(
+      get_logger(), "%s %s 끝 신호 (%s, %s)%s", s->task_id.c_str(), s->phase.c_str(),
+      s->by.empty() ? "?" : s->by.c_str(), s->station.c_str(), current ? "" : " - 지금 그 단계가 아님, 남겨 둠");
+  }
+
   void on_assignment(const TaskAssignment & msg)
   {
     if (msg.robot_id != robot_id_) {
@@ -646,6 +679,12 @@ private:
     status_pub_->publish(msg);
     if (end) {
       write_task_log(msg);
+    }
+    if (state == TaskStatus::STATE_IN_PROGRESS && error.code != ErrorInfo::NONE) {
+      // 진행 중 오류 = 사람 신호를 handoff_timeout_s 넘게 못 받음 → 직원 호출을 알리고 계속 기다린다 (Dwell)
+      RCLCPP_WARN(
+        get_logger(), "작업 %s %s 사람 신호 없음 → 직원 호출 알림 (code=%u): %s", msg.task_id.c_str(), phase.c_str(),
+        error.code, error.message.c_str());
     }
     if (state == TaskStatus::STATE_FAILED) {
       RCLCPP_WARN(
@@ -833,6 +872,7 @@ private:
   rclcpp::Subscription<FleetHeartbeat>::SharedPtr heartbeat_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr zone_state_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr kidnap_state_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr handoff_sub_;
   rclcpp::TimerBase::SharedPtr tick_timer_;
   rclcpp::TimerBase::SharedPtr state_timer_;
 };

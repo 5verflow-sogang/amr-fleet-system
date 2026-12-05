@@ -9,6 +9,7 @@
 
 #include "amr_bt/battery.hpp"
 #include "amr_bt/bt_nodes.hpp"
+#include "amr_bt/handoff_signal.hpp"
 #include "amr_bt/task_context.hpp"
 #include "amr_msgs/action/dock.hpp"
 #include "amr_msgs/msg/task.hpp"
@@ -723,6 +724,156 @@ TEST_F(TaskCycleTest, NextTaskAfterCompletion)
   run(30.0);
   const std::vector<std::string> expected = {P + "move_to_dropoff", DONE, P + "move_to_dropoff", DONE};
   EXPECT_EQ(phases(), expected);
+}
+
+// ---- 사람과 주고받기 (handoff_confirm) ----
+
+// 끄면(기본) 신호와 상관없이 dwell_s만 흘린다 - 지금과 같다
+TEST_F(TaskCycleTest, HandoffOffKeepsDwell)
+{
+  ASSERT_FALSE(ctx->handoff_confirm);
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY, "dock_1", "rack_a1"));
+  run(60.0);
+  EXPECT_EQ(events.back().state, TaskStatus::STATE_COMPLETED);
+  EXPECT_NEAR(clock, 16.0, 1.5);
+}
+
+// 켜면 싣기에서 사람 신호를 기다리고, 받은 뒤 handoff_leave_s 있다가 떠난다. 내리기도 같다
+TEST_F(TaskCycleTest, HandoffWaitsForSignalThenLeaves)
+{
+  ctx->handoff_confirm = true;
+  ctx->handoff_leave_s = 2.0;
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  run(30.0);                                  // 이동 5 + 도킹 1 뒤 계속 싣기
+  ASSERT_EQ(ctx->phase, "loading");
+  EXPECT_EQ(nav.starts, 1);
+  ctx->note_handoff("task_1", "unloading", clock);   // 다른 단계 신호는 싣기를 끝내지 않는다
+  ctx->note_handoff("other", "loading", clock);      // 다른 작업 신호도
+  run(5.0);
+  ASSERT_EQ(ctx->phase, "loading");
+  ctx->note_handoff("task_1", "loading", clock);
+  run(1.8);
+  EXPECT_EQ(ctx->phase, "loading");           // 손을 뗀 뒤 2 s는 그대로
+  run(0.4);
+  EXPECT_EQ(ctx->phase, "move_to_dropoff");
+  // 내리기 신호는 위에서 미리 받았다 (닿은 때부터 2 s 뒤 떠난다)
+  run(30.0);
+  EXPECT_EQ(events.back().state, TaskStatus::STATE_COMPLETED);
+}
+
+// 신호가 handoff_timeout_s 넘게 안 오면 직원 호출을 한 번 알리고(IN_PROGRESS + TASK_TIMEOUT) 떠나지 않는다.
+// 직원이 끝내면(같은 신호) 떠난다
+TEST_F(TaskCycleTest, HandoffTimeoutCallsStaffOnceAndKeepsWaiting)
+{
+  ctx->handoff_confirm = true;
+  ctx->handoff_timeout_s = 60.0;
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY));   // 도킹 없이: 이동 5 s 뒤 loading
+  run(5.5);
+  ASSERT_EQ(ctx->phase, "loading");
+  run(200.0);
+  ASSERT_EQ(ctx->phase, "loading");
+  int calls = 0;
+  for (const auto & e : events) {
+    if (e.state == TaskStatus::STATE_IN_PROGRESS && e.code == ErrorInfo::TASK_TIMEOUT) {
+      ++calls;
+      EXPECT_EQ(e.phase, "loading");
+    }
+  }
+  EXPECT_EQ(calls, 1);
+  ctx->note_handoff("task_1", "loading", clock);
+  ctx->note_handoff("task_1", "unloading", clock);
+  run(30.0);
+  EXPECT_EQ(events.back().state, TaskStatus::STATE_COMPLETED);
+}
+
+// 기다리는 중 서버 취소: 싣기부터는 짐을 실은 것으로 보아 거절한다(지금과 같다). 작업 상한이 지나면 FAILED로 끝난다
+TEST_F(TaskCycleTest, HandoffWaitEndsOnTaskTimeout)
+{
+  ctx->handoff_confirm = true;
+  ctx->handoff_timeout_s = 0.0;               // 호출 끔
+  ctx->task_timeout_s = 100.0;
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY));
+  run(50.0);
+  ASSERT_EQ(ctx->phase, "loading");
+  EXPECT_TRUE(ctx->carrying());
+  run(100.0);
+  EXPECT_FALSE(ctx->busy());
+  EXPECT_EQ(events.back().state, TaskStatus::STATE_FAILED);
+  EXPECT_EQ(events.back().code, ErrorInfo::TASK_TIMEOUT);
+  EXPECT_EQ(events.back().phase, "loading");
+}
+
+// 하던 작업이 취소돼 사라지면(짐 실기 전 단계가 아닌 경우에도 노드가 cancel_task를 부르면) 기다림을 끝내고 FAILED
+TEST_F(TaskCycleTest, HandoffWaitFailsWhenTaskCanceled)
+{
+  ctx->handoff_confirm = true;
+  ctx->assign(make_task("task_3", Task::TYPE_DELIVERY));
+  run(10.0);
+  ASSERT_EQ(ctx->phase, "loading");
+  ASSERT_TRUE(amr_bt::cancel_task(tree, *ctx, "task_3", amr_bt::canceled_error()));
+  EXPECT_EQ(events.back().state, TaskStatus::STATE_FAILED);
+  EXPECT_EQ(events.back().phase, "loading");
+  EXPECT_FALSE(ctx->busy());
+}
+
+// #396: 실은 채 실패한 배송을 다시 받으면 픽업을 건너뛰고, 내리기에서 사람 신호를 기다린다
+TEST_F(TaskCycleTest, HandoffRetryOfLoadedDeliveryWaitsAtDropoff)
+{
+  ctx->handoff_confirm = true;
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  run(7.0);
+  ctx->note_handoff("task_1", "loading", clock);
+  run(4.0);
+  ASSERT_EQ(ctx->phase, "move_to_dropoff");
+  nav.outcomes = {ActionStatus{}, failed(ErrorInfo::NAV_NO_PATH, "x"), failed(ErrorInfo::NAV_NO_PATH, "x"),
+    failed(ErrorInfo::NAV_NO_PATH, "x")};
+  run(60.0);
+  ASSERT_FALSE(ctx->busy());
+  ASSERT_EQ(ctx->held_cargo, "task_1");
+  nav.outcomes.clear();
+  events.clear();
+  ctx->assign(make_task("task_1", Task::TYPE_DELIVERY, "stall_1", "t05"));
+  run(60.0);
+  ASSERT_EQ(ctx->phase, "unloading");
+  EXPECT_EQ(phases().front(), P + "move_to_dropoff");
+  ctx->note_handoff("task_1", "unloading", clock);
+  run(10.0);
+  EXPECT_EQ(events.back().state, TaskStatus::STATE_COMPLETED);
+}
+
+// 충전은 Dwell을 쓰지 않아 켜도 그대로다 (복귀도)
+TEST_F(TaskCycleTest, HandoffDoesNotAffectReturn)
+{
+  ctx->handoff_confirm = true;
+  ctx->assign(make_task("r", Task::TYPE_RETURN));
+  run(30.0);
+  EXPECT_EQ(events.back().state, TaskStatus::STATE_COMPLETED);
+}
+
+TEST(HandoffSignalTest, ParsesContractShape)
+{
+  const auto s = amr_bt::parse_handoff(
+    R"({"robot_id": "amr_03", "task_id": "kiosk_t05_ab12cd34_stall_1", "phase": "unloading", "by": "guest", "station": "t05"})");
+  ASSERT_TRUE(s.has_value());
+  EXPECT_EQ(s->robot_id, "amr_03");
+  EXPECT_EQ(s->task_id, "kiosk_t05_ab12cd34_stall_1");
+  EXPECT_EQ(s->phase, "unloading");
+  EXPECT_EQ(s->by, "guest");
+  EXPECT_EQ(s->station, "t05");
+  EXPECT_FALSE(amr_bt::parse_handoff(R"({"robot_id": "amr_03", "task_id": "x", "phase": "docking"})"));
+  EXPECT_FALSE(amr_bt::parse_handoff(R"({"task_id": "x", "phase": "loading"})"));
+  EXPECT_FALSE(amr_bt::parse_handoff("not json"));
+}
+
+TEST(HandoffSignalTest, OldSignalsAreForgotten)
+{
+  amr_bt::TaskContext ctx;
+  ctx.note_handoff("a", "loading", 0.0);
+  ctx.note_handoff("a", "loading", 5.0);      // 두 번 눌러도 처음 시각
+  EXPECT_DOUBLE_EQ(ctx.handoff_done.at("a/loading"), 0.0);
+  ctx.note_handoff("b", "loading", 700.0);
+  EXPECT_EQ(ctx.handoff_done.count("a/loading"), 0u);
+  EXPECT_EQ(ctx.handoff_done.count("b/loading"), 1u);
 }
 
 TEST(BatteryTest, DrainsAndCharges)
