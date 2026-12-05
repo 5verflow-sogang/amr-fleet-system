@@ -352,7 +352,9 @@ class FleetManager(Node):
             self.get_logger().info(
                 f'예외 관리 켬: {c.still_m:g} m 안 {c.still_s:g} s → 막힘, {c.decide_s:g} s 판단(빈 로봇 넘기기·짐 실은 로봇 '
                 f'기다림), {c.call_s:g} s 또는 배터리 {c.low_battery_percent:g} % 이하 직원 호출, {c.release_m:g} m 나아가면 끝. '
-                'stall_s·실패 재시도(같은 로봇 같은 목표)는 쓰지 않는다')
+                'stall_s·실패 재시도(같은 로봇 같은 목표)는 쓰지 않는다. '
+                f'짐 포기 한도: 고장 모드 합 {self._dispatcher.config.loaded_error_give_up_s:g} s, '
+                f'묶여 기다림 합 {self._dispatcher.config.loaded_blocked_give_up_s:g} s (0 = 끔)')
         if self._dispatcher.opportunity:
             # 수시 충전: 이벤트(작업·상태)가 없어도 min_idle_s·cooldown이 지나면 다시 본다 (노드 시계)
             self.create_timer(self._dispatcher.config.charge.plan_period_s, self._assign)
