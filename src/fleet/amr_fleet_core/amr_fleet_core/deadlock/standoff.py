@@ -20,6 +20,12 @@
   - busy 로봇의 멈춤은 지금 이동 목표(goal 키, 서버는 (작업, 단계))를 받은 때부터 잰다. 받은 지 still_s가 안 됐으면 멈춤 아님
   - 작업 없는 로봇은 작업 중인 로봇과만 묶는다 (길을 막는 장애물로서. 작업 없는 로봇끼리는 줄 서 있는 것이다).
     작업 없는 로봇은 스스로 움직이지 않는다 - 대기 자리 복귀도 RETURN 작업(busy)이다
+
+마주 선 두 대 (12/5): 작업 중인 두 로봇이 서로를 진행 방향 앞에 두고(서로 가장 가까운 작업 중 로봇) radius_m 안에 섰으면 둘이
+서로를 기다리는 것이라 저절로 안 풀린다. 이 두 대는 facing_still_s(still_s보다 짧게)만 서 있어도 대치로 보고, 비킬 로봇도 이 두
+대 안에서만 고른다. 12/5 맥 pick1: 매장 앞에서 마주 선 amr_01·amr_03 곁 1.1 m에 주차한 작업 없는 amr_02가 묶음에 들어가
+'작업 없는 로봇 먼저'로 두 번(29·50 s) 비켰지만 길은 안 열렸고 두 대는 30 s 넘게 함께 서 있었다. 작업 없는 로봇 먼저는 묶음에
+마주 선 두 대가 없을 때(작업 중인 로봇이 그 작업 없는 로봇에 막힌 경우)에만 쓴다.
 """
 
 from __future__ import annotations
@@ -50,6 +56,8 @@ class StandoffConfig:
     # 비키는 동안은 움직여서 멈춤이 아니고, 서 있기가 still_s를 채우기 전(지시 뒤 약 30 s)에는 다시 안 묶인다.
     # 로봇은 양보 중 새 지시를 무시한다
     cooldown_s: float = 20.0
+    # 마주 선 작업 중 두 대(모듈 설명)는 이만큼만 서 있어도 대치. None이면 still_s와 같다(예전). 값은 식당 설정이 정한다
+    facing_still_s: Optional[float] = None
     # 비킬 방향으로 이 거리(중심 간) 안, 옆으로 corridor_m 안에 다른 로봇이 있으면 그쪽으로는 안 비킨다:
     # 비키는 거리 0.6 + 두 차체 반길이 0.3 + 0.3 + 여유 0.1. LiDAR는 다른 로봇을 못 보므로 서버가 걸러 준다
     clear_m: float = 1.3
@@ -62,6 +70,9 @@ class YieldOrder:
     yield_to: str            # 가장 가까운 상대
     direction: int           # BACK 또는 FORWARD
     group: tuple[str, ...]   # 대치 묶음 (robot_id 순)
+    # 고른 까닭 (로그·판정용): facing = 마주 선 두 대(facing_still_s), facing_group = 묶음 안 마주 선 두 대에서,
+    # waiting = 허가 대기 로봇, idle = 작업 없는 로봇이 작업 중 로봇을 막음, busy = 그 밖(마주 봄·우선순위)
+    reason: str = ''
 
 
 @dataclass
@@ -109,25 +120,61 @@ class StandoffDetector:
         while len(robot.history) >= 2 and robot.history[1][0] <= t - self._config.still_s:
             robot.history.popleft()
 
-    def _still(self, robot: _Robot, now: float) -> bool:
+    def _still(self, robot: _Robot, now: float, still_s: Optional[float] = None) -> bool:
+        """still_s(없으면 설정값) 동안 still_m 넘게 안 움직였나. 기록은 설정 still_s 창 + 그 앞 한 점이라 더 짧은 창도 잴 수 있다."""
+        still_s = self._config.still_s if still_s is None else still_s
         h = robot.history
-        if not h or h[0][0] > now - self._config.still_s:
+        if not h or h[0][0] > now - still_s:
             return False
         # 이동 목표가 있는 로봇은 그 목표를 받은 뒤로 still_s 동안 서 있어야 막힌 것이다 (모듈 설명)
-        if robot.busy and (robot.goal_since is None or robot.goal_since > now - self._config.still_s):
+        if robot.busy and (robot.goal_since is None or robot.goal_since > now - still_s):
             return False
+        # 창 시작을 덮는 마지막 점부터 본다
+        start = max(i for i, (t, _, _) in enumerate(h) if t <= now - still_s)
         _, lx, ly = h[-1]
-        return all(math.hypot(x - lx, y - ly) <= self._config.still_m for _, x, y in h)
+        return all(math.hypot(h[i][1] - lx, h[i][2] - ly) <= self._config.still_m for i in range(start, len(h)))
+
+    def _facing_pairs(self, names, pos: dict) -> list[tuple[str, str]]:
+        """names 중 작업 중(busy, 허가 대기 아님)인 로봇끼리, 서로 가장 가까운 작업 중 로봇이고 radius_m 안에서 서로를 진행 방향
+        앞(반평면)에 둔 두 대들 (모듈 설명: 마주 선 두 대). 가장 가까운 상대는 위치를 아는 모든 작업 중 로봇에서 찾는다."""
+        busy = sorted(r for r, rb in self._robots.items() if rb.busy and rb.active and not rb.waiting_for and r in pos)
+        nearest = {}
+        for r in busy:
+            others = [o for o in busy if o != r]
+            if others:
+                nearest[r] = min(others, key=lambda o: (math.dist(pos[r], pos[o]), o))
+        pairs = []
+        for r in busy:
+            o = nearest.get(r)
+            if (o is None or r >= o or nearest.get(o) != r or r not in names or o not in names
+                    or math.dist(pos[r], pos[o]) > self._config.radius_m):
+                continue
+            if self.direction(r, o, pos) == BACK and self.direction(o, r, pos) == BACK:
+                pairs.append((r, o))
+        return pairs
 
     def check(self, now: float, priority: Callable[[str], Hashable]) -> list[YieldOrder]:
         """지금 양보시킬 로봇들. 지시한 묶음은 cooldown_s 동안 다시 지시하지 않는다.
 
         priority: 작업 우선순위 (choose_victim). 작업이 없는 로봇이 묶음에 있으면 그 로봇이 먼저 비킨다.
         """
-        still = {r: rb for r, rb in sorted(self._robots.items())
-                 if rb.active and self._cooldown_until.get(r, -math.inf) <= now and self._still(rb, now)}
-        pos = {r: rb.history[-1][1:] for r, rb in still.items()}
         all_pos = {r: rb.history[-1][1:] for r, rb in self._robots.items() if rb.history}
+        ready = {r: rb for r, rb in sorted(self._robots.items())
+                 if rb.active and rb.history and self._cooldown_until.get(r, -math.inf) <= now}
+        orders = []
+        # 마주 선 두 대: facing_still_s만 서 있어도, 그 두 대 안에서 고른다 (모듈 설명)
+        facing_s = self._config.facing_still_s
+        if facing_s is not None and facing_s < self._config.still_s:
+            short = {r for r, rb in ready.items() if self._still(rb, now, facing_s)}
+            for pair in self._facing_pairs(short, all_pos):
+                order = self._order(list(pair), ready, all_pos, all_pos, priority, reason='facing')
+                if order is not None:
+                    orders.append(order)
+                for r in pair:
+                    self._cooldown_until[r] = now + self._config.cooldown_s
+                    ready.pop(r, None)
+        still = {r: rb for r, rb in ready.items() if self._still(rb, now)}
+        pos = {r: rb.history[-1][1:] for r, rb in still.items()}
         waiting = {r for r, rb in still.items() if rb.waiting_for}
 
         def linked(r, o):
@@ -140,7 +187,6 @@ class StandoffDetector:
                 return o in still[r].waiting_for or r in still[o].waiting_for
             return True
 
-        orders = []
         seen: set[str] = set()
         for start in still:
             if start in seen:
@@ -157,18 +203,23 @@ class StandoffDetector:
             if len(group) < 2 or not any(still[r].busy for r in group):
                 continue
             group.sort()
-            order = self._order(group, still, pos, all_pos, priority, waiting)
+            # 묶음에 마주 선 두 대가 있으면 비킬 로봇은 그 두 대 안에서만 (곁에 주차한 작업 없는 로봇은 길을 못 연다)
+            pairs = self._facing_pairs(set(group), pos)
+            candidates = sorted({r for p in pairs for r in p}) if pairs else None
+            order = self._order(group, still, pos, all_pos, priority, waiting, candidates,
+                                reason='facing_group' if pairs else None)
             if order is not None:
                 orders.append(order)
             for r in group:
                 self._cooldown_until[r] = now + self._config.cooldown_s
         return orders
 
-    def _order(self, group, still, pos, all_pos, priority, waiting=frozenset()) -> Optional[YieldOrder]:
+    def _order(self, group, still, pos, all_pos, priority, waiting=frozenset(), candidates=None,
+               reason=None) -> Optional[YieldOrder]:
         """비킬 자리가 있는 첫 로봇. 차례: 이 묶음에 직전 지시를 받은 로봇은 맨 뒤(비켰는데도 안 풀렸으니 다른
         로봇 차례) → 구역 허가 대기 로봇(점유 로봇이 나올 길을 비킨다, 모듈 설명) → 작업 없는 로봇 → 상대를 마주 보는
         로봇(물러날 길은 방금 온 길이다. 상대를 등진 로봇의 앞은 대개 가려던 선반·스테이션이라 앞으로 못 비킨다) →
-        우선순위 낮은 로봇(choose_victim). 없으면 None."""
+        우선순위 낮은 로봇(choose_victim). candidates를 주면 그 로봇들 안에서만 고른다(마주 선 두 대). 없으면 None."""
         key = tuple(group)
         # 허가 대기 로봇의 상대는 자기가 기다리는 점유 로봇이다 (더 가까운 다른 대기 로봇에게서 비키면 길이 안 열린다)
         nearest = {r: min((o for o in group if o != r and (r not in waiting or o in still[r].waiting_for)),
@@ -178,7 +229,7 @@ class StandoffDetector:
         def rank(r):
             return (r == self._last_victim.get(key), r not in waiting, still[r].busy, away[r] != BACK)
 
-        remaining = list(group)
+        remaining = list(group) if candidates is None else [r for r in group if r in candidates]
         while remaining:
             best = min(rank(r) for r in remaining)
             victim = choose_victim([r for r in remaining if rank(r) == best], priority)
@@ -186,7 +237,8 @@ class StandoffDetector:
             for direction in (away[victim], -away[victim]):
                 if self._clear(victim, direction, all_pos):
                     self._last_victim[key] = victim
-                    return YieldOrder(victim, nearest[victim], direction, key)
+                    why = reason or ('waiting' if victim in waiting else 'busy' if still[victim].busy else 'idle')
+                    return YieldOrder(victim, nearest[victim], direction, key, why)
         return None
 
     def _clear(self, victim: str, direction: int, all_pos: dict) -> bool:
