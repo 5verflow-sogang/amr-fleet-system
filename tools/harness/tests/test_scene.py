@@ -49,7 +49,8 @@ def test_scenes_and_expectations():
                            'guest1_announce', 'guest1_late_leave_task', 'seated1_aisle', 'seated2_turn_standup',
                            'guest2_pass_opposite', 'guest2_follow_behind', 'speed1_rush_two',
                            'pick1_depart_cross', 'pick2_depart_meet', 'seated3_table_in_out',
-                           'aisle3_headon_permit', 'aisle3_headon_free'}
+                           'aisle3_headon_permit', 'aisle3_headon_free',
+                           'load1_pass_behind', 'idle1_window_pass'}
     assert expect['wait1_goal_angle'] == 'pass' and expect['stall1_bench_gap_stuck'] == 'pass'
     # 끝까지 안 비키는 손님은 도착 못 함이 기대 (사람 손 = 관제 직원 호출), 나머지 v3 장면은 통과
     # guest1_stay_task는 도착 대신 행동(직원 호출 1·넘기기 0)으로 판정한다 (must_arrive false)
@@ -58,7 +59,8 @@ def test_scenes_and_expectations():
                                               'guest1_late_leave_task', 'seated1_aisle',
                                               'seated2_turn_standup', 'guest2_pass_opposite', 'guest2_follow_behind',
                                               'speed1_rush_two', 'pick1_depart_cross', 'pick2_depart_meet',
-                                              'seated3_table_in_out', 'aisle3_headon_permit', 'aisle3_headon_free'))
+                                              'seated3_table_in_out', 'aisle3_headon_permit', 'aisle3_headon_free',
+                                              'load1_pass_behind', 'idle1_window_pass'))
 
 
 def test_design_scenes_use_fleet_zones_and_leaving_guest():
