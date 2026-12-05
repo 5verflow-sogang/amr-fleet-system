@@ -7,8 +7,8 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from replay_lib import (REPLAY_TOPICS, ClockMap, Track, camera_model, load_gt, look_at, pose_vector,  # noqa: E402
-                        static_robot, steps_to, times, z_bands)
+from replay_lib import (REPLAY_TOPICS, ClockMap, Track, camera_model, face_seated, load_gt, look_at,  # noqa: E402
+                        pose_vector, seat_yaws, static_robot, steps_to, times, z_bands)
 
 
 def row(t, rx, gz):
@@ -120,3 +120,41 @@ def test_load_gt_keeps_every_guest_prefix():
                                                        ('party_t01_ne', 'routine_01', 'crowd_01')}})
     _, guests, _, _ = load_gt([r, r.replace('"t": 1.0', '"t": 1.1')])
     assert sorted(guests) == ['crowd_01', 'party_t01_ne', 'routine_01']
+
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+GZ = os.path.join(REPO, 'src', 'simulation', 'amr_gazebo')
+
+
+def test_face_seated_only_when_sitting_at_the_seat():
+    tr = Track()
+    tr.add(0.0, 5.0, 5.0, 0.0, 0.0)          # 서서 걷는 중: 그대로
+    tr.add(0.1, 4.1, 2.0, 0.0, -0.03)        # 의자에 앉음: 바뀜
+    tr.add(0.2, 4.1, 2.0, 0.0, -0.07)        # 앉아서 손 뻗음: 바뀜
+    tr.add(0.3, 6.0, 2.0, 0.0, -0.03)        # 앉음 높이지만 의자에서 멂: 그대로
+    assert face_seated(tr, 3.0, (4.02, 2.0)) == 2
+    assert [v[2] for v in tr.v] == [0.0, 3.0, 3.0, 0.0]
+
+
+def test_demo3_party_guests_face_their_table():
+    """시연 3 일행(party_*) 모두: 앉은 방향 시선이 의자에서 1 m 안에 자기 테이블 상판을 지나고, 테이블 가운데와 ±40° 안.
+    (가운데 ±30°는 4인석 구석 의자가 의자 점에서 재면 최대 38° — 사람은 가운데가 아니라 바로 앞 모서리를 보고 앉는다)"""
+    import re
+    yaml = pytest.importorskip('yaml')
+    routines = yaml.safe_load(open(os.path.join(GZ, 'config', 'guest_routines_restaurant_demo3.yaml')))
+    world = open(os.path.join(GZ, 'worlds', 'restaurant.sdf')).read()
+    fix = seat_yaws(routines)
+    party = [g['id'] for g in routines['guests'] if g['id'].startswith('party_')]
+    assert len(party) == 12 and set(party) <= set(fix)
+    for g in party:
+        yaw, (sx, sy) = fix[g]
+        tid = g.split('_')[1]
+        m = re.search(r'<model name="%s">.*?<pose>([^<]+)</pose>.*?<box><size>([\d.]+) ([\d.]+)' % tid, world, re.S)
+        tx, ty, _, _, _, tyaw = map(float, m.group(1).split())
+        hx, hy = float(m.group(2)) / 2, float(m.group(3)) / 2
+        assert abs(tyaw) < 1e-6                     # 상판 축 정렬 가정
+        to = math.atan2(ty - sy, tx - sx)
+        assert abs(math.degrees(math.remainder(yaw - to, 2 * math.pi))) <= 40, g
+        hit = any(abs(sx + d * math.cos(yaw) - tx) <= hx and abs(sy + d * math.sin(yaw) - ty) <= hy
+                  for d in [i * 0.02 for i in range(1, 51)])
+        assert hit, g

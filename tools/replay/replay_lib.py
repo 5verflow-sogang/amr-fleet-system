@@ -73,6 +73,32 @@ def load_gt(lines: Iterable[str]) -> Tuple[Dict[str, Track], Dict[str, Track], f
     return robots, guests, t0, t1
 
 
+def seat_yaws(routines: dict) -> Dict[str, Tuple[float, Tuple[float, float]]]:
+    """손님 일과 파일(guest_routines_*.yaml을 읽은 dict) → {손님 id: (앉은 yaw, 의자 xy)}.
+    yaw = atan2(seat − at): 통로(at)에서 의자(seat) 쪽 = 테이블 모서리에 바로 앉아 건너편을 본다 (4인석 구석 의자는
+    테이블 가운데와 약 30° 어긋나지만 사람은 가운데가 아니라 앞을 본다). 시작 자리(start)가 places에 있는 손님만."""
+    places = routines.get('places') or {}
+    out = {}
+    for g in routines.get('guests') or []:
+        p = places.get(g.get('start'))
+        if not p or 'seat' not in p or 'at' not in p:
+            continue
+        (ax, ay), (sx, sy) = p['at'][:2], p['seat'][:2]
+        out[g['id']] = (math.atan2(sy - ay, sx - ax), (sx, sy))
+    return out
+
+
+def face_seated(track: Track, yaw: float, seat: Tuple[float, float], radius: float = 0.5) -> int:
+    """앉아 있는(z가 앉기·손 뻗기 띠) 동안 의자 radius [m] 안이면 yaw를 앉은 방향으로 바꾼다. 바꾼 표본 수.
+    판 시작부터 앉아 있던 일행이 spawn yaw(0)·몸 방향 흔들림으로 테이블을 등지던 것 (12/5 총괄)."""
+    n = 0
+    for i, (x, y, _, z) in enumerate(track.v):
+        if z <= SIT_Z and math.hypot(x - seat[0], y - seat[1]) <= radius:
+            track.v[i] = (x, y, yaw, z)
+            n += 1
+    return n
+
+
 def z_bands(track: Track) -> List[Tuple[str, float, float]]:
     """z 기록을 actor 높이 띠 구간 [(띠, 시작, 끝)]으로 (10 Hz로 손 뻗기·앉기가 되살아나는지 보는 데 쓴다)."""
     def band(z):

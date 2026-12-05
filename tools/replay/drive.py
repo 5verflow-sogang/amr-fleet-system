@@ -30,7 +30,8 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from replay_lib import camera_model, load_gt, look_at, pose_vector, steps_to, times  # noqa: E402
+from replay_lib import (camera_model, face_seated, load_gt, look_at, pose_vector, seat_yaws, steps_to,  # noqa: E402
+                        times)
 
 CAM_TOPIC = '/replay/cam'
 CLOCK_TOPIC = '/replay/clock'
@@ -50,6 +51,8 @@ class Driver:
         self.status = bool(info.get('robot_status', False))
         with open(a.gt) as f:
             self.robots, self.guests, self.gt0, self.gt1 = load_gt(f)
+        if a.seat_face:
+            self.face_seated(a.seat_places)
         self.events = []
         if a.events and os.path.exists(a.events):
             with open(a.events) as f:
@@ -87,6 +90,22 @@ class Driver:
                             '--reptype', 'ignition.msgs.Boolean', '--timeout', str(timeout), '--req', req],
                            capture_output=True, text=True)
         return 'true' in r.stdout
+
+    def face_seated(self, path):
+        """앉은 손님이 테이블을 보게 (replay_lib.face_seated). 판 기록은 그대로 두고 재생만 바꾼다."""
+        if not path:
+            try:
+                from ament_index_python.packages import get_package_share_directory
+                path = os.path.join(get_package_share_directory('amr_gazebo'), 'config', 'guest_routines_restaurant_demo3.yaml')
+            except Exception:              # noqa: BLE001 — 패키지가 없으면 끈다
+                return
+        if not os.path.exists(path):
+            print(f'경고: {path} 없음 — 앉은 손님 방향 고치기 끔', file=sys.stderr)
+            return
+        import yaml
+        fix = seat_yaws(yaml.safe_load(open(path)))
+        n = {g: face_seated(self.guests[g], *fix[g]) for g in fix if g in self.guests}
+        print(f'앉은 손님 방향: {sum(1 for v in n.values() if v)}/{len(fix)}명, 표본 {sum(n.values())} ({os.path.basename(path)})')
 
     def spin(self, sec=0.0):
         end = time.time() + sec
@@ -298,6 +317,9 @@ def main():
     ap.add_argument('--size', default='1920x1080')
     ap.add_argument('--fps', type=float, default=30.0)
     ap.add_argument('--wait', type=float, default=5.0, help='한 장 사진을 기다리는 벽시계 [s] (CPU 렌더는 1080p 한 장이 몇 초)')
+    ap.add_argument('--seat-face', action=argparse.BooleanOptionalAction, default=True,
+                    help='앉은 손님 yaw를 일과 파일 places의 atan2(seat − at)로 (기본 켬, --no-seat-face로 끔)')
+    ap.add_argument('--seat-places', help='손님 일과 파일 (기본 amr_gazebo config/guest_routines_restaurant_demo3.yaml)')
     ap.add_argument('--dt', type=float, default=0.001, help='월드 max_step_size [s]')
     Driver(ap.parse_args()).run()
 
