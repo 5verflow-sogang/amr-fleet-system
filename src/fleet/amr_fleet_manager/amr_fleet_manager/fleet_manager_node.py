@@ -13,6 +13,7 @@ from __future__ import annotations
 import fnmatch
 import math
 import os
+import time
 import uuid
 
 import rclpy
@@ -282,6 +283,8 @@ class FleetManager(Node):
         self._phase: dict[str, str] = {}
         heartbeat_period_s = self.declare_parameter('heartbeat_period_s', 0.2).value
         task_table_period_s = self.declare_parameter('task_table_period_s', 1.0).value
+        # 끝난 작업을 작업표에 싣는 시간 [s] (실제 시간, dispatcher.table_tasks). 0이면 모두 싣는다
+        self._table_finished_keep_s = self.declare_parameter('task_table_finished_keep_s', 0.0).value
         tick_s = self.declare_parameter('tick_s', 0.05).value
         self._epoch = next_epoch(self.declare_parameter('epoch_file', '').value)
         self._zones = ZoneManager(
@@ -719,7 +722,7 @@ class FleetManager(Node):
         self._table_seq += 1
         msg.records = [
             TaskRecord(task=t.payload, assignee_id=t.assignee, assignment_id=t.assignment_id, state=t.state)
-            for t in self._dispatcher.tasks.values()
+            for t in self._dispatcher.table_tasks(time.monotonic(), self._table_finished_keep_s)
         ]
         self._table_pub.publish(msg)
 

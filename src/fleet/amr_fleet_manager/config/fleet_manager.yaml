@@ -129,6 +129,9 @@ fleet_manager:
     heartbeat_period_s: 0.2
     # 작업표 방송 주기 (실제 시간, s)
     task_table_period_s: 1.0
+    # 끝난 작업을 작업표에 싣는 시간 (실제 시간, s). 0이면 끝난 작업도 끝까지 싣는다 (연구 1 조건). 길게 도는 운용은
+    # 끊김보다 넉넉한 값을 준다: 안 주면 작업표가 실행 길이만큼 커진다 (식당 설정 600)
+    task_table_finished_keep_s: 0.0
     traffic:
       # 구역 허가 유효 시간 (노드 시계, s). 로봇은 구역 안에서 이보다 짧은 주기로 다시 요청해 연장한다.
       # 구역 목록 파일(traffic.zones_file)은 launch 인자 zones_file로 받는다 (기본 config/zones.yaml)
