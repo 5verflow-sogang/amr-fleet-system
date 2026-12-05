@@ -196,10 +196,10 @@ WAIT = {f'amr_0{i + 1}': (6.9 + 1.1 * i, 5.2) for i in range(5)}
 SOUTH = -math.pi / 2
 
 
-def stand(det, robot, x, y, t0, t1, busy=False, goal=None, step=0.5):
+def stand(det, robot, x, y, t0, t1, busy=False, goal=None, step=0.5, yaw=None):
     t = t0
     while t <= t1 + 1e-9:
-        det.update(robot, t, x, y, SOUTH, busy, True, goal=goal)
+        det.update(robot, t, x, y, SOUTH if yaw is None else yaw, busy, True, goal=goal)
         t += step
 
 
@@ -298,3 +298,77 @@ def test_idle_robots_in_a_line_with_a_far_busy_robot_are_not_grouped():
     stand(det, 'amr_06', 6.9, 4.3, 0.0, 30.0, busy=True, goal=('task_1', 'move_to_dropoff'))   # wait_1 바로 앞에 막힘
     [o] = det.check(30.0, no_priority)
     assert o.group == ('amr_01', 'amr_06') and o.robot_id == 'amr_01'
+
+
+# ---- 마주 선 두 대 (12/5, 모듈 설명) ----
+FACE = StandoffConfig(radius_m=1.2, still_s=10.0, still_m=0.2, cooldown_s=20.0, facing_still_s=4.0)
+
+
+def test_facing_busy_pair_is_caught_at_facing_still_s_and_bystander_idle_is_not_chosen():
+    """12/5 맥 pick1: 매장 앞에서 마주 선 amr_01(동쪽)·amr_03(서쪽), amr_03 곁 1.1 m에 주차한 작업 없는 amr_02.
+    예전에는 10 s 뒤 묶음에 든 amr_02가 '작업 없는 로봇 먼저'로 비켰다 (길이 안 열림)."""
+    det = StandoffDetector(FACE)
+    feed(det, 'amr_02', 4.57, 3.79, yaw=math.pi / 2, busy=False, t1=5.0)
+    stand(det, 'amr_01', 3.7, 3.0, 0.0, 5.0, busy=True, goal=('t1', 'move_to_dropoff'), yaw=-0.3)
+    stand(det, 'amr_03', 4.65, 2.7, 0.0, 5.0, busy=True, goal=('t3', 'move_to_dropoff'), yaw=math.pi)
+    assert det.check(3.5, no_priority) == []            # 아직 facing_still_s(4 s) 전
+    [o] = det.check(5.0, no_priority)
+    assert o.group == ('amr_01', 'amr_03') and o.robot_id in ('amr_01', 'amr_03') and o.direction == BACK
+
+
+def test_facing_pair_found_late_in_a_group_still_excludes_bystander_idle():
+    """facing_still_s를 안 쓰는 설정(예전)에서도 묶음에 마주 선 두 대가 있으면 작업 없는 곁 로봇은 안 고른다."""
+    det = StandoffDetector(CFG)
+    feed(det, 'amr_02', 4.57, 3.79, yaw=math.pi / 2, busy=False)
+    stand(det, 'amr_01', 3.7, 3.0, 0.0, 30.0, busy=True, goal=('t1', 'move_to_dropoff'), yaw=-0.3)
+    stand(det, 'amr_03', 4.65, 2.7, 0.0, 30.0, busy=True, goal=('t3', 'move_to_dropoff'), yaw=math.pi)
+    [o] = det.check(30.0, no_priority)
+    assert o.group == ('amr_01', 'amr_02', 'amr_03') and o.robot_id in ('amr_01', 'amr_03')
+
+
+def test_busy_robots_one_behind_the_other_wait_full_still_s():
+    """앞 로봇을 따라 선 로봇(뒤 로봇만 상대를 앞에 둠)은 마주 선 게 아니다 - 앞 로봇이 다른 것을 기다리는 중일 수 있다."""
+    det = StandoffDetector(FACE)
+    stand(det, 'amr_01', 0.0, 0.0, 0.0, 5.0, busy=True, goal=('t1', 'move_to_dropoff'), yaw=0.0)
+    stand(det, 'amr_02', 0.8, 0.0, 0.0, 5.0, busy=True, goal=('t2', 'move_to_dropoff'), yaw=0.0)
+    assert det.check(5.0, no_priority) == []
+    stand(det, 'amr_01', 0.0, 0.0, 5.5, 10.5, busy=True, goal=('t1', 'move_to_dropoff'), yaw=0.0)
+    stand(det, 'amr_02', 0.8, 0.0, 5.5, 10.5, busy=True, goal=('t2', 'move_to_dropoff'), yaw=0.0)
+    assert len(det.check(10.5, no_priority)) == 1        # still_s(10 s)에는 예전처럼 잡는다
+
+
+def test_facing_pair_moving_slowly_is_not_still():
+    """서로 비켜 가며 조금씩 움직이는(4 s에 0.2 m 넘게) 두 대는 대치가 아니다."""
+    det = StandoffDetector(FACE)
+    t = 0.0
+    while t <= 6.0:
+        det.update('amr_01', t, 0.08 * t, 0.0, 0.0, True, goal=('t1', 'move_to_dropoff'))
+        det.update('amr_02', t, 1.0, 0.0, math.pi, True, goal=('t2', 'move_to_dropoff'))
+        t += 0.5
+    assert det.check(6.0, no_priority) == []
+
+
+def test_facing_pair_victim_rotates_and_cooldown_holds_after_yield():
+    """비킨 로봇이 돌아와 또 마주 서면 cooldown(20 s) 뒤에 다시 잡고, 이번에는 다른 로봇이 비킨다."""
+    det = StandoffDetector(FACE)
+    stand(det, 'amr_01', 0.0, 0.0, 0.0, 5.0, busy=True, goal=('t1', 'move_to_dropoff'), yaw=0.0)
+    stand(det, 'amr_02', 0.9, 0.0, 0.0, 5.0, busy=True, goal=('t2', 'move_to_dropoff'), yaw=math.pi)
+    [first] = det.check(5.0, no_priority)
+    stand(det, 'amr_01', 0.0, 0.0, 5.5, 24.0, busy=True, goal=('t1', 'move_to_dropoff'), yaw=0.0)
+    stand(det, 'amr_02', 0.9, 0.0, 5.5, 24.0, busy=True, goal=('t2', 'move_to_dropoff'), yaw=math.pi)
+    assert det.check(24.0, no_priority) == []            # cooldown 안
+    stand(det, 'amr_01', 0.0, 0.0, 24.5, 26.0, busy=True, goal=('t1', 'move_to_dropoff'), yaw=0.0)
+    stand(det, 'amr_02', 0.9, 0.0, 24.5, 26.0, busy=True, goal=('t2', 'move_to_dropoff'), yaw=math.pi)
+    [second] = det.check(26.0, no_priority)
+    assert {first.robot_id, second.robot_id} == {'amr_01', 'amr_02'}
+
+
+def test_order_reason_says_why_the_robot_was_chosen():
+    det = StandoffDetector(FACE)
+    stand(det, 'amr_01', 0.0, 0.0, 0.0, 5.0, busy=True, goal=('t1', 'move_to_dropoff'), yaw=0.0)
+    stand(det, 'amr_02', 0.9, 0.0, 0.0, 5.0, busy=True, goal=('t2', 'move_to_dropoff'), yaw=math.pi)
+    assert det.check(5.0, no_priority)[0].reason == 'facing'
+    det = StandoffDetector(CFG)
+    feed(det, 'amr_01', 0.0, 0.0, busy=False)
+    feed(det, 'amr_02', 0.6, 0.0, yaw=math.pi)
+    assert det.check(30.0, no_priority)[0].reason == 'idle'
