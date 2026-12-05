@@ -132,6 +132,8 @@ def battery_metrics(run_dir: Path) -> dict[str, float]:
     fleet.battery_min: 실행 중 가장 낮았던 배터리 / fleet.battery_depleted: 0 %에 닿은 로봇 수 (방전 정지) /
     fleet.charging_max: 동시에 충전(하러 가는 중 포함)한 로봇 수 최대 / fleet.serviceable_min: 서빙 가능한 로봇 수 최소
     (첫 RobotState를 다 받은 뒤부터). 상태는 로봇마다 마지막으로 받은 값으로 본다.
+    fleet.working_min: 서빙 가능하면서 정체(stalls.csv 구간) 중이 아닌 로봇 수 최소 (stalls.csv가 있을 때만).
+    serviceable_min은 갇혀 선 로봇도 서빙 가능으로 센다 (11/30 4시간 실행: 한 대가 24 m만 움직였는데 4).
     """
     rows = [r for r in _read_csv(run_dir / 'robot_states.csv') if r.get('battery')]
     if not rows:
@@ -143,6 +145,10 @@ def battery_metrics(run_dir: Path) -> dict[str, float]:
     robots = {r['robot'] for r in rows}
     latest: dict[str, dict] = {}
     charging_max, serviceable_min, overlap = 0, math.inf, 0
+    stalled: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for st in _read_csv(run_dir / 'stalls.csv'):
+        stalled[st['robot']].append((float(st['start_time']), float(st['end_time'])))
+    working_min = math.inf
     for r in sorted(rows, key=lambda r: float(r['time'])):
         latest[r['robot']] = r
         charging = {rid for rid, s in latest.items()
@@ -155,14 +161,90 @@ def battery_metrics(run_dir: Path) -> dict[str, float]:
                            and math.dist(xy, (float(s['x']), float(s['y']))) < CHARGER_OVERLAP_M
                            for rid, s in latest.items())
         if len(latest) == len(robots):
-            serviceable = sum(1 for rid, s in latest.items() if rid not in charging
-                              and not s['task_id'].startswith(SERVER_TASK_PREFIXES)
-                              and float(s['battery']) >= SERVICEABLE_MIN_PERCENT)
-            serviceable_min = min(serviceable_min, serviceable)
+            serviceable = {rid for rid, s in latest.items() if rid not in charging
+                           and not s['task_id'].startswith(SERVER_TASK_PREFIXES)
+                           and float(s['battery']) >= SERVICEABLE_MIN_PERCENT}
+            serviceable_min = min(serviceable_min, len(serviceable))
+            t = float(r['time'])
+            working_min = min(working_min, sum(1 for rid in serviceable
+                                               if not any(a <= t <= b for a, b in stalled[rid])))
     out['fleet.charging_max'] = charging_max
     out['fleet.charger_overlap'] = overlap
     if serviceable_min != math.inf:
         out['fleet.serviceable_min'] = serviceable_min
+        if (run_dir / 'stalls.csv').exists():
+            out['fleet.working_min'] = working_min
+    return out
+
+
+# 로봇 몸 (길이, 폭) [m] (amr_description properties.xacro). 시나리오 params.body로 고른다
+BODY_SIZE_M = {'serving': (0.565, 0.537)}
+BODY_SIZE_DEFAULT_M = (0.6, 0.4)
+# 정답 궤적 표본 간격 [s] (restaurant_soak loc_gt_interval_s)과, 이 시간 안에 다시 닿으면 같은 접촉으로 묶는 간격 [s]
+CONTACT_STEP_S = 0.1
+CONTACT_GAP_S = 0.5
+
+
+def _corners(x: float, y: float, yaw: float, half_l: float, half_w: float) -> list[tuple[float, float]]:
+    c, s = math.cos(yaw), math.sin(yaw)
+    return [(x + c * a - s * b, y + s * a + c * b)
+            for a, b in ((half_l, half_w), (half_l, -half_w), (-half_l, -half_w), (-half_l, half_w))]
+
+
+def _rects_overlap(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> bool:
+    """볼록 사각형 둘이 겹치나 (분리축). 변이 맞닿기만 한 것은 겹침이 아니다."""
+    for poly in (a, b):
+        for k in range(4):
+            nx, ny = poly[k][1] - poly[(k + 1) % 4][1], poly[(k + 1) % 4][0] - poly[k][0]
+            pa = [nx * px + ny * py for px, py in a]
+            pb = [nx * px + ny * py for px, py in b]
+            if max(pa) <= min(pb) or max(pb) <= min(pa):
+                return False
+    return True
+
+
+def contact_metrics(run_dir: Path, meta: dict) -> dict[str, float]:
+    """로봇별 정답 궤적(<로봇>/eval_amcl/trajectories/<로봇>_gt.tum, 시뮬레이션 시각) → 로봇끼리 몸이 겹친 접촉.
+
+    fleet.robot_contacts: 접촉 횟수 (CONTACT_GAP_S 안에 다시 닿으면 같은 접촉) / fleet.robot_contact_s: 닿아 있던 시간 합 /
+    fleet.robot_contact_s.max: 가장 긴 접촉. 몸은 params.body 크기의 사각형이다. 정답 위치라 위치추정 오차와 상관없다.
+    12/4 restaurant_soak 4시간: 작업 실패는 0인데 로봇끼리 277번 맞닿았다 (지표가 없어 요약에서는 안 보였다).
+    로봇이 2대 미만이면 아무것도 넣지 않는다.
+    """
+    length, width = BODY_SIZE_M.get((meta.get('params') or {}).get('body'), BODY_SIZE_DEFAULT_M)
+    half_l, half_w = length / 2, width / 2
+    reach = 2 * math.hypot(half_l, half_w)
+    tracks: dict[str, dict[int, tuple[float, float, float]]] = {}
+    for path in sorted(run_dir.glob('*/eval_amcl/trajectories/*_gt.tum')):
+        track = {}
+        for line in path.read_text(encoding='utf-8').splitlines():
+            f = line.split()
+            if len(f) == 8:
+                yaw = 2 * math.atan2(float(f[6]), float(f[7]))
+                track[round(float(f[0]) / CONTACT_STEP_S)] = (float(f[1]), float(f[2]), yaw)
+        tracks[path.parts[-4]] = track
+    if len(tracks) < 2:
+        return {}
+    durations = []
+    names = sorted(tracks)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            start = last = None
+            for k in sorted(tracks[a].keys() & tracks[b].keys()):
+                (ax, ay, ath), (bx, by, bth) = tracks[a][k], tracks[b][k]
+                if math.hypot(ax - bx, ay - by) >= reach or not _rects_overlap(
+                        _corners(ax, ay, ath, half_l, half_w), _corners(bx, by, bth, half_l, half_w)):
+                    continue
+                if last is not None and (k - last) * CONTACT_STEP_S > CONTACT_GAP_S:
+                    durations.append((last - start + 1) * CONTACT_STEP_S)
+                    start = None
+                start = k if start is None else start
+                last = k
+            if last is not None:
+                durations.append((last - start + 1) * CONTACT_STEP_S)
+    out = {'fleet.robot_contacts': len(durations), 'fleet.robot_contact_s': sum(durations)}
+    if durations:
+        out['fleet.robot_contact_s.max'] = max(durations)
     return out
 
 
@@ -552,7 +634,7 @@ def run_metrics(run_dir: Path) -> dict[str, float]:
     out = {**localization_metrics(run_dir), **fleet, **nav_metrics(run_dir),
            **kidnap_metrics(run_dir), **nav_kpi_metrics(run_dir), **cpu_metrics(run_dir),
            **avoidance_metrics(run_dir), **tracking_metrics(run_dir), **detection_metrics(run_dir),
-           **i12_metrics(meta, fleet)}
+           **i12_metrics(meta, fleet), **contact_metrics(run_dir, meta)}
     rtf = meta.get('real_time_factor')
     if isinstance(rtf, (int, float)):
         out['run.real_time_factor'] = float(rtf)

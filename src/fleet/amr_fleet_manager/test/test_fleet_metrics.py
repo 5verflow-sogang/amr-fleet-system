@@ -10,7 +10,8 @@ from amr_fleet_manager.fleet_metrics import SimClock
 from amr_fleet_manager.fleet_metrics import (robot_ids, FLEET_LATENCY_HEADER, RECOVERY_HEADER, RESPONSE_TIME_HEADER,
                                              ROBOT_STATES_HEADER, STALLS_HEADER, TASK_OUTCOMES_HEADER, ZONE_WAITS_HEADER,
                                              Cutoff, Record, convert, fleet_latency, observation_start, read_kill_events,
-                                             recovery, response_time, robot_states, stalls, task_outcomes, zone_waits)
+                                             recovery, response_time, robot_states, slim_record, stalls, task_outcomes,
+                                             zone_waits)
 
 
 def stamp(sec, nanosec=0):
@@ -541,3 +542,43 @@ def test_standoffs_rows_from_standoff_grants():
     rows = [dict(zip(STANDOFFS_HEADER, r)) for r in standoffs(records)]
     assert [(r['robot'], r['direction'], r['yield_to']) for r in rows] == [
         ('amr_02', 'back', 'amr_01'), ('amr_04', 'forward', 'amr_05')]
+
+
+def test_states_clock_gives_sim_durations_and_stalls_without_odom(tmp_path):
+    """odom을 녹화하지 않는 긴 실행(restaurant_soak): RobotState로 시뮬레이션 시계를 만들고 정체도 낸다 (--states-clock)."""
+    records = [rec('/fleet/task_status', 0.5, status('t1', 'amr_01', IN_PROGRESS, phase='move_to_pickup'))]
+    for t in range(0, 401):         # 실제 400 s = 시뮬레이션 200 s (RTF 0.5), 그동안 제자리
+        msg = robot_state('amr_01', 1.0, 1.0, mode=1, task_id='t1', battery=80.0)
+        msg.header = NS(stamp=stamp(t // 2, (t % 2) * 500_000_000))
+        records.append(rec('/fleet/robot_states', float(t), msg))
+    assert not SimClock(records).active                      # 기본은 그대로 실제 시간 (가짜 로봇)
+    clock = SimClock(records, from_states=True)
+    assert clock.rtf == pytest.approx(0.5) and clock.span(0.0, 100.0) == pytest.approx(50.0)
+    convert(records, tmp_path, delay_ms=0.0)
+    assert not (tmp_path / 'stalls.csv').exists()
+    convert(records, tmp_path, delay_ms=0.0, states_clock=True)
+    with (tmp_path / 'stalls.csv').open(encoding='utf-8') as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 1 and float(rows[0]['duration_s']) == pytest.approx(199.5, abs=1.0)
+    assert json.loads((tmp_path / 'meta.json').read_text(encoding='utf-8'))['fleet_clock']['durations'] == 'sim'
+
+
+def test_slim_record_keeps_task_table_pairing_without_the_bytes():
+    """작업표는 digest와 epoch:seq만 남긴다 (12/4 4시간 실행: 작업표 16.5 GB를 다 올리다 지표 계산이 죽었다)."""
+    big = b'x' * 100_000
+    calls = []
+
+    def table():
+        calls.append(1)
+        return NS(epoch=1, seq=7, records=[object()] * 600)
+
+    original = slim_record('/fleet/task_table', 1.0, big, table)
+    relayed = slim_record('/amr_01/fleet/task_table', 1.1, big, table)
+    assert len(original.data) == 16 and original.data == relayed.data
+    assert original.msg.records == [] and relayed.msg is None and len(calls) == 1      # 중계본은 풀지 않는다
+    rows = fleet_latency([original, relayed], CUTOFF, robots=['amr_01'])
+    row = dict(zip(FLEET_LATENCY_HEADER, rows[0]))
+    assert (row['topic'], row['key'], row['delivered']) == ('task_table', '1:7', '1')
+    # 다른 토픽은 그대로
+    hb = slim_record('/fleet/heartbeat', 1.0, b'abc', lambda: heartbeat(1))
+    assert hb.data == b'abc' and hb.msg.seq == 1
