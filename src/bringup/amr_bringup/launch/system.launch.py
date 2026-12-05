@@ -102,7 +102,7 @@ def _system(context):
         congestion_filter=arg('congestion_filter'), nav2_composition=flag('nav2_composition'),
         payload_mass=arg('payload_mass'), seed=seed, map=arg('map'), loc_map=arg('loc_map'), map_origin_in_world=arg('map_origin_in_world'),
         use_imu=arg('use_imu'),
-        zones_file=arg('zones_file'), body=arg('body'), bt_params_file=arg('bt_params_file'),
+        zones_file=arg('zones_file'), body=arg('body'), look=arg('look'), bt_params_file=arg('bt_params_file'),
         zone_stop_margin_m=arg('zone_stop_margin_m'),
         estop_button=(flag('gui') if arg('estop_button').lower() == 'auto' else flag('estop_button')))
     opt.validate([r.name for r in robots])
@@ -249,6 +249,7 @@ def generate_launch_description():
         ('spawn_interval_s', '3.0', '로봇 스폰 시차 (실제 시간, s)'),
         ('payload_mass', '0.0', '모든 로봇의 적재물 질량 [kg] (연구 2 Gazebo 평가)'),
         ('body', 'amr', '몸체: amr(물류 0.6 x 0.4 m) 또는 serving(식당 0.565 x 0.537 m). 스폰 몸체와 Nav2 footprint(nav2_profile)가 같이 바뀐다'),
+        ('look', 'classic', '로봇 겉모습(시각만): classic(지금 모양) 또는 realistic(serving을 실제 서빙 로봇처럼). 충돌체·센서는 같다'),
         ('seed', '0', '실행 seed. 엔코더 노이즈·동적 장애물·손실 난수에 쓴다. 하네스는 1부터 준다'),
         # 위치추정 (localization은 choices가 있어 아래에서 따로 선언한다)
         ('map', default_map, '지도 yaml'),

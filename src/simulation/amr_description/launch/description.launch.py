@@ -30,6 +30,7 @@ def generate_launch_description():
             ' max_linear_acceleration:=', LaunchConfiguration('max_linear_acceleration'),
             ' label_camera:=', LaunchConfiguration('label_camera'),
             ' body:=', LaunchConfiguration('body'),
+            ' look:=', LaunchConfiguration('look'),
         ]),
         value_type=str)
 
@@ -55,6 +56,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'body', default_value='amr',
             description='몸체 종류. amr(기본) 또는 serving(트레이 타워, 식당 월드)'),
+        DeclareLaunchArgument(
+            'look', default_value='classic',
+            description='겉모습(시각만): classic(지금 모양) 또는 realistic(serving을 실제 서빙 로봇처럼, serving_look.xacro)'),
         DeclareLaunchArgument(
             'use_sim_time', default_value='true',
             description='Gazebo /clock 사용 여부'),

@@ -90,6 +90,8 @@ class Options:
     # RViz E-Stop 버튼 노드 (로봇마다 프로세스 하나 = DDS 참가자 하나). 화면 없는 실행에서는 끈다 (설계 L, 5대 참가자 약 111/112)
     estop_button: bool = True
     body: str = 'amr'
+    # 겉모습 (시각만, amr_description look:=). classic = 지금 모양
+    look: str = 'classic'
     # amr_bt.yaml 위에 얹을 파일 (배터리 실험). 비우면 없음
     bt_params_file: str = ''
 
@@ -111,6 +113,8 @@ class Options:
                 raise RuntimeError(f'enable_camera에 없는 로봇: {", ".join(unknown)} (로봇: {", ".join(robot_names)})')
         if self.body not in NAV2_PROFILE:
             raise RuntimeError(f'body는 {", ".join(NAV2_PROFILE)} 중 하나: {self.body!r}')
+        if self.look not in ('classic', 'realistic'):
+            raise RuntimeError(f'look은 classic 또는 realistic: {self.look!r}')
         if self.localization not in LOCALIZATION_MODES:
             raise RuntimeError(f'localization은 {", ".join(LOCALIZATION_MODES)} 중 하나: {self.localization!r}')
         if self.nav2 and self.localization == 'off':
@@ -148,7 +152,7 @@ def robot_stack(opt: Options, index: int, name: str, pose, map_pose) -> List[Inc
             # DiffDrive TF는 끈다 (docs/api.md 2-1절). off일 때만 DiffDrive가 낸다
             publish_odom_tf='true' if opt.localization == 'off' else 'false',
             enable_camera=str(opt.has_camera(name)).lower(), payload_mass=opt.payload_mass, body=opt.body,
-            use_sim_time='true')),
+            look=opt.look, use_sim_time='true')),
         Include('amr_odometry', 'odometry.launch.py', dict(
             namespace=name, encoder_seed=encoder_seed(opt.seed, index), use_sim_time='true')),
         Include('amr_odometry', 'sensor_filters.launch.py', dict(namespace=name, use_sim_time='true')),

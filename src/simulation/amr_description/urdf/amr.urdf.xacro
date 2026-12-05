@@ -34,6 +34,9 @@
   <!-- 몸체 종류. amr: 기본 물류 AMR (0.3 m 높이). serving: 트레이 타워를 얹은 서빙 로봇 (약 1.16 m, 식당 월드).
        serving이면 카메라가 타워 머리로 올라간다 (serving.xacro) -->
   <xacro:arg name="body" default="amr"/>
+  <!-- 겉모습 (시각 요소만, 충돌체·질량·센서 자리는 그대로). classic: 지금 모양(기본). realistic: body:=serving일 때
+       실제 서빙 로봇에 가깝게 (둥근 흰 몸·범퍼, 앞 탑과 앞 화면, 얼굴 머리; serving_look.xacro). amr 몸체에서는 classic과 같다 -->
+  <xacro:arg name="look" default="classic"/>
 
   <xacro:property name="namespace" value="$(arg namespace)"/>
   <xacro:property name="payload_mass" value="$(arg payload_mass)"/>
@@ -41,6 +44,8 @@
   <xacro:property name="enable_camera" value="$(arg enable_camera)"/>
   <xacro:property name="label_camera" value="$(arg label_camera)"/>
   <xacro:property name="body" value="$(arg body)"/>
+  <xacro:property name="look" value="$(arg look)"/>
+  <xacro:property name="realistic_look" value="${look == 'realistic' and body == 'serving'}"/>
   <xacro:property name="prefix" value="${namespace + '/' if namespace else ''}"/>
   <xacro:property name="topic_ns" value="${'/' + namespace if namespace else ''}"/>
 
@@ -48,6 +53,9 @@
   <xacro:include filename="$(find amr_description)/urdf/base.xacro"/>
   <xacro:include filename="$(find amr_description)/urdf/wheels.xacro"/>
   <xacro:include filename="$(find amr_description)/urdf/sensors.xacro"/>
+  <xacro:if value="${realistic_look}">
+    <xacro:include filename="$(find amr_description)/urdf/serving_look.xacro"/>
+  </xacro:if>
   <xacro:if value="${body == 'serving'}">
     <xacro:include filename="$(find amr_description)/urdf/serving.xacro"/>
   </xacro:if>
