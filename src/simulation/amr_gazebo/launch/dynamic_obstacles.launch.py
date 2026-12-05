@@ -103,8 +103,8 @@ def _obstacles(context):
                 'handoff_stations_file': LaunchConfiguration('handoff_stations_file').perform(context),
                 # realism handoff(가까이서 찍는 시연 판)에서만: 앉은 손님이 의자 위에서 몸을 돌리거나 앉은 채 미끄러지지 않는다
                 'seated_still': bool(LaunchConfiguration('handoff_stations_file').perform(context)),
-                # 같은 시연 판에서만: 걷는 손님끼리 되돌아서지 않고 비켜 걷는다 (obstacle_motion peer_steer)
-                'peer_steer': bool(LaunchConfiguration('handoff_stations_file').perform(context)),
+                # 같은 시연 판에서만: 사람처럼 걷기 (손님끼리 비켜 걷기·로봇 앞 서기 여유 간격, dynamic_obstacles_node)
+                'natural_walk': bool(LaunchConfiguration('handoff_stations_file').perform(context)),
                 'handoff_robots': [r.strip() for r in LaunchConfiguration('handoff_robots').perform(context).split(',')
                                    if r.strip()] or [''],
                 'use_sim_time': use_sim_time,
