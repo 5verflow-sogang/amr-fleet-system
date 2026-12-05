@@ -56,7 +56,7 @@ processes:
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
-      guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_yield:="{guest_yield}"
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
@@ -79,7 +79,7 @@ processes:
     # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
     cmd: >-
       ros2 bag record -o {run_dir}/rosbag
-      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason))$'
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|odom|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason))$'
     settle_s: 3
   - name: task_generator
     cmd: >-
