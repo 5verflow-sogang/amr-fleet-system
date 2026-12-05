@@ -109,14 +109,14 @@ def test_backoff_is_off_when_the_exception_manager_is_off():
 
 # ---- 2. 로봇 프로그램(amr_bt) 재시작 ----
 
-def _loaded_then_restart(d, restart_at=3.0):
+def _loaded_then_restart(d, restart_at=3.0, phases=('move_to_pickup', 'docking', 'loading', 'move_to_dropoff')):
     d.update_robot(robot('amr_01'), '', 0.0)
     d.update_robot(robot('amr_02', (1.0, 0.0)), '', 0.0)
     d.add_task(task('t1'))
     [c] = d.assign(0.0)[0]
     assert c.robot_id == 'amr_01'
     d.on_ack('amr_01', c.assignment_id, True, now=0.5)
-    for p in ('move_to_pickup', 'docking', 'loading', 'move_to_dropoff'):
+    for p in phases:
         d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase=p)
     d.update_robot(robot('amr_01', (30.0, 30.0), mode=1), 't1', 2.0)
     # BT가 죽었다 다시 떴다: 상태는 끊김 없이 오지만 작업 없음
@@ -140,6 +140,31 @@ def test_restarted_robot_program_gets_its_loaded_delivery_back_marked_loaded():
     assert d.assignment_loaded('t1', 'amr_01')
     assert not d.assignment_loaded('t1', 'amr_02')
     assert d.take_lost_cargo() == []
+
+
+def test_restart_while_still_loading_keeps_the_robot_but_does_not_claim_loaded():
+    # 12/5 새 눈 검토(셋 다): 사람 신호를 기다리는 싣기(handoff_confirm) 중에 BT가 죽으면 아직 빈 쟁반이다.
+    # 서버가 '이미 실음'을 보내면 빈 채 테이블로 가서 완료로 센다. 같은 로봇에게 싣기부터 다시 시킨다 (매장 앞에 있다)
+    d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, orphan_timeout_s=15.0))
+    now = _loaded_then_restart(d, phases=('move_to_pickup', 'docking', 'loading'))
+    assert d.reclaim_orphans(now) == [('t1', 'amr_01')]
+    t1 = d.tasks['t1']
+    assert t1.retry_robot == 'amr_01'          # 다른 로봇에게 안 간다 (음식 두 번 막기)
+    assert not t1.departed
+    assert not d.assignment_loaded('t1', 'amr_01')
+
+
+def test_failure_before_departure_is_not_sent_as_loaded():
+    # 예외 관리를 끈 같은 로봇 재시도도: 서버 장부는 loading부터 '실음'이지만 메시지는 떠난 뒤에만 켠다
+    d = Dispatcher(DispatcherConfig(retry_loaded_on_same_robot=True))
+    d.update_robot(robot('amr_01'), '', 0.0)
+    d.add_task(task('t1'))
+    [c] = d.assign(0.0)[0]
+    d.on_ack('amr_01', c.assignment_id, True, now=0.5)
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=1.0, phase='loading')
+    assert d.tasks['t1'].loaded and not d.tasks['t1'].departed
+    d.on_status('t1', 'amr_01', STATE_IN_PROGRESS, now=2.0, phase='move_to_dropoff')
+    assert d.tasks['t1'].departed
 
 
 def test_orphan_keeps_old_behavior_when_the_exception_manager_is_off():

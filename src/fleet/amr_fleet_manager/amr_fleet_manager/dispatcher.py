@@ -40,6 +40,8 @@ TYPE_RETURN = 2
 CHARGE_PRIORITY = 200
 # 짐을 실은 뒤의 단계 (TaskStatus.phase, 픽업이 있는 작업에서). 도킹은 픽업·하역 양쪽에 있어 넣지 않는다
 LOADED_PHASES = ('loading', 'move_to_dropoff', 'unloading')
+# 싣기를 끝내고 떠난 단계 (TaskEntry.departed)
+DEPARTED_PHASES = ('move_to_dropoff', 'unloading')
 # 수시 충전 취소 이유 (ChargeSession.cancel_reason)
 CANCEL_DEMAND = 'demand'                # 업무 수요 (실제 대기 작업 또는 예측 부족)
 CANCEL_REQUIRED_SLOT = 'required_slot'  # 필수 충전 로봇에게 충전기를 비켜 준다
@@ -267,6 +269,10 @@ class TaskEntry:
     interrupts: int = 0
     # 맡은 로봇이 짐을 실었는지 (loading 이후 단계를 보고한 적이 있다). 일반 배정으로 새 로봇에게 가면 지운다
     loaded: bool = False
+    # 싣기를 끝내고 떠났는지 (move_to_dropoff·unloading을 보고한 적이 있다). loaded는 loading 시작에 켜지지만, 사람 신호를
+    # 기다리는 싣기(handoff_confirm)는 신호 전엔 아직 빈 쟁반이다. 로봇에게 '이미 실음'(TaskAssignment.loaded)을 알릴 때는
+    # 이것만 믿는다: 아니면 싣기 중 BT가 다시 뜬 로봇이 빈 채 테이블로 가서 완료로 셌다 (12/5 새 눈 검토 둘 다 지적)
+    departed: bool = False
     # 짐을 실은 뒤 실패해 이 로봇에게만 다시 낼 작업 (retry_loaded_on_same_robot). 큐의 일반 배정에서 뺀다
     retry_robot: str = ''
     # 예외 관리(exception_manager): 짐을 실은 채 실패해 retry_robot에게 붙잡아 둔 작업. 로봇이 움직이기 전에는 다시 보내지 않는다
@@ -613,6 +619,8 @@ class Dispatcher:
             task.phase = phase
             if task.info.pickup_xy is not None and phase in LOADED_PHASES:
                 task.loaded = True
+            if task.info.pickup_xy is not None and phase in DEPARTED_PHASES:
+                task.departed = True
             session = self.sessions.get(task_id)
             if (state == STATE_IN_PROGRESS and phase == PHASE_CHARGING and session is not None
                     and session.charging_started_at is None):
@@ -874,6 +882,7 @@ class Dispatcher:
             task.assigned_at = now
             task.phase = ''
             task.loaded = False
+            task.departed = False
             robot = self.robots[robot_id]
             robot.task_id = info.task_id
             robot.load += 1
@@ -1732,6 +1741,7 @@ class Dispatcher:
             task = self.tasks.get(task_id)
             carried = (task is not None and task.loaded and not task.for_robot and self.config.exception_manager
                        and self.config.retry_loaded_on_same_robot)
+            departed = task is not None and task.departed
             self._release(task_id, robot_id)
             if task is not None:
                 task.reclaims += 1
@@ -1742,7 +1752,10 @@ class Dispatcher:
                     # 로봇 프로그램만 다시 떴다: 음식은 아직 그 로봇 위에 있다. 다른 로봇에게 주면 음식이 두 번 나간다(12/5).
                     # 그 로봇에게 다시 내고(_assign_loaded_retries) 할당에 '이미 실음'(TaskAssignment.loaded)을 실어 픽업을 건너뛰게 한다.
                     # 예외 관리를 켠 현장(식당)만: 끈 현장은 예전처럼 큐로 (다른 현장 동작을 바꾸지 않는다)
+                    # 싣기 중(아직 떠나기 전)이었으면 departed가 거짓이라 '이미 실음'을 안 실어 그 매장에서 싣기부터 다시 한다
+                    # (로봇은 매장 앞에 있다: 직원이 다시 건네면 되고, 다른 로봇이 새로 싣지 않아 음식이 두 번 안 나간다)
                     task.loaded = True
+                    task.departed = departed
                     task.retry_robot = robot_id
                     task.orphan_loaded += 1
             self._orphan_since.pop(robot_id, None)
@@ -1792,8 +1805,8 @@ class Dispatcher:
     def assignment_loaded(self, task_id: str, robot_id: str) -> bool:
         """이 할당에 '이미 실음'(TaskAssignment.loaded)을 실을지: 서버 장부상 그 로봇이 이 배송의 짐을 실었다."""
         task = self.tasks.get(task_id)
-        return (task is not None and not task.for_robot and task.loaded and task.retry_robot == robot_id
-                and task.info.pickup_xy is not None)
+        return (task is not None and not task.for_robot and task.loaded and task.departed
+                and task.retry_robot == robot_id and task.info.pickup_xy is not None)
 
     def pending_ids(self) -> set[int]:
         """Ack를 기다리는 assignment_id."""
@@ -2086,6 +2099,7 @@ class Dispatcher:
                 t.error_s, t.error_seen = 0.0, None
                 t.retry_robot = ''
                 t.loaded = False
+                t.departed = False
                 t.held = False
                 continue
             if t.held or not self._free(robot, now) or t.retry_robot in reserved:
@@ -2185,6 +2199,7 @@ class Dispatcher:
             # 그 로봇이 거절했거나 죽었다: 실은 짐에 기대지 않고 큐로 (다른 로봇이 픽업부터 한다)
             task.retry_robot = ''
             task.loaded = False
+            task.departed = False
         robot = self.robots.get(robot_id)
         if robot is not None and robot.task_id == task_id:
             robot.task_id = ''
