@@ -290,3 +290,20 @@ def test_receiving_guest_turns_only_while_standing():
         end = yaw - math.atan2(f[1] - seat[1], f[0] - seat[0])
         end = math.atan2(math.sin(end), math.cos(end))
         assert abs(math.degrees(end)) < 3.0, (name, math.degrees(end))   # 앉은 뒤 식탁 축을 본다 (다시 돌지 않음)
+
+
+def test_receiving_guest_keeps_off_robot_that_stopped_toward_chair():
+    # 12/5 총괄 안전 검토: 로봇이 Nav2 도착 허용(0.25 m)만큼 의자 쪽으로 어긋나 서도, 한 걸음 나온 손님 몸 가운데는
+    # 실제 로봇 가운데에서 STEP_KEEP_M(로봇 반길이 0.28 + 몸 0.25 + 여유) 밖, 손은 실제 로봇 쪽을 본다
+    import math
+    for gid in ('routine_01', 'routine_02'):
+        seat = GUESTS[gid][:2]
+        d = math.hypot(seat[0] - T04[0], seat[1] - T04[1])
+        robot = (T04[0] + (seat[0] - T04[0]) / d * 0.25, T04[1] + (seat[1] - T04[1]) / d * 0.25)
+        s = hs.Story(STATIONS)
+        h, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 100.0, robot, {gid: GUESTS[gid]})
+        assert h.guest == gid and h.robot_xy == robot
+        for el in (hs.GUEST['step_out'][1], 3.0, hs.GUEST['undip']):
+            goal, face, _ = s.guest_plan(gid, h.start() + el)
+            assert face == robot
+            assert math.hypot(goal[0] - robot[0], goal[1] - robot[1]) >= hs.STEP_KEEP_M - 1e-9, (gid, el)

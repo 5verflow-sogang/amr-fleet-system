@@ -121,6 +121,7 @@ class Handoff:
     t0: float
     guest: Optional[str] = None       # 손님 동작이면 그 손님 id (없으면 아무도 안 받음)
     seat: Tuple[float, float] = (0.0, 0.0)   # 그 손님이 앉아 있던 자리
+    robot_xy: Optional[Tuple[float, float]] = None   # 단계 시작 때 실제 로봇 자리 (Nav2 도착 허용만큼 정차 자리와 어긋남)
     done_sent: bool = False
     late: Optional[float] = None      # 늦게 와 앉은 손님: 이 시각에 대본을 시작한다 (늦음 없음)
     forced_at: Optional[float] = None  # 안전망: 이 시각에 직원이 대신 받은 것으로 냄 (SAFETY_S)
@@ -231,7 +232,8 @@ class Story:
         note = ''
         if robot_xy is None:
             robot_xy = self.stations[station][:2]
-        elif math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]) > STATION_R:
+        h.robot_xy = (float(robot_xy[0]), float(robot_xy[1]))
+        if math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]) > STATION_R:
             note = (f'{robot} {phase} @ {station}: 정차 자리에서 '
                     f'{math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]):.2f} m 벗어나 섰다 — 그래도 주고받는다')
         if not by_staff(kind):
@@ -267,7 +269,7 @@ class Story:
             if h.done_sent or h.forced_at is not None:
                 continue
             if h.guest is None and h.kind in ('table_unload', 'table_load') and t - h.t0 < SAFETY_S:
-                gid, seat = self._receiver(h.station, self.stations[h.station][:2], guests)
+                gid, seat = self._receiver(h.station, h.robot_xy or self.stations[h.station][:2], guests)
                 if gid is not None:
                     h.guest, h.seat, h.late = gid, seat, t
                     notes.append(f'{robot} 늦은 받는 손님 {gid} (대기 {t - h.t0:.1f} s) @ {h.station} {h.phase}')
@@ -299,7 +301,9 @@ class Story:
             el = t - h.start()
             if t < h.t0 or el >= GUEST['end']:
                 return None
-            sx, sy, _ = self.stations[h.station]
+            # 한 걸음·바라보기는 실제 로봇 자리 기준 (12/5 총괄 안전 검토: 정차 자리 점으로 재면 로봇이 의자 쪽으로
+            # 0.1 m 넘게 어긋나 섰을 때 손님 몸(구 0.25)이 로봇 앞면·쟁반에 닿을 수 있다 — 직원은 이미 실제 자리를 따름)
+            sx, sy = h.robot_xy if h.robot_xy is not None else self.stations[h.station][:2]
             seat = h.seat
             d = math.hypot(sx - seat[0], sy - seat[1]) or 1.0
             step = max(0.0, min(STEP_M, d - STEP_KEEP_M))
