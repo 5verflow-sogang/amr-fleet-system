@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -148,6 +149,40 @@ inline bool seat_of(double x, double y, const std::vector<std::pair<double, doub
 inline double ease_to(double cur, double goal, double dt, double tau)
 {
   return cur + (goal - cur) * std::min(1.0, dt / tau);
+}
+
+
+// 손님 이름 해시 (FNV-1a 64). std::hash는 컴파일러마다 달라 판 밖(파이썬 관문)에서 같은 박자·동작을 다시 셀 수 없다
+inline std::uint64_t fnv1a(const std::string & s)
+{
+  std::uint64_t h = 1469598103934665603ULL;
+  for (unsigned char c : s) {h = (h ^ c) * 1099511628211ULL;}
+  return h;
+}
+
+// lively 앉은 손님 (seated_still 판만, 12/5): 앉음 고리 "sit"을 손님마다 바꿔 보인다. 고리 한 바퀴(12 s)마다 새로 고른다.
+//   대화(일행이 옆·건너편에 앉아 있을 때만 35 %) — 일행 방향이 몸 앞 50° 안이면 talk_f(건너편), 왼쪽(+)이면 talk_l, 오른쪽이면 talk_r
+//   나머지는 먹기 70 % · 쉬기 30 %.  h: 손님·바퀴마다 다른 해시, mate_bearing: 일행 방향 − 몸 방향 [rad]
+// 모든 sit_<kind> 고리는 t = 0 자세가 같아(guest_actor_pose.sit_act) 바퀴 경계에서 바꿔도 끊기지 않는다.
+inline std::string pick_sit_kind(std::size_t h, bool has_mate, double mate_bearing)
+{
+  const double u = static_cast<double>(h % 1000) / 1000.0;
+  if (has_mate && u < 0.35) {
+    if (std::abs(mate_bearing) < 0.87) {return "talk_f";}
+    return mate_bearing > 0.0 ? "talk_l" : "talk_r";
+  }
+  const double v = has_mate ? (u - 0.35) / 0.65 : u;
+  return v < 0.7 ? "eat" : "rest";
+}
+
+// Gazebo에 트는 애니메이션 이름: lively면 앉음 고리는 sit_<kind>, 앉기·일어서기는 팔을 식탁 위로 가져가는 _t 판
+inline std::string shown_name(const std::string & anim, bool lively, const std::string & kind)
+{
+  if (!lively) {return anim;}
+  if (anim == "sit") {return "sit_" + kind;}
+  if (anim == "sit_down") {return "sit_down_t";}
+  if (anim == "stand_up") {return "stand_up_t";}
+  return anim;
 }
 
 }  // namespace actor_anim

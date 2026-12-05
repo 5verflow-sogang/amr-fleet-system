@@ -10,6 +10,8 @@
 // actor SDF 안에 넣는다 (dynamic_obstacles.launch.py guest_look:=actor가 손님마다 띄운다):
 //   <plugin filename="amr_guest_actor" name="amr_gazebo::GuestActor"><target>routine_01</target></plugin>
 // 애니메이션 이름은 actor SDF의 <animation name="walk|idle|sit|sit_down|stand_up|reach|reach_in|reach_out">와 같아야 한다 (models/guest_actor).
+// <lively>true</lively>(seated_still 판만)면 앉음을 sit_eat·sit_talk_l·sit_talk_r·sit_talk_f·sit_rest 중 손님·바퀴마다 고르고,
+// 앉기·일어서기는 sit_down_t·stand_up_t를 튼다 (actor_anim::pick_sit_kind·shown_name, guest_actor_sdf가 애니메이션을 더 넣는다).
 
 #include <algorithm>
 #include <chrono>
@@ -56,10 +58,11 @@ public:
     // 손님마다 다른 위상 (서기·앉기 고리가 모두 같은 박자로 움직이지 않게)
     st_.t = static_cast<double>(std::hash<std::string>{}(target_) % 12000) / 1000.0;
     // lively(seated_still 판만): 손님마다 고리 동작 박자 0.85~1.15배, 처음 앉을 때 위상도 손님마다 (actor_anim::State)
-    if (_sdf->Get<bool>("lively", false).first) {
-      const std::size_t h = std::hash<std::string>{}(target_ + "/rate");
-      st_.rate = 0.85 + 0.30 * static_cast<double>(h % 1000) / 999.0;
-      st_.phase = st_.t;
+    lively_ = _sdf->Get<bool>("lively", false).first;
+    if (lively_) {
+      // 해시는 actor_anim::fnv1a (관문 앉은손님_박자.py가 같은 값을 다시 센다)
+      st_.rate = 0.85 + 0.30 * static_cast<double>(actor_anim::fnv1a(target_ + "/rate") % 1000) / 999.0;
+      st_.phase = static_cast<double>(actor_anim::fnv1a(target_ + "/phase") % 12000) / 1000.0;
     }
     st_.anim = "idle";
     if (!_ecm.Component<ig::components::AnimationName>(actor_))
@@ -133,9 +136,37 @@ public:
     const std::string want = actor_anim::want_of(p.Pos().Z(), moving_, seatedZ_, reachZ_);
     actor_anim::step(st_, want, moving_, dt, dist, cadenceGain_ / walkAnimSpeed_, transitionS_, settleS_);
 
+    if (lively_ && st_.anim == "sit") {
+      // 고리 한 바퀴마다 앉은 동작을 새로 고른다 (먹기·대화·쉬기, actor_anim::pick_sit_kind). 일행 = 1 m 안 앉은 손님 몸
+      const long cyc = static_cast<long>(std::floor(st_.t / SIT_LOOP_S));
+      if (cyc != sitCycle_) {
+        sitCycle_ = cyc;
+        double best = 1.0, bearing = 0.0;
+        bool mate = false;
+        _ecm.Each<ig::components::Model, ig::components::Pose>(
+          [&](const ig::Entity & e, const ig::components::Model *, const ig::components::Pose * q) -> bool {
+            const auto & o = q->Data().Pos();
+            if (e == body_ || o.Z() >= seatedZ_ || o.Z() <= reachZ_)
+              return true;
+            const double d = std::hypot(o.X() - p.Pos().X(), o.Y() - p.Pos().Y());
+            if (d > 0.3 && d < best) {
+              best = d;
+              mate = true;
+              const double a = std::atan2(o.Y() - p.Pos().Y(), o.X() - p.Pos().X()) - p.Rot().Yaw();
+              bearing = std::atan2(std::sin(a), std::cos(a));
+            }
+            return true;
+          });
+        sitKind_ = actor_anim::pick_sit_kind(
+          static_cast<std::size_t>(actor_anim::fnv1a(target_ + "/" + std::to_string(cyc))), mate, bearing);
+      }
+    } else if (st_.anim != "sit") {
+      sitCycle_ = -1000000;
+    }
+    const std::string shown = actor_anim::shown_name(st_.anim, lively_, sitKind_);
     auto nameComp = _ecm.Component<ig::components::AnimationName>(actor_);
-    if (nameComp && nameComp->Data() != st_.anim) {
-      *nameComp = ig::components::AnimationName(st_.anim);
+    if (nameComp && nameComp->Data() != shown) {
+      *nameComp = ig::components::AnimationName(shown);
       _ecm.SetChanged(actor_, ig::components::AnimationName::typeId, ig::ComponentState::OneTimeChange);
     }
     auto timeComp = _ecm.Component<ig::components::AnimationTime>(actor_);
@@ -189,6 +220,10 @@ private:
   double settleS_{0.2};      // 몸 높이로 정하는 동작(앉기·손 뻗기) 고르기 시간 (actor_anim::settle)
   double roll_{0.0};
   std::vector<std::pair<double, double>> chairs_;
+  bool lively_{false};
+  std::string sitKind_{"eat"};
+  long sitCycle_{-1000000};
+  static constexpr double SIT_LOOP_S{12.0};   // gen_guest_actor.py LOOP_S (앉음 고리 길이)
   double seatSnapM_{0.0};    // sdf seat_snap_m: 이 안의 의자에 그린다 (0 = 끔, 기본). gpu_lidar가 actor 메시를 보므로
                              // 켜면 라이다 점도 옮겨진다 → seated_still 판에서만 guest_actor_sdf가 0.25로 켠다
   double offX_{0.0};

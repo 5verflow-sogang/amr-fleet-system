@@ -128,3 +128,38 @@ TEST(ActorAnim, GuestsSeatedTogetherDoNotMoveInStep)
   run(c, -0.03, false, 3.0, sc);
   EXPECT_NEAR(c.t, 3.0 - kTr, 0.05);
 }
+
+TEST(ActorAnim, LivelySitKindFollowsTheMate)
+{
+  // 일행이 없으면 대화하지 않는다, 일행이 왼쪽이면 talk_l, 건너편이면 talk_f
+  int eat = 0, rest = 0;
+  for (std::size_t h = 0; h < 1000; ++h) {
+    const std::string k = pick_sit_kind(h, false, 0.0);
+    EXPECT_TRUE(k == "eat" || k == "rest") << k;
+    eat += k == "eat";
+    rest += k == "rest";
+  }
+  EXPECT_NEAR(eat / 1000.0, 0.7, 0.02);
+  int talk = 0;
+  for (std::size_t h = 0; h < 1000; ++h) {
+    const std::string k = pick_sit_kind(h, true, 1.5);
+    EXPECT_NE(k, "talk_r");
+    EXPECT_NE(k, "talk_f");
+    talk += k == "talk_l";
+  }
+  EXPECT_NEAR(talk / 1000.0, 0.35, 0.02);
+  EXPECT_EQ(pick_sit_kind(0, true, -1.5), "talk_r");
+  EXPECT_EQ(pick_sit_kind(0, true, 3.0), "talk_l");   // 뒤쪽(드묾)은 몸 기준 왼쪽으로 본다
+  EXPECT_EQ(pick_sit_kind(0, true, 0.2), "talk_f");
+  EXPECT_EQ(shown_name("sit", true, "eat"), "sit_eat");
+  EXPECT_EQ(shown_name("sit_down", true, "eat"), "sit_down_t");
+  EXPECT_EQ(shown_name("sit", false, "eat"), "sit");
+  EXPECT_EQ(shown_name("walk", true, "eat"), "walk");
+}
+
+TEST(ActorAnim, Fnv1aMatchesPython)
+{
+  // 관문 파이썬과 같은 값 (h = 1469598103934665603; h = ((h ^ c) * 1099511628211) % 2**64)
+  EXPECT_EQ(fnv1a(""), 1469598103934665603ULL);
+  EXPECT_EQ(fnv1a("a"), 0x44bd8ad473cd9906ULL);
+}

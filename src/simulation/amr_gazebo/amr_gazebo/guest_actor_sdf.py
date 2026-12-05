@@ -9,6 +9,8 @@ import zlib
 
 VARIANTS = 8
 ANIMATIONS = ('walk', 'idle', 'sit', 'sit_down', 'stand_up', 'reach', 'reach_in', 'reach_out')
+# lively 판(seated_still)만 더 넣는 앉은 동작 (amr_guest_actor가 손님·바퀴마다 고른다, guest_actor_pose.sit_act)
+LIVELY_ANIMATIONS = ('sit_eat', 'sit_talk_l', 'sit_talk_r', 'sit_talk_f', 'sit_rest', 'sit_down_t', 'stand_up_t')
 SUFFIX = '_look'
 
 
@@ -23,11 +25,11 @@ def actor_sdf(oid: str, variant: int = None, seat_snap: bool = False) -> str:
     """seat_snap: 앉아 있는 동안 가까운 의자 자리에 그린다 (amr_guest_actor seat_snap_m). 기본 끔 — gpu_lidar는 actor 메시를
     보므로 켜면 앉은 손님 정강이의 라이다 점이 최대 약 11 cm 옮겨진다. seated_still(시연 realism 주고받기)과 함께만 켠다."""
     k = variant_of(oid) if variant is None else variant
-    # lively: 손님마다 앉은 동작 박자·처음 위상을 다르게 (amr_guest_actor, 같은 seated_still 판만)
+    # lively: 손님마다 앉은 동작 박자·처음 위상을 다르게, 앉음을 먹기·대화·쉬기로 섞는다 (amr_guest_actor, 같은 seated_still 판만)
     snap = f'<seat_snap_m>{SEAT_SNAP_M}</seat_snap_m><lively>true</lively>' if seat_snap else ''
     anims = ''.join(
         f'<animation name="{a}"><filename>model://guest_actor/meshes/anim_{a}.dae</filename>'
-        f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS)
+        f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS + (LIVELY_ANIMATIONS if seat_snap else ()))
     return (
         '<?xml version="1.0"?><sdf version="1.8">'
         f'<actor name="{oid}{SUFFIX}"><pose>0 0 0 0 0 0</pose>'

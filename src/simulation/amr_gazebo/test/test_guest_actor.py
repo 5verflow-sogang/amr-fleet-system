@@ -130,3 +130,27 @@ def test_replay_scripts_keep_party_guests():
     spec.loader.exec_module(grt)
     out = grt.rewrite([dict(row, guests=dict(row['guests']))], {})
     assert len(out[0]['guests']['party_t05_ne']) == 6 and len(out[0]['guests']['staff_01']) == 5
+
+
+def test_lively_sit_loops_join_and_keep_legs(skel):
+    # lively 앉은 동작(먹기·대화·쉬기): ① t 0·12 s 자세가 바탕(sit_table)과 같아 바퀴 경계에서 바꿔도 안 끊김
+    # ② 다리는 sit 그대로 (라이다 평면 0.33~0.405 m엔 정강이뿐 — 동작을 바꿔도 라이다 점이 같다)
+    # ③ 팔이 위판을 뚫지 않는다 ④ 만든 파일 = 자세
+    from amr_gazebo.guest_actor_pose import SIT_KINDS, TABLE_EDGE_X, TABLE_TOP_Z, _mask, sit_act, sit_table
+    from amr_gazebo.guest_actor_sdf import LIVELY_ANIMATIONS
+    base = skel.skin(sit_table(skel, 1.0, 0.0))
+    legs = _mask(skel, 'UpperLeg', 'LowerLeg', 'Foot', 'Toe')
+    arm = _mask(skel, 'UpperArm', 'LowerArm', 'Hand', 'Fingers', 'Thumb')
+    v_sit = skel.skin(sit(skel, 1.0, 0.0))
+    for k in SIT_KINDS:
+        np.testing.assert_allclose(skel.skin(sit_act(skel, k, 0.0)), base, atol=1e-6)
+        np.testing.assert_allclose(skel.skin(sit_act(skel, k, 12.0)), base, atol=1e-6)
+        for t in np.linspace(0.0, 12.0, 25):
+            v = skel.skin(sit_act(skel, k, t))
+            np.testing.assert_allclose(v[legs], v_sit[legs], atol=1e-6)
+            a = v[arm]
+            assert not ((a[:, 0] > TABLE_EDGE_X) & (a[:, 2] > TABLE_TOP_Z[0] - 0.005) & (a[:, 2] < TABLE_TOP_Z[1] + 0.005)).any(), (k, t)
+    for a in LIVELY_ANIMATIONS:
+        assert os.path.isfile(os.path.join(MESHES, f'anim_{a}.dae'))
+    s = Skel(os.path.join(MESHES, 'anim_sit_eat.dae'))
+    np.testing.assert_allclose(s.skin(s.locals_at(2.0)), skel.skin(sit_act(skel, 'eat', 2.0)), atol=2e-3)
