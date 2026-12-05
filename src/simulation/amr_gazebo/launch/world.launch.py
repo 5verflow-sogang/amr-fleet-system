@@ -10,7 +10,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -37,7 +37,7 @@ def _launch_gazebo(context):
     if LaunchConfiguration('gui').perform(context).lower() != 'true':
         gz_args += ' -s'
 
-    extra = []
+    extra = [LogInfo(msg=line) for line in realism_world.log_lines(opts, world)]   # 판 관문이 realism 항목을 센다
     if opts.get('follow'):                       # 따라가는 카메라 사진을 ROS로 (녹화용)
         extra.append(Node(package='ros_gz_bridge', executable='parameter_bridge', name='realism_follow_bridge',
                           arguments=[f'{realism_world.FOLLOW_TOPIC}@sensor_msgs/msg/Image[ignition.msgs.Image'], output='screen'))

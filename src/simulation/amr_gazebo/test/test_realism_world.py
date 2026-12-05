@@ -230,3 +230,12 @@ def test_carry_staff_actor_gets_carry_clips(src, stations, monkeypatch):
     assert seen and not any(c for _, c in seen)
     monkeypatch.setattr(rw, 'actor_element', lambda oid, variant=None: f'<actor name="{oid}_look"/>')   # 인자 없는 갈래
     assert '<actor name="staff_return_look"/>' in rw.build(src, rw.parse('handoff,staff,carry'), ROBOTS, stations)
+
+
+def test_log_line_names_items_for_gate():
+    # 12/5 시연 검토: 판 관문 story_gate.py가 'realism: ' 줄에서 handoff·staff·kiosk를 센다 (world.launch LogInfo)
+    line = rw.log_lines(rw.parse('handoff,staff,kiosk,carry,staffidle=look'), '/tmp/amr_realism/restaurant.sdf')[0]
+    assert line == 'realism: carry,handoff,kiosk,staff,staffidle → /tmp/amr_realism/restaurant.sdf'
+    assert rw.log_lines(rw.parse('off'), 'restaurant.sdf') == ['realism: off → restaurant.sdf']
+    src = open(os.path.join(os.path.dirname(__file__), '..', 'launch', 'world.launch.py'), encoding='utf-8').read()
+    assert 'LogInfo(msg=line) for line in realism_world.log_lines(opts, world)' in src

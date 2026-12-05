@@ -337,6 +337,11 @@ def build(src, opts, robots, stations=None):
     return src.replace('</world>', '\n'.join(add) + '\n  </world>', 1)
 
 
+def log_lines(opts, world):
+    """world.launch가 판 로그에 남길 줄. 판 관문(story_gate.py)이 'realism: ' 줄에서 handoff·staff·kiosk를 센다 (12/5 시연 검토)"""
+    return [f'realism: {",".join(sorted(opts)) or "off"} → {world}']
+
+
 def write(world_path, spec, robots, out_dir, stations_file=''):
     """꾸민 월드를 out_dir에 쓰고 경로를 돌려준다. spec이 off면 world_path 그대로"""
     opts = parse(spec)
