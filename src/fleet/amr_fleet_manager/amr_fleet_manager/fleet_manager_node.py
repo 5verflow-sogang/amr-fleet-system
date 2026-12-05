@@ -136,6 +136,12 @@ def stop_wait_counts(reason: str, age_s: float, waited_s: float, stale_s: float,
     """안 움직이는 로봇 판정에서 뺄 대기인가: 대기 이유이고, 값이 새롭고(age < stale), 대기가 아직 상한 안."""
     return is_wait_reason(reason) and age_s <= stale_s and (wait_cap_s <= 0 or waited_s < wait_cap_s)
 
+
+# 대치 해소 로그의 고른 까닭 (amr_fleet_core standoff.py YieldOrder.reason)
+STANDOFF_REASON = {'facing': '마주 섬', 'facing_group': '묶음 안 마주 섬', 'waiting': '허가 대기',
+                   'idle': 'IDLE 막음', 'busy': '작업 중 우선순위'}
+
+
 class FleetManager(Node):
 
     def __init__(self):
@@ -301,11 +307,14 @@ class FleetManager(Node):
         # 구역 밖 대치 (amr_fleet_core deadlock/standoff.py). 위치는 RobotState(2 Hz), 시계는 노드 시계
         self._standoff = None
         if self.declare_parameter('traffic.standoff.enabled', True).value:
-            self._standoff = StandoffDetector(StandoffConfig(
+            standoff_config = StandoffConfig(
                 radius_m=self.declare_parameter('traffic.standoff.radius_m', 1.2).value,
                 still_s=self.declare_parameter('traffic.standoff.still_s', 10.0).value,
                 still_m=self.declare_parameter('traffic.standoff.still_m', 0.2).value,
-                cooldown_s=self.declare_parameter('traffic.standoff.cooldown_s', 20.0).value))
+                cooldown_s=self.declare_parameter('traffic.standoff.cooldown_s', 20.0).value,
+                # 마주 선 작업 중 두 대만 이만큼 서도 대치 (standoff.py 모듈 설명). 0이면 still_s와 같다(예전)
+                facing_still_s=self.declare_parameter('traffic.standoff.facing_still_s', 0.0).value or None)
+            self._standoff = StandoffDetector(standoff_config)
         csv_path = self.declare_parameter('assignments_csv', '').value
         self._log = AssignmentLog(csv_path) if csv_path else None
 
@@ -589,7 +598,8 @@ class FleetManager(Node):
             self._grant_pub.publish(msg)
             self.get_logger().warn(
                 f'대치 해소: {list(order.group)}가 멈춰 있음 → {order.robot_id}가 '
-                f'{"뒤로" if order.direction == BACK else "앞으로"} 비켜 {order.yield_to}에게 양보')
+                f'{"뒤로" if order.direction == BACK else "앞으로"} 비켜 {order.yield_to}에게 양보 '
+                f'(고른 까닭 {STANDOFF_REASON.get(order.reason, order.reason)})')
 
     def _snapshot(self, robot_id: str) -> RobotSnapshot:
         """예외 관리에 넣을 로봇 한 대의 모습 (장부·정지 이유·구역 대기열)."""
