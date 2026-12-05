@@ -127,3 +127,75 @@ TEST(RobotId, FromNamespace)
   EXPECT_EQ(robotIdFromNamespace("/"), "");
   EXPECT_EQ(robotIdFromNamespace(""), "");
 }
+
+// 상태로 머무는 로봇 (12/5): 작업 중(BUSY)이 아니면 곧바로 벽, BUSY는 오래 제자리일 때만
+TEST(PeerTracker, StayByModeChargingErrorEstopStillAtOnce)
+{
+  PeerTracker::Config config;
+  config.min_still_s = 30.0;
+  config.idle_still_s = 15.0;
+  config.stay_by_mode = true;
+  PeerTracker tracker(config);
+  tracker.update("amr_02", 0.0, 1.0, 1.0, 0.0, 2);   // CHARGING
+  tracker.update("amr_03", 0.0, 3.0, 1.0, 0.0, 3);   // ERROR
+  tracker.update("amr_04", 0.0, 5.0, 1.0, 0.0, 4);   // ESTOP
+  tracker.update("amr_05", 0.0, 7.0, 1.0, 0.0, PeerTracker::kModeIdle);
+  tracker.update("amr_06", 0.0, 9.0, 1.0, 0.0, PeerTracker::kModeBusy);
+  for (const auto & p : tracker.predict(0.5)) {
+    EXPECT_EQ(p.still, p.x < 6.0) << p.x;
+  }
+}
+
+TEST(PeerTracker, StayByModeIdleIsWallOnlyAfterIdleStill)
+{
+  // 배달 끝 IDLE 창: 테이블 앞에서 IDLE이 됐다가 10 s(idle_return_s) 뒤 복귀로 BUSY → 그 사이 벽이 아니어야 경로가 안 뒤집힌다.
+  // 대기 자리에 주차한 IDLE은 15 s 뒤 벽
+  PeerTracker::Config config;
+  config.min_still_s = 30.0;
+  config.idle_still_s = 15.0;
+  config.stay_by_mode = true;
+  PeerTracker tracker(config);
+  for (double t = 0.0; t <= 16.0; t += 0.5) {
+    tracker.update("amr_03", t, 2.0, 2.0, 0.0, PeerTracker::kModeIdle);
+    EXPECT_EQ(tracker.predict(t)[0].still, t >= 15.0) << t;
+  }
+}
+
+TEST(PeerTracker, FallbackRadiusSurvivesStandoffYield)
+{
+  // 대치 해소가 0.6 m 물리고 다시 다가가도(still_radius 1.0 안) 제자리 시각이 안 새로 잡혀 대비 문턱이 온다
+  PeerTracker::Config config;
+  config.min_still_s = 30.0;
+  config.still_radius_m = 1.0;
+  config.stay_by_mode = true;
+  PeerTracker tracker(config);
+  for (double t = 0.0; t <= 31.0; t += 0.5) {
+    const double x = (static_cast<int>(t) / 5) % 2 == 0 ? 2.0 : 2.6;   // 5 s마다 0.6 m 물렸다 돌아옴
+    tracker.update("amr_03", t, x, 2.0, 0.0, PeerTracker::kModeBusy);
+    EXPECT_EQ(tracker.predict(t)[0].still, t >= 30.0) << t;
+  }
+}
+
+TEST(PeerTracker, StayByModeBusyWaitingPeerIsNotWallUntilFallback)
+{
+  // 마주 서서 기다리는 BUSY 로봇: 대치 해소(10 s)·양보(8 s) 동안은 벽이 아니고, 대비 문턱(60 s)을 넘으면 벽
+  PeerTracker::Config config;
+  config.min_still_s = 60.0;
+  config.stay_by_mode = true;
+  PeerTracker tracker(config);
+  for (double t = 0.0; t <= 61.0; t += 0.5) {
+    tracker.update("amr_03", t, 2.0, 2.0, 0.0, PeerTracker::kModeBusy);
+    const auto peers = tracker.predict(t);
+    ASSERT_EQ(peers.size(), 1u);
+    EXPECT_EQ(peers[0].still, t >= 60.0) << t;
+  }
+}
+
+TEST(PeerTracker, StayByModeOffIgnoresMode)
+{
+  PeerTracker::Config config;
+  config.min_still_s = 60.0;
+  PeerTracker tracker(config);
+  tracker.update("amr_02", 0.0, 1.0, 1.0, 0.0, 2);   // CHARGING이어도 꺼져 있으면 시간만
+  EXPECT_FALSE(tracker.predict(0.5)[0].still);
+}

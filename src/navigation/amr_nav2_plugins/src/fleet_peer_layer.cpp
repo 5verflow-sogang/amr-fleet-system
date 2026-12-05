@@ -35,6 +35,9 @@ void FleetPeerLayer::onInitialize()
   // moving_cost를 벽 아래 비용으로 두면 짧게 돌아갈 수 있을 때만 돌고(좁은 틈의 마주 오는 로봇), 먼 길로는 뒤집지 않는다
   declareParameter("min_still_s", rclcpp::ParameterValue(0.0));
   declareParameter("still_radius", rclcpp::ParameterValue(0.10));
+  // 켜면 CHARGING·ERROR·ESTOP은 곧바로 벽, IDLE은 idle_still_s, BUSY는 min_still_s 넘게 제자리일 때만 (PeerTracker::Config)
+  declareParameter("stay_by_mode", rclcpp::ParameterValue(false));
+  declareParameter("idle_still_s", rclcpp::ParameterValue(0.0));
   declareParameter("moving_cost", rclcpp::ParameterValue(static_cast<int>(nav2_costmap_2d::LETHAL_OBSTACLE)));
 
   std::string topic;
@@ -49,6 +52,8 @@ void FleetPeerLayer::onInitialize()
   node->get_parameter(getFullName("max_extrapolation"), config.max_extrapolation_s);
   node->get_parameter(getFullName("min_still_s"), config.min_still_s);
   node->get_parameter(getFullName("still_radius"), config.still_radius_m);
+  node->get_parameter(getFullName("stay_by_mode"), config.stay_by_mode);
+  node->get_parameter(getFullName("idle_still_s"), config.idle_still_s);
   int moving_cost = nav2_costmap_2d::LETHAL_OBSTACLE;
   node->get_parameter(getFullName("moving_cost"), moving_cost);
   moving_cost_ = static_cast<unsigned char>(std::clamp(moving_cost, 0, static_cast<int>(nav2_costmap_2d::LETHAL_OBSTACLE)));
@@ -63,9 +68,16 @@ void FleetPeerLayer::onInitialize()
     std::bind(&FleetPeerLayer::onState, this, std::placeholders::_1));
   current_ = true;
   RCLCPP_INFO(
-    node->get_logger(), "FleetPeerLayer: %s 구독, 나(%s)는 빼고 그린다 (enabled %d, 제자리 %.1f s 넘은 로봇은 벽, 지나가는 로봇 비용 %d)",
-    topic.c_str(), robot_id_.c_str(), enabled_, config.min_still_s, static_cast<int>(moving_cost_));
+    node->get_logger(), "FleetPeerLayer: %s 구독, 나(%s)는 빼고 그린다 (enabled %d, 상태로 머무는 로봇 벽 %d, 제자리 %.1f s(IDLE %.1f s, "
+    "반경 %.2f m) 넘은 로봇은 벽, 지나가는 로봇 비용 %d)",
+    topic.c_str(), robot_id_.c_str(), enabled_, config.stay_by_mode, config.min_still_s, config.idle_still_s,
+    config.still_radius_m, static_cast<int>(moving_cost_));
 }
+
+static_assert(
+  PeerTracker::kModeIdle == amr_msgs::msg::RobotState::MODE_IDLE, "PeerTracker::kModeIdle = RobotState MODE_IDLE");
+static_assert(
+  PeerTracker::kModeBusy == amr_msgs::msg::RobotState::MODE_BUSY, "PeerTracker::kModeBusy = RobotState MODE_BUSY");
 
 void FleetPeerLayer::onState(amr_msgs::msg::RobotState::ConstSharedPtr msg)
 {
@@ -76,7 +88,7 @@ void FleetPeerLayer::onState(amr_msgs::msg::RobotState::ConstSharedPtr msg)
   peer_frame_ = msg->header.frame_id;
   tracker_.update(
     msg->robot_id, rclcpp::Time(msg->header.stamp).seconds(), msg->pose.position.x,
-    msg->pose.position.y, tf2::getYaw(msg->pose.orientation));
+    msg->pose.position.y, tf2::getYaw(msg->pose.orientation), msg->mode);
 }
 
 void FleetPeerLayer::updateBounds(
