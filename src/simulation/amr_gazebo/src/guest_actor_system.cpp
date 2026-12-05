@@ -183,7 +183,8 @@ private:
   double settleS_{0.2};      // 몸 높이로 정하는 동작(앉기·손 뻗기) 고르기 시간 (actor_anim::settle)
   double roll_{0.0};
   std::vector<std::pair<double, double>> chairs_;
-  double seatSnapM_{0.25};   // 이 안의 의자에 앉은 것으로 본다 (몸 흐름 약 10 cm + 도착 여유)
+  double seatSnapM_{0.0};    // sdf seat_snap_m: 이 안의 의자에 그린다 (0 = 끔, 기본). gpu_lidar가 actor 메시를 보므로
+                             // 켜면 라이다 점도 옮겨진다 → seated_still 판에서만 guest_actor_sdf가 0.25로 켠다
   double offX_{0.0};
   double offY_{0.0};
 };

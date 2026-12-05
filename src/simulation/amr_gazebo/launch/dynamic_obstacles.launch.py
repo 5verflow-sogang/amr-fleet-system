@@ -44,13 +44,16 @@ def _obstacles(context):
         specs = [s for s in specs if s['id'] in only]
 
     actions, bridge_args, remappings = [], [], []
+    # 앉은 손님을 의자 자리에 그리기(겉모습, 라이다 점도 옮김)는 seated_still(주고받기 판)과 같이만 켠다
+    seated_still = bool(LaunchConfiguration('handoff_stations_file').perform(context))
     for spec in specs:
         oid, spawn = spec['id'], spec['spawn']
         model = MODELS[spec['type']]
         if look == 'actor' and spec['type'] == 'customer':
             model = 'dynamic_customer_body'
             actions.append(Node(package='ros_gz_sim', executable='create',
-                                arguments=['-string', actor_sdf(oid), '-name', f'{oid}_look'], output='screen'))
+                                arguments=['-string', actor_sdf(oid, seat_snap=seated_still), '-name', f'{oid}_look'],
+                                output='screen'))
         actions.append(Node(
             package='ros_gz_sim',
             executable='create',

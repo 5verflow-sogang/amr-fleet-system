@@ -16,8 +16,14 @@ def variant_of(oid: str) -> int:
     return zlib.crc32(oid.encode()) % VARIANTS
 
 
-def actor_sdf(oid: str, variant: int = None) -> str:
+SEAT_SNAP_M = 0.25  # 앉은 손님을 이 안의 의자 자리에 그린다 (seated_still 판만, 아래 actor_sdf seat_snap)
+
+
+def actor_sdf(oid: str, variant: int = None, seat_snap: bool = False) -> str:
+    """seat_snap: 앉아 있는 동안 가까운 의자 자리에 그린다 (amr_guest_actor seat_snap_m). 기본 끔 — gpu_lidar는 actor 메시를
+    보므로 켜면 앉은 손님 정강이의 라이다 점이 최대 약 11 cm 옮겨진다. seated_still(시연 realism 주고받기)과 함께만 켠다."""
     k = variant_of(oid) if variant is None else variant
+    snap = f'<seat_snap_m>{SEAT_SNAP_M}</seat_snap_m>' if seat_snap else ''
     anims = ''.join(
         f'<animation name="{a}"><filename>model://guest_actor/meshes/anim_{a}.dae</filename>'
         f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS)
@@ -26,7 +32,7 @@ def actor_sdf(oid: str, variant: int = None) -> str:
         f'<actor name="{oid}{SUFFIX}"><pose>0 0 0 0 0 0</pose>'
         f'<skin><filename>model://guest_actor/meshes/guest_{k}.dae</filename><scale>1.0</scale></skin>'
         f'{anims}'
-        f'<plugin filename="amr_guest_actor" name="amr_gazebo::GuestActor"><target>{oid}</target></plugin>'
+        f'<plugin filename="amr_guest_actor" name="amr_gazebo::GuestActor"><target>{oid}</target>{snap}</plugin>'
         # YOLO 라벨 1 = 사람 (dynamic_customer와 같은 라벨)
         '<plugin filename="ignition-gazebo-label-system" name="ignition::gazebo::systems::Label"><label>1</label></plugin>'
         '</actor></sdf>')
