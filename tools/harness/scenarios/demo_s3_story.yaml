@@ -33,3 +33,5 @@ params:
   # 좌석 띠 속도 (12/5 연우 "(가) 지도 띠로"): 앉은 손님은 정적 트랙이라 안전 노드 느림 원에서 빠진다 → 좌석 옆은 틈으로 정한 속도
   seat_speed: "true"
   duration_s: 480
+  # 탑뷰 망원 (12/5): 15 m·90° top은 가장자리 사람이 원근으로 누워 떠 보임 → 45 m·36.87° (amr_gazebo demo_cameras_restaurant.yaml)
+  cameras: top_tele
