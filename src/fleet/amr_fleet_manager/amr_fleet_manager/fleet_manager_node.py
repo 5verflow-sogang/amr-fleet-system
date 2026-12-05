@@ -34,6 +34,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
+from .callback_guard import guarded
 from .dispatcher import (STALL_PHASES, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig, Outgoing,
                          TaskEntry)
 from .exception_manager import (CALL, HOLD, REQUEUE, RESEND, STAFF_CALL, Action, ExceptionConfig, ExceptionManager,
@@ -920,6 +921,18 @@ class FleetManager(Node):
             for t in self._dispatcher.tasks.values()
         ]
         self._table_pub.publish(msg)
+
+    # 모든 타이머·구독 콜백을 감싼다: 콜백 하나의 예외로 관제가 죽어 남은 판 내내 배정 0이 되지 않게 (callback_guard 설명).
+    # Node.__init__ 안(시뮬 시계 /clock 구독)에서도 불리므로 장부는 처음 쓸 때 만든다
+    def create_timer(self, timer_period_sec, callback, *args, **kwargs):
+        return super().create_timer(timer_period_sec, self._guard(callback), *args, **kwargs)
+
+    def create_subscription(self, msg_type, topic, callback, *args, **kwargs):
+        return super().create_subscription(msg_type, topic, self._guard(callback), *args, **kwargs)
+
+    def _guard(self, callback):
+        counts = self.__dict__.setdefault('_callback_errors', {})
+        return guarded(callback, lambda text: self.get_logger().error(text), counts)
 
     def destroy_node(self):
         if self._log is not None:
