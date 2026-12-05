@@ -19,7 +19,7 @@ import yaml
 from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 
-from .fleet_metrics import (ACKS_TOPIC, ASSIGNMENTS_TOPIC, BIDS_TOPIC, MODES_TOPIC, ODOM_TOPIC, RELAY_TOPIC,
+from .fleet_metrics import (ACKS_TOPIC, ASSIGNMENTS_TOPIC, BIDS_TOPIC, MODES_TOPIC, ODOM_TOPIC, RELAY_TOPIC, OdomThinner,
                             RELAYED_KEYS, REQUESTS_TOPIC, STATES_TOPIC, STATUS_TOPIC, ZONE_REQUESTS_TOPIC, Record,
                             convert, robot_ids)
 
@@ -33,8 +33,9 @@ def wanted(topic: str) -> bool:
                 or RELAY_TOPIC.match(topic) or ODOM_TOPIC.match(topic))
 
 
-def read_bag(path: str) -> list[Record]:
-    """bag에서 Fleet 지표에 필요한 토픽만 읽는다."""
+def read_bag(path: str, odom_min_dt_s: float = 0.0) -> list[Record]:
+    """bag에서 Fleet 지표에 필요한 토픽만 읽는다. odom_min_dt_s > 0이면 odom을 로봇마다 그 간격(시뮬 s)으로만 남기고
+    원본 바이트를 버린다 (OdomThinner, 긴 운용 판의 메모리)."""
     import rosbag2_py  # ROS 환경에서만 있다
 
     # Humble은 저장 방식을 직접 알려 줘야 해서 metadata.yaml에서 읽는다 (sqlite3 기본, mcap 선택)
@@ -47,11 +48,17 @@ def read_bag(path: str) -> list[Record]:
     types = {t.name: get_message(t.type) for t in reader.get_all_topics_and_types() if wanted(t.name)}
     reader.set_filter(rosbag2_py.StorageFilter(topics=list(types)))
 
+    thin = OdomThinner(odom_min_dt_s)
     records = []
     while reader.has_next():
         topic, data, t_ns = reader.read_next()
         data = bytes(data)
-        records.append(Record(topic, t_ns * 1e-9, data, deserialize_message(data, types[topic])))
+        msg = deserialize_message(data, types[topic])
+        if odom_min_dt_s > 0 and ODOM_TOPIC.match(topic):
+            if not thin.keep(topic, msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9):
+                continue
+            data = b''                           # odom 바이트는 원본·중계본 짝짓기에 안 쓴다
+        records.append(Record(topic, t_ns * 1e-9, data, msg))
     return records
 
 
@@ -67,10 +74,12 @@ def main(argv=None) -> int:
     robots.add_argument('--robots', nargs='*', help='로봇 목록. 주지 않으면 bag에 중계본이 있는 로봇 전부')
     # 목록을 정해 줘야 중계본을 하나도 못 받은 로봇이 손실 100%로 잡힌다 (bag에 없으면 빠진다)
     robots.add_argument('--num-robots', type=int, help='amr_01부터 이 수만큼을 로봇 목록으로 (--robots 대신)')
+    parser.add_argument('--odom-hz', type=float, default=0.0,
+                        help='odom을 로봇마다 이 빈도(시뮬)로만 읽는다. 0이면 다 (긴 운용 판 메모리용, 응답 시간이 그만큼 거칠어짐)')
     parser.add_argument('--meta', help='observation_cutoff를 쓸 meta.json (기본: <결과 폴더>/meta.json)')
     args = parser.parse_args(argv)
 
-    records = read_bag(args.bag)
+    records = read_bag(args.bag, 1.0 / args.odom_hz if args.odom_hz > 0 else 0.0)
     out = Path(args.out)
     robots = robot_ids(args.num_robots) if args.num_robots is not None else args.robots
     cutoff = convert(records, out, args.delay_ms, args.grace_s, args.resend_grace_s, robots,

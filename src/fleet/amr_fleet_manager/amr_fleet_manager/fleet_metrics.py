@@ -157,6 +157,28 @@ def robot_ids(count: int) -> list[str]:
     return [f'amr_{i:02d}' for i in range(1, count + 1)]
 
 
+class OdomThinner:
+    """bag을 읽을 때 /<robot>/odom을 로봇마다 시뮬레이션 min_dt_s 간격으로만 남긴다 (0이면 다 남김 = 예전 그대로).
+
+    odom은 SimClock(수신 시각 → 시뮬 시각 짝)과 response_time(명령 뒤 첫 움직임)에만 쓴다. 50 Hz × 5대 × 4시간이면
+    약 360만 건을 메시지 객체로 메모리에 올려 후처리가 죽을 수 있다 (12/5, #570은 작업표 17 GB로 Killed). 0.1 s면
+    시각 짝은 충분히 촘촘하고 응답 시간은 최대 0.1 s(시뮬) 늦게 잡힌다 → 응답 시간 KPI를 재는 판에선 쓰지 않는다.
+    """
+
+    def __init__(self, min_dt_s: float = 0.0):
+        self.min_dt_s = min_dt_s
+        self._last: dict[str, float] = {}
+
+    def keep(self, topic: str, stamp_s: float) -> bool:
+        if self.min_dt_s <= 0 or not ODOM_TOPIC.match(topic):
+            return True
+        last = self._last.get(topic)
+        if last is not None and 0.0 <= stamp_s - last < self.min_dt_s - 1e-6:   # 1 µs: 0.02×5가 0.0999…로 빠지지 않게
+            return False
+        self._last[topic] = stamp_s
+        return True
+
+
 def observation_start(records: Sequence[Record], delay_ms: float) -> Optional[float]:
     """주기 토픽의 모든 링크(토픽 × 로봇)에서 중계본이 처음 녹화된 시각 중 가장 늦은 것 − 주입 지연.
 

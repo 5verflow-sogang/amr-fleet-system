@@ -120,7 +120,9 @@ driver:
   duration_s: "{duration_s}"
 postprocess:
   - name: fleet_metrics
-    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms} --num-robots {num_robots}
+    # odom(50 Hz × 5대)을 10 Hz로만 읽는다: 4시간이면 약 360만 건이 메모리에 올라 후처리가 죽을 수 있다 (12/5 총괄 새 눈 검토 3번).
+    # odom은 시뮬 시각 짝·응답 시간에만 쓰고, 운용 판은 응답 시간 KPI를 안 잰다
+    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms} --num-robots {num_robots} --odom-hz 10
 cleanup:
   - pkill -9 -f "[i]gn gazebo" || true
   - pkill -9 -f "[p]arameter_bridge" || true

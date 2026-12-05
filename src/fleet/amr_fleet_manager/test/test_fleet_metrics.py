@@ -554,3 +554,29 @@ def test_bag_without_task_table_still_judges_heartbeat_and_has_no_false_loss():
     rows = fleet_latency(records, Cutoff(end=100.0, delay_ms=200.0, grace_s=1.0, resend_grace_s=5.0, start=start),
                          robots=['amr_01'])
     assert {r[0] for r in rows} == {'heartbeat'} and all(r[6] == '1' for r in rows)
+
+
+def test_odom_thinner_keeps_one_per_interval_per_robot_and_is_off_by_default():
+    from amr_fleet_manager.fleet_metrics import OdomThinner
+    off = OdomThinner()
+    assert all(off.keep('/amr_01/odom', t / 50) for t in range(100))
+    thin = OdomThinner(0.1)
+    kept = [t for t in range(500) if thin.keep('/amr_01/odom', t / 50)]          # 50 Hz 10 s
+    assert 99 <= len(kept) <= 101
+    assert thin.keep('/amr_02/odom', 0.0) and thin.keep('/fleet/robot_states', 0.0)  # 로봇마다 따로, odom 아닌 것은 다
+    assert thin.keep('/amr_01/odom', 0.0)                                           # 시각이 거꾸로 가면(재시작) 남긴다
+
+
+def test_sim_clock_from_thinned_odom_matches_full_odom():
+    from amr_fleet_manager.fleet_metrics import Record, OdomThinner
+    # 50 Hz odom, 시뮬 0.02 s마다, 실제로는 RTF 0.25 (수신 0.08 s마다)
+    full = [Record('/amr_01/odom', 1000.0 + 0.08 * k, b'',
+                   NS(header=NS(stamp=stamp(k // 50, (k % 50) * 20_000_000)), twist=NS(twist=NS(linear=NS(x=0.0), angular=NS(z=0.0)))))
+            for k in range(3000)]
+    thin = OdomThinner(0.1)
+    kept = [r for r in full if thin.keep(r.topic, r.msg.header.stamp.sec + r.msg.header.stamp.nanosec * 1e-9)]
+    assert len(kept) == 600
+    a, b = SimClock(full), SimClock(kept)
+    for w in (1010.0, 1100.0, 1200.03):
+        assert abs(a(w) - b(w)) < 1e-6
+    assert abs(a.rtf - b.rtf) < 1e-3
