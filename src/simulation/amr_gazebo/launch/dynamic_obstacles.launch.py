@@ -97,6 +97,7 @@ def _obstacles(context):
                 'free_map': LaunchConfiguration('free_map').perform(context),
                 'yield_overrides': LaunchConfiguration('yield_overrides').perform(context),
                 'natural_facing': LaunchConfiguration('natural_facing').perform(context).lower() == 'true',
+                'robot_detour': LaunchConfiguration('robot_detour').perform(context).lower() == 'true',
                 # actor 손님: 앉은 손님 몸을 이만큼 내려 actor 시스템에 앉음을 알린다 (amr_guest_actor seated_z -0.015)
                 'seated_dip_m': 0.03 if look == 'actor' else 0.0,
                 # realism handoff: 손님이 일어나 음식을 받고 빈 그릇을 올리며 /fleet/handoff_done을 낸다 (amr_gazebo.handoff_story)
@@ -148,6 +149,11 @@ def generate_launch_description():
             'yield_overrides', default_value='',
             description='손님 몇 명의 비키기를 바꾼다: id=patience|announce|never[:stubborn_s], 쉼표로 구분 '
                         '(예: routine_03=announce,routine_07=never:120). 비우면 yaml 그대로'),
+        DeclareLaunchArgument(
+            'robot_detour', default_value='false',
+            description='손님이 물러난 뒤 멈춘 로봇이 3 s 넘게 길을 막으면 로봇 옆을 0.8 m 넘게 띄워 돌아간다 '
+                        '(obstacle_motion robot_detour). false면 로봇이 떠날 때까지 기다린다. 로봇 주변 사람 배치가 바뀌어(① 영향) '
+                        '켬/끔 비교 뒤 켠다'),
         DeclareLaunchArgument(
             'natural_facing', default_value='false',
             description='손님(type customer) 몸 방향을 사람처럼 (amr_gazebo.guest_facing, 궤적은 그대로). false면 예전 body_twist'),
