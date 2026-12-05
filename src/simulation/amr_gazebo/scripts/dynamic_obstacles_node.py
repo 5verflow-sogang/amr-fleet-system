@@ -314,7 +314,8 @@ class DynamicObstacles(Node):
                     bx, by, _ = body_twist(ex * k, ey * k, yaw)
                 err = math.atan2(math.sin(math.atan2(face[1] - y, face[0] - x) - yaw),
                                  math.cos(math.atan2(face[1] - y, face[0] - x) - yaw))
-                wz = max(-1.5, min(1.5, 2.5 * err))
+                w_max = handoff_story.HANDOFF_TURN_MAX
+                wz = max(-w_max, min(w_max, handoff_story.HANDOFF_TURN_GAIN * err))
             self._last_v[oid] = (vx, vy)
             t = Twist()
             t.linear.x, t.linear.y, t.angular.z = bx, by, wz
