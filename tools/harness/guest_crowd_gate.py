@@ -20,8 +20,12 @@
                로봇 2 m 안이면 freeze_robot, 1 m 안 다른 손님이 자기 머무는 자리에 있으면 줄 서기 freeze_queue(관문 아님).
                freeze_3s = 3 s 넘게 선 모든 횟수(참고)
   start_turn   걷기 시작할 때(서 있다 0.5 s 안) 몸과 진행 방향 차이 > 45° (사람은 몸을 먼저 돌리고 걷는다)
+  robot_min_m  손님 중심 ↔ 로봇 중심 가장 가까운 거리 (모든 손님·로봇, 앉은 손님 옆에 로봇이 오는 것 포함 — 참고)
+  robot_close  손님이 로봇 쪽으로 걸어(로봇 방향 속도 > WALK_V) 중심 거리 < ROBOT_CLOSE_M(0.39 로봇 반 길이 + 0.25 몸 + 0.15)
+               안에 든 사건 수 (12/5 총괄 안전 검토: 옆·뒤로 비키다 멈춘 로봇에 닿음). 로봇이 다가온 것, 머무는 자리
+               HANDOFF_REACH_M 안(앉은 손님이 음식 받으러 로봇 쪽으로 다가감, handoff_story 정한 동작)은 세지 않는다
 관문: overlap 0 · deadlock 0 · jitter 0 · crab 0 · flicker 0 · freeze 0 · freeze_robot 0 · start_turn 0
-(pass·jitter_robot·freeze_queue·freeze_3s는 숫자만 낸다).
+(pass·jitter_robot·freeze_queue·freeze_3s·robot_min_m·robot_close는 숫자만 낸다 — 켬/끔 비교용).
 """
 
 import argparse
@@ -46,6 +50,8 @@ ROBOT_NEAR_M = 1.6
 FLICKER_N = 4           # 2 s 안에 서기↔걷기를 이보다 많이 바꾸면 떨림
 FREEZE_S = 5.0
 START_TURN = math.radians(45.0)
+ROBOT_CLOSE_M = 0.39 + 0.25 + 0.15
+HANDOFF_REACH_M = 0.7    # 머무는 자리에서 이 안 = 자리 근처(음식 받으러 다가감) → robot_close에서 뺀다
 
 
 def _wrap(a):
@@ -115,10 +121,17 @@ def analyse(rows, ids, dwell):
     times = [r['t'] for r in rows]
     n = min(len(v) for v in T.values()) if T else 0
     sp = {g: [math.hypot(p[4], p[5]) for p in T[g]] for g in ids}
+    rob_at = {r['t']: r.get('robots', {}) for r in rows}
+    rmin = [99.0]
 
     def at_dwell(g, i):
         x, y = T[g][i][1], T[g][i][2]
         return any(math.dist((x, y), d) < DWELL_R for d in dwell.get(g, []))
+
+    def near_home(g, i):
+        # 음식 받기: 앉은 손님이 자리에서 로봇 쪽으로 0.5 m 남짓 다가가 받는다 (handoff_story, 정한 동작) — 걷는 손님만 센다
+        x, y = T[g][i][1], T[g][i][2]
+        return any(math.dist((x, y), d) < HANDOFF_REACH_M for d in dwell.get(g, []))
 
     ev = defaultdict(list)
     for ai, a in enumerate(ids):
@@ -230,6 +243,21 @@ def analyse(rows, ids, dwell):
                          for v in r.get('robots', {}).values()), default=99.0)
             ev['jitter_robot' if rnear < ROBOT_NEAR_M else 'jitter'].append({'t': s, 'dur': round(e - s + 4.0, 1), 'a': g,
                                  'xy': [round(T[g][i][1], 2), round(T[g][i][2], 2)]})
+        # 로봇 쪽으로 걸어 들어감 (같은 시각 줄의 로봇 위치)
+        fl = []
+        for i, p in enumerate(T[g]):
+            hit = False
+            for v in rob_at.get(p[0], {}).values():
+                dx, dy = v[0] - p[1], v[1] - p[2]
+                d = math.hypot(dx, dy)
+                rmin[0] = min(rmin[0], d)
+                if 1e-6 < d < ROBOT_CLOSE_M and (p[4] * dx + p[5] * dy) / d > WALK_V and not near_home(g, i):
+                    hit = True
+            fl.append(hit)
+        for s, e in _episodes(fl, tt, gap_s=0.5):
+            i = tt.index(s)
+            ev['robot_close'].append({'t': s, 'dur': round(e - s, 1), 'a': g,
+                                      'xy': [round(T[g][i][1], 2), round(T[g][i][2], 2)]})
         # 옆걸음·뒷걸음
         for kind, lo, hi in (('crab_side', math.radians(60), math.radians(120)), ('crab_back', math.radians(120), 9)):
             fl = []
@@ -244,6 +272,7 @@ def analyse(rows, ids, dwell):
                 i = tt.index(s)
                 ev[kind].append({'t': s, 'dur': round(e - s, 1), 'a': g,
                                  'xy': [round(T[g][i][1], 2), round(T[g][i][2], 2)]})
+    ev['robot_min_m'] = [round(rmin[0], 2)]
     return ev
 
 
@@ -290,6 +319,8 @@ def summary(ev):
         'freeze_queue': len(ev.get('freeze_queue', [])),
         'freeze_3s': sum(len(ev.get(k, [])) for k in ('freeze_3s', 'freeze', 'freeze_robot', 'freeze_queue')),
         'start_turn': len(ev.get('start_turn', [])),
+        'robot_min_m': (ev.get('robot_min_m') or [None])[0],
+        'robot_close': len(ev.get('robot_close', [])),
         'pass': len(passes),
         'pass_needed': sum(p['needed'] for p in passes),
         'pass_needed_right': sum(p['right'] for p in passes if p['needed']),
@@ -319,7 +350,7 @@ def main():
     print(json.dumps(s, ensure_ascii=False))
     if a.events:
         for k in ('overlap', 'deadlock', 'jitter', 'jitter_robot', 'crab_side', 'crab_back', 'flicker', 'freeze', 'freeze_robot', 'freeze_queue', 'freeze_3s',
-                  'start_turn', 'pass'):
+                  'start_turn', 'robot_close', 'pass'):
             for e in sorted(ev.get(k, []), key=lambda e: e['t']):
                 print(k, json.dumps(e, ensure_ascii=False))
     if a.json:
