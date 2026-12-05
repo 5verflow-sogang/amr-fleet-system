@@ -277,9 +277,10 @@ public:
     if (active_ != Kind::kNone && !(state == 1 && phase == active_phase_)) {leave(t, robot);}
     if (state != 1) {return;}
     // 매장에 닿음(docking): 직원이 담아 둔 음식이 카운터 직원 쪽에 놓여 있다
+    // 직원이 주방에서 들고 나오는 길(집는 점 > 0)이면 카운터에 미리 놓지 않는다 (12/5 총괄 3: 쟁반이 손 없이 생김)
     if (phase == "docking" && starts_with(station, "stall_") && cargo_ == Cargo::kNone) {
       Pose p;
-      if (spot_ahead(surfaces, robot, 1.25, p)) {waiting_ = Item{true, p};}
+      if (!(path && path->pick > 0) && spot_ahead(surfaces, robot, 1.25, p)) {waiting_ = Item{true, p};}
       return;
     }
     const Kind k = kind_of(station, phase);
@@ -289,7 +290,12 @@ public:
     switch (k) {
       case Kind::kStallLoad:
         if (waiting_.shown) {src_ = waiting_.pose; have_src_ = true;}
-        else {have_src_ = spot_ahead(surfaces, robot, 1.25, src_);}
+        else if (path && path->pick > 0 && staff_free <= t && static_cast<size_t>(path->pick) < path->pts.size()) {
+          // 주방 윗면(직원 제자리 → 집는 점 방향으로 0.45 m 더)의 음식: 직원이 돌아서 집어 들고 나온다
+          const auto & h = path->pts[0]; const auto & k = path->pts[path->pick];
+          const double dx = k.first - h.first, dy = k.second - h.second, l = std::max(1e-6, std::hypot(dx, dy));
+          have_src_ = nearest_spot(surfaces, k.first + 0.45 * dx / l, k.second + 0.45 * dy / l, src_);
+        } else {have_src_ = spot_ahead(surfaces, robot, 1.25, src_);}
         waiting_.shown = false;
         dirty_ = false;
         break;
@@ -388,7 +394,9 @@ private:
     if (active_ == Kind::kStallLoad) {s.hold(kPressS);}
     done = s.t();
     s.undip();
-    for (int i = static_cast<int>(q.size()) - 2; i >= 0; --i) {s.walk(q[i].first, q[i].second);}
+    // 돌아가기: 매장 직원은 주방에 들르지 않고(집는 점은 건너뜀) 제자리로
+    const int skip = active_ == Kind::kStallLoad ? pick : -1;
+    for (int i = static_cast<int>(q.size()) - 2; i >= 0; --i) {if (i != skip || i == 0) {s.walk(q[i].first, q[i].second);}}
     s.turn(p.home_yaw);
     // 늦음(d − 대본)만큼 뒤로 민다: 그동안 직원은 제자리 (로봇을 알아채기까지)
     shift_ = t0_ + std::max(0.0, d_ - done);

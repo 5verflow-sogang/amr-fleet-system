@@ -63,7 +63,7 @@ def test_all_items_visual_only(src, stations):
     assert len(list(p.iter('station'))) == len(stations)
     paths = {t.text.split()[0]: t.text.split() for t in p.iter('staff_path')}
     assert set(paths) == {f'stall_{i}' for i in range(1, 7)} | {'return_1', 'return_2'}
-    assert len(paths['stall_3']) == 12                          # 기본 (가): 제자리 → 틈 → 카운터 앞 → 로봇 옆 (점 넷)
+    assert len(paths['stall_3']) == 14 and paths['stall_3'][2] == '1'   # 기본 (가): 제자리 → 주방(집음) → 칸 → 카운터 앞 → 로봇 옆
     assert paths['return_1'][1] == 'staff_return' and paths['return_1'][2] == '1' and len(paths['return_1']) == 10
     tops = {round(float(s.text.split()[5]), 3) for s in p.iter('surface')}
     assert {0.727, 0.9, 0.935} <= tops                          # 식탁·카운터·퇴식 선반
@@ -88,10 +88,12 @@ def test_staff_paths(src, stations):
     # 옛 길(x 3.0 = 매장 칸막이·앞 기둥 가운데)은 벽을 뚫고 지나갔다 (12/5 총괄)
     paths = rw.staff_paths(src, stations, staff)
     name, pick, _, pts = paths['stall_3']
-    assert name == 'staff_stall_3' and pick == 0 and len(pts) == 4
-    assert abs(pts[1][0] - 2.345) < 0.01 and abs(pts[2][0] - 2.345) < 0.01 and abs(pts[2][1] - 4.454) < 0.01
-    assert abs(pts[3][0] - 2.22) < 1e-6 and abs(pts[3][1] - 4.3) < 1e-6
-    gaps = [paths[f'stall_{i}'][3][1][0] for i in range(1, 7)]
+    # 12/5 총괄 3: 주방 윗면 앞(1.5, 6.95)에서 음식을 집어 들고(pick 1) 나온다 — 주방 앞면 7.26 − 몸 0.25 − 0.06
+    assert name == 'staff_stall_3' and pick == 1 and len(pts) == 5
+    assert abs(pts[1][0] - 1.5) < 1e-6 and abs(pts[1][1] - 6.95) < 1e-6
+    assert abs(pts[2][0] - 2.345) < 0.01 and abs(pts[3][0] - 2.345) < 0.01 and abs(pts[3][1] - 4.454) < 0.01
+    assert abs(pts[4][0] - 2.22) < 1e-6 and abs(pts[4][1] - 4.3) < 1e-6
+    gaps = [paths[f'stall_{i}'][3][2][0] for i in range(1, 7)]
     assert len(set(gaps)) == 6 and all(g < 11.8 for g in gaps)  # 동쪽 벽 12.0 안
     # 나오는 길(제자리 → 칸 → 카운터 앞)이 매장 칸막이·앞 기둥(벽)에 몸(0.25)이 안 닿는다
     walls = [(float(m.group(1)), float(m.group(2)) / 2) for m in re.finditer(
@@ -99,7 +101,7 @@ def test_staff_paths(src, stations):
     assert len(walls) >= 12
     for i in range(1, 7):
         _, _, _, p = paths[f'stall_{i}']
-        assert min(abs(x - w) - half for x, _ in p[1:3] for w, half in walls) >= 0.25 - 1e-6
+        assert min(abs(x - w) - half for x, _ in p[1:4] for w, half in walls) >= 0.25 - 1e-6
     assert all(p[3][-1][1] - 0.25 > 3.45 for p in paths.values() if p[0].startswith('staff_stall'))
     # 로봇 옆에 선 몸(반지름 0.25)이 카운터 앞면(4.63)에 안 닿는다
     assert all(p[3][-1][1] + 0.25 < 4.63 for p in paths.values() if p[0].startswith('staff_stall'))

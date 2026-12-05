@@ -38,6 +38,7 @@ RETURN_STAFF_FWD_M = 0.7     # 퇴식구 직원 제자리: 선반 가운데에�
 STAFF_SIDE_M = 0.72          # 직원이 서는 자리 = 정차 자리에서 틈 쪽으로 (로봇 몸 반폭 0.27 + 0.45)
 STAFF_SIDE_Y_M = 0.3         # 정차 자리보다 카운터 쪽으로: 0.1이면 로봇이 떠날 때 동남쪽 배달 길 옆 0.76 m로 사람 대기(옆 0.72 m)
                              # 바로 바깥이었다 → 0.3이면 0.87 m. 카운터 앞면(4.63)까지 몸(0.25) 뒤 0.08 m 남는다 (12/5)
+KITCHEN_GAP_M = 0.06         # 주방 윗면 앞에서 직원 몸까지 (몸 반지름 STAFF_BACK_M 밖)
 RETURN_SIDE_M = 0.7          # 퇴식구 직원이 그릇을 받는 자리: 선반 x에서 제자리 쪽으로
 PASS_M = 0.6                 # 나오는 직원이 지나는 카운터 +x 끝 칸 폭. 매장은 칸막이·앞 기둥·뒷벽으로 닫혀 있고 카운터(2.29 m)가
                              # 앞 기둥 사이를 꽉 채워 돌아 나올 길이 없다 (12/5). 겉모양만 이 칸을 열고 충돌체(0.74 x 2.29)는 그대로
@@ -136,8 +137,19 @@ def staff_paths(src, stations, staff, out=True):
                 dims = sorted(map(float, box.group(1).split()[:2])) if box else [0.74, 2.29]
                 front = c[1] + math.copysign(dims[0] / 2, sy - c[1])      # 카운터 앞면 (로봇 쪽)
                 gx = round(c[0] + dims[1] / 2 - PASS_M / 2, 3)               # 카운터 +x 끝 칸 가운데 (pass_counters)
+                pick = 0
+                k = ms.get(st + '_kitchen')
+                if k:
+                    # 주방 윗면에서 음식을 집어 들고 나온다 (12/5 총괄 3: 쟁반이 카운터 위에 손 없이 생겼다)
+                    kb = re.search(r'<box><size>([^<]+)</size>', k[2])
+                    kd = sorted(map(float, kb.group(1).split()[:2]))[0] if kb else 0.74
+                    kf = k[1] - math.copysign(kd / 2 + STAFF_BACK_M + KITCHEN_GAP_M, k[1] - hy)
+                    pts.append((hx, round(kf, 3)))
+                    pick = 1
                 pts += [(gx, hy), (gx, round(front + math.copysign(0.17, sy - c[1]), 3)), (round(sx + STAFF_SIDE_M, 3), round(sy + STAFF_SIDE_Y_M, 3))]
-            out_paths[st] = ('staff_' + st, 0, ha, pts)
+            else:
+                pick = 0
+            out_paths[st] = ('staff_' + st, pick, ha, pts)
         elif st.startswith('return_') and RETURN_STAFF in home:
             hx, hy, ha = home[RETURN_STAFF]
             racks = sorted((x, y) for n, (x, y, _) in ms.items() if n.startswith('dish_return_rack_'))

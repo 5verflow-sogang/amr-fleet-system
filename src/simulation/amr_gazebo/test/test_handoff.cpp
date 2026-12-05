@@ -238,6 +238,43 @@ TEST(Handoff, WalkOutStaffFollowsActualRobotStop)
   }
 }
 
+// 12/5 총괄 3: 매장 직원은 주방 윗면(뒤)에서 음식을 집어 들고 나온다. 로봇이 닿을 때 카운터에 쟁반이 미리 생기지 않는다
+TEST(Handoff, StallStaffFetchesFoodFromKitchen)
+{
+  const std::vector<Surface> s{kS[0], {1.5, 7.63, -M_PI / 2, 0.37, 1.145, 0.9}};   // + 주방 (1.5, 7.63)
+  const StaffPath p{"staff_stall_3", {{1.5, 5.614}, {1.5, 6.95}, {2.345, 5.614}, {2.345, 4.454}, {2.22, 4.3}}, 1, -M_PI / 2};
+  for (const char * task : {"a1", "k7", "sst153", "x9", "q2", "m5"}) {
+    Robot r;
+    r.on_status(task, 1, "docking", 0.0, kAtStall, "stall_3", s, &p);
+    View v = r.update(1.0, kAtStall, guest(false));
+    EXPECT_FALSE(v.food.shown) << task;                       // 카운터에 미리 안 생김
+    r.on_status(task, 1, "loading", 5.0, kAtStall, "stall_3", s, &p);
+    EXPECT_GE(r.start(), 5.0) << task;                        // 대본이 매장 싣기 최소 10 s 안에 든다
+    v = r.update(r.start() + 0.01, kAtStall, guest(false));
+    ASSERT_TRUE(v.food.shown) << task;
+    EXPECT_GT(v.food.pose.y, 7.26) << task;                   // 주방 윗면 위
+    EXPECT_NEAR(v.food.pose.z, 0.905, 1e-9);
+    bool kitchen = false, carried_out = false;
+    for (double t = r.start(); t < r.done_at(); t += 0.05) {
+      const auto sp = r.staff_pose(t);
+      ASSERT_TRUE(sp) << task;
+      v = r.update(t, kAtStall, guest(false));
+      if (std::abs(sp->second.y - 6.95) < 1e-6) {kitchen = true;}
+      if (sp->second.y < 5.0 && v.food.shown && v.food.pose.z > 1.0) {carried_out = true;}   // 들고 나옴
+      // 윗면(주방 0.905) 위가 아니면 직원 손 가까이 있다 (손 없이 떠다니지 않음). 쟁반(1.06)에 놓을 때도 직원 옆
+      if (v.food.shown && std::abs(v.food.pose.z - 0.905) > 1e-6) {
+        EXPECT_LE(std::hypot(v.food.pose.x - sp->second.x, v.food.pose.y - sp->second.y), 0.9) << task << " t " << t;
+      }
+    }
+    EXPECT_TRUE(kitchen) << task; EXPECT_TRUE(carried_out) << task;
+    // 돌아갈 때는 주방에 들르지 않고 제자리로
+    for (double t = r.done_at(); t <= r.staff_busy_until(); t += 0.05) {
+      const auto sp = r.staff_pose(t);
+      if (sp) {EXPECT_LT(sp->second.y, 5.7) << task << " t " << t;}
+    }
+  }
+}
+
 TEST(Handoff, ReturnRoundTrip)
 {
   Robot r;
