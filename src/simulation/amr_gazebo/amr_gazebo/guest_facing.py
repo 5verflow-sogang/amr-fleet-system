@@ -46,6 +46,11 @@ TALK_M = 2.0
 # 흔들기 크기 (서 있음 / 앉음)
 GLANCE_STAND = math.radians(30.0)
 GLANCE_SEATED = math.radians(12.0)
+# seated_still (12/5 연우 "의자에 둥둥 떠다니는 것 같다"): actor는 몸 전체(다리까지)를 돌리므로 앉은 손님이 로봇 쪽으로
+# 50°까지 돌면 의자 위에서 빙글 도는 것처럼 보였다 (맥 판 99be6967: 앉은 손님 최대 ±69°, 최고 54°/s, 한 명이 150 s에 643°).
+# 사람은 앉아서 고개·상체만 돌린다 → 앉으면 의자 방향(가까운 90° 축 = 이 식당 의자는 모두 축 방향)을 보고 아주 조금만 흔든다.
+# 걸어온 방향을 기준으로 삼으면 옆에서 의자로 들어온 손님이 옆을 보고 앉는다 (같은 판 일과 손님 +15~+69°).
+GLANCE_SEATED_STILL = math.radians(4.0)
 
 
 def _wrap(a: float) -> float:
@@ -55,8 +60,9 @@ def _wrap(a: float) -> float:
 class GuestFacing:
     """손님 한 명의 몸 방향. update()를 제어 주기마다 부른다."""
 
-    def __init__(self, oid: str, yaw0: Optional[float] = None):
+    def __init__(self, oid: str, yaw0: Optional[float] = None, seated_still: bool = False):
         self.oid = oid
+        self.seated_still = seated_still       # 앉으면 의자 축 방향만 보고 로봇 쪽으로 몸을 돌리지 않는다 (realism handoff)
         self.base: Optional[float] = yaw0      # 서 있을 때 볼 기본 방향 (마지막으로 걸어온 방향)
         self.arrived = False                   # 걸어서 지금 자리에 왔다 (카운터·정수대 앞: 그쪽을 본다)
         h = zlib.crc32(oid.encode())
@@ -86,6 +92,10 @@ class GuestFacing:
             self.base = yaw
         robots = robots or {}
         near = min(((math.dist(xy, r[:2]), r) for r in robots.values()), default=(math.inf, None), key=lambda p: p[0])
+        if seated and self.seated_still:
+            self.mode = 'seated'
+            axis = round(self.base / (math.pi / 2)) * (math.pi / 2)
+            return axis + GLANCE_SEATED_STILL * self.glance(t), False
         if seated:
             if near[1] is not None and near[0] < SEATED_LOOK_M:
                 to = math.atan2(near[1][1] - xy[1], near[1][0] - xy[0])

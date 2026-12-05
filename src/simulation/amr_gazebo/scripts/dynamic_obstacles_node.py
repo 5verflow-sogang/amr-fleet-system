@@ -41,6 +41,9 @@ _PEER_TOPIC = re.compile(r'^/dynamic_obstacles/([^/]+)/ground_truth/odom$')
 ROBOT_TIMEOUT_NS = 1_000_000_000
 # yield_on announce 손님이 로봇 알림(/<ns>/announce)을 듣는 거리 [m] (로봇 중심 - 손님 중심). 식당 소리·말풍선이 닿는 거리
 HEAR_M = 3.0
+# seated_still: 이 속력 [m/s] 넘게 움직이면 아직 걷는 중이라 앉지 않는다 (guest_facing.MOVING_SPEED와 같음), 높이 이득
+SEATED_STILL_MOVING = 0.05
+SEATED_STILL_Z_GAIN = 10.0
 HANDOFF_STEP_GAIN = 3.0      # 주고받기 한 걸음: 자리 오차 → 속도 (1/s)
 HANDOFF_STEP_MAX_V = 0.7     # 그 걸음 최고 속도 (m/s, 0.45 m를 0.8 s 안에)
 
@@ -70,6 +73,9 @@ class DynamicObstacles(Node):
         natural_facing = bool(self.declare_parameter('natural_facing', False).value)
         # 앉은 손님 몸을 이만큼 [m] 내린다 (guest_look actor: actor 시스템이 앉음을 안다). 0이면 안 내림
         self._seated_dip = float(self.declare_parameter('seated_dip_m', 0.0).value)
+        # 앉은 손님이 의자 위에서 몸을 돌리지 않고, 다 와서 선 뒤에만 앉고 다 일어난 뒤에만 걷는다 (realism handoff에서 켬).
+        # 끄면(기본) 예전과 같다: 의자로 걸어 들어가는 마지막 0.3 s를 앉은 자세로 미끄러졌다 (맥 판 99be6967 일과 손님 9명 모두, 0.15~0.58 m)
+        self._seated_still = bool(self.declare_parameter('seated_still', False).value)
 
         # 지도 yaml (map_server 형식, map = world인 지도만: 식당 restaurant_gt). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이
         # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
@@ -112,7 +118,7 @@ class DynamicObstacles(Node):
                                                 side_clear=side_clear)
             self._cmd_pub[oid] = self.create_publisher(Twist, f'/dynamic_obstacles/{oid}/cmd_vel', 10)
             if natural_facing and spec.get('type') == 'customer':
-                self._facing[oid] = GuestFacing(oid)
+                self._facing[oid] = GuestFacing(oid, seated_still=self._seated_still)
             self.create_subscription(
                 Odometry, f'/dynamic_obstacles/{oid}/ground_truth/odom',
                 lambda msg, oid=oid: self._on_odom(oid, msg), 10)
@@ -284,6 +290,14 @@ class DynamicObstacles(Node):
                         and math.hypot(*self._last_v.get(o, (0.0, 0.0))) < 0.05]
                 bx, by, wz = facing.twist((x, y), yaw, (vx, vy), now * 1e-9, motion.seated, robots, idle, self._dt)
             z_goal = -self._seated_dip if motion.seated else 0.0
+            z_gain = 2.0
+            if self._seated_still and self._seated_dip > 0.0:
+                z_now = self._z.get(oid, 0.0)
+                if motion.seated and math.hypot(vx, vy) > SEATED_STILL_MOVING:
+                    z_goal = 0.0            # 아직 의자로 걸어 들어가는 중: 서서 걷는다
+                elif not motion.seated and z_now < -0.5 * self._seated_dip:
+                    bx = by = 0.0           # 아직 일어나는 중: 다 일어난 뒤에 걷는다 (한두 주기)
+                z_gain = SEATED_STILL_Z_GAIN  # 앉기·일어나기 높이를 한 주기 안에 바꾼다 (actor가 걷기·앉기를 바로 고른다)
             plan = self._story.guest_plan(oid, now * 1e-9) if self._story else None
             if plan is not None:
                 # 주고받기: 일어나 로봇 쪽 한 걸음 → 손 뻗기 → 의자로 (handoff_story.GUEST). 몸을 더 내리면 actor가 손을 뻗는다
@@ -303,7 +317,7 @@ class DynamicObstacles(Node):
                 t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal, handoff_story.HANDOFF_Z_GAIN,
                                          handoff_story.HANDOFF_Z_MAX_V)
             else:
-                t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal)
+                t.linear.z = height_hold(self._z.get(oid, 0.0), z_goal, z_gain)
             self._cmd_pub[oid].publish(t)
         if self._story is not None:
             for h in self._story.due(now * 1e-9):

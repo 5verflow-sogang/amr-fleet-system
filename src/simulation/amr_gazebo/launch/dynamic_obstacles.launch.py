@@ -101,6 +101,8 @@ def _obstacles(context):
                 'seated_dip_m': 0.03 if look == 'actor' else 0.0,
                 # realism handoff: 손님이 일어나 음식을 받고 빈 그릇을 올리며 /fleet/handoff_done을 낸다 (amr_gazebo.handoff_story)
                 'handoff_stations_file': LaunchConfiguration('handoff_stations_file').perform(context),
+                # realism handoff(가까이서 찍는 시연 판)에서만: 앉은 손님이 의자 위에서 몸을 돌리거나 앉은 채 미끄러지지 않는다
+                'seated_still': bool(LaunchConfiguration('handoff_stations_file').perform(context)),
                 'handoff_robots': [r.strip() for r in LaunchConfiguration('handoff_robots').perform(context).split(',')
                                    if r.strip()] or [''],
                 'use_sim_time': use_sim_time,
