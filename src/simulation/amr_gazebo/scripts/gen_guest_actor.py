@@ -238,6 +238,29 @@ def _main_tri_count(path) -> int:
     return int(sum(n - 2 for n in np.array(prim.find('c:vcount', NS).text.split(), int)))
 
 
+BLEED_PX = 12   # 칠한 조각을 바깥으로 넓히는 화소 (멀리서 밉맵이 조각 밖 옷 색을 섞어 아이 머리에 옷 색 줄이 보였다, 12/5)
+
+
+def _bleed(img: Image.Image, painted: Image.Image, n: int) -> Image.Image:
+    """칠하지 않은 화소를 가장 가까운 칠한 화소 색으로 n번 넓힌다 (UV 이음매 번짐 막기). KEEP(원본 그대로) 자리는 그대로."""
+    a = np.asarray(img).copy()
+    m = np.asarray(painted) > 0
+    for _ in range(n):
+        grow = np.zeros_like(m)
+        acc = np.zeros(a.shape, np.int32)
+        cnt = np.zeros(m.shape, np.int32)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            mm = np.roll(m, (dy, dx), (0, 1))
+            aa = np.roll(a, (dy, dx), (0, 1))
+            add = mm & ~m
+            acc[add] += aa[add]
+            cnt[add] += 1
+            grow |= add
+        a[grow] = (acc[grow] / cnt[grow][:, None]).astype(np.uint8)
+        m = m | grow
+    return Image.fromarray(a)
+
+
 def _mix_texture(s: Skel, body: str, var, style: str, path):
     spec = MIX_SPEC[body]
     src = Image.open(os.path.join(SRCDIR, spec['tex'])).convert('RGB')
@@ -248,14 +271,19 @@ def _mix_texture(s: Skel, body: str, var, style: str, path):
     if style == 'flat':
         img = src.copy() if any(p == KEEP for p in parts) else Image.new('RGB', src.size, shirt)
         d = ImageDraw.Draw(img)
+        painted = Image.new('L', src.size, 0)
+        dm = ImageDraw.Draw(painted)
         color = {SKIN: skin, HAIR: hair, SHIRT: shirt, PANTS: pants, SHOES: shoes}
         for tri_uv, part in zip(tri_uvs, parts):
-            if part == KEEP:
-                continue
             pts = [(u * src.size[0], (1 - v) * src.size[1]) for u, v in s.UV[tri_uv]]
+            if part == KEEP:                            # 원본 그대로 둘 자리(지팡이)도 넓히기에서 지킨다
+                dm.polygon(pts, fill=255, outline=255)
+                continue
             d.polygon(pts, fill=color[part], outline=color[part])
             d.line(pts + [pts[0]], fill=color[part], width=3)
-        img.save(path)
+            dm.polygon(pts, fill=255, outline=255)
+            dm.line(pts + [pts[0]], fill=255, width=3)
+        _bleed(img, painted, BLEED_PX).save(path)
         return
     # photo: 부위 가면을 그려 옷(·머리카락) 자리만 밝기를 살려 새 색으로
     mask = Image.new('L', src.size, 255)
