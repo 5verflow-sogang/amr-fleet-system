@@ -97,9 +97,13 @@ processes:
     # Fleet 토픽 + 로봇마다 주행 원인을 가를 토픽(scan·local costmap·전역 경로·최종 cmd_vel·안전 상태).
     # 막힌 로봇을 재현 없이 bag으로 진단하려고 넣는다. 로봇 1대 실측 약 80 KB/s(scan 56, 경로 18, costmap 5) - 5대·4시간 약 6 GB.
     # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
+    # 작업표(/fleet/task_table 원본 + 로봇별 중계본 5개)도 뺀다: 장부 전체를 매 주기 다시 보내 작업 수만큼 커져 dev 4시간 #570에서
+    # bag 18.6 GB 중 17.3 GB였고 후처리가 메모리 부족으로 죽었다 (12/5 4시간 새 눈 검토 C-7). 판정은 task_status·assignments·stack.log로
+    # 하고, fleet_metrics는 관측 시작을 heartbeat로 잰다. 중계본만 빼면 원본이 남아 fleet_latency의 task_table이 모두 '못 받음'이 된다
     cmd: >-
       ros2 bag record -o {run_dir}/rosbag
       -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason|amcl_pose|odom))$'
+      -x '^(/amr_[0-9][0-9])?/fleet/task_table$'
     settle_s: 3
   - name: task_generator
     cmd: >-

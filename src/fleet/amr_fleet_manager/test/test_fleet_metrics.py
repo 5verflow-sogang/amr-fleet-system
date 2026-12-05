@@ -541,3 +541,16 @@ def test_standoffs_rows_from_standoff_grants():
     rows = [dict(zip(STANDOFFS_HEADER, r)) for r in standoffs(records)]
     assert [(r['robot'], r['direction'], r['yield_to']) for r in rows] == [
         ('amr_02', 'back', 'amr_01'), ('amr_04', 'forward', 'amr_05')]
+
+
+def test_bag_without_task_table_still_judges_heartbeat_and_has_no_false_loss():
+    # 운용 판(restaurant_soak_ab·ops_faults)은 bag에서 작업표 원본·중계본을 모두 뺀다 (12/5, #570 bag 17.3 GB): 관측 시작은
+    # heartbeat로 재고, 작업표 줄이 '못 받음'으로 잡혀 손실률을 부풀리지 않아야 한다
+    hb1, hb2 = heartbeat(0), heartbeat(1)
+    records = [rec('/fleet/heartbeat', 10.0, hb1), rec('/amr_01/fleet/heartbeat', 10.2, hb1),
+               rec('/fleet/heartbeat', 20.0, hb2), rec('/amr_01/fleet/heartbeat', 20.2, hb2)]
+    start = observation_start(records, 200.0)
+    assert start == pytest.approx(10.0)
+    rows = fleet_latency(records, Cutoff(end=100.0, delay_ms=200.0, grace_s=1.0, resend_grace_s=5.0, start=start),
+                         robots=['amr_01'])
+    assert {r[0] for r in rows} == {'heartbeat'} and all(r[6] == '1' for r in rows)
