@@ -1127,3 +1127,14 @@ def test_trigger_holds_stand_and_routine_too(spec):
     assert m.step(xy, {'amr_01': (3.0, 0.0, math.pi, 0.5)}, 0.0) == (0.0, 0.0)       # 신호 점에서 3 m: 밖
     assert not m.started and not m.dwelling and m.evades == 0
     assert m.step(xy, {'amr_01': (1.5, 0.0, math.pi, 0.5)}, 0.1)[0] > 0 and m.started
+
+
+def test_load_spec_replace_places_moves_an_included_place(tmp_path):
+    from amr_gazebo.guest_routes import load_spec
+    (tmp_path / 'base.yaml').write_text('places: {a: [0.0, 0.0], b: [1.0, 0.0]}\nguests: [{id: g1, start: a}]\n')
+    (tmp_path / 'top.yaml').write_text('include: [base.yaml]\nreplace_places: {a: [5.0, 5.0]}\nplaces: {c: [2.0, 0.0]}\n')
+    spec = load_spec(tmp_path / 'top.yaml')
+    assert spec['places'] == {'a': [5.0, 5.0], 'b': [1.0, 0.0], 'c': [2.0, 0.0]}
+    (tmp_path / 'bad.yaml').write_text('include: [base.yaml]\nreplace_places: {zz: [5.0, 5.0]}\n')
+    with pytest.raises(ValueError):
+        load_spec(tmp_path / 'bad.yaml')
