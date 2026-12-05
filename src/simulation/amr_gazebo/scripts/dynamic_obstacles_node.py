@@ -76,6 +76,9 @@ class DynamicObstacles(Node):
         # 앉은 손님이 의자 위에서 몸을 돌리지 않고, 다 와서 선 뒤에만 앉고 다 일어난 뒤에만 걷는다 (realism handoff에서 켬).
         # 끄면(기본) 예전과 같다: 의자로 걸어 들어가는 마지막 0.3 s를 앉은 자세로 미끄러졌다 (맥 판 99be6967 일과 손님 9명 모두, 0.15~0.58 m)
         self._seated_still = bool(self.declare_parameter('seated_still', False).value)
+        # 걷는 손님끼리 서로 비켜 걷는다 (obstacle_motion peer_steer: 오른쪽으로 미리 틀기·교차로 양보·자리 앞 줄 서기, 돌아서지 않음).
+        # 끄면(기본) 예전과 같다: 앞에 손님이 있으면 서서 기다리다 지난 경유점으로 되돌아갔다 (GCP 12/5 시연 판 되걸음 26건 중 22건)
+        peer_steer = bool(self.declare_parameter('peer_steer', False).value)
 
         # 지도 yaml (map_server 형식, map = world인 지도만: 식당 restaurant_gt). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이
         # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
@@ -115,7 +118,7 @@ class DynamicObstacles(Node):
             oid = spec['id']
             self._motions[oid] = ObstacleMotion(spec, random.Random(master.random()),
                                                 keep_away_m=keep_away_m if keep_away_robots else 0.0,
-                                                side_clear=side_clear)
+                                                side_clear=side_clear, peer_steer=peer_steer)
             self._cmd_pub[oid] = self.create_publisher(Twist, f'/dynamic_obstacles/{oid}/cmd_vel', 10)
             if natural_facing and spec.get('type') == 'customer':
                 self._facing[oid] = GuestFacing(oid, seated_still=self._seated_still)
@@ -172,7 +175,7 @@ class DynamicObstacles(Node):
             + f', seed={seed}'
             + (f', 로봇 {keep_away_m:g} m 안이면 섬: {", ".join(keep_away_robots)}'
                if keep_away_m > 0 and keep_away_robots else '')
-            + (', 손님끼리 봄' if self._avoid_peers else '')
+            + (', 손님끼리 봄' + (' (비켜 걷기 peer_steer)' if peer_steer else '') if self._avoid_peers else '')
             + (f', 비킬 쪽 지도 확인: {free_map}' if free_map else '')
             + ''.join(f', {m.id} 비키기 {m.yield_on}' + (f'(버티기 {m.stubborn_s:g} s)' if m.stubborn_s else '')
                       for m in self._motions.values() if m.yield_on != 'patience')
