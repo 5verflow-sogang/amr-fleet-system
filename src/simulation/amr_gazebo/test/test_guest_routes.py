@@ -1,8 +1,10 @@
 """guest_routes 단위 테스트: 작은 격자 지도에서 경로·자리 옮기기·비킬 방향."""
 
 import math
+from pathlib import Path
 
 import pytest
+import yaml
 
 from amr_gazebo.guest_routes import GridMap, _read_pgm, build_obstacles
 
@@ -105,6 +107,65 @@ def test_build_starts_on_seat():
     (ob,) = build_obstacles(spec, g)
     assert (ob['spawn']['x'], ob['spawn']['y']) == (3.6, 2.05)
     assert ob['steps'][0]['path'][0] == [3.05, 2.05]
+
+
+def test_build_seat_start_faces_the_table():
+    # 의자에서 시작하는 손님은 다가갈 점 → 의자 방향(식탁 쪽)을 보고 놓인다. 늘 yaw 0이던 때 동쪽 의자(식탁이 서쪽)
+    # 손님이 식탁을 등지고 앉았다 (12/5 연우). 의자에서 시작하지 않으면 그대로 0
+    g = _grid(['#' * 40] + ['#' + '.' * 38 + '#'] * 28 + ['#' * 40])
+    spec = {'places': {'a': [0.75, 0.75], 'east': {'at': [3.6, 2.05], 'seat': [3.05, 2.05]},
+                       'north': {'at': [2.0, 2.4], 'seat': [2.0, 1.9]}},
+            'guests': [{'id': g_id, 'start': start, 'loop_from': 0,
+                        'steps': [{'go': start, 'wait_s': [1, 2]}]}
+                       for g_id, start in (('e', 'east'), ('n', 'north'), ('w', 'a'))]}
+    e, n, w = build_obstacles(spec, g)
+    assert e['spawn']['yaw'] == pytest.approx(math.pi, abs=1e-3)
+    assert n['spawn']['yaw'] == pytest.approx(-math.pi / 2, abs=1e-3)
+    assert w['spawn']['yaw'] == 0.0
+
+
+def _repo_file(rel):
+    for up in Path(__file__).resolve().parents:
+        if (up / rel).exists():
+            return up / rel
+    return None
+
+
+@pytest.mark.parametrize('name', ['', '_peak', '_demo', '_demo3'])
+def test_generated_seated_guests_face_their_table(name):
+    # 만든 손님 파일 모두: 앉는 단계마다 앉은 몸 방향(처음부터 앉아 있으면 스폰 yaw, 걸어 와 앉으면 마지막 걸음 방향,
+    # 둘 다 seated_still이 쓰는 가까운 90° 축으로도)으로 0.6 m 앞은 식탁(지도 점유), 0.45 m 뒤는 통로(빈 칸)여야 한다
+    gt = _repo_file('src/localization/amr_mapping/maps/restaurant_gt.yaml')
+    cfg = _repo_file(f'src/simulation/amr_gazebo/config/dynamic_obstacles_restaurant_routine{name}.yaml')
+    if gt is None or cfg is None:
+        pytest.skip('원본 트리가 아니다')
+    grid = GridMap.load(str(gt))
+
+    def occupied(p):
+        c = grid.cell(p)
+        return (not grid.inside(c)) or grid.occupied[c[1]][c[0]]
+
+    with open(cfg, encoding='utf-8') as f:
+        obstacles = yaml.safe_load(f)['obstacles']
+    checked, bad = 0, []
+    for ob in obstacles:
+        for i, st in enumerate(ob['steps']):
+            if not st.get('seated'):
+                continue
+            sx, sy = st['path'][-1]
+            if len(st['path']) >= 2:
+                ax, ay = st['path'][-2]
+                yaw = math.atan2(sy - ay, sx - ax)
+            else:
+                assert (ob['spawn']['x'], ob['spawn']['y']) == (sx, sy), ob['id']
+                yaw = ob['spawn']['yaw']
+            for h in (yaw, round(yaw / (math.pi / 2)) * (math.pi / 2)):
+                ahead = occupied((sx + 0.6 * math.cos(h), sy + 0.6 * math.sin(h)))
+                behind = occupied((sx - 0.45 * math.cos(h), sy - 0.45 * math.sin(h)))
+                if not ahead or behind:
+                    bad.append((ob['id'], i, round(h, 2)))
+            checked += 1
+    assert checked > 0 and bad == []
 
 
 def test_read_pgm_with_comment():
