@@ -158,3 +158,61 @@ def test_lively_sit_loops_join_and_keep_legs(skel):
         assert os.path.isfile(os.path.join(MESHES, f'anim_{a}.dae'))
     s = Skel(os.path.join(MESHES, 'anim_sit_eat.dae'))
     np.testing.assert_allclose(s.skin(s.locals_at(2.0)), skel.skin(sit_act(skel, 'eat', 2.0)), atol=2e-3)
+
+
+# ---- 섞은 손님 (guest_mix, 12/5) ----
+
+def test_look_picks_body_files_and_no_look_is_unchanged():
+    from amr_gazebo.guest_actor_sdf import MIX_BODIES, parse_look
+    # look이 없으면 이전과 똑같은 글 (스위치 끔 = 이전과 같음)
+    assert actor_sdf('routine_01', look=None) == actor_sdf('routine_01')
+    assert 'walk_anim_speed' not in actor_sdf('routine_01')
+    a = ET.fromstring(actor_sdf('party_t09_sw', look='k1')).find('actor')
+    assert a.find('skin/filename').text.endswith('meshes/guest_k1.dae')
+    assert [e.text.rsplit('/', 1)[1] for e in a.findall('animation/filename')] == [f'anim_k_{n}.dae' for n in ANIMATIONS]
+    assert float(a.find("plugin[@name='amr_gazebo::GuestActor']/walk_anim_speed").text) == MIX_BODIES['k'][2]
+    # 남자 몸(m)은 남자 동작 파일을 쓴다
+    m = ET.fromstring(actor_sdf('x', look='m2')).find('actor')
+    assert m.find('animation/filename').text.endswith('meshes/anim_walk.dae')
+    assert parse_look('ef1') == ('ef', 1)
+    for bad in ('k9', 'z0', 'f', ''):
+        with pytest.raises(ValueError):
+            parse_look(bad)
+
+
+def test_mix_files_exist_for_every_body():
+    from amr_gazebo.guest_actor_sdf import MIX_BODIES
+    tex = os.path.join(PKG, 'models', 'guest_actor', 'materials', 'textures')
+    for body, (n, head, _) in MIX_BODIES.items():
+        for k in range(n):
+            assert os.path.isfile(os.path.join(MESHES, f'guest_{body}{k}.dae'))
+            assert os.path.isfile(os.path.join(tex, f'guest_{body}{k}.png'))
+        for a in ANIMATIONS:
+            assert os.path.isfile(os.path.join(MESHES, f'{head}{a}.dae'))
+
+
+def test_kid_sits_on_the_chair_with_feet_off_the_floor_and_cane_is_put_down():
+    from amr_gazebo.guest_actor_pose import SEAT_TOP_Z, seat_thigh_bottom
+    # 모든 몸이 의자 앉는 면에 앉는다 (허벅지 밑 = 0.435 m). 어른은 발이 바닥, 어린이는 발이 뜬다 (다리가 짧다)
+    for body in ('', 'f_', 'k_', 'ef_', 'em_'):
+        s = Skel(os.path.join(MESHES, f'anim_{body}sit.dae'))
+        loc = s.locals_at(0.0)
+        assert seat_thigh_bottom(s, loc) == pytest.approx(SEAT_TOP_Z, abs=0.005), body
+        feet = s.skin(loc)[:, 2].min() if body != 'ef_' else s.skin(loc)[s.W.argmax(1) != s.joint_names.index('Cane'), 2].min()
+        assert (feet > 0.08) if body == 'k_' else feet == pytest.approx(0.0, abs=0.005), body
+    stand_kid = Skel(os.path.join(MESHES, 'anim_k_idle.dae'))
+    assert 1.05 < stand_kid.skin(stand_kid.locals_at(0.0))[:, 2].max() < 1.2
+    # 지팡이 할머니: 서 있을 때는 지팡이가 보이고, 앉거나 손을 뻗으면 지팡이 뼈가 줄어 안 보인다
+    for name, seen in (('anim_ef_idle', True), ('anim_ef_sit', False), ('anim_ef_reach', False)):
+        s = Skel(os.path.join(MESHES, f'{name}.dae'))
+        cane_z = s.world(s.locals_at(0.0))['Cane'][2, 3]
+        assert (cane_z > 0.0) == seen, name
+
+
+def test_elder_man_walk_is_stooped():
+    man = Skel(os.path.join(MESHES, 'anim_walk.dae'))
+    old = Skel(os.path.join(MESHES, 'anim_em_walk.dae'))
+    for t in (0.0, 0.5):
+        hm = man.world(man.locals_at(t))['Head'][:3, 3]
+        ho = old.world(old.locals_at(t))['Head'][:3, 3]
+        assert ho[2] < hm[2] and ho[0] > hm[0] + 0.03     # 머리가 앞으로 나오고 조금 낮다 (가슴 10° 숙임)

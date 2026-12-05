@@ -33,7 +33,8 @@ def _obstacles(context):
     only = [s.strip() for s in LaunchConfiguration('only').perform(context).split(',') if s.strip()]
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context).lower() == 'true'
     name = LaunchConfiguration('name').perform(context)
-    # actor: 손님(type customer)을 보이지 않는 몸 + 걷고 앉는 사람(actor)으로 (models/guest_actor, 궤적은 그대로)
+    # actor: 손님(type customer)을 보이지 않는 몸 + 걷고 앉는 사람(actor)으로 (models/guest_actor, 궤적은 그대로).
+    # 손님 파일에 look('<몸><k>', 섞은 손님)이 있는 손님만 그 몸 — 없으면 남자 8가지 (guest_actor_sdf)
     look = LaunchConfiguration('guest_look').perform(context)
     if look not in ('mesh', 'actor'):
         raise ValueError(f'guest_look은 mesh 또는 actor: {look!r}')
@@ -56,7 +57,8 @@ def _obstacles(context):
             model = 'dynamic_customer_body'
             n_actor += 1
             actions.append(Node(package='ros_gz_sim', executable='create',
-                                arguments=['-string', actor_sdf(oid, seat_snap=seat_snap, lively=lively), '-name', f'{oid}_look'],
+                                arguments=['-string', actor_sdf(oid, look=spec.get('look'), seat_snap=seat_snap, lively=lively),
+                                           '-name', f'{oid}_look'],
                                 output='screen'))
         actions.append(Node(
             package='ros_gz_sim',

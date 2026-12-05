@@ -232,7 +232,20 @@ def _sit_raw(s: Skel, f: float, t: float, period: float, tilt: float, arm=(0.0, 
     loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(6 + 1.5 * b) * f)
     loc = world_rot(s, loc, 'LowerArm_R', [0, 1, 0], np.radians(-12) * max(e, 0) * f)
     loc = world_rot(s, loc, 'Head', [0, 0, 1], np.radians(15) * h * f)
-    return ground(s, loc)
+    loc = hide_bone(s, ground(s, loc), 'Cane', f)       # 바닥 맞춘 뒤에 숨긴다 (먼저 숨기면 지팡이에 맞춰 몸이 뜬다)
+    return loc
+
+
+HIDE_DROP_M = 3.0   # 숨길 뼈를 바닥 아래로 내리는 깊이
+
+
+def hide_bone(s: Skel, loc, joint: str, f: float = 1.0):
+    """joint 뼈(와 자식)를 f × HIDE_DROP_M 만큼 바닥 아래로 내려 안 보이게 한다. 뼈가 없는 몸은 그대로.
+    지팡이 짚은 노인(Cane 뼈)이 앉거나 손을 뻗을 때 지팡이를 내려놓은 것처럼 보이게 쓴다.
+    (뼈 크기를 줄이는 방법은 Gazebo가 애니메이션 키의 크기를 버려 지팡이가 바닥에 뉘어 보였다 — 12/5 시안 판)"""
+    if joint not in s.local0 or f <= 0:
+        return loc
+    return world_move(s, loc, joint, [0, 0, -HIDE_DROP_M * f])
 
 
 def seat_fit(s: Skel) -> tuple:
@@ -303,21 +316,6 @@ def sit(s: Skel, f: float = 1.0, t: float = 0.0, period: float = 12.0):
     if lift > 0:
         loc = world_move(s, loc, 'Spine1', [0, 0, lift * f])
     return loc
-
-
-def reach(s: Skel, t: float = 0.0, f: float = 1.0, period: float = 12.0):
-    """선 채로 두 손을 앞으로 뻗어 쟁반을 건네거나 받는 자세 (음식 주고받기, realism handoff).
-    f 0 = 서 있음 ~ 1 = 뻗음. 가슴을 앞으로 숙이고(22°, 다리는 곧게) 두 위팔은 앞아래(아래로 50°), 아래팔은 거의 수평 —
-    두 손이 같은 높이(약 1.1 m, 쟁반 1.06 m 바로 위)·어깨 너비로 앞 0.45 m쯤에 온다.
-    t: 뻗은 채 쟁반을 맞추는 작은 움직임 (손 ±2 cm 위아래, period/3 — period를 나눠 고리가 이어진다)."""
-    loc = stand(s)
-    w = np.sin(2 * np.pi * t / (period / 3))
-    loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(22) * f)
-    for side in ('L', 'R'):
-        loc = aim(s, loc, f'UpperArm_{side}', f'LowerArm_{side}', [0.64, 0.0, -0.77], f)
-        loc = aim(s, loc, f'LowerArm_{side}', f'Hand_{side}', [0.97, 0.0, -0.2 + 0.08 * w], f)
-    loc = world_rot(s, loc, 'Head', [0, 1, 0], np.radians(12) * f)
-    return ground(s, loc)
 
 
 def aim(s: Skel, loc, joint: str, child: str, direction, f: float = 1.0):
@@ -425,3 +423,24 @@ def sit_act(s: Skel, kind: str, t: float, period: float = 12.0, amp: float = LIV
     y = _side(s, loc, 'R')
     wave = 0.03 * np.sin(2 * np.pi * t / (period / 16))
     return _table_arms(s, loc, right_hand=(0.42 - 0.02 * g, y * (0.10 - 0.06 * g), TABLE_REST_Z + (0.12 + wave) * g))
+
+
+def reach(s: Skel, t: float = 0.0, f: float = 1.0, period: float = 12.0):
+    """선 채로 두 손을 앞으로 뻗어 쟁반을 건네거나 받는 자세 (음식 주고받기, realism handoff).
+    f 0 = 서 있음 ~ 1 = 뻗음. 가슴을 앞으로 숙이고(22°, 다리는 곧게) 두 위팔은 앞아래(아래로 50°), 아래팔은 거의 수평 —
+    두 손이 같은 높이(약 1.1 m, 쟁반 1.06 m 바로 위)·어깨 너비로 앞 0.45 m쯤에 온다.
+    t: 뻗은 채 쟁반을 맞추는 작은 움직임 (손 ±2 cm 위아래, period/3 — period를 나눠 고리가 이어진다)."""
+    loc = stand(s)
+    w = np.sin(2 * np.pi * t / (period / 3))
+    loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(22) * f)
+    for side in ('L', 'R'):
+        loc = aim(s, loc, f'UpperArm_{side}', f'LowerArm_{side}', [0.64, 0.0, -0.77], f)
+        loc = aim(s, loc, f'LowerArm_{side}', f'Hand_{side}', [0.97, 0.0, -0.2 + 0.08 * w], f)
+    loc = world_rot(s, loc, 'Head', [0, 1, 0], np.radians(12) * f)
+    return hide_bone(s, ground(s, loc), 'Cane', f)
+
+
+def stoop(s: Skel, loc, deg: float = 10.0):
+    """나이 든 사람의 굽은 등: 가슴을 앞으로 deg 숙이고 고개는 반만큼 든다 (앞을 보게). 발 높이는 그대로."""
+    loc = world_rot(s, loc, 'Spine3', [0, 1, 0], np.radians(deg))
+    return world_rot(s, loc, 'Head', [0, 1, 0], np.radians(-deg / 2))
