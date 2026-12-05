@@ -217,6 +217,25 @@ TEST(Handoff, WalkOutStaffClearsDepartingRobots)
   }
 }
 
+// 로봇이 정차 자리에서 비켜 서면(Nav2 도착 0.25 m + 위치 오차) 직원도 실제 로봇 옆에 선다. 카운터 쪽으로는 안 따라간다
+TEST(Handoff, WalkOutStaffFollowsActualRobotStop)
+{
+  StaffPath path = kStallOut;
+  path.anchored = true; path.ax = 1.5; path.ay = 4.0; path.ayaw = M_PI / 2;
+  struct Case {double dx, dy, ex, ey;};
+  for (const Case & c : {Case{0.0, 0.0, 2.22, 4.3}, Case{0.25, -0.2, 2.47, 4.1}, Case{-0.25, 0.15, 1.97, 4.3}}) {
+    Robot r;
+    const Pose at{1.5 + c.dx, 4.0 + c.dy, 0.0, M_PI / 2};
+    r.on_status("k1", 1, "loading", 0.0, at, "stall_3", kS, &path);
+    const auto sp = r.staff_pose(r.done_at() - 0.1);
+    ASSERT_TRUE(sp);
+    EXPECT_NEAR(sp->second.x, c.ex, 1e-6) << c.dx << " " << c.dy;
+    EXPECT_NEAR(sp->second.y, c.ey, 1e-6) << c.dx << " " << c.dy;
+    EXPECT_GT(std::hypot(sp->second.x - at.x, sp->second.y - at.y), 0.39 + 0.25 + 0.05);   // 로봇 모서리에 안 닿음
+    EXPECT_LT(sp->second.y + 0.25, 4.63);                                                  // 카운터 앞면 안 넘음
+  }
+}
+
 TEST(Handoff, ReturnRoundTrip)
 {
   Robot r;

@@ -81,6 +81,9 @@ public:
       in >> station >> p.staff >> p.pick >> p.home_yaw;
       while (in >> x >> y) {p.pts.emplace_back(x, y);}
       if (!p.pts.empty()) {
+        for (const auto & st : stations_) {
+          if (st.name == station) {p.anchored = true; p.ax = st.x; p.ay = st.y; p.ayaw = st.yaw;}
+        }
         staff_[p.staff] = ho::Pose{p.pts[0].first, p.pts[0].second, 0.0, p.home_yaw};
         paths_[station] = p;
       }
