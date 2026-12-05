@@ -207,8 +207,14 @@ def pass_counters(src):
     return re.sub(r'(<model name="stall_\d+_counter">)(.*?</model>)', one, src, flags=re.S)
 
 
+# 태블릿 자리: 테이블 가운데에서 로봇 정차 반대쪽 끝으로 (m). 상판 반길이 0.6, 받침 반깊이 0.06 → 끝에서 1 cm 안.
+# 0.42였을 때 끝 쪽 두 자리(w1·e1) 쟁반(0.42×0.32, 가운데 = 의자 앞 가장자리 0.15 안)과 받침 3.5×10 cm·화면 10.5 cm가 겹쳤다 (12/5 총괄).
+# 0.53이면 받침 −0.59~−0.47, 쟁반 끝 −0.46 → 1 cm 띄움. 쟁반 자리를 옮기면 손님 앞에서 벗어나므로 태블릿을 옮긴다
+KIOSK_END_M = 0.53
+
+
 def kiosk_poses(src, stations):
-    """4인 테이블 tNN마다 주문 태블릿: 로봇 정차 반대쪽 끝(가운데에서 0.42 m), 상판 위, 화면은 테이블 가운데 쪽. [(이름, x, y, z, yaw)]"""
+    """4인 테이블 tNN마다 주문 태블릿: 로봇 정차 반대쪽 끝(가운데에서 KIOSK_END_M), 상판 위, 화면은 테이블 가운데 쪽. [(이름, x, y, z, yaw)]"""
     ms = {n: (x, y, b) for n, x, y, _, _, b in _models(src)}
     out = []
     for name, (sx, sy, syaw) in sorted(stations.items()):
@@ -218,7 +224,7 @@ def kiosk_poses(src, stations):
         top = re.search(r'<collision name="top"><pose>[^<]*?([\d.]+) 0 0 0</pose><geometry><box><size>[^<]*? ([\d.]+)</size>', body)
         z = (float(top.group(1)) + float(top.group(2)) / 2) if top else 0.727
         ux, uy = math.cos(syaw), math.sin(syaw)          # 로봇이 보는 쪽 = 테이블 쪽
-        out.append((f'kiosk_{name}', round(cx + ux * 0.42, 3), round(cy + uy * 0.42, 3), round(z, 3),
+        out.append((f'kiosk_{name}', round(cx + ux * KIOSK_END_M, 3), round(cy + uy * KIOSK_END_M, 3), round(z, 3),
                     round(math.atan2(-uy, -ux), 4)))
     return out
 

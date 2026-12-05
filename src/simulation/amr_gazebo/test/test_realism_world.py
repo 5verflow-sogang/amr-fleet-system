@@ -85,7 +85,39 @@ def test_staff_and_kiosk_positions(src, stations):
         assert ((rx - x) ** 2 + (-6.6 - y) ** 2) ** 0.5 > 0.8
     kiosks = {n: (x, y, z, yaw) for n, x, y, z, yaw in rw.kiosk_poses(src, stations)}
     x, y, z, yaw = kiosks['kiosk_t01']                          # t01 (-8.8, 1.7) 남쪽 끝, 상판 위, 화면은 북쪽(테이블 가운데)
-    assert abs(x + 8.8) < 1e-6 and abs(y - (1.7 - 0.42)) < 1e-6 and abs(z - 0.727) < 1e-6 and abs(yaw - 1.5708) < 1e-3
+    assert abs(x + 8.8) < 1e-6 and abs(y - (1.7 - rw.KIOSK_END_M)) < 1e-6 and abs(z - 0.727) < 1e-6 and abs(yaw - 1.5708) < 1e-3
+
+
+def _rect(cx, cy, yaw, hx, hy):
+    """yaw가 90°의 배수인 직사각형 → (xmin, xmax, ymin, ymax)"""
+    c, s = abs(math.cos(yaw)), abs(math.sin(yaw))
+    ex, ey = hx * c + hy * s, hx * s + hy * c
+    return cx - ex, cx + ex, cy - ey, cy + ey
+
+
+def _gap(a, b):
+    """두 축 정렬 직사각형 사이 거리 (겹치면 음수)"""
+    return max(b[0] - a[1], a[0] - b[1], b[2] - a[3], a[2] - b[3])
+
+
+def test_kiosk_clear_of_seat_trays(src, stations):
+    """태블릿 받침·화면이 손님 자리 앞 쟁반(handoff.hpp seat_spot: 의자 앞 가장자리 kMargin 0.15 안, 쟁반 방향 = 식탁을 보는 손님)과 겹치지 않는다 (12/5 총괄)"""
+    ms = {n: (x, y, yaw) for n, x, y, _, yaw, _ in rw._models(src)}
+    kiosks = rw.kiosk_poses(src, stations)
+    assert len(kiosks) == 15
+    for name, kx, ky, _, kyaw in kiosks:
+        t = name[len('kiosk_'):]
+        cx, cy, _ = ms[t]
+        base = _rect(kx, ky, kyaw, 0.06, 0.05)                   # KIOSK base 0.12 × 0.10
+        bezel = _rect(kx, ky, kyaw, 0.03, 0.12)                  # bezel 0.24 폭, 0.17 높이를 0.35 rad 눕힘 → 앞뒤 ±0.03
+        assert cy - 0.6 <= base[2] and base[3] <= cy + 0.6      # 상판(0.75 × 1.2) 안
+        chairs = [(x, y, yaw) for n, (x, y, yaw) in ms.items() if n.startswith(f'{t}_chair_')]
+        assert len(chairs) == 4
+        for x, y, yaw in chairs:
+            tx = min(max(x, cx - 0.375 + 0.15), cx + 0.375 - 0.15)
+            ty = min(max(y, cy - 0.6 + 0.15), cy + 0.6 - 0.15)
+            tray = _rect(tx, ty, yaw, 0.21, 0.16)                # _TRAY 0.42 × 0.32
+            assert _gap(base, tray) >= 0.005 and _gap(bezel, tray) >= 0.005, (t, x, y)
 
 
 def test_staff_paths(src, stations):
