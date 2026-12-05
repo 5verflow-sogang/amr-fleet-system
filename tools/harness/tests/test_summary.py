@@ -11,8 +11,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from harness.runner import fault_meta, render  # noqa: E402
-from harness.summary import (avoidance_metrics, detection_metrics, fleet_metrics, kidnap_metrics,  # noqa: E402
-                             kpi_verdict, nav_kpi_metrics, nav_metrics, summarize, to_markdown, tracking_metrics)
+from harness.summary import (avoidance_metrics, contact_metrics, detection_metrics, fleet_metrics,  # noqa: E402
+                             kidnap_metrics, kpi_verdict, nav_kpi_metrics, nav_metrics, summarize, to_markdown,
+                             tracking_metrics)
 
 
 def make_run(root: Path, name: str, scenario='loc_basic', label='', outcome='completed', rmse=0.02):
@@ -656,3 +657,37 @@ def test_detection_fps_metrics_and_verdict(tmp_path):
     # 실행이 모자라거나 하네스 실패가 있으면 보류
     assert verdict(12.0, 11.0) == '보류 (n=2<3)'
     assert verdict(12.0, 11.0, 11.5, failed=1) == '보류 (하네스 실패 1회)'
+
+
+def test_working_min_excludes_stalled_robots(tmp_path):
+    """serviceable_min은 갇혀 선 로봇도 센다. working_min은 정체(stalls.csv) 중인 로봇을 뺀다."""
+    (tmp_path / 'robot_states.csv').write_text(
+        'time,robot,x,y,mode,task_id,battery\n'
+        '1.0,amr_01,0,0,1,t1,80\n1.0,amr_02,5,0,1,t2,80\n1.0,amr_03,9,0,2,charge_amr_03_0001,40\n'
+        '50.0,amr_01,0,0,1,t1,79\n50.0,amr_02,6,0,1,t2,79\n50.0,amr_03,9,0,2,charge_amr_03_0001,60\n')
+    assert 'fleet.working_min' not in fleet_metrics(tmp_path)        # stalls.csv 없는 실행은 그대로
+    (tmp_path / 'stalls.csv').write_text(
+        'robot,task_id,phase,start_time,end_time,duration_s,with\namr_01,t1,move_to_pickup,10.0,90.0,80.0,\n')
+    m = fleet_metrics(tmp_path)
+    assert (m['fleet.serviceable_min'], m['fleet.working_min']) == (2, 1)
+
+
+def test_robot_contacts_from_ground_truth(tmp_path):
+    """정답 궤적에서 몸 사각형이 겹친 구간을 접촉으로 센다. 0.5 s 안에 다시 닿으면 같은 접촉."""
+    def tum(robot, rows):
+        d = tmp_path / robot / 'eval_amcl' / 'trajectories'
+        d.mkdir(parents=True)
+        (d / f'{robot}_gt.tum').write_text(''.join(f'{t:.1f} {x} {y} 0.0 0 0 0 1\n' for t, x, y in rows))
+
+    assert contact_metrics(tmp_path, {}) == {}
+    # amr_01은 원점에 서 있고, amr_02가 x 0.5(겹침, 몸 길이 0.565)와 2.0(안 겹침)을 오간다
+    xs = [2.0, 0.5, 0.5, 0.5, 2.0, 0.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 0.5, 0.5]
+    tum('amr_01', [(k * 0.1, 0.0, 0.0) for k in range(len(xs))])
+    tum('amr_02', [(k * 0.1, x, 0.0) for k, x in enumerate(xs)])
+    m = contact_metrics(tmp_path, {'params': {'body': 'serving'}})
+    assert m['fleet.robot_contacts'] == 2
+    assert m['fleet.robot_contact_s'] == pytest.approx(0.5 + 0.2)
+    assert m['fleet.robot_contact_s.max'] == pytest.approx(0.5)
+    # 몸이 다르면 판정도 다르다: 창고 몸(길이 0.6)은 0.5 m에서 겹치고, 옆으로 0.45 m는 폭 0.4라 안 겹친다
+    tum('amr_03', [(k * 0.1, 0.0, 0.45) for k in range(len(xs))])
+    assert contact_metrics(tmp_path, {})['fleet.robot_contacts'] == 2

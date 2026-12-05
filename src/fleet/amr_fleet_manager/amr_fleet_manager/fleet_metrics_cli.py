@@ -21,7 +21,7 @@ from rosidl_runtime_py.utilities import get_message
 
 from .fleet_metrics import (ACKS_TOPIC, ASSIGNMENTS_TOPIC, BIDS_TOPIC, MODES_TOPIC, ODOM_TOPIC, RELAY_TOPIC,
                             RELAYED_KEYS, REQUESTS_TOPIC, STATES_TOPIC, STATUS_TOPIC, ZONE_REQUESTS_TOPIC, Record,
-                            convert, robot_ids)
+                            convert, robot_ids, slim_record)
 
 ORIGINAL_TOPIC = re.compile(r'^/fleet/(' + '|'.join(RELAYED_KEYS) + r')$')
 
@@ -51,7 +51,7 @@ def read_bag(path: str) -> list[Record]:
     while reader.has_next():
         topic, data, t_ns = reader.read_next()
         data = bytes(data)
-        records.append(Record(topic, t_ns * 1e-9, data, deserialize_message(data, types[topic])))
+        records.append(slim_record(topic, t_ns * 1e-9, data, lambda: deserialize_message(data, types[topic])))
     return records
 
 
@@ -68,13 +68,15 @@ def main(argv=None) -> int:
     # 목록을 정해 줘야 중계본을 하나도 못 받은 로봇이 손실 100%로 잡힌다 (bag에 없으면 빠진다)
     robots.add_argument('--num-robots', type=int, help='amr_01부터 이 수만큼을 로봇 목록으로 (--robots 대신)')
     parser.add_argument('--meta', help='observation_cutoff를 쓸 meta.json (기본: <결과 폴더>/meta.json)')
+    parser.add_argument('--states-clock', action='store_true',
+                        help='odom이 없으면 RobotState로 시뮬레이션 시계를 만든다 (odom을 녹화하지 않는 긴 Gazebo 실행)')
     args = parser.parse_args(argv)
 
     records = read_bag(args.bag)
     out = Path(args.out)
     robots = robot_ids(args.num_robots) if args.num_robots is not None else args.robots
     cutoff = convert(records, out, args.delay_ms, args.grace_s, args.resend_grace_s, robots,
-                     Path(args.meta) if args.meta else None)
+                     Path(args.meta) if args.meta else None, states_clock=args.states_clock)
     print(f'{len(records)}건 → {out}/fleet_latency.csv, response_time.csv '
           f'(cutoff={cutoff.latency:.3f}, ack_cutoff={cutoff.ack:.3f})')
     return 0

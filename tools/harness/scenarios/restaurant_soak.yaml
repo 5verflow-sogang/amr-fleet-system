@@ -22,6 +22,8 @@ params:
   delay_ms: 100
   loss_pct: 0
   duration_s: 14400
+  # 로봇 몸. meta.json에 남아 요약이 로봇끼리 접촉(fleet.robot_contacts)을 이 몸 크기로 센다
+  body: serving
   guests: dynamic_obstacles_restaurant_routine.yaml
   guests_on: "true"
   # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
@@ -52,7 +54,7 @@ processes:
   - name: stack
     cmd: >-
       ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization}
-      tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
+      tracking:={tracking} safety:={safety} world:=restaurant.sdf body:={body} seed:={seed}
       delay_ms:={delay_ms} loss_pct:={loss_pct}
       zone_client:={zone_client} zones_file:={zones_file} zone_stop_margin_m:=1.0
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
@@ -116,8 +118,9 @@ processes:
     stop_first: true
     wait_files: ["{run_dir}/amr_05/eval_amcl/localization_summary.json"]
   - name: rosbag
-    # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다)
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|/clock'
+    # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다). /clock은 ^…$로 묶는다: 그냥 /clock이면 Gazebo 원본 시계
+    # /clock_raw(1 kHz, 4시간 1,440만 건)까지 녹화된다 (12/4)
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|^/clock$'
     settle_s: 3
   - name: task_generator
     cmd: >-
@@ -131,7 +134,11 @@ driver:
   duration_s: "{duration_s}"
 postprocess:
   - name: fleet_metrics
-    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms} --num-robots {num_robots}
+    # odom을 녹화하지 않아 RobotState로 시뮬레이션 시계를 만든다 (--states-clock): 작업 시간이 시뮬레이션 시간이 되고
+    # 정체(stalls.csv)도 나온다
+    cmd: >-
+      ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms}
+      --num-robots {num_robots} --states-clock
 cleanup:
   - pkill -9 -f "[i]gn gazebo" || true
   - pkill -9 -f "[p]arameter_bridge" || true
