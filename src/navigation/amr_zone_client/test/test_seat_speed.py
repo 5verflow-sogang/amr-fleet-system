@@ -16,21 +16,24 @@ HALF_W = 0.2685     # 서빙 로봇 반폭 (zone_client_restaurant.yaml)
 
 def _seat_groups_from_world(path):
     """restaurant.sdf에서 좌석 묶음의 바깥 사각형 (world): 식탁 tNN·cNN은 그 의자(tNN_chair_*) 충돌 상자만, 부스 bNN은
-    앉는 자리·등받이(seat_*·back_*). 식탁 상판 끝은 사람이 앉는 곳이 아니라 뺀다 (상판은 costmap이 본다)."""
+    앉는 자리·등받이(seat_*·back_*), 긴 식탁 LNN은 양쪽 벤치(LNN_bench_*)의 앉는 자리·등받이. 식탁 상판 끝은 사람이 앉는
+    곳이 아니라 뺀다 (상판은 costmap이 본다)."""
     world = ET.parse(path).getroot().find('world')
     groups = {}
     for model in world.findall('model'):
         name = model.get('name') or ''
         key = name.split('_')[0]
-        if not (len(key) == 3 and key[0] in 'tcb' and key[1:].isdigit()):
+        if not (len(key) == 3 and key[0] in 'tcbL' and key[1:].isdigit()):
             continue
         if key[0] in 'tc' and '_chair_' not in name:
+            continue
+        if key[0] == 'L' and '_bench_' not in name:
             continue
         mx, my, _, _, _, myaw = (float(v) for v in model.find('pose').text.split())
         c, s = math.cos(myaw), math.sin(myaw)
         for col in model.iter('collision'):
             size = col.find('.//box/size')
-            if size is None or (key[0] == 'b' and not col.get('name', '').startswith(('seat', 'back'))):
+            if size is None or (key[0] in 'bL' and not col.get('name', '').startswith(('seat', 'back'))):
                 continue
             sx, sy, _ = (float(v) for v in size.text.split())
             pose = col.find('pose')
@@ -79,6 +82,13 @@ def test_main_corridor_free_cross_aisle_reduced(seats):
     # 카운터 앞 복도(y 3.8)는 제한 없음. 가로 통로 가운데(의자 바깥선 1.22·-0.82 사이, 틈 0.75)는 0.6
     assert seats.update((-7.275, 3.8)) is None
     assert seats.update((-5.75, 0.2)) == pytest.approx(0.6)
+
+
+def test_long_table_bench_aisle_is_floor(seats):
+    # L01·L02 벤치 등 사이 남북 통로(x 7.453~8.453, 폭 1.0 m) 가운데: 틈 0.5 − 반폭 0.27 = 0.23 < 뻗음 0.3 → 바닥 0.4.
+    # 벤치 남북 끝 밖 십자 통로(y 0.15, 위아래 벤치 끝 0.664·-0.336에서 약 0.5)도 띠 안
+    assert seats.update((7.95, 1.6)) == pytest.approx(0.4)
+    assert seats.update((7.95, 0.15)) == pytest.approx(0.4)
 
 
 def test_table_stop_point_is_floor_not_zero(seats):
