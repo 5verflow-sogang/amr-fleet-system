@@ -270,6 +270,7 @@ class FleetManager(Node):
         self._demand_logged = None
         # 로봇별 마지막 TaskStatus.phase (대치 판정: 도킹·적재 중인 로봇은 멈춰 있는 게 정상이라 뺀다)
         self._phase: dict[str, str] = {}
+        self._phase_at: dict[str, float] = {}     # 로봇 → 지금 단계에 들어간 시각 (사람 신호 기다린 시간)
         # 로봇 정지 이유 (/<로봇>/stop_reason, 탈출 노드가 바뀌면 + 1 Hz, transient_local). 로봇 → (이유, 받은 시각, 그 대기 시작)
         # 대기(WAIT_*)인 동안은 안 움직이는 로봇 판정(stall_s)에서 뺀다. 오래된 값(stale_s)·너무 긴 대기(wait_cap_s)는 안 뺀다:
         # 비키지 않는 손님 앞에서 끝없이 기다리는 로봇은 결국 서버가 넘긴다 (설계 U13 '같은 이유 120 s')
@@ -466,9 +467,12 @@ class FleetManager(Node):
 
     def _on_status(self, msg: TaskStatus):
         if msg.state == TaskStatus.STATE_IN_PROGRESS:
+            if self._phase.get(msg.robot_id) != msg.phase:
+                self._phase_at[msg.robot_id] = self._now_sec()
             self._phase[msg.robot_id] = msg.phase
         else:
             self._phase.pop(msg.robot_id, None)
+            self._phase_at.pop(msg.robot_id, None)
         task = self._dispatcher.tasks.get(msg.task_id)
         before = task.assignee if task is not None else ''
         # 수락 시각. 비어 있으면 보고 시각으로 본다 (TaskStatus.msg)
@@ -476,6 +480,15 @@ class FleetManager(Node):
         interrupting = msg.task_id in self._dispatcher.interrupting()
         if not self._dispatcher.on_status(msg.task_id, msg.robot_id, msg.state, msg.error.code,
                                           start, self._now_sec(), phase=msg.phase):
+            return
+        if (msg.state == TaskStatus.STATE_IN_PROGRESS and msg.error.code == ErrorInfo.TASK_TIMEOUT
+                and msg.phase in ('loading', 'unloading')):
+            # 로봇이 사람 신호(싣기·내리기 끝)를 오래 못 받음 (amr_bt handoff_confirm): 직원 호출 한 번, 로봇은 계속 기다린다
+            self.get_logger().warn(f'{msg.robot_id} {msg.task_id} {msg.phase}: 사람 신호 없음 ({msg.error.message})')
+            if self._exceptions is not None:
+                self._run_exceptions(self._exceptions.on_handoff_timeout(
+                    self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, msg.phase,
+                    self._now_sec() - self._phase_at.get(msg.robot_id, self._now_sec())))
             return
         if interrupting and msg.state == TaskStatus.STATE_FAILED and msg.error.code == ErrorInfo.ASSIGN_CANCELED:
             self.get_logger().warn(

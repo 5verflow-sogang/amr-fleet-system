@@ -226,6 +226,8 @@ class ExceptionManager:
         # 로봇이 직원을 부른 (시각, 자리) - 막힘·실패 수·고장 세 경로가 함께 본다: 그 자리에서 직원 확인 전이면 같은 사건이라
         # 어느 경로로도 또 부르지 않는다. 고장이 아닐 때 1 m 넘게 떠나면(풀려 일을 했다) 지운다
         self._spot_call: dict[str, tuple[float, tuple[float, float]]] = {}
+        # 사람 신호(손님·직원 주고받기)를 못 받아 로봇이 직원을 부른 (작업, 단계). 같은 기다림은 한 번만
+        self._handoff_called: set[tuple[str, str]] = set()
         self.staff_calls = 0
 
     def episode(self, robot_id: str) -> Optional[_Episode]:
@@ -300,6 +302,23 @@ class ExceptionManager:
         """작업이 끝났다 (완료·마지막 실패, 노드가 알린다): 작업 장부를 지운다."""
         self._blocks.pop(task_id, None)
         self._forget_fails(task_id)
+        self._handoff_called = {k for k in self._handoff_called if k[0] != task_id}
+
+    def on_handoff_timeout(self, now: float, snap: RobotSnapshot, task_id: str, phase: str,
+                           waited_s: float) -> list[Action]:
+        """로봇이 싣기·내리기에서 사람 신호를 handoff_timeout_s 넘게 못 받았다 (amr_bt handoff_confirm, 진행 보고
+        IN_PROGRESS + TASK_TIMEOUT): 직원 호출 한 번. 로봇은 떠나지 않고 계속 기다린다 - 행동은 호출뿐이다.
+        자리에 서 있는 게 정상인 단계라 막힘 에피소드는 열지 않는다. 같은 작업·단계, 이 자리 다른 호출(고장 등)과는 한 번."""
+        if not self.config.enabled:
+            return []
+        key = (task_id, phase)
+        if key in self._handoff_called or self._called_here(snap):
+            return []
+        self._handoff_called.add(key)
+        self._spot_call[snap.robot_id] = (now, snap.xy)
+        self.staff_calls += 1
+        return [self._action(snap, _Episode(now - max(waited_s, 0.0), snap.xy), now, STAFF_CALL, CALL,
+                             task_id=task_id, detail=f'handoff_timeout_{phase}')]
 
     def staff_ack(self, now: float, snap: RobotSnapshot) -> list[Action]:
         """직원 확인 (관제 화면·버튼). 붙잡은 작업이 있으면 새 번호로 다시 내고, 에피소드와 작업 장부를 새로 시작한다
