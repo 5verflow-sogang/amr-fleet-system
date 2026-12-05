@@ -50,3 +50,27 @@ def test_unreachable_copy_moves_only_the_pickup_off_the_map():
     u = ops_faults.unreachable_copy(t, 'ops_fault_unreachable_1')
     assert (u.task_id, u.pickup_station_id, u.pickup_pose.position.x, u.dropoff_pose.position.x) == (
         'ops_fault_unreachable_1', 'ops_fault_unreachable', 102.0, 5.0)
+
+
+def test_loaded_tracker_picks_only_robots_that_loaded_cargo():
+    # 12/5 새 눈: 충전·복귀도 move_to_dropoff를 보고해 빈 로봇에 고장을 넣을 수 있었다
+    t = ops_faults.LoadedTracker()
+    t.note_request('d1', 0)          # 배송
+    t.note_request('c1', 1)          # 충전
+    t.note_request('r1', 2)          # 복귀
+    t.note_status('amr_01', 'd1', 1, 'loading')
+    t.note_status('amr_01', 'd1', 1, 'move_to_dropoff')
+    t.note_status('amr_02', 'c1', 1, 'move_to_dropoff')
+    t.note_status('amr_03', 'r1', 1, 'move_to_dropoff')
+    assert t.loaded_robots() == ['amr_01']
+    assert t.task_of('amr_01') == 'd1'
+    t.note_status('amr_01', 'd1', 3, 'move_to_dropoff')     # 실패로 끝난 뒤 남은 단계는 안 본다
+    assert t.loaded_robots() == []
+
+
+def test_loaded_tracker_needs_loading_by_the_same_robot():
+    t = ops_faults.LoadedTracker()
+    t.note_request('d1', 0)
+    t.note_status('amr_01', 'd1', 1, 'loading')
+    t.note_status('amr_02', 'd1', 1, 'move_to_dropoff')
+    assert t.loaded_robots() == []
