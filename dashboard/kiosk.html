@@ -134,7 +134,7 @@ const say = (kind, it) => {
   })[it.stage];
   return ({
     cooking: [`매장에서 조리 중${cookLeft(it)}`, ''],
-    received: ['조리 끝 · 로봇을 기다려요', ''], assigned: [`${r} 로봇이 매장으로 가요`, ''],
+    received: ['조리 완료 · 로봇 배정 대기', ''], assigned: [`${r} 로봇이 매장으로 가요`, ''],
     loading: ['매장에서 음식을 싣고 있어요', ''], coming: [`${r} 로봇이 오고 있어요`, 'hot'],
     arrived: ['도착했어요 · 음식을 꺼내 주세요', 'hot'], done: ['전달 완료', 'done'],
     failed: ['문제가 생겨 직원이 가져다 드릴게요', 'bad'],
@@ -236,8 +236,10 @@ function render() {
     const text = o.kind === 'collect'
       ? `${robotName(it.robot)} 로봇이 왔어요 · 빈 그릇을 올려 주세요` : `${it.name} 음식이 도착했어요 · 로봇에서 꺼내 주세요`;
     const pending = Date.now() - (handoffSent.get(it.task_id) ?? 0) < REPLY_MS;
-    $('banner').innerHTML = `<span>${esc(text)}</span>` + (it.handoff === 'waiting'
+    const html = `<span>${esc(text)}</span>` + (it.handoff === 'waiting'
       ? `<button data-handoff="${esc(it.task_id)}"${pending ? ' disabled' : ''}>${o.kind === 'collect' ? '다 올렸어요 · 보내기' : '다 꺼냈어요 · 받았어요'}</button>` : '');
+    // 1 s마다 오는 상태로 같은 버튼을 다시 만들면 누르는 사이에 버튼이 바뀌어 누름이 사라진다 - 바뀔 때만 다시 그린다
+    if ($('banner').innerHTML !== html) $('banner').innerHTML = html;
   }
 
   const collecting = orders.some(o => o.kind === 'collect' && o.items.some(i => !['done', 'failed', 'coming', 'arrived'].includes(i.stage)));
