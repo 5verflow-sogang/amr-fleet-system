@@ -6,6 +6,10 @@
 # 만들기: scripts/gen_guest_routines.py 머리말 (이 파일 → --out dynamic_obstacles_restaurant_routine_demo3.yaml).
 # 주의: 머무는 자리가 늘어 기본 손님 길도 조금 바뀐다(생성기가 머무는 자리를 비켜 길을 뽑는다) → 시연 3 켬/끔은 다시 잰다.
 include: [guest_routines_restaurant.yaml]
+# 손님 길이 로봇 정차 자리 0.6 m 안을 지나지 않게 (12/5 총괄: 기본 손님 길이 t04·t02·t01·t14 정차 자리 0.05~0.07 m를 지남)
+avoid_stations: {file: src/fleet/amr_fleet_manager/config/stations_restaurant.yaml, radius_m: 0.6}
+# 판 시작에 앉아 있는 손님(시작 자리 = 첫 머무는 의자)은 다가갈 점까지 나갔다 오지 않고 그대로 앉아 있다 (12/5 총괄)
+stay_seated: true
 places:
   t15_ne: {at: [4.45, -4.05], seat: [4.02, -4.0]}
   t02_ne: {at: [-4.7, 1.95], seat: [-5.13, 2.0]}

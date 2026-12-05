@@ -2,13 +2,15 @@
 //
 // 누가 무엇을 하나는 로봇이 선 정차 자리(stations_restaurant.yaml 이름)와 판 /fleet/task_status 단계로 정한다
 // (작업 이름에 기대지 않는다 — 키오스크·장면·관제 어디서 낸 작업이든 같다). 계약 ~/Downloads/시연이야기_1205/계약_주고받기.md:
-//   매장 stall_N    loading   = 매장 직원이 카운터의 음식을 들고 카운터 옆 틈으로 나와 로봇 옆에서 쟁반에 올림  (kStallLoad)
+//   매장 stall_N    loading   = 매장 직원이 카운터 뒤에서 몸을 숙여 손을 뻗어 쟁반에 올림 (12/5 연우, 손이 안 닿는 만큼은
+//                               그릇이 미끄러져 옮겨진다; realism staffout이면 카운터 옆 틈으로 나와 로봇 옆에서)  (kStallLoad)
 //   테이블 tNN      unloading = 앉아 있던 손님이 일어나 한 걸음 와서 쟁반의 음식을 식탁에 옮기고 앉음       (kTableUnload)
 //   테이블 tNN      loading   = 같은 동작으로 식탁의 빈 그릇을 쟁반에 올림                             (kTableLoad)
 //   퇴식구 return_N unloading = 퇴식구 직원이 로봇 옆으로 와 빈 그릇을 받아 선반에 넣음                  (kReturnUnload)
 // 걸리는 시간 d(단계 시작 t0부터 '받았어요/출발'까지)는 계약 범위 안에서 작업마다 고른다: task_id·phase 해시(FNV-1a) →
 // 손님 노드(amr_gazebo.handoff_story)와 이 플러그인이 서로 묻지 않고 같은 값을 얻는다. 사람 동작(대본) 길이는 정해져 있고
-// 나머지(d − 대본)는 사람이 로봇을 알아채기까지 늦음으로 대본 앞에 둔다.
+// 나머지(d − 대본)는 사람이 로봇을 알아채기까지 늦음으로 대본 앞에 둔다. 단계 시작 때 받을 손님이 없으면 kRelookS마다
+// 다시 찾아 늦게 와 손을 뻗은 손님 손으로 옮긴다. 신호 안전망(45 s 뒤 직원 대신)은 손님 노드 몫이고 여기엔 보이는 동작이 없다.
 // 직원 몸은 플러그인이 대본대로 옮기고(걷기는 actor가 이동 거리로 안다), 손을 뻗을 때 몸을 reach_z로 내린다.
 // 손님 몸은 dynamic_obstacles_node가 같은 손님 시각표(kG*)로 옮긴다. 플러그인은 손 뻗은 손님 몸을 찾아 그 손으로 그릇을 옮긴다.
 // 사람이 없으면(테이블에 앉은 손님 없음) 그릇은 안 옮겨진다: 내릴 음식은 쟁반에 남고, 올릴 빈 그릇은 안 생긴다.
@@ -39,6 +41,8 @@ constexpr double kHandZ = 1.16;
 constexpr double kCarryFwd = 0.30;    // 걸을 때 가슴 앞에 든 그릇
 constexpr double kCarryZ = 1.02;
 constexpr double kStationR = 0.6;     // 로봇이 이 안에 있으면 그 정차 자리에 선 것
+constexpr double kStationFarR = 1.0;  // kStationR 안에 없으면 이 안의 가장 가까운 자리 (정차가 조금 어긋나도 주고받기는 한다, 12/5 총괄 C)
+constexpr double kRelookS = 0.25;     // 받을 손님이 없으면 이 간격으로 다시 찾는다 (늦게 와 앉은 손님, 12/5 총괄 A)
 
 // 직원 대본 (s). actor 사이 동작(reach_in·reach_out) 1.2 s + 동작 고르기 0.2 s
 constexpr double kWalk = 1.1;         // 걷기 m/s
@@ -127,7 +131,7 @@ inline std::string staff_of(const std::string & station)
 inline const Station * station_at(const std::vector<Station> & st, double x, double y)
 {
   const Station * best = nullptr;
-  double bd = kStationR;
+  double bd = kStationFarR;
   for (const auto & s : st) {
     const double d = std::hypot(s.x - x, s.y - y);
     if (d < bd) {bd = d; best = &s;}
@@ -276,7 +280,7 @@ public:
     const Kind k = kind_of(station, phase);
     if (k == Kind::kNone) {return;}
     active_ = k; active_phase_ = phase; station_ = station; t0_ = t; d_ = duration(k, task, phase);
-    have_src_ = have_dst_ = false; guest_.reset(); looked_ = false; missing_ = false; script_ = Script(); staff_.clear();
+    have_src_ = have_dst_ = false; guest_.reset(); looked_ = false; missing_ = false; late_ = false; next_look_ = 0.0; script_ = Script(); staff_.clear();
     switch (k) {
       case Kind::kStallLoad:
         if (waiting_.shown) {src_ = waiting_.pose; have_src_ = true;}
@@ -343,6 +347,7 @@ public:
   const std::string & station() const {return station_;}
   Kind active() const {return active_;}
   bool missing() const {return missing_;}
+  bool late() const {return late_;}
   Cargo cargo() const {return cargo_;}
 
 private:
@@ -408,9 +413,13 @@ private:
     const Pose dst = load ? tray(robot) : (have_dst_ ? dst_ : tray(robot));
     if (t < s_ + kGX1 - 0.1) {return Item{true, src};}
     if (!looked_) {
-      looked_ = true;
+      // 손님이 없으면 그릇은 제자리에 두고 kRelookS마다 다시 찾는다: 늦게 와 앉은 손님이 손을 뻗으면 그때부터 옮긴다
+      // (손님 노드가 늦은 손님 대본을 그 순간 시작한다 — 손 뻗음이 보이는 때 = 대본 kGDip 직후)
+      if (t < next_look_) {return Item{true, src};}
       if (guest) {guest_ = guest();}
-      if (!guest_) {missing_ = true; active_ = Kind::kNone; return std::nullopt;}   // 손님이 없다: 안 옮긴다
+      if (!guest_) {missing_ = true; next_look_ = t + kRelookS; return Item{true, src};}
+      looked_ = true;
+      if (missing_) {s_ = t - kGDip - 0.05; late_ = true;}
     }
     const Pose hand = hand_of(*guest_);
     if (t < s_ + kGX1) {return Item{true, src};}
@@ -458,7 +467,8 @@ private:
   Kind active_{Kind::kNone};
   double t0_{0}, d_{0}, s_{0}, shift_{0}, pick0_{0}, place0_{0}, staff_done_{0};
   Pose src_, dst_;
-  bool have_src_{false}, have_dst_{false}, dirty_{false}, looked_{false}, missing_{false};
+  bool have_src_{false}, have_dst_{false}, dirty_{false}, looked_{false}, missing_{false}, late_{false};
+  double next_look_{0.0};
   std::optional<Pose> guest_;
   Script script_;
   Cargo cargo_{Cargo::kNone};

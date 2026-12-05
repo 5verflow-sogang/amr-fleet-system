@@ -9,8 +9,12 @@
 fleet_handoff_system 플러그인(그릇·직원 몸, include/amr_gazebo/handoff.hpp)이 같은 해시로 같은 값을 얻는다. 사람 동작(대본) 길이는
 정해져 있고 나머지(d − 대본)는 사람이 로봇을 알아채기까지 늦음으로 대본 앞에 둔다. 이 노드는 d에 handoff_done을 낸다.
 손님 몸 시각표 GUEST는 handoff.hpp kG*와 같다 (test_handoff_story가 맞춰 본다).
-손님이 없으면(그 테이블에 앉은 손님 없음) 아무도 안 받는다: handoff_done을 내지 않는다 → 로봇(handoff_confirm)이
-handoff_timeout_s 뒤 직원 호출 길로 간다 (현실과 같다).
+단계가 시작될 때 그 테이블에 앉은 손님이 없으면 주기마다 다시 본다(tick): 늦게 와 앉은 손님이 그 순간 대본을 시작한다.
+안전망(12/5 총괄, 원인과 상관없이): 로봇이 loading·unloading을 알렸는데 그 (작업, 단계)에 SAFETY_S 안에 handoff_done을 못 냈으면
+by staff로 한 번 낸다 — 받는 손님 없음·정차 자리를 못 알아봄(AMCL 도착 vs 정답 위치 판정)·무엇이든. 관제 예외 관리가 꺼진 판에서는
+이것이 유일한 풀림이다 (로봇 직원 호출 60 s보다 먼저 풀린다). 보이는 직원 동작은 아직 없다 (화면은 연우 시안 뒤).
+정차 자리는 작업 표(/fleet/task_table)의 pickup·dropoff를 먼저 믿고, 없으면 로봇 위치에서 STATION_FAR_R 안 가장 가까운 자리,
+그것도 없으면 가장 가까운 자리를 신호의 station으로만 쓴다 (사람 동작 없음).
 """
 from __future__ import annotations
 
@@ -32,6 +36,9 @@ RANGES: Dict[str, Tuple[float, float]] = {
 GUEST = {'step_out': (1.4, 2.2), 'dip': 2.3, 'x1': 3.7, 'x2': 4.4, 'x3': 5.1, 'undip': 5.2,
          'step_back': (6.6, 7.4), 'done': 7.8, 'end': 8.9}
 STATION_R = 0.6          # 로봇이 정차 자리 이만큼 안이면 거기 선 것 (handoff.hpp kStationR)
+STATION_FAR_R = 1.0      # 그 안에 없으면 이 안의 가장 가까운 자리 (handoff.hpp kStationFarR, 12/5 총괄 C)
+SAFETY_S = 45.0          # 단계 시작부터 이만큼 handoff_done이 없으면 직원이 대신 받은 것으로 by staff (원인 무관, 12/5 총괄)
+                         # 계약 범위 최대 20 s + 늦은 손님 여유, 로봇 직원 호출(handoff_timeout_s 60)보다 먼저
 TABLE_BACK_M = 1.2       # 4인 테이블 가운데 = 정차 자리에서 로봇이 보는 쪽으로 1.2 m (stations_restaurant.yaml 근거)
 TABLE_SEAT_R = 1.0       # 테이블 가운데에서 이 안에 앉은 손님이 그 테이블 손님
 GUEST_REACH_DIP_M = 0.07  # 손 뻗는 손님 몸을 이만큼 내린다 (amr_guest_actor reach_z -0.05 아래)
@@ -74,7 +81,7 @@ def by_staff(kind: str) -> bool:
 
 
 def station_at(stations: Dict[str, Tuple[float, float, float]], x: float, y: float) -> Optional[str]:
-    best, bd = None, STATION_R
+    best, bd = None, STATION_FAR_R
     for name, (sx, sy, _) in stations.items():
         d = math.hypot(sx - x, sy - y)
         if d < bd:
@@ -98,20 +105,28 @@ class Handoff:
     guest: Optional[str] = None       # 손님 동작이면 그 손님 id (없으면 아무도 안 받음)
     seat: Tuple[float, float] = (0.0, 0.0)   # 그 손님이 앉아 있던 자리
     done_sent: bool = False
+    late: Optional[float] = None      # 늦게 와 앉은 손님: 이 시각에 대본을 시작한다 (늦음 없음)
+    forced_at: Optional[float] = None  # 안전망: 이 시각에 직원이 대신 받은 것으로 냄 (SAFETY_S)
 
     def duration(self) -> float:
         return duration(self.kind, self.task, self.phase)
 
     def done_at(self) -> float:
+        if self.forced_at is not None:
+            return self.forced_at
+        if self.late is not None:
+            return self.late + GUEST['done']
         return self.t0 + self.duration()
 
     def start(self) -> float:
-        """사람 대본 시작 (손님: d − GUEST done만큼 늦게)"""
+        """사람 대본 시작 (손님: d − GUEST done만큼 늦게, 늦게 온 손님은 온 때)"""
+        if self.late is not None:
+            return self.late
         return self.t0 + max(0.0, self.duration() - GUEST['done'])
 
     def message(self) -> str:
         return json.dumps({'robot_id': self.robot, 'task_id': self.task, 'phase': self.phase,
-                           'by': 'staff' if by_staff(self.kind) else 'guest', 'station': self.station},
+                           'by': 'staff' if by_staff(self.kind) or self.forced_at is not None else 'guest', 'station': self.station},
                           ensure_ascii=False)
 
 
@@ -124,6 +139,8 @@ class Story:
     # 손님 → (의자, 끝 시각, 볼 점): 로봇이 받기 전에 떠나 동작을 거둔 손님이 의자로 돌아가 앉는다
     _last: Dict[str, Tuple[str, int, str]] = field(default_factory=dict)
     orders: Dict[str, Tuple[str, Optional[float]]] = field(default_factory=dict)
+    task_stations: Dict[str, Tuple[str, str]] = field(default_factory=dict)
+    # 작업 id → (pickup, dropoff): 판 단계의 정차 자리는 로봇 위치보다 작업 표를 먼저 믿는다 (12/5 총괄 C)
     # 작업 id → (기다리는 테이블, 끝난 시각 또는 None): 주문한 테이블 손님은 자리를 지킨다 (12/5 총괄 10:2x)
 
     def on_table(self, rows, t: float) -> None:
@@ -131,6 +148,7 @@ class Story:
         배달(0)은 dropoff 테이블, 회수(3)는 pickup 테이블이 손님을 기다린다. 대기·진행(0·1) 동안 + 완료(2) 뒤 HOLD_AFTER_S.
         실패(3)는 바로 놓는다."""
         seen = set()
+        self.task_stations = {task: (pickup, dropoff) for task, _, pickup, dropoff, _ in rows}
         for task, typ, pickup, dropoff, state in rows:
             station = dropoff if typ == 0 else pickup if typ == 3 else ''
             if station not in self.stations or kind_of(station, 'unloading') != 'table_unload':
@@ -163,7 +181,7 @@ class Story:
         return None
 
     def on_status(self, robot: str, task: str, state: int, phase: str, t: float,
-                  robot_xy: Tuple[float, float], guests: Dict[str, Tuple[float, float, bool]]) -> Tuple[Optional[Handoff], str]:
+                  robot_xy: Optional[Tuple[float, float]], guests: Dict[str, Tuple[float, float, bool]]) -> Tuple[Optional[Handoff], str]:
         """판 사건 하나. guests: 손님 id → (x, y, 앉음). 새로 시작한 주고받기와 기록할 말(없으면 '')을 돌려준다."""
         key = (task, state, phase)
         if self._last.get(robot) == key:
@@ -177,24 +195,74 @@ class Story:
                 self.returning[cur.guest] = (cur.seat, t + RETURN_S, table_center(self.stations[cur.station]))
         if state != 1 or phase not in ('loading', 'unloading'):
             return None, ''
-        station = station_at(self.stations, *robot_xy)
+        # 정차 자리: 작업 표(loading = pickup, unloading = dropoff)를 먼저, 없으면 로봇 위치 (STATION_FAR_R 안 가장 가까운 자리)
+        listed = self.task_stations.get(task, ('', ''))[0 if phase == 'loading' else 1]
+        station = listed if listed in self.stations else None
+        if station is None and robot_xy is not None:
+            station = station_at(self.stations, *robot_xy)
         kind = kind_of(station or '', phase)
         if kind is None:
-            return None, ''
+            # 사람 동작 없이 안전망만 (SAFETY_S 뒤 by staff). station은 가장 가까운 자리
+            if station is None and robot_xy is not None and self.stations:
+                station = min(self.stations, key=lambda k: math.hypot(self.stations[k][0] - robot_xy[0],
+                                                                       self.stations[k][1] - robot_xy[1]))
+            self.active[robot] = Handoff(robot, task, phase, station or '', 'none', t)
+            return None, (f'{robot} {phase} @ {station or "?"}: 사람 동작이 없는 자리 — '
+                          f'{SAFETY_S:g} s 안에 아무도 안 받으면 직원이 대신 받는다')
         h = Handoff(robot, task, phase, station, kind, t)
         note = ''
+        if robot_xy is None:
+            robot_xy = self.stations[station][:2]
+        elif math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]) > STATION_R:
+            note = (f'{robot} {phase} @ {station}: 정차 자리에서 '
+                    f'{math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]):.2f} m 벗어나 섰다 — 그래도 주고받는다')
         if not by_staff(kind):
-            cx, cy = table_center(self.stations[station])
-            near = [(math.hypot(gx - robot_xy[0], gy - robot_xy[1]), gid)
-                    for gid, (gx, gy, seated) in guests.items()
-                    if seated and math.hypot(gx - cx, gy - cy) < TABLE_SEAT_R]
-            if near:
-                h.guest = min(near)[1]
-                h.seat = guests[h.guest][:2]
-            else:
-                note = f'{robot} {phase} @ {station}: 그 테이블에 앉은 손님이 없다 — 아무도 안 받는다 (handoff_done 안 냄)'
+            h.guest, h.seat = self._receiver(station, robot_xy, guests)
+            if h.guest is None:
+                note = (f'{robot} {phase} @ {station}: 그 테이블에 앉은 손님이 없다 — 늦게 와 앉는 손님을 기다린다 '
+                        f'({SAFETY_S:g} s에 직원이 대신 받음)')
         self.active[robot] = h
         return h, note
+
+    def _receiver(self, station: str, xy: Tuple[float, float],
+                  guests: Dict[str, Tuple[float, float, bool]]) -> Tuple[Optional[str], Tuple[float, float]]:
+        """그 테이블(가운데 TABLE_SEAT_R 안)에 앉은 손님 중 로봇에 가장 가까운 손님. 다른 주고받기 중이거나 의자로 돌아가는 손님은 뺀다"""
+        cx, cy = table_center(self.stations[station])
+        busy = {h.guest for h in self.active.values() if h.guest} | set(self.returning)
+        near = [(math.hypot(gx - xy[0], gy - xy[1]), gid)
+                for gid, (gx, gy, seated) in guests.items()
+                if seated and gid not in busy and math.hypot(gx - cx, gy - cy) < TABLE_SEAT_R]
+        if not near:
+            return None, (0.0, 0.0)
+        gid = min(near)[1]
+        return gid, guests[gid][:2]
+
+    def waiting(self) -> bool:
+        """아직 handoff_done을 안 낸 주고받기가 있나 (tick을 부를 까닭)"""
+        return any(not h.done_sent for h in self.active.values())
+
+    def tick(self, t: float, guests: Dict[str, Tuple[float, float, bool]]) -> List[str]:
+        """주기마다: 받는 손님이 없던 테이블 주고받기에 늦게 와 앉은 손님을 붙이고(그 순간 대본 시작),
+        원인과 상관없이 SAFETY_S까지 handoff_done을 못 냈으면 직원이 대신 받은 것으로 한다. 기록할 말들을 돌려준다."""
+        notes = []
+        for robot, h in self.active.items():
+            if h.done_sent or h.forced_at is not None:
+                continue
+            if h.guest is None and h.kind in ('table_unload', 'table_load') and t - h.t0 < SAFETY_S:
+                gid, seat = self._receiver(h.station, self.stations[h.station][:2], guests)
+                if gid is not None:
+                    h.guest, h.seat, h.late = gid, seat, t
+                    notes.append(f'{robot} 늦은 받는 손님 {gid} (대기 {t - h.t0:.1f} s) @ {h.station} {h.phase}')
+            if t - h.t0 >= SAFETY_S:
+                why = ('사람 동작 없는 자리' if h.kind == 'none' else '받는 손님 없음' if h.guest is None and not by_staff(h.kind)
+                       else f'{h.guest or "직원"} 동작이 아직 안 끝남')
+                h.forced_at = t
+                if h.guest and h.start() <= t < h.start() + GUEST['end']:
+                    self.returning[h.guest] = (h.seat, t + RETURN_S, table_center(self.stations[h.station]))
+                    h.guest = None
+                notes.append(f'{robot} 받는 손님 없음 → 직원이 대신 받음 @ {h.station or "?"} {h.phase} '
+                             f'(대기 {t - h.t0:.1f} s, {why})')
+        return notes
 
     def guest_plan(self, guest: str, t: float) -> Optional[Tuple[Optional[Tuple[float, float]], Tuple[float, float], float]]:
         """그 손님이 주고받기 중이면 (가야 할 자리 또는 None = 제자리, 바라볼 점, 몸 높이 목표), 아니면 None.
@@ -233,10 +301,10 @@ class Story:
         return None
 
     def due(self, t: float) -> List[Handoff]:
-        """지금 handoff_done을 낼 주고받기 (한 번씩). 손님 동작인데 손님이 없으면 안 낸다"""
+        """지금 handoff_done을 낼 주고받기 (한 번씩). 손님 동작인데 받는 손님이 아직 없으면(직원 대신도 아니면) 안 낸다"""
         out = []
         for h in self.active.values():
-            if not h.done_sent and t >= h.done_at() and (by_staff(h.kind) or h.guest):
+            if not h.done_sent and (by_staff(h.kind) or h.guest or h.forced_at is not None) and t >= h.done_at():
                 h.done_sent = True
                 out.append(h)
         return out

@@ -1275,3 +1275,27 @@ def test_yield_on_stubborn_clock_survives_a_short_blink():
     assert not m.evading
     m.step(xy, coming, 10.2)
     assert m.evading                                                # 처음 본 0.1 s부터 10 s
+
+
+def test_demo3_guests_keep_off_robot_stops_and_start_seated():
+    # 12/5 총괄: 시연 3 손님 길(경유점 사이 선분)은 로봇 정차 자리에서 0.6 m 넘게 떨어져 지나고(영상·교착),
+    # 판 시작에 앉아 있는 손님은 다가갈 점까지 나갔다 오지 않는다 (stay_seated)
+    from amr_gazebo.guest_routes import _seg_point_dist
+    here = os.path.dirname(__file__)
+    with open(os.path.join(here, '..', '..', '..', 'fleet', 'amr_fleet_manager', 'config', 'stations_restaurant.yaml'),
+              encoding='utf-8') as f:
+        stops = [(v[0], v[1]) for v in yaml.safe_load(f)['stations'].values()]
+    with open(os.path.join(here, '..', 'config', 'dynamic_obstacles_restaurant_routine_demo3.yaml'), encoding='utf-8') as f:
+        guests = yaml.safe_load(f)['obstacles']
+    for g in guests:
+        prev = (g['spawn']['x'], g['spawn']['y'])
+        first = g['steps'][0]
+        if first.get('seated') and first['path'][-1] == list(prev):
+            assert first['path'] == [list(prev)], g['id']
+        for st in g['steps']:
+            for p in st['path']:
+                p = tuple(p)
+                if p != prev:
+                    near = min(_seg_point_dist(prev, p, s) for s in stops)
+                    assert near >= 0.6 - 1e-9, (g['id'], st['name'], prev, p, round(near, 2))
+                prev = p
