@@ -561,7 +561,7 @@ private:
 //   look: 제자리에서 왼쪽·오른쪽 선반을 차례로 보고, 앞에서 손을 뻗어 한 번 정리한다
 constexpr double kIdlePeriodS = 30.0;
 constexpr double kIdleLookR = 3.5;
-constexpr double kIdleTurnRate = 2.5;   // 로봇 쪽으로 돌 때 rad/s
+constexpr double kIdleTurnRate = 1.2;   // 로봇 쪽으로 돌 때 rad/s (약 70°/s: 사람이 무심히 돌아보는 몸 돌기 60~90°/s, 12/5 총괄 ③ — 2.5는 홱 돈다)
 
 class Idle
 {
