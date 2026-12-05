@@ -14,8 +14,10 @@ packages: amr_bringup
 num_robots: 5
 use_sim_time: true
 seed_base: 1
-# 시뮬레이션 14400 s를 RTF 0.25(16코어 실측)까지 견딘다 (57600 s + 기동). s1 VM 최대 실행 시간 20시간 안
-timeout_s: 64800
+# 시뮬레이션 14400 s를 RTF 0.154까지 견딘다 (26시간). 64800(RTF 0.222)은 MPPI 소크 실측 RTF 0.21과 붙어 있어, 넘기면 후처리를
+# 건너뛰어 판 전체가 무효였다 (12/5 #412 리뷰). dev fleet-test.yml s1 한도(작업 29시간·VM 30시간)를 올린 뒤에만 4시간 판을 넣는다:
+# 그 전엔 작업 한도 1180분·VM 20시간이 먼저 끊어 결과가 안 남는다. 작업 한도와의 3시간은 빌드·기동 재시도(최대 3번)·후처리 몫
+timeout_s: 93600
 params:
   num_robots: 5
   spawn_interval_s: 25
