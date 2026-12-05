@@ -116,6 +116,7 @@ class ZoneClientNode(Node):
             reach_m=p('seat_reach_m', 0.30).value,
             floor_mps=p('seat_floor_mps', 0.4).value,
             ceiling_mps=p('seat_ceiling_mps', 0.75).value,
+            ahead_m=p('seat_ahead_m', 0.3).value,
         )
         self._seat: Optional[SeatSpeed] = None
         self._seat_limit: Optional[float] = None
@@ -146,6 +147,7 @@ class ZoneClientNode(Node):
         self._robot_pose_topic = robot_pose_topic
         self._robot_pose_timeout_s = robot_pose_timeout_s
         self._last_pose_xy: Optional[tuple] = None
+        self._last_pose_yaw: Optional[float] = None
         self._last_pose_t: Optional[float] = None
 
         # zones_frame 변환이 필요할 때만 TF 리스너를 띄운다
@@ -228,6 +230,8 @@ class ZoneClientNode(Node):
                 throttle_duration_sec=5.0)
             return
         self._last_pose_xy = (msg.pose.pose.position.x, msg.pose.pose.position.y)
+        q = msg.pose.pose.orientation
+        self._last_pose_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         self._last_pose_t = self.get_clock().now().nanoseconds * 1e-9
 
     def _on_cmd_vel(self, msg: Twist):
@@ -343,7 +347,7 @@ class ZoneClientNode(Node):
         """좌석 띠 상한을 speed_limit으로. 바뀔 때와 _SEAT_LIMIT_REPUBLISH_S마다. 제한 없음은 0 (Nav2 NO_SPEED_LIMIT)."""
         if self._speed_limit_pub is None or self._seat is None:
             return
-        limit = self._seat.update(robot_xy)
+        limit = self._seat.update(robot_xy, self._last_pose_yaw)
         changed = limit != self._seat_limit
         # 제한 중일 때만 주기 재발행 (띠 밖에서는 바뀔 때 한 번 '제한 없음'만)
         if not changed and (limit is None or (self._seat_limit_pub_t is not None

@@ -99,6 +99,13 @@ def test_speed_rises_smoothly_away_from_seat():
     assert (0.75 ** 2 - 0.4 ** 2) / (2 * ramp) < 1.0
 
 
+def test_looks_ahead_along_heading(seats):
+    # 카운터 앞 복도에서 세로 통로 쪽(남쪽)을 보고 서 있으면 앞 0.3 m가 좌석 쪽이라 미리 낮춘다. 반대(북쪽)를 보면 그대로
+    here = (-7.275, 2.75)
+    assert seats.update(here, -math.pi / 2) < seats.update(here, math.pi / 2)
+    assert seats.update(here, math.pi / 2) == seats.update(here)
+
+
 def test_empty_areas_is_off():
     assert SeatSpeed([], half_width_m=HALF_W).update((0.0, 0.0)) is None
     assert load_seat_areas('') == []
