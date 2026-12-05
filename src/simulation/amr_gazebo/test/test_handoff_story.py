@@ -1,5 +1,6 @@
 """음식·빈 그릇 주고받기 사람 쪽 (amr_gazebo.handoff_story): 누가 받나·언제 handoff_done을 내나 (계약_주고받기.md)"""
 import json
+import math
 import os
 
 from amr_gazebo import handoff_story as hs
@@ -31,7 +32,7 @@ def test_durations_within_contract_ranges_and_same_as_plugin():
     names = {'kGStepOut0': hs.GUEST['step_out'][0], 'kGStepOut1': hs.GUEST['step_out'][1], 'kGDip': hs.GUEST['dip'],
              'kGX1': hs.GUEST['x1'], 'kGX2': hs.GUEST['x2'], 'kGX3': hs.GUEST['x3'], 'kGUndip': hs.GUEST['undip'],
              'kGStepBack0': hs.GUEST['step_back'][0], 'kGStepBack1': hs.GUEST['step_back'][1],
-             'kGDone': hs.GUEST['done'], 'kGSit': hs.GUEST['sit'], 'kGEnd': hs.GUEST['end']}
+             'kGDone': hs.GUEST['done'], 'kGBackTurnRate': hs.BACK_TURN_RATE, 'kGPlaceMargin': hs.PLACE_MARGIN_S}
     for n, v in names.items():
         assert float(re.search(rf'constexpr double {n} = ([\d.]+);', src).group(1)) == v, n
     for kind, cname in (('stall_load', 'kStallLoad'), ('table_unload', 'kTableUnload'), ('table_load', 'kTableLoad'),
@@ -41,9 +42,16 @@ def test_durations_within_contract_ranges_and_same_as_plugin():
     g = hs.GUEST
     assert g['step_out'][1] <= g['dip'] < g['x1'] < g['x2'] < g['x3'] < g['undip'] < g['step_back'][0] \
         < g['step_back'][1] < g['done'] <= hs.RANGES['table_unload'][0] < g['end'] + 4
-    # 받은 그릇을 식탁에 다 놓은 뒤(done + kXferS 0.7) 앉기 띠로 내려간다 — 앉기 고르기(0.2 s)가 놓기 뒤 (12/5 guest-mix)
+    # 받은 그릇을 식탁에 다 놓은 뒤(놓기 + kXferS 0.7) 앉기 띠로 내려간다 — 앉기 고르기(0.2 s)가 놓기 뒤 (12/5 guest-mix).
+    # 놓기는 뒷걸음하며 식탁 쪽으로 다 돈 뒤 (C안). 놓기 시각 식은 handoff.hpp guest_place_el과 같은 모양이다
     xfer = float(re.search(r'constexpr double kXferS = ([\d.]+);', src).group(1))
-    assert g['done'] + xfer + 0.05 <= g['sit'] < g['end']
+    assert xfer == hs.XFER_S
+    assert 'kGStepBack0 + std::max(kGStepBack1 - kGStepBack0, std::abs(turn) / kGBackTurnRate) + kGPlaceMargin' in src
+    for turn in (0.0, 0.5, 1.0, 2.0, math.pi, -math.pi):
+        place, sit, end = hs.guest_times(turn)
+        assert g['step_back'][1] <= place and place + xfer + 0.05 <= sit < end <= g['end'] + 1e-9, turn
+        assert place >= g['step_back'][0] + abs(turn) / hs.BACK_TURN_RATE + 0.3, turn   # 몸이 다 돈 뒤
+    assert g['end'] == hs.guest_times(math.pi)[2]
 
 
 def test_kind_and_station():
@@ -274,7 +282,8 @@ def test_receiving_guest_turns_only_while_standing():
                 _, face, z_goal = plan
                 err = math.atan2(face[1] - seat[1], face[0] - seat[0]) - yaw
                 err = math.atan2(math.sin(err), math.cos(err))
-                yaw += max(-hs.HANDOFF_TURN_MAX, min(hs.HANDOFF_TURN_MAX, hs.HANDOFF_TURN_GAIN * err)) * dt
+                w_max = s.turn_max('g', t)
+                yaw += max(-w_max, min(w_max, hs.HANDOFF_TURN_GAIN * err)) * dt
                 z += height_hold(z, z_goal, hs.HANDOFF_Z_GAIN, hs.HANDOFF_Z_MAX_V) * dt
             if -0.05 < z < -0.015:       # 앉아 있다 (손 뻗기 -0.07은 선 자세)
                 d = math.atan2(math.sin(yaw - sit_yaw), math.cos(yaw - sit_yaw))
@@ -307,3 +316,34 @@ def test_receiving_guest_keeps_off_robot_that_stopped_toward_chair():
             goal, face, _ = s.guest_plan(gid, h.start() + el)
             assert face == robot
             assert math.hypot(goal[0] - robot[0], goal[1] - robot[1]) >= hs.STEP_KEEP_M - 1e-9, (gid, el)
+
+
+def test_received_guest_steps_back_turning_slowly_and_finishes_after_robot_leaves():
+    # 12/5 연우 C안: 받은 손님은 몸을 돌려 걷지 않고 의자 쪽으로 한 걸음 뒷걸음하며 1.2 rad/s로 식탁 쪽을 본다.
+    # 로봇은 done 7.8에 떠나도(다른 단계) 손님은 그 대본(놓기·앉기)을 이어 한다 — 예전에는 '거두기'(RETURN_S)로 바뀌었다
+    import math
+    tc = hs.table_center(STATIONS['t04'])
+    for name, seat in {'east': (0.97, 2.0), 'north': (0.05, tc[1] + 0.62)}.items():
+        s = hs.Story(STATIONS)
+        h, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 100.0, T04, {'g': (*seat, True)})
+        st = h.start()
+        assert s.turn_max('g', st + 3.0) == hs.HANDOFF_TURN_MAX
+        goal, face, z = s.guest_plan('g', st + hs.GUEST['step_back'][0] + 0.01)
+        assert goal == seat and z == 0.0
+        assert s.turn_max('g', st + hs.GUEST['step_back'][0] + 0.01) == hs.BACK_TURN_RATE
+        place, sit, end = hs.guest_times(h.back_turn)
+        f = hs.seat_face(seat, tc)
+        want = math.atan2(f[1] - seat[1], f[0] - seat[0])
+        out = s.guest_plan('g', st + 2.5)[0]
+        face0 = math.atan2(T04[1] - out[1], T04[0] - out[0])
+        assert abs(math.atan2(math.sin(want - face0 - h.back_turn), math.cos(want - face0 - h.back_turn))) < 1e-9
+        # done 뒤 로봇이 떠남
+        assert [x.robot for x in s.due(st + hs.GUEST['done'])] == ['amr_02']
+        s.on_status('amr_02', 'k1', 1, 'move_to_base', st + hs.GUEST['done'] + 0.2, T04, {'g': (*seat, False)})
+        assert 'g' not in s.returning and 'g' in s.finishing
+        assert s.guest_plan('g', st + sit - 0.05)[2] == 0.0               # 놓는 동안 선 채
+        assert s.turn_max('g', st + sit - 0.05) == hs.BACK_TURN_RATE
+        assert s.guest_plan('g', st + sit + 0.05)[2] == -hs.GUEST_SEATED_DIP_M   # 놓은 뒤 앉음
+        assert s.guest_plan('g', st + end + 0.01) is None
+        assert s.guest_plan('g', st + hs.GUEST['end'] + 0.01) is None and 'g' not in s.finishing
+        print(name, round(math.degrees(h.back_turn)), 'place', round(place, 2), 'sit', round(sit, 2))

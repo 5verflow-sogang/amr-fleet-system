@@ -68,10 +68,17 @@ constexpr double kGX3 = 5.1;
 constexpr double kGUndip = 5.2;
 constexpr double kGStepBack0 = 6.6;
 constexpr double kGStepBack1 = 7.4;
-constexpr double kGDone = 7.8;        // '받았어요/보내기' (의자로 돌아와 앉기 시작)
-constexpr double kGSit = 8.6;         // 의자 앞에 선 채 그릇을 식탁에 놓은 뒤(kGDone + kXferS) 앉기 시작 (몸 z → 앉음 띠)
-static_assert(kGDone + kXferS + 0.05 <= kGSit, "받은 그릇을 다 놓은 뒤 앉는다 (realism carry)");
-constexpr double kGEnd = 8.9;
+constexpr double kGDone = 7.8;        // '받았어요/보내기' (로봇 쪽. 손님은 그 뒤에도 뒷걸음·놓기·앉기를 이어 한다)
+// 물러서기 (12/5 연우 C안): 몸을 돌려 걷지 않고 의자 쪽으로 한 걸음 뒷걸음하며 kGBackTurnRate로 식탁 쪽을 본다 (actor walk_back).
+// 식탁을 다 보고 선 뒤 그릇을 놓고 앉는다. 도는 각도가 손님마다 달라 놓기 시각은 손님 노드(handoff_story.guest_times)가 각도로,
+// 이 플러그인은 몸 방향이 멈춘 것을 보고 정한다 — 늦어도 180° 도는 손님 시각(guest_place_el(π))에는 놓는다
+constexpr double kGBackTurnRate = 1.2;
+constexpr double kGPlaceMargin = 0.45;
+constexpr double kGBackSignalS = 0.2;   // walk_back 신호를 뒷걸음 끝 뒤 이만큼 더 (몸이 따라오는 꼬리)
+inline double guest_place_el(double turn)
+{
+  return kGStepBack0 + std::max(kGStepBack1 - kGStepBack0, std::abs(turn) / kGBackTurnRate) + kGPlaceMargin;
+}
 
 struct Pose { double x{0}, y{0}, z{0}, yaw{0}; };
 
@@ -332,8 +339,10 @@ public:
     }
     const Kind k = kind_of(station, phase);
     if (k == Kind::kNone) {return;}
+    if (active_ != Kind::kNone) {finish(t);}                  // 떠난 뒤 손님이 아직 들고 있던 것(detached)은 여기서 마저 놓는다
     active_ = k; active_phase_ = phase; station_ = station; t0_ = t; d_ = duration(k, task, phase);
     have_src_ = have_dst_ = false; guest_.reset(); guest_name_.clear(); last_body_ = Pose{}; table_src_ = false; seat_set_ = false; looked_ = false; missing_ = false; late_ = false; next_look_ = 0.0; script_ = Script(); staff_.clear();
+    place_t_ = -1.0; samp_t_ = -1.0; still_n_ = 0;
     switch (k) {
       case Kind::kStallLoad:
         if (waiting_.shown) {src_ = waiting_.pose; have_src_ = true;}
@@ -414,6 +423,12 @@ public:
   void set_hold(const Hold & h) {hold_ = h;}
   // 지금 그릇을 손에 든 사람 몸 이름 (없으면 빈 값) — 마지막 update 기준. actor 들기 동작 신호 (/guest_actor/carry/*)
   const std::string & holder() const {return holder_;}
+  // 지금 뒷걸음하는 손님 몸 이름 (없으면 빈 값) — actor walk_back 신호 (/guest_actor/walk_back, 12/5 C안)
+  std::string walking_back(double t) const
+  {
+    if (back_name_.empty() || t < back_s_ + kGStepBack0 || t >= back_s_ + kGStepBack1 + kGBackSignalS) {return "";}
+    return back_name_;
+  }
   bool holder_is_staff() const {return holder_staff_;}
   const Hold & hold() const {return hold_;}
   void use_table_src(const Pose & p) {if (active_ == Kind::kTableLoad) {src_ = p; have_src_ = true; table_src_ = true;}}
@@ -511,6 +526,7 @@ private:
     const Pose src = load ? src_ : tray(robot);
     const Pose dst = load ? tray(robot) : (have_dst_ ? dst_ : tray(robot));
     if (t < s_ + kGX1 - 0.1) {return Item{true, src};}
+    if (looked_ && !guest_name_.empty()) {back_name_ = guest_name_; back_s_ = s_;}
     if (!looked_) {
       // 손님이 없으면 그릇은 제자리에 두고 kRelookS마다 다시 찾는다: 늦게 와 앉은 손님이 손을 뻗으면 그때부터 옮긴다
       // (손님 노드가 늦은 손님 대본을 그 순간 시작한다 — 손 뻗음이 보이는 때 = 대본 kGDip 직후)
@@ -519,6 +535,7 @@ private:
       if (!guest_) {missing_ = true; next_look_ = t + kRelookS; return Item{true, src};}
       looked_ = true;
       if (missing_) {s_ = t - kGDip - 0.05; late_ = true;}
+      if (!guest_name_.empty()) {back_name_ = guest_name_; back_s_ = s_;}
     }
     const Pose hand = hand_of(*guest_);
     if (t < s_ + kGX1) {return Item{true, src};}
@@ -532,15 +549,36 @@ private:
     // 배달: 손님이 받아 들고 의자로 돌아가 앉으며 자기 자리 앞 식탁에 내려놓는다 (12/5 총괄 4: 손을 거치지 않고 식탁에 생김)
     const Pose b = body_now();
     if (t < s_ + kGUndip) {return Item{true, hand_of(b)};}
-    if (t < s_ + kGDone) {
-      const double r = 1.0 - std::clamp((t - s_ - kGUndip) / kReachOutS, 0.0, 1.0);
-      return Item{true, held_of(b, r, hold_)};
+    if (place_t_ < 0.0) {
+      // 놓기: 뒷걸음이 끝나고 몸이 식탁 쪽으로 다 돌아 멈춘 뒤 (C안), 늦어도 180° 도는 손님 시각에
+      if (t >= s_ + kGStepBack1 && settled(t, b)) {place_t_ = t;}
+      else if (t >= s_ + guest_place_el(M_PI)) {place_t_ = t;}
+      else {
+        const double r = 1.0 - std::clamp((t - s_ - kGUndip) / kReachOutS, 0.0, 1.0);
+        return Item{true, held_of(b, r, hold_)};
+      }
     }
     if (!seat_set_) {seat_set_ = seat_spot(b);}
     const Pose to = seat_set_ ? seat_dst_ : dst;
-    if (t < s_ + kGDone + kXferS) {return Item{true, carry(held_of(b, 0.0, hold_), to, (t - s_ - kGDone) / kXferS, 0.04)};}
+    if (t < place_t_ + kXferS) {
+      // 놓는 동안은 '든 사람'에서 뺀다: actor가 carry_out(앞 0.7 s 허리 굽혀 식탁에 놓기)을 쟁반 움직임과 같은 때 돈다 (12/5 guest-mix)
+      holder_.clear();
+      return Item{true, carry(held_of(b, 0.0, hold_), to, (t - place_t_) / kXferS, 0.04)};
+    }
     finish(t);
     return std::nullopt;
+  }
+
+  // 몸이 0.1 s 간격 두 번 연달아 거의 멈춤 (돌기 < 0.15 rad/s, 걷기 < 0.05 m/s). 물리 몸이라 매 스텝 조금씩 움직인다
+  bool settled(double t, const Pose & b)
+  {
+    if (samp_t_ < 0.0) {samp_t_ = t; samp_ = b; return false;}
+    if (t - samp_t_ < 0.1) {return still_n_ >= 2;}
+    const double dt = t - samp_t_;
+    const bool still = std::abs(wrap(b.yaw - samp_.yaw)) / dt < 0.15 && std::hypot(b.x - samp_.x, b.y - samp_.y) / dt < 0.05;
+    still_n_ = still ? still_n_ + 1 : 0;
+    samp_t_ = t; samp_ = b;
+    return still_n_ >= 2;
   }
 
   // 받은 손님 지금 몸 (이름으로 못 찾으면 손 뻗을 때 자세)
@@ -569,6 +607,9 @@ private:
       finish(t);
       if (!staff_.empty() && t < staff_done_) {script_ = Script(); staff_.clear();}   // 대본 중간: 직원은 제자리로
     } else if (t >= s_ + kGX1 && guest_) {
+      // 배달: 로봇은 done(kGDone)에 떠나지만 손님은 뒷걸음한 뒤 놓는다 — 떠나도 손님 손의 그릇은 그대로 따라가고 다 놓으면 끝
+      // (12/5 C안. 예전에는 떠나는 순간 식탁으로 뛰었다). 다음 주고받기가 시작되면 그때 마저 놓는다 (on_status)
+      if (active_ == Kind::kTableUnload && t < s_ + guest_place_el(M_PI) + kXferS) {return;}
       finish(t);
     } else {
       if (active_ == Kind::kTableLoad && table_src_) {unused_src_ = std::make_pair(station_, src_);}
@@ -611,6 +652,11 @@ private:
   Hold hold_;
   std::string holder_;
   bool holder_staff_{false};
+  double place_t_{-1.0}, samp_t_{-1.0};
+  Pose samp_;
+  int still_n_{0};
+  std::string back_name_;
+  double back_s_{0.0};
   std::optional<std::pair<std::string, Pose>> unused_src_;
   bool seat_set_{false};
   std::optional<Pose> placed_;

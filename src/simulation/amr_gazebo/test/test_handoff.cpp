@@ -126,6 +126,15 @@ TEST(Handoff, StallStaffWalksOutBesideRobot)
   EXPECT_NEAR(back->second.x, 1.5, 1e-3); EXPECT_NEAR(back->second.y, 5.614, 1e-3);
 }
 
+// 0.05 s마다 update (플러그인은 1 kHz로 부른다. 손님이 몸을 다 돌려 멈춘 것을 보고 놓는다 — C안)
+template <class G, class B = BodyLookup>
+View step_to(Robot & r, double from, double to, const Pose & robot, const G & guest, const B & body = nullptr)
+{
+  View v;
+  for (double t = from; t <= to + 1e-9; t += 0.05) {v = r.update(t, robot, guest, body);}
+  return v;
+}
+
 TEST(Handoff, GuestStepsAndTakesFoodToTable)
 {
   Robot r;
@@ -146,7 +155,7 @@ TEST(Handoff, GuestStepsAndTakesFoodToTable)
   v = r.update(s + kGDone - 0.05, kAtTable, guest(true));
   EXPECT_NEAR(v.food.pose.x, held_of(kGuest, 0.0).x, 1e-6);  // 가슴 앞에 들고
   EXPECT_NEAR(v.food.pose.z, kCarryZ, 1e-6);
-  v = r.update(s + kGDone + kXferS + 0.01, kAtTable, guest(true));
+  v = step_to(r, s + kGDone, s + guest_place_el(M_PI) + kXferS + 0.01, kAtTable, guest(true));
   EXPECT_FALSE(v.food.shown);
   const auto placed = r.take_placed();
   ASSERT_TRUE(placed);                                        // 손님 바로 앞 식탁 가장자리 (0.62, 2.35)에서 가장 가까운 점
@@ -173,7 +182,7 @@ TEST(Handoff, GuestCarriesFoodBackToSeat)
   View v = r.update(s + kGDone - 0.05, kAtTable, named, body);
   EXPECT_EQ(asked, "g04_se");
   EXPECT_NEAR(v.food.pose.x, held_of(seat, 0.0).x, 1e-6);
-  r.update(s + kGDone + kXferS + 0.01, kAtTable, named, body);
+  step_to(r, s + kGDone, s + guest_place_el(M_PI) + kXferS + 0.01, kAtTable, named, body);
   const auto placed = r.take_placed();
   ASSERT_TRUE(placed);
   EXPECT_NEAR(placed->x, 0.35 + 0.375 - kMargin, 1e-9);
@@ -237,7 +246,7 @@ TEST(Handoff, LateGuestTakesFoodWhenReaching)
   EXPECT_TRUE(r.late());
   EXPECT_NEAR(r.start(), tl - kGDip - 0.05, 1e-9);
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);                          // 손에 닿기 전
-  v = r.update(r.start() + kGDone + kXferS + 0.01, kAtTable, guest(true));
+  v = step_to(r, r.start() + kGDone, r.start() + guest_place_el(M_PI) + kXferS + 0.01, kAtTable, guest(true));
   EXPECT_FALSE(v.food.shown);
   EXPECT_TRUE(r.take_placed());                                      // 식탁 위에 놓였다
 }
@@ -564,7 +573,7 @@ TEST(Handoff, HolderWhileCarrying)
   }
   ASSERT_GT(first, 0.0); EXPECT_GT(last - first, 1.0);
   EXPECT_TRUE(r.holder().empty());                             // 다 실은 뒤엔 없음
-  // 손님: 받기 시작부터 자리에 놓을 때까지, 이름은 찾은 손님 몸
+  // 손님: 받기 시작부터 식탁에 놓기 시작할 때까지(뒷걸음 끝 뒤 몸이 멈추면), 이름은 찾은 손님 몸
   Robot g;
   g.on_status("k2", 1, "loading", 0.0, kAtStall, "stall_3", kS);
   g.update(30.0, kAtStall, guest(false));
@@ -574,7 +583,7 @@ TEST(Handoff, HolderWhileCarrying)
   for (double t = 50.0; t < g.start() + kGDone + kXferS + 1.0; t += 0.05) {
     g.update(t, kAtTable, named);
     if (t < g.start() + kGX1 - 0.1) {EXPECT_TRUE(g.holder().empty()) << t;}
-    if (t > g.start() + kGX2 && t < g.start() + kGDone) {EXPECT_EQ(g.holder(), "g04_ne") << t; EXPECT_FALSE(g.holder_is_staff()); held = true;}
+    if (t > g.start() + kGX2 && t < g.start() + kGStepBack1) {EXPECT_EQ(g.holder(), "g04_ne") << t; EXPECT_FALSE(g.holder_is_staff()); held = true;}
   }
   EXPECT_TRUE(held);
   EXPECT_TRUE(g.holder().empty());
@@ -670,5 +679,64 @@ TEST(Handoff, IdleGlancesAtRobotOnlyWhenItComesAndGoes)
       if (std::abs(wrap(p.yaw - std::atan2(-2.0 + 6.9, -1.15))) < 0.15) {left_look += 1.0 / 30;}
     }
     EXPECT_GT(left_look, 0.5);
+  }
+}
+
+// 12/5 연우 C안: 받은 손님은 뒷걸음하며 식탁 쪽으로 돈다. 그릇은 다 돌아 멈춘 뒤에 놓고, 로봇이 done에 떠나도 손에서 뛰지 않는다
+TEST(Handoff, GuestPlacesAfterBackStepAndTurnEvenIfRobotLeft)
+{
+  Robot r;
+  r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS);
+  r.update(30.0, kAtStall, guest(true));
+  r.on_status("k1", 1, "unloading", 50.0, kAtTable, "t04", kS);
+  const double s = r.start();
+  // 손님 몸: 6.6 s부터 0.75 s 뒷걸음(0.45 m), 로봇 쪽(124°)에서 식탁 축(180° — 위 그림 t04 북동 의자는 실제 56°, 여기선 크게 150°)
+  // 으로 1.2 rad/s로 돈다
+  const Pose out{0.71, 2.37, 0.0, 2.17};
+  const double turn = 2.6;                                    // 150°
+  const double turn_end = s + kGStepBack0 + turn / kGBackTurnRate;
+  const GuestLookup named = [&](std::string * n) -> std::optional<Pose> {if (n) {*n = "g04_ne";} return out;};
+  double now = 0.0;
+  const BodyLookup body = [&](const std::string &) -> std::optional<Pose> {
+      const double u = std::clamp((now - s - kGStepBack0) / 0.75, 0.0, 1.0);
+      const double a = std::clamp((now - s - kGStepBack0) * kGBackTurnRate, 0.0, turn);
+      return Pose{out.x + 0.26 * u, out.y - 0.37 * u, 0.0, wrap(out.yaw - a)};
+    };
+  View v;
+  bool robot_left = false, placed_early = false, placing_seen = false;
+  for (now = s + kGX1 - 0.3; now < s + guest_place_el(M_PI) + kXferS + 0.5; now += 0.02) {
+    if (!robot_left && now >= s + kGDone + 0.1) {                 // 로봇이 done 뒤 떠난다
+      r.on_status("k1", 1, "move_to_base", now, kAtTable, "", kS);
+      robot_left = true;
+    }
+    v = r.update(now, kAtTable, named, body);
+    if (now > s + kGX2 && v.food.shown && r.holder().empty()) {   // 놓는 동안: 그릇은 움직이지만 '든 사람'은 없다 (actor carry_out)
+      placing_seen = true;
+      EXPECT_GE(now, turn_end) << now - s;
+    }
+    if (now >= s + kGX2 && now < turn_end) {
+      ASSERT_TRUE(v.food.shown) << now - s;                     // 도는 동안은 손에 (떠나는 순간 식탁으로 뛰지 않음)
+      placed_early |= r.take_placed().has_value();
+      EXPECT_EQ(r.holder(), "g04_ne");
+    }
+    // 뒷걸음 신호: 6.6 ~ 7.6 s
+    const double el = now - s;
+    if (el > kGStepBack0 + 0.01 && el < kGStepBack1 + kGBackSignalS - 0.01) {EXPECT_EQ(r.walking_back(now), "g04_ne") << el;}
+    if (el < kGStepBack0 - 0.01 || el > kGStepBack1 + kGBackSignalS + 0.01) {EXPECT_EQ(r.walking_back(now), "") << el;}
+  }
+  EXPECT_FALSE(placed_early);
+  EXPECT_TRUE(placing_seen);
+  EXPECT_FALSE(v.food.shown);
+  EXPECT_TRUE(r.take_placed());                                   // 다 돈 뒤 놓았다
+  EXPECT_LT(turn_end + 0.3, s + guest_place_el(M_PI));            // 손님 노드 앉기 시각보다 앞에 놓기 시작 (아래 시험)
+}
+
+// 놓기(몸이 멈춘 뒤 ~0.3 s)는 손님 노드가 앉기 전에 끝난다: 노드 앉기 = guest_place_el(각도) + kXferS + 0.1 (handoff_story.guest_times)
+TEST(Handoff, GuestPlaceTimeLeavesRoomBeforeSit)
+{
+  for (double turn : {0.0, 0.5, 1.0, 2.0, M_PI}) {
+    const double settle = kGStepBack0 + std::max(kGStepBack1 - kGStepBack0, turn / kGBackTurnRate) + 0.3;  // 몸 멈춤 + 감지 0.2 s
+    EXPECT_LE(settle, guest_place_el(turn)) << turn;
+    EXPECT_GE(guest_place_el(turn), kGStepBack1) << turn;
   }
 }

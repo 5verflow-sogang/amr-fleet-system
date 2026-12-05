@@ -116,6 +116,7 @@ public:
     if (e->Get<bool>("carry_signal", false).first) {           // 쟁반 들기 신호 (actor 플러그인이 carry·carry_walk를 고른다)
       carry_pub_staff_ = gz_.Advertise<ignition::msgs::StringMsg>(e->Get<std::string>("carry_topic_staff", "/guest_actor/carry/staff").first);
       carry_pub_guest_ = gz_.Advertise<ignition::msgs::StringMsg>(e->Get<std::string>("carry_topic_guest", "/guest_actor/carry/guest").first);
+      back_pub_ = gz_.Advertise<ignition::msgs::StringMsg>(e->Get<std::string>("walk_back_topic", "/guest_actor/walk_back").first);
       carry_on_ = true;
     }
     if (e->HasElement("carry_hold")) {                         // 든 쟁반 자리 "앞 높이 [왼쪽 [방향]]" (기본 = handoff.hpp Hold)
@@ -196,7 +197,7 @@ public:
     const double dt = t - last_; last_ = t;
 
     std::map<std::string, ho::Pose> staff_now;
-    std::set<std::string> hold_staff, hold_guest;              // 지금 그릇을 든 몸 이름
+    std::set<std::string> hold_staff, hold_guest, back_guest;  // 지금 그릇을 든 몸 이름 · 뒷걸음하는 손님
     for (auto & [rid, rob] : robots_) {
       ho::Pose rp;
       if (!pose_of(ecm, rid, rp)) {continue;}
@@ -214,8 +215,10 @@ public:
       }
       if (const auto sp = rob.staff_pose(t)) {staff_now[sp->first] = sp->second;}
       if (!rob.holder().empty()) {(rob.holder_is_staff() ? hold_staff : hold_guest).insert(rob.holder());}
+      const std::string wb = rob.walking_back(t);
+      if (!wb.empty()) {back_guest.insert(wb);}
     }
-    if (carry_on_) {publish_carry(t, hold_staff, hold_guest);}
+    if (carry_on_) {publish_carry(t, hold_staff, hold_guest, back_guest);}
     if (!table_names_.empty()) {
       // 손님 몸 = static 아닌 모델 중 로봇·그릇·카메라가 아닌 것. 앉은 몸(z < kSeatedZ)이면 kTableNearR, 선 몸은 가까이(지나가는 사람으로
       // 접시가 안 치워지지 않게)만 그 식탁 사람으로 본다
@@ -285,14 +288,17 @@ private:
     for (const auto & n : s) {out += (out.empty() ? "" : ",") + n;}
     return out;
   }
-  void publish_carry(double t, const std::set<std::string> & staff, const std::set<std::string> & guest)
+  // walk_back = 뒷걸음하는 손님 (12/5 C안, guest-mix walk_back 클립). 규칙은 carry와 같다
+  void publish_carry(double t, const std::set<std::string> & staff, const std::set<std::string> & guest,
+                     const std::set<std::string> & back)
   {
-    const std::string a = joined(staff), b = joined(guest);
-    if (a == carry_last_staff_ && b == carry_last_guest_ && t - carry_sent_t_ < 0.5) {return;}
+    const std::string a = joined(staff), b = joined(guest), c = joined(back);
+    if (a == carry_last_staff_ && b == carry_last_guest_ && c == back_last_ && t - carry_sent_t_ < 0.5) {return;}
     ignition::msgs::StringMsg m;
     m.set_data(a); carry_pub_staff_.Publish(m);
     m.set_data(b); carry_pub_guest_.Publish(m);
-    carry_last_staff_ = a; carry_last_guest_ = b; carry_sent_t_ = t;
+    m.set_data(c); back_pub_.Publish(m);
+    carry_last_staff_ = a; carry_last_guest_ = b; back_last_ = c; carry_sent_t_ = t;
   }
 
   void publish_staff(const std::string & name, const ho::Pose & p, double t)
@@ -383,6 +389,8 @@ private:
   ignition::transport::Node gz_;
   ignition::transport::Node::Publisher carry_pub_staff_, carry_pub_guest_;
   bool carry_on_{false};
+  ignition::transport::Node::Publisher back_pub_;
+  std::string back_last_{"-"};
   std::string carry_last_staff_{"-"}, carry_last_guest_{"-"};
   double carry_sent_t_{-1e9};                    // 회수 로봇 → 식탁에서 빌린 접시 자리
   static constexpr double kSeatedZ{-0.015};                 // 앉은 손님 몸 높이 (dynamic_obstacles seated_dip, guest_actor seated_z)
