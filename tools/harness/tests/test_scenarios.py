@@ -338,7 +338,7 @@ def test_scene3_story_on_off_is_fleet_params_only_and_story_switches_reach_stack
     on = _demo_procs('demo_s3_story', fleet_params='fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml')
     off = _demo_procs('demo_s3_story', fleet_params='fleet_manager_restaurant.yaml')
     args = _stack_launch_args(on)
-    for want in ('realism:=handoff,staff,kiosk', 'look:=realistic', 'robot_status:=true',
+    for want in ('realism:=handoff,staff,kiosk,staffidle=tidy', 'look:=realistic', 'robot_status:=true',
                  'bt_params_file:=amr_bt_battery_demo_s3.yaml,amr_bt_handoff.yaml',
                  'fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml'):
         assert want in args, want
