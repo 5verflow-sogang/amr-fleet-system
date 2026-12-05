@@ -10,15 +10,15 @@
 넣지 않는다 - 주문이 키오스크 노드 → 관제 배정 → 로봇 배달 → 키오스크 화면 '완료'까지 가는지 보는 장면이다.
 
 장면 파일:
-    cook_s: 30                 # 매장 조리 시간 (키오스크 노드 cook_s로 넘긴다). 비우면 30 (kiosk_restaurant.yaml과 같다)
+    cook_s: 0                  # 매장 조리 시간 (키오스크 노드 cook_s로 넘긴다). 비우면 0 (시뮬레이션에는 조리 없음, K6)
     requests:
       - {at_s: 0, table: t05, kind: order, stalls: [stall_1, stall_4]}   # at_s: 키오스크가 서버를 찾은 뒤 (시뮬레이션 s)
       - {at_s: 2, table: t11, kind: collect}
       - {at_s: 4, table: t05, kind: staff}
     handoff:                   # 사람이 끝냈다는 신호 (로봇 amr_bt handoff_confirm을 켠 판). 없으면 안 낸다
       seed: 1
-      guest: {unloading: [6, 12], loading: [8, 20]}   # 손님: 키오스크 '받았어요'(배달)·'보내기'(회수) 버튼, 걸리는 s 범위
-      staff: {loading: [8, 15], unloading: [8, 15]}   # 매장 직원 싣기·퇴식구 직원 내리기 (가짜, /fleet/handoff_done 직접)
+      guest: {unloading: [10, 10], loading: [16, 16]} # 손님: 키오스크 '받았어요'(배달)·'보내기'(회수) 버튼, 걸리는 s [최소, 최대]
+      staff: {loading: [12, 12], unloading: [11, 11]} # 매장 직원 싣기·퇴식구 직원 내리기 (가짜, /fleet/handoff_done 직접)
 
 시연 장면 파일(demo_scene.py 형식, steps)도 받는다: 배달(매장 → 테이블)은 그 테이블의 키오스크 주문, 회수(테이블 → 퇴식구)는
 회수 요청이 된다. 조리 시간만큼 먼저 주문해 로봇이 작업을 받는 때가 원래 장면과 같게 한다 (가장 이른 주문이 0초보다 앞이면
@@ -51,7 +51,7 @@ import yaml
 
 ROBOT_KINDS = ('order', 'collect')
 STAGES = ('cooking', 'received', 'assigned', 'loading', 'coming', 'arrived', 'done')   # amr_fleet_manager/kiosk.py
-DEFAULT_COOK_S = 30.0
+DEFAULT_COOK_S = 0.0      # 시뮬레이션에는 조리 없음 (12/5 총괄 K6: 장면 작업이 나오는 순간 = 조리 끝)
 STATE_IN_PROGRESS = 1     # amr_msgs/msg/TaskStatus.STATE_IN_PROGRESS
 
 
@@ -247,9 +247,24 @@ def main(argv=None) -> int:
                                  {'request_id': f'handoff_{uuid.uuid4().hex[:8]}', 'table': table, 'kind': 'handoff',
                                   'task_id': it['task_id']})
 
+    def maybe_staff(key: str, robot: str, phase: str):
+        """직원 몫 단계면 범위 안 시간 뒤 신호를 계획한다 (작업표가 늦게 와도 그때 다시 본다)."""
+        if not staff_ranges or (key, robot, phase) in done_keys:
+            return
+        pickup, dropoff = stations.get(key, ('', ''))
+        station = staff_phase(phase, pickup, dropoff)
+        delay = pick(staff_ranges, phase) if station else None
+        if delay is not None:
+            plan(key, robot, phase, 'staff', station, delay, 'signal',
+                 {'robot_id': robot, 'task_id': key, 'phase': phase, 'by': 'staff', 'station': station})
+
     def on_table(msg):
         for r in msg.records:
+            new = r.task.task_id not in stations
             stations[r.task.task_id] = (r.task.pickup_station_id, r.task.dropoff_station_id)
+            cur = phase_of.get(r.task.task_id)
+            if new and cur is not None:
+                maybe_staff(r.task.task_id, *cur)
 
     def on_task_status(msg):
         key = msg.task_id
@@ -265,16 +280,8 @@ def main(argv=None) -> int:
                 if h['task_id'] == key and h['robot'] == prev[0] and h['phase'] == prev[1] and h['left_at'] is None:
                     h['left_at'] = t
                     state['dirty'] = True
-        if msg.state != STATE_IN_PROGRESS or not staff_ranges:
-            return
-        pickup, dropoff = stations.get(key, ('', ''))
-        station = staff_phase(msg.phase, pickup, dropoff)
-        if station and (key, msg.robot_id, msg.phase) not in done_keys:
-            delay = pick(staff_ranges, msg.phase)
-            if delay is not None:
-                plan(key, msg.robot_id, msg.phase, 'staff', station, delay, 'signal',
-                     {'robot_id': msg.robot_id, 'task_id': key, 'phase': msg.phase, 'by': 'staff',
-                      'station': station})
+        if msg.state == STATE_IN_PROGRESS:
+            maybe_staff(key, msg.robot_id, msg.phase)
 
     def on_task_request(msg):
         # t0 단계 첫 주문의 작업이 관제에 나가는 때 (조리가 끝남) = 장면 0초 (/demo/t0)
