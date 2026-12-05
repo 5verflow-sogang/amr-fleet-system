@@ -4,9 +4,9 @@
 # - 11번 테이블: 빈 그릇 회수 (서쪽 퇴식구 return_1)
 # - 5번 테이블: 직원 호출 (로봇 일 아님, 키오스크 상태에만)
 # 통과: 로봇 일 품목 3개(한식·카페·회수)가 키오스크 화면 단계 done
-# 조리 10 s (설정 파일은 30 s, 판 시간을 아끼려고 줄임). 사람 신호 없음 = 로봇은 dwell 2 s (지금 그대로).
+# 조리 없음 (12/5 총괄 K6: 장면 작업이 나오는 순간 = 조리 끝). 사람 신호 없음 = 로봇은 dwell 2 s (지금 그대로).
 # 사람 신호를 켠 같은 장면은 kiosk_handoff.yaml (요청은 이 파일과 같게 둔다)
-cook_s: 10
+cook_s: 0
 requests:
   - {at_s: 0, table: t05, kind: order, stalls: [stall_1, stall_4]}
   - {at_s: 2, table: t11, kind: collect}

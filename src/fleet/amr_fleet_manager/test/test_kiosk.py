@@ -247,10 +247,10 @@ def test_restore_rejects_unknown_stall_names(kiosk):
 
 # ---- 조리 (cook_s) ----
 
-def test_config_file_cooks_thirty_seconds():
+def test_config_file_does_not_cook_in_simulation():
     stations = load_stations(str(CONFIG / 'stations_restaurant.yaml'))
     data = yaml.safe_load((CONFIG / 'kiosk_restaurant.yaml').read_text(encoding='utf-8'))
-    assert load_config(data, stations).cook_s == 30.0
+    assert load_config(data, stations).cook_s == 0.0      # K6: 장면 작업이 나오는 순간 = 조리 끝
 
 
 def test_order_cooks_before_the_delivery_task_goes_out():
