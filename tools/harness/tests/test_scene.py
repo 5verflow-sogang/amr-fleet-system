@@ -142,6 +142,15 @@ def test_launch_args_without_fleet_and_with_guests():
     assert 'dynamic_obstacles:=false' in no_guest
 
 
+def test_launch_args_extra():
+    s = scene.load_scene(base_scene())
+    plain = scene.launch_args(s, '/r', 1, '/m.yaml')
+    args = scene.launch_args(s, '/r', 1, '/m.yaml', extra=' robot_status:=true  look:=realistic ')
+    assert args == plain + ['robot_status:=true', 'look:=realistic']
+    with pytest.raises(ValueError):
+        scene.launch_args(s, '/r', 1, '/m.yaml', extra='look=realistic')
+
+
 def test_launch_args_fleet_task_and_resolve():
     s = scene.load_scene({'robots': [{'pose': [0, 0, 0], 'task': {'pickup': 'stall_1', 'dropoff': 'L01'}}]})
     assert s['fleet']

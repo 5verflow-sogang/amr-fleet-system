@@ -17,12 +17,14 @@ params:
   scenes_dir: /repo/tools/harness/scenes
   # 로봇 스폰 시차 (실제 시간 s). 1~3대라 전체 측정(25 s)보다 짧게
   spawn_interval_s: "3"
+  # system.launch.py에 더할 인자 (공백 구분). 같은 장면을 겉모습만 바꿔 돌린다: 'robot_status:=true look:=realistic'
+  launch_extra: ""
 processes:
   - name: stack
     # prepare가 장면에서 로봇·손님 파일과 launch 인자(launch_args.txt, 한 줄에 하나)를 만든 뒤 그 인자로 띄운다
     cmd: >-
       python3 /repo/tools/harness/scene.py prepare {scenes_dir}/{scene}.yaml --out {run_dir}/scene --seed {seed}
-      --spawn-interval-s {spawn_interval_s}
+      --spawn-interval-s {spawn_interval_s} --launch-extra '{launch_extra}'
       && mapfile -t A < {run_dir}/scene/launch_args.txt
       && exec ros2 launch amr_bringup system.launch.py "${{A[@]}}"
     ready_topic: /amr_01/odometry/filtered
