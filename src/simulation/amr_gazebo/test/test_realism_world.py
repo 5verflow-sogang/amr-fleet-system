@@ -213,3 +213,20 @@ def test_carry_option(src, stations):
     assert '<carry_signal>true</carry_signal>' in on
     hold = [float(v) for v in re.search(r'<carry_hold>([^<]+)</carry_hold>', on).group(1).split()]
     assert hold[:2] == [0.24, 0.988] and abs(hold[3] - math.pi / 2) < 1e-3
+
+
+def test_carry_staff_actor_gets_carry_clips(src, stations, monkeypatch):
+    # 12/5 guest-mix 요청 ②: carry를 켜면 직원 actor도 들기 클립을 갖는다 (actor_element(..., carry=True), guest-mix 갈래 인자)
+    seen = []
+
+    def fake(oid, variant=None, carry=False):
+        seen.append((oid, carry))
+        return f'<actor name="{oid}_look"/>'
+    monkeypatch.setattr(rw, 'actor_element', fake)
+    rw.build(src, rw.parse('handoff,staff,carry'), ROBOTS, stations)
+    assert seen and all(c for _, c in seen)
+    seen.clear()
+    rw.build(src, rw.parse('handoff,staff'), ROBOTS, stations)
+    assert seen and not any(c for _, c in seen)
+    monkeypatch.setattr(rw, 'actor_element', lambda oid, variant=None: f'<actor name="{oid}_look"/>')   # 인자 없는 갈래
+    assert '<actor name="staff_return_look"/>' in rw.build(src, rw.parse('handoff,staff,carry'), ROBOTS, stations)

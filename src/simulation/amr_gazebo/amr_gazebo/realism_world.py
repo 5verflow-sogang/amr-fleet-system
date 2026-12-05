@@ -29,6 +29,7 @@
   kiosk    4인 테이블 t01~t15마다 주문 태블릿 거치대 (로봇 반대쪽 끝, 상판 위). ① 안 보임(0.73 m 위) ② 작음 ③ 없음
   follow=<로봇>  그 로봇을 따라가는 카메라 (토픽 /realism/follow/image).     ① 없음 ② 카메라 1대 렌더 ③ 로봇 자세만 읽음
 """
+import inspect
 import math
 import os
 import re
@@ -268,11 +269,14 @@ def _free_model(name, visuals, pose='0 0 -5 0 0 0'):
             f'{visuals}</link></model>')
 
 
-def _staff_elements(name, x, y, yaw, variant):
-    """보이지 않는 static 몸(충돌체 없음, 플러그인이 내리고 돌림) + 그 몸을 따라가는 actor"""
+def _staff_elements(name, x, y, yaw, variant, carry=False):
+    """보이지 않는 static 몸(충돌체 없음, 플러그인이 내리고 돌림) + 그 몸을 따라가는 actor.
+    carry: realism carry일 때 actor에 들기 클립(carry_*·walk_back)과 <carry>를 넣는다 (12/5 guest-mix 요청 ②).
+    actor_element의 carry 인자는 guest-mix 갈래에 있어, 없는 갈래에서는 넘기지 않는다 (합친 뒤에는 늘 넘김)"""
     body = (f'    <model name="{name}"><static>true</static><pose>{x} {y} 0 0 0 {yaw}</pose>'
             '<link name="link"/></model>')
-    return body + '\n    ' + actor_element(name, variant)
+    kw = {'carry': True} if carry and 'carry' in inspect.signature(actor_element).parameters else {}
+    return body + '\n    ' + actor_element(name, variant, **kw)
 
 
 def build(src, opts, robots, stations=None):
@@ -286,7 +290,7 @@ def build(src, opts, robots, stations=None):
         src = pass_counters(src)
     staff = staff_poses(src) if opts.get('staff') or opts.get('staffout') or opts.get('staffreach') else []
     for i, (name, x, y, yaw) in enumerate(staff):
-        add.append(_staff_elements(name, x, y, yaw, (i * 3 + 1) % 8))
+        add.append(_staff_elements(name, x, y, yaw, (i * 3 + 1) % 8, bool(opts.get('carry'))))
     if opts.get('kiosk'):
         for name, x, y, z, yaw in kiosk_poses(src, stations):
             add.append(f'    <model name="{name}"><static>true</static><pose>{x} {y} {z} 0 0 {yaw}</pose>'
