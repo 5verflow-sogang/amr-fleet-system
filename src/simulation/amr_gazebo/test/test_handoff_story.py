@@ -31,7 +31,7 @@ def test_durations_within_contract_ranges_and_same_as_plugin():
     names = {'kGStepOut0': hs.GUEST['step_out'][0], 'kGStepOut1': hs.GUEST['step_out'][1], 'kGDip': hs.GUEST['dip'],
              'kGX1': hs.GUEST['x1'], 'kGX2': hs.GUEST['x2'], 'kGX3': hs.GUEST['x3'], 'kGUndip': hs.GUEST['undip'],
              'kGStepBack0': hs.GUEST['step_back'][0], 'kGStepBack1': hs.GUEST['step_back'][1],
-             'kGDone': hs.GUEST['done'], 'kGEnd': hs.GUEST['end']}
+             'kGDone': hs.GUEST['done'], 'kGSit': hs.GUEST['sit'], 'kGEnd': hs.GUEST['end']}
     for n, v in names.items():
         assert float(re.search(rf'constexpr double {n} = ([\d.]+);', src).group(1)) == v, n
     for kind, cname in (('stall_load', 'kStallLoad'), ('table_unload', 'kTableUnload'), ('table_load', 'kTableLoad'),
@@ -41,6 +41,9 @@ def test_durations_within_contract_ranges_and_same_as_plugin():
     g = hs.GUEST
     assert g['step_out'][1] <= g['dip'] < g['x1'] < g['x2'] < g['x3'] < g['undip'] < g['step_back'][0] \
         < g['step_back'][1] < g['done'] <= hs.RANGES['table_unload'][0] < g['end'] + 4
+    # 받은 그릇을 식탁에 다 놓은 뒤(done + kXferS 0.7) 앉기 띠로 내려간다 — 앉기 고르기(0.2 s)가 놓기 뒤 (12/5 guest-mix)
+    xfer = float(re.search(r'constexpr double kXferS = ([\d.]+);', src).group(1))
+    assert g['done'] + xfer + 0.05 <= g['sit'] < g['end']
 
 
 def test_kind_and_station():
@@ -287,3 +290,20 @@ def test_receiving_guest_turns_only_while_standing():
         end = yaw - math.atan2(f[1] - seat[1], f[0] - seat[0])
         end = math.atan2(math.sin(end), math.cos(end))
         assert abs(math.degrees(end)) < 3.0, (name, math.degrees(end))   # 앉은 뒤 식탁 축을 본다 (다시 돌지 않음)
+
+
+def test_receiving_guest_keeps_off_robot_that_stopped_toward_chair():
+    # 12/5 총괄 안전 검토: 로봇이 Nav2 도착 허용(0.25 m)만큼 의자 쪽으로 어긋나 서도, 한 걸음 나온 손님 몸 가운데는
+    # 실제 로봇 가운데에서 STEP_KEEP_M(로봇 반길이 0.28 + 몸 0.25 + 여유) 밖, 손은 실제 로봇 쪽을 본다
+    import math
+    for gid in ('routine_01', 'routine_02'):
+        seat = GUESTS[gid][:2]
+        d = math.hypot(seat[0] - T04[0], seat[1] - T04[1])
+        robot = (T04[0] + (seat[0] - T04[0]) / d * 0.25, T04[1] + (seat[1] - T04[1]) / d * 0.25)
+        s = hs.Story(STATIONS)
+        h, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 100.0, robot, {gid: GUESTS[gid]})
+        assert h.guest == gid and h.robot_xy == robot
+        for el in (hs.GUEST['step_out'][1], 3.0, hs.GUEST['undip']):
+            goal, face, _ = s.guest_plan(gid, h.start() + el)
+            assert face == robot
+            assert math.hypot(goal[0] - robot[0], goal[1] - robot[1]) >= hs.STEP_KEEP_M - 1e-9, (gid, el)

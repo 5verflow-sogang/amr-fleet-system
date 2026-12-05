@@ -34,7 +34,9 @@ RANGES: Dict[str, Tuple[float, float]] = {
 #   0 일어섬(stand_up) → step_out 로봇 쪽 한 걸음 → dip 손 뻗기(몸을 내림, reach_in) → 그릇 x1~x3 → undip(reach_out)
 #   → step_back 의자로 → done '받았어요/보내기' · 앉기 시작 → end 평소대로
 GUEST = {'step_out': (1.4, 2.2), 'dip': 2.3, 'x1': 3.7, 'x2': 4.4, 'x3': 5.1, 'undip': 5.2,
-         'step_back': (6.6, 7.4), 'done': 7.8, 'end': 8.9}
+         'step_back': (6.6, 7.4), 'done': 7.8, 'sit': 8.6, 'end': 8.9}
+# sit: 받은 손님은 의자 앞에 선 채 식탁에 그릇을 놓고(done ~ done + 0.7 s, handoff.hpp kXferS) 그 뒤에 앉는다 — 들고 있는 채
+# 앉으면 actor가 sit_down으로 가 손이 쟁반을 떠나 쟁반이 떠 보인다 (12/5 guest-mix, realism carry). 로봇 쪽 done은 그대로
 STATION_R = 0.6          # 로봇이 정차 자리 이만큼 안이면 거기 선 것 (handoff.hpp kStationR)
 STATION_FAR_R = 1.0      # 그 안에 없으면 이 안의 가장 가까운 자리 (handoff.hpp kStationFarR, 12/5 총괄 C)
 SAFETY_S = 45.0          # 단계 시작부터 이만큼 handoff_done이 없으면 직원이 대신 받은 것으로 by staff (원인 무관, 12/5 총괄)
@@ -119,6 +121,7 @@ class Handoff:
     t0: float
     guest: Optional[str] = None       # 손님 동작이면 그 손님 id (없으면 아무도 안 받음)
     seat: Tuple[float, float] = (0.0, 0.0)   # 그 손님이 앉아 있던 자리
+    robot_xy: Optional[Tuple[float, float]] = None   # 단계 시작 때 실제 로봇 자리 (Nav2 도착 허용만큼 정차 자리와 어긋남)
     done_sent: bool = False
     late: Optional[float] = None      # 늦게 와 앉은 손님: 이 시각에 대본을 시작한다 (늦음 없음)
     forced_at: Optional[float] = None  # 안전망: 이 시각에 직원이 대신 받은 것으로 냄 (SAFETY_S)
@@ -229,7 +232,8 @@ class Story:
         note = ''
         if robot_xy is None:
             robot_xy = self.stations[station][:2]
-        elif math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]) > STATION_R:
+        h.robot_xy = (float(robot_xy[0]), float(robot_xy[1]))
+        if math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]) > STATION_R:
             note = (f'{robot} {phase} @ {station}: 정차 자리에서 '
                     f'{math.hypot(robot_xy[0] - self.stations[station][0], robot_xy[1] - self.stations[station][1]):.2f} m 벗어나 섰다 — 그래도 주고받는다')
         if not by_staff(kind):
@@ -265,7 +269,7 @@ class Story:
             if h.done_sent or h.forced_at is not None:
                 continue
             if h.guest is None and h.kind in ('table_unload', 'table_load') and t - h.t0 < SAFETY_S:
-                gid, seat = self._receiver(h.station, self.stations[h.station][:2], guests)
+                gid, seat = self._receiver(h.station, h.robot_xy or self.stations[h.station][:2], guests)
                 if gid is not None:
                     h.guest, h.seat, h.late = gid, seat, t
                     notes.append(f'{robot} 늦은 받는 손님 {gid} (대기 {t - h.t0:.1f} s) @ {h.station} {h.phase}')
@@ -299,7 +303,9 @@ class Story:
             el = t - h.start()
             if t < h.t0 or el >= GUEST['end']:
                 return None
-            sx, sy, _ = self.stations[h.station]
+            # 한 걸음·바라보기는 실제 로봇 자리 기준 (12/5 총괄 안전 검토: 정차 자리 점으로 재면 로봇이 의자 쪽으로
+            # 0.1 m 넘게 어긋나 섰을 때 손님 몸(구 0.25)이 로봇 앞면·쟁반에 닿을 수 있다 — 직원은 이미 실제 자리를 따름)
+            sx, sy = h.robot_xy if h.robot_xy is not None else self.stations[h.station][:2]
             seat = h.seat
             d = math.hypot(sx - seat[0], sy - seat[1]) or 1.0
             step = max(0.0, min(STEP_M, d - STEP_KEEP_M))
@@ -317,9 +323,9 @@ class Story:
                 return out, (sx, sy), -GUEST_REACH_DIP_M
             if el < GUEST['step_back'][0]:
                 return out, (sx, sy), 0.0
-            if el < GUEST['done']:
-                return seat, table, 0.0                              # 의자로 가며 식탁 쪽으로 돈다 (선 채)
-            return None, table, -GUEST_SEATED_DIP_M                  # 다 돈 뒤 그 자리에 앉는다 (앉으며 끌리지 않게)
+            if el < GUEST['sit']:
+                return seat, table, 0.0                              # 의자로 가며 식탁 쪽으로 돌고, 선 채 그릇을 놓는다
+            return None, table, -GUEST_SEATED_DIP_M                  # 놓은 뒤 그 자리에 앉는다 (앉으며 끌리지 않게)
         return None
 
     def due(self, t: float) -> List[Handoff]:

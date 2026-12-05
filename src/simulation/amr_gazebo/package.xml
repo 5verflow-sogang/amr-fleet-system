@@ -15,11 +15,11 @@
   <depend>sensor_msgs</depend>
   <depend>amr_msgs</depend>  <!-- fleet_handoff_system (/fleet/task_status), 로봇 위 상태 표시 (robot_status_system.cpp) -->
   <depend>yaml-cpp</depend>
+  <depend>nav_msgs</depend>  <!-- fleet_handoff_system 직원 대본 자리 (/realism/staff/*/ground_truth/odom) -->
 
   <!-- 동적 장애물 노드 (scripts/dynamic_obstacles_node.py) -->
   <exec_depend>rclpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
-  <exec_depend>nav_msgs</exec_depend>
   <exec_depend>rosgraph_msgs</exec_depend>  <!-- clock_throttle_node (/clock) -->
   <exec_depend>vision_msgs</exec_depend>  <!-- 라벨 카메라 브리지 (camera/labels) -->
   <exec_depend>python3-yaml</exec_depend>

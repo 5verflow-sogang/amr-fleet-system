@@ -5,6 +5,7 @@ find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 
 # 동적 장애물 이동 패턴 (amr_gazebo/obstacle_motion.py)과 노드, 화물 상자 배치 (amr_gazebo/cargo.py),
 # 연구 2 RL 평가 환경 (amr_gazebo/rl_eval.py, rl_policies.py, scripts/rl_eval_node.py),
@@ -36,7 +37,7 @@ if(ignition-gazebo6_FOUND AND ignition-plugin1_FOUND)
   target_include_directories(amr_fleet_handoff_system PRIVATE include)
   target_compile_features(amr_fleet_handoff_system PRIVATE cxx_std_17)
   target_link_libraries(amr_fleet_handoff_system ignition-gazebo6::ignition-gazebo6 ignition-plugin1::register)
-  ament_target_dependencies(amr_fleet_handoff_system rclcpp amr_msgs)
+  ament_target_dependencies(amr_fleet_handoff_system rclcpp amr_msgs nav_msgs)
   install(TARGETS amr_guest_actor amr_fleet_handoff_system LIBRARY DESTINATION lib)
 
   # 로봇 위 상태 표시: 관제 토픽 → 머리 위 화면·몸 LED·쟁반 불 (src/robot_status_system.cpp, robot_status:=true).
