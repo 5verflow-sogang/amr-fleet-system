@@ -104,7 +104,7 @@ def _system(context):
         payload_mass=arg('payload_mass'), seed=seed, map=arg('map'), loc_map=arg('loc_map'), map_origin_in_world=arg('map_origin_in_world'),
         use_imu=arg('use_imu'),
         zones_file=arg('zones_file'), body=arg('body'), look=arg('look'), bt_params_file=arg('bt_params_file'),
-        zone_stop_margin_m=arg('zone_stop_margin_m'),
+        zone_stop_margin_m=arg('zone_stop_margin_m'), seat_speed=flag('seat_speed'),
         estop_button=(flag('gui') if arg('estop_button').lower() == 'auto' else flag('estop_button')))
     opt.validate([r.name for r in robots])
 
@@ -241,6 +241,7 @@ def generate_launch_description():
         ('gui', 'false', 'Gazebo 화면. 러너·CI에서는 false'),
         ('estop_button', 'auto', 'RViz E-Stop 버튼 노드 (true/false/auto). auto면 gui를 따른다 - 화면 없는 실행은 끈다 (DDS 참가자 5개)'),
         ('zone_stop_margin_m', '0.5', '허가 없이 서는 자리: 구역 경계 이만큼 앞 [m]. 식당 하네스는 1.0'),
+        ('seat_speed', 'false', '식당 좌석 띠 속도 (zone_client가 Nav2 speed_limit으로). 시연 판만 켠다, congestion_filter:=speed와 같이 못 켬'),
         ('enable_camera', 'false',
          'RGBD 카메라: true / false / 켤 로봇 이름 목록(amr_01,amr_03). CPU로 5대를 그리면 RTF 0.37 (명세서 11-3절)'),
         ('dynamic_obstacles', 'false', '동적 장애물 5개'),
