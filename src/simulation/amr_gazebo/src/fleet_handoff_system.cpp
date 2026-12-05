@@ -90,7 +90,13 @@ public:
     follow_robot_ = e->Get<std::string>("follow_robot", "").first;
     follow_model_ = e->Get<std::string>("follow_model", "realism_follow").first;
 
-    if (!rclcpp::ok()) {rclcpp::init(0, nullptr);}
+    // 같은 Gazebo 서버의 다른 rclcpp 플러그인(robot_status_system)과 기본 context 하나 = DDS 참가자 하나를 같이 쓴다.
+    // 누가 먼저 떠도 같게: Gazebo의 Ctrl-C·SIGTERM 처리를 뺏지 않는다 (robot_status_system과 같은 init)
+    if (!rclcpp::ok()) {
+      rclcpp::InitOptions opts;
+      opts.shutdown_on_signal = false;
+      rclcpp::init(0, nullptr, opts, rclcpp::SignalHandlerOptions::None);
+    }
     node_ = std::make_shared<rclcpp::Node>("fleet_handoff_sim");
     sub_ = node_->create_subscription<amr_msgs::msg::TaskStatus>(
       topic, rclcpp::QoS(50).reliable(), [this](amr_msgs::msg::TaskStatus::ConstSharedPtr m) {
