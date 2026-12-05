@@ -2,6 +2,7 @@
 """손님끼리 엉킴 관문 (gt_poses.jsonl만 본다, ROS 없음).
 
     python3 tools/harness/guest_crowd_gate.py <판 결과>/gt_poses.jsonl --guests <손님 obstacles yaml> [--json out.json] [--events]
+    python3 tools/harness/guest_crowd_gate.py --run <판 결과 폴더>      # 판 후처리: 손님 파일은 meta.json에서, <폴더>/guest_crowd_gate.json
 
 재는 것 (12/5 총괄 끝 조건, 손님 = crowd_·routine_·party_ 등 gt의 guests 전부. 직원 staff_*는 뺀다):
   overlap      걷는 손님(한쪽이라도 걷는 중)끼리 몸 겹침: 중심 거리 < OVERLAP_M. 사건 수 (붙은 줄 묶음)
@@ -21,6 +22,8 @@
                freeze_3s = 3 s 넘게 선 모든 횟수(참고)
   start_turn   걷기 시작할 때(서 있다 0.5 s 안) 몸과 진행 방향 차이 > 45° (사람은 몸을 먼저 돌리고 걷는다).
                자기 자리 HANDOFF_REACH_M 안에서 시작한 것(음식 받고 의자로 물러나기, handoff_story 대본)은 start_turn_handoff로 따로
+  walk_s       걷는(속력 > WALK_V) 손님·초 합, encounter_s = 한쪽이라도 걷는 손님 둘이 ENCOUNTER_M 안에 있던 쌍·초 합.
+               판마다 걷는 양이 달라 켬/끔은 건수가 아니라 이것으로 나눈 비율로 견준다
   robot_min_m  손님 중심 ↔ 로봇 중심 가장 가까운 거리 (모든 손님·로봇, 앉은 손님 옆에 로봇이 오는 것 포함 — 참고)
   robot_close  손님이 로봇 쪽으로 걸어(로봇 방향 속도 > WALK_V) 중심 거리 < ROBOT_CLOSE_M(0.39 로봇 반 길이 + 0.25 몸 + 0.15)
                안에 든 사건 수 (12/5 총괄 안전 검토: 옆·뒤로 비키다 멈춘 로봇에 닿음). 로봇이 다가온 것, 머무는 자리
@@ -32,6 +35,7 @@
 import argparse
 import json
 import math
+import os
 from collections import defaultdict
 
 import yaml
@@ -52,6 +56,7 @@ FLICKER_N = 4           # 2 s 안에 서기↔걷기를 이보다 많이 바꾸�
 FREEZE_S = 5.0
 START_TURN = math.radians(45.0)
 ROBOT_CLOSE_M = 0.39 + 0.25 + 0.15
+ENCOUNTER_M = 1.2        # 한쪽이라도 걷는 손님 둘이 이 안 = 마주침 노출 (encounter_s, 켬/끔 비율의 분모)
 HANDOFF_REACH_M = 0.7    # 머무는 자리에서 이 안 = 자리 근처(음식 받으러 다가감) → robot_close에서 뺀다
 
 
@@ -135,6 +140,9 @@ def analyse(rows, ids, dwell):
         return any(math.dist((x, y), d) < HANDOFF_REACH_M for d in dwell.get(g, []))
 
     ev = defaultdict(list)
+    ev['_near_s'] = [0.0]
+    ev['_walk_s'] = [sum(T[g][i][0] - T[g][i - 1][0] for i in range(1, len(T[g]))
+                         if sp[g][i] > WALK_V and T[g][i][0] - T[g][i - 1][0] < 1.0) for g in ids]
     for ai, a in enumerate(ids):
         for b in ids[ai + 1:]:
             ov, dl, near = [], [], []
@@ -143,6 +151,8 @@ def analyse(rows, ids, dwell):
                 d = math.dist(pa[1:3], pb[1:3])
                 walking = sp[a][i] > WALK_V or sp[b][i] > WALK_V
                 ov.append(d < OVERLAP_M and walking)
+                if walking and d < ENCOUNTER_M and i > 0:
+                    ev['_near_s'][0] += times[i] - times[i - 1] if times[i] - times[i - 1] < 1.0 else 0.0
                 dl.append(d < BLOCK_M and sp[a][i] < STOP_V and sp[b][i] < STOP_V
                           and not at_dwell(a, i) and not at_dwell(b, i))
                 near.append(d)
@@ -322,6 +332,8 @@ def summary(ev):
         'freeze_queue': len(ev.get('freeze_queue', [])),
         'freeze_3s': sum(len(ev.get(k, [])) for k in ('freeze_3s', 'freeze', 'freeze_robot', 'freeze_queue')),
         'start_turn': len(ev.get('start_turn', [])),
+        'walk_s': round(sum(ev.get('_walk_s', [])), 1),
+        'encounter_s': round((ev.get('_near_s') or [0.0])[0], 1),
         'start_turn_handoff': len(ev.get('start_turn_handoff', [])),
         'robot_min_m': (ev.get('robot_min_m') or [None])[0],
         'robot_close': len(ev.get('robot_close', [])),
@@ -340,13 +352,23 @@ def summary(ev):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('gt')
+    ap.add_argument('gt', nargs='?', help='gt_poses.jsonl (--run이면 생략)')
+    ap.add_argument('--run', help='판 결과 폴더: gt_poses.jsonl·meta.json params.guests(amr_gazebo/config)를 읽고 '
+                                  '<run>/guest_crowd_gate.json에 쓴다 (통합 판 후처리용)')
     ap.add_argument('--guests', help='손님 obstacles yaml (머무는 자리를 막힘에서 뺀다)')
     ap.add_argument('--json')
     ap.add_argument('--events', action='store_true')
     ap.add_argument('--t0', type=float, default=0.0)
     ap.add_argument('--t1', type=float, default=1e9)
     a = ap.parse_args()
+    if a.run:
+        meta = json.load(open(f'{a.run}/meta.json'))
+        cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'simulation', 'amr_gazebo', 'config')
+        a.gt = a.gt or f'{a.run}/gt_poses.jsonl'
+        a.guests = a.guests or os.path.join(cfg, meta['params']['guests'])
+        a.json = a.json or f'{a.run}/guest_crowd_gate.json'
+    if not a.gt:
+        ap.error('gt_poses.jsonl 또는 --run')
     rows, ids = load(a.gt)
     rows = [r for r in rows if a.t0 <= r['t'] <= a.t1]
     ev = analyse(rows, ids, dwell_points(a.guests))
