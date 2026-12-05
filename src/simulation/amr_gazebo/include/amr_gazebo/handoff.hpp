@@ -214,6 +214,32 @@ inline Pose carry(const Pose & a, const Pose & b, double u, double lift = kLift)
 
 inline double wrap(double a) {return std::atan2(std::sin(a), std::cos(a));}
 
+// 직원 대본 자리를 판 기록(gt_poses)으로 내는 간격과 속도 (12/5 총괄: 직원은 겉모습 모델이라 물리 위치가 없어 로봇↔직원 거리를
+// 못 쟀다). period마다 한 번 내고, 앞에 낸 자리와의 차이로 속도(월드 vx·vy, 회전 wz)를 준다. 처음·시계 되감김은 속도 0
+class PoseSampler
+{
+public:
+  explicit PoseSampler(double period = 0.1) : period_(period) {}
+  bool due(double t, const Pose & p, double & vx, double & vy, double & wz)
+  {
+    if (has_ && t >= last_t_ && t - last_t_ < period_ - 1e-9) {return false;}
+    const double dt = t - last_t_;
+    if (has_ && dt > 1e-6) {
+      vx = (p.x - last_.x) / dt; vy = (p.y - last_.y) / dt; wz = wrap(p.yaw - last_.yaw) / dt;
+    } else {
+      vx = vy = wz = 0.0;
+    }
+    has_ = true; last_t_ = t; last_ = p;
+    return true;
+  }
+
+private:
+  double period_;
+  bool has_{false};
+  double last_t_{0.0};
+  Pose last_{};
+};
+
 // 직원 대본: 몸 자세 열쇠(시각·자리·방향·팔 뻗음 r·몸 내림)를 이어 붙이고, 그 사이를 고르게 잇는다
 class Script
 {

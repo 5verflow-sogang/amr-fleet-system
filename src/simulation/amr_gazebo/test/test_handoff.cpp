@@ -629,3 +629,21 @@ TEST(Handoff, ReturnStaffClearsOffsetRobot)
   }
   EXPECT_GT(worst - 0.25, 0.1);
 }
+
+// 직원 대본 자리 기록 (gt_poses용): 0.1 s마다 한 번, 속도는 앞에 낸 자리와의 차이, 처음·되감김은 0
+TEST(PoseSampler, PublishesAtPeriodWithVelocity)
+{
+  PoseSampler s(0.1);
+  double vx, vy, wz;
+  ASSERT_TRUE(s.due(1.0, Pose{0.0, 0.0, 0.0, 0.0}, vx, vy, wz));
+  EXPECT_DOUBLE_EQ(vx, 0.0); EXPECT_DOUBLE_EQ(vy, 0.0); EXPECT_DOUBLE_EQ(wz, 0.0);
+  EXPECT_FALSE(s.due(1.001, Pose{0.001, 0.0, 0.0, 0.0}, vx, vy, wz));     // 1 kHz PreUpdate 사이는 건너뛴다
+  EXPECT_FALSE(s.due(1.099, Pose{0.099, 0.0, 0.0, 0.0}, vx, vy, wz));
+  ASSERT_TRUE(s.due(1.1, Pose{0.11, -0.05, 0.0, 0.12}, vx, vy, wz));
+  EXPECT_NEAR(vx, 1.1, 1e-9); EXPECT_NEAR(vy, -0.5, 1e-9); EXPECT_NEAR(wz, 1.2, 1e-9);
+  ASSERT_TRUE(s.due(1.2, Pose{0.11, -0.05, 0.0, M_PI - 0.01}, vx, vy, wz));
+  ASSERT_TRUE(s.due(1.3, Pose{0.11, -0.05, 0.0, -M_PI + 0.01}, vx, vy, wz));  // ±π 넘어도 한 바퀴 튀지 않는다
+  EXPECT_NEAR(wz, 0.2, 1e-9);
+  ASSERT_TRUE(s.due(0.5, Pose{1.0, 0.0, 0.0, 0.0}, vx, vy, wz));           // 시계 되감김(판 다시 시작) → 바로 내고 속도 0
+  EXPECT_DOUBLE_EQ(vx, 0.0);
+}

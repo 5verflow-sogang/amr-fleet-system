@@ -47,6 +47,7 @@
 #include <ignition/transport/Node.hh>
 #include <rclcpp/rclcpp.hpp>
 #include <amr_msgs/msg/task_status.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 
 #include "amr_gazebo/handoff.hpp"
 
@@ -141,6 +142,14 @@ public:
       topic, rclcpp::QoS(50).reliable(), [this](amr_msgs::msg::TaskStatus::ConstSharedPtr m) {
         std::lock_guard<std::mutex> lk(mu_); inbox_.push_back(*m);
       });
+    // 직원 대본 자리 → <staff_odom_prefix><이름>/ground_truth/odom (nav_msgs/Odometry, 월드, 10 Hz 시뮬레이션 시각). 직원은
+    // 충돌체 없는 겉모습 모델이라 물리 위치가 없다: gt_poses 기록기가 받아 로봇↔직원 거리를 잰다 (12/5 총괄, TTC 정지 원인 확인)
+    const std::string prefix = e->Get<std::string>("staff_odom_prefix", "/realism/staff/").first;
+    for (const auto & [name, home] : staff_) {
+      (void)home;
+      staff_odom_[name] = {node_->create_publisher<nav_msgs::msg::Odometry>(prefix + name + "/ground_truth/odom", 10),
+                           ho::PoseSampler(0.1)};
+    }
     exec_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
     exec_->add_node(node_);
     spin_ = std::thread([this] {exec_->spin();});
@@ -260,6 +269,7 @@ public:
       staff_last_[name] = p;
       p.z = p.z > 0.5 ? reach_z_ : 0.0;                        // 대본 z 1 = 손 뻗음 → 몸을 내린다
       set_pose(ecm, name, p);
+      publish_staff(name, p, t);
     }
     if (!follow_robot_.empty()) {
       ho::Pose rp;
@@ -283,6 +293,24 @@ private:
     m.set_data(a); carry_pub_staff_.Publish(m);
     m.set_data(b); carry_pub_guest_.Publish(m);
     carry_last_staff_ = a; carry_last_guest_ = b; carry_sent_t_ = t;
+  }
+
+  void publish_staff(const std::string & name, const ho::Pose & p, double t)
+  {
+    auto it = staff_odom_.find(name);
+    double vx, vy, wz;
+    if (it == staff_odom_.end() || !it->second.second.due(t, p, vx, vy, wz)) {return;}
+    nav_msgs::msg::Odometry m;
+    m.header.stamp.sec = static_cast<int32_t>(std::floor(t));
+    m.header.stamp.nanosec = static_cast<uint32_t>((t - std::floor(t)) * 1e9);
+    m.header.frame_id = "world";
+    m.child_frame_id = name;
+    m.pose.pose.position.x = p.x; m.pose.pose.position.y = p.y; m.pose.pose.position.z = p.z;
+    m.pose.pose.orientation.z = std::sin(p.yaw / 2); m.pose.pose.orientation.w = std::cos(p.yaw / 2);
+    m.twist.twist.linear.x = std::cos(p.yaw) * vx + std::sin(p.yaw) * vy;    // 몸 앞쪽 (Odometry 관례: 속도는 몸 기준)
+    m.twist.twist.linear.y = -std::sin(p.yaw) * vx + std::cos(p.yaw) * vy;
+    m.twist.twist.angular.z = wz;
+    it->second.first->publish(m);
   }
 
   // 로봇 1.6 m 안에서 손을 뻗고 있는(몸 z < guest_reach_z) 손님 몸 — dynamic_obstacles_node가 내린다
@@ -362,6 +390,7 @@ private:
   std::vector<ho::Surface> surfaces_;
   std::vector<ho::Station> stations_;
   std::map<std::string, ho::Pose> staff_;                    // 직원 몸 → 제자리
+  std::map<std::string, std::pair<rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr, ho::PoseSampler>> staff_odom_;
   std::map<std::string, ho::StaffPath> paths_;
   std::map<std::string, ho::Idle> idle_;                     // 한가할 때 동작 (staff_idle)
   std::map<std::string, ho::Pose> staff_last_;              // 직원 몸 마지막 자세 (대본 시작을 거기서)

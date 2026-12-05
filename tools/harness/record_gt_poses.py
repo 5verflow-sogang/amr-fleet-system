@@ -5,8 +5,11 @@
     python3 tools/harness/record_gt_poses.py --out <실행 폴더>/gt_poses.jsonl --rate 10
 
 토픽: /dynamic_obstacles/<id>/ground_truth/odom (손님·직원, 50 Hz, id = Gazebo 모델 이름)
-      /amr_NN/ground_truth/odom (로봇, 100 Hz). 프레임은 Gazebo 월드다 (식당은 지도 원점이 [0, 0, 0]이라 지도와 같다).
-줄마다 {"t": 기록 시각, "robots": {id: [x, y, yaw, 위치 시각]}, "guests": {id: [x, y, yaw, 위치 시각]}} (시각은 시뮬레이션 s).
+      /amr_NN/ground_truth/odom (로봇, 100 Hz)
+      /realism/staff/<id>/ground_truth/odom (판 월드 realism staff의 매장·퇴식구 직원, 10 Hz. 충돌체 없는 겉모습 모델이라
+      물리 위치가 없어 fleet_handoff_system 플러그인이 대본 자리를 낸다, 12/5 — 로봇↔직원 거리 재기). 프레임은 Gazebo 월드다 (식당은 지도 원점이 [0, 0, 0]이라 지도와 같다).
+줄마다 {"t": 기록 시각, "robots": {id: [x, y, yaw, 위치 시각, z]}, "guests": {...}, "staff": {...}} (시각은 시뮬레이션 s).
+"staff"는 직원이 있을 때만 붙는다 (예전 줄 모양 그대로 읽힘). 직원 z는 손 뻗을 때 몸을 내린 값(-0.07)이다.
 - 위치 시각은 메시지에 찍힌 시각이다. 처리가 밀려 옛 위치가 들어와도 읽는 쪽이 그 시각으로 보간하면 된다.
 - 토픽마다 마지막 1개만 받는다 (밀린 메시지를 쌓지 않는다).
 - 늦게 뜬 손님·로봇은 2 s마다 토픽을 찾아 붙는다. 줄마다 flush하므로 끊겨도 그때까지는 남는다.
@@ -20,13 +23,17 @@ import sys
 
 GUEST = re.compile(r'^/dynamic_obstacles/([^/]+)/ground_truth/odom$')
 ROBOT = re.compile(r'^/(amr_\d\d)/ground_truth/odom$')
+STAFF = re.compile(r'^/realism/staff/([^/]+)/ground_truth/odom$')
 
 
 def classify(topic: str):
-    """토픽 이름 → ('robots' | 'guests', id). 기록할 토픽이 아니면 None."""
+    """토픽 이름 → ('robots' | 'guests' | 'staff', id). 기록할 토픽이 아니면 None."""
     m = ROBOT.match(topic)
     if m:
         return 'robots', m.group(1)
+    m = STAFF.match(topic)
+    if m:
+        return 'staff', m.group(1)
     m = GUEST.match(topic)
     if m:
         return 'guests', m.group(1)
@@ -39,15 +46,18 @@ def yaw_of(x: float, y: float, z: float, w: float) -> float:
 
 
 def pose_line(t: float, poses: dict) -> str:
-    """한 줄 JSON. poses = {'robots': {id: (x, y, yaw, 위치 시각, z)}, 'guests': {...}} (z는 손님 떠오름 확인용, 12/3)"""
+    """한 줄 JSON. poses = {'robots': {id: (x, y, yaw, 위치 시각, z)}, 'guests': {...}, 'staff': {...}}
+    (z는 손님 떠오름 확인용, 12/3). 'staff'는 비어 있으면 줄에 넣지 않는다"""
     def r3(d):
         return {k: [round(v, 3) for v in d[k]] for k in sorted(d)}
-    return json.dumps({'t': round(t, 3), 'robots': r3(poses['robots']), 'guests': r3(poses['guests'])},
-                      separators=(',', ':'))
+    out = {'t': round(t, 3), 'robots': r3(poses['robots']), 'guests': r3(poses['guests'])}
+    if poses.get('staff'):
+        out['staff'] = r3(poses['staff'])
+    return json.dumps(out, separators=(',', ':'))
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description='손님·로봇 실제 위치 기록 (영상 재생용)')
+    ap = argparse.ArgumentParser(description='손님·로봇·직원 실제 위치 기록 (영상 재생·거리 재기용)')
     ap.add_argument('--out', required=True, help='gt_poses.jsonl 경로')
     ap.add_argument('--rate', type=float, default=10.0, help='기록 주기 (Hz, 시뮬레이션 시각)')
     args = ap.parse_args(argv)
@@ -65,7 +75,7 @@ def main(argv=None) -> int:
             super().__init__('gt_pose_recorder',
                              parameter_overrides=[Parameter('use_sim_time', Parameter.Type.BOOL, True)])
             self.f = open(args.out, 'w', encoding='utf-8')
-            self.poses = {'robots': {}, 'guests': {}}
+            self.poses = {'robots': {}, 'guests': {}, 'staff': {}}
             self.topics = set()
             self.lines = 0
             self.last_t = -1.0
@@ -97,7 +107,7 @@ def main(argv=None) -> int:
         def close(self):
             self.f.close()
             print(f'gt_poses: {self.lines}줄, 로봇 {len(self.poses["robots"])}대, '
-                  f'손님·직원 {len(self.poses["guests"])}명 → {args.out}', flush=True)
+                  f'손님·직원 {len(self.poses["guests"])}명, 판 월드 직원 {len(self.poses["staff"])}명 → {args.out}', flush=True)
 
     rclpy.init()
     node = Recorder()
