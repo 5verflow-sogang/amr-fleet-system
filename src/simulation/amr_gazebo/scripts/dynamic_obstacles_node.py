@@ -31,7 +31,8 @@ from rclpy.node import Node
 from amr_gazebo import handoff_story
 from amr_gazebo.guest_facing import GuestFacing
 from amr_gazebo.guest_routes import EVADE_CLEARANCE_M, GridMap
-from amr_gazebo.obstacle_motion import ObstacleMotion, body_twist, height_hold, parse_yield_overrides, seat_hold
+from amr_gazebo.obstacle_motion import (ObstacleMotion, body_twist, height_hold, parse_yield_overrides, seat_hold,
+                                        sit_ready)
 from amr_gazebo.walk_gait import walk_gait
 
 # 다른 노드 장애물 odom 토픽을 찾는 주기 [s]
@@ -119,6 +120,8 @@ class DynamicObstacles(Node):
         self._pose_ns = {}     # id → 마지막으로 받은 시각 [ns] (다른 노드 장애물이 사라지면 빼려고)
         self._cmd_pub = {}
         self._facing = {}      # id → GuestFacing (손님만)
+        self._sit_since = {}   # id → 의자에 와서 앉기 전 맞추기를 시작한 시각 (seated_still)
+        self._sat = set()      # 다 맞추고 앉은 손님
         self._last_v = {}      # id → 마지막으로 낸 월드 속도 (서 있는 손님 찾기)
         self._dt = 1.0 / rate
         for spec in specs:
@@ -311,12 +314,21 @@ class DynamicObstacles(Node):
                 if motion.seated and math.hypot(vx, vy) > SEATED_STILL_MOVING:
                     z_goal = 0.0            # 아직 의자로 걸어 들어가는 중: 서서 걷는다
                 elif not motion.seated and z_now < -0.5 * self._seated_dip:
-                    bx = by = 0.0           # 아직 일어나는 중: 다 일어난 뒤에 걷는다 (한두 주기)
-                elif motion.seat is not None:
-                    # 앉아 있다: 의자 자리를 지킨다 (몸 구가 식탁 위판에 밀려 뒤로 흘러가지 않게, obstacle_motion.seat_hold).
-                    # 앉은 손님은 로봇이 와도 비키지 않는다(_dwell) — 일어서는 순간부터는 지금처럼 걷는다
-                    hx, hy = seat_hold((x, y), motion.seat)
-                    bx, by, _ = body_twist(hx, hy, yaw)
+                    bx = by = wz = 0.0      # 아직 일어나는 중: 다 일어난 뒤에 돌고 걷는다 (한두 주기, 12/5 의자 위에서 10° 돎)
+                elif motion.seat is not None and oid not in self._sat:
+                    # 의자에 왔다: 선 채 자리로 들어가고 식탁 축으로 돈 뒤 앉는다 (의자 위에서 미끄러지거나 돌지 않게,
+                    # obstacle_motion.sit_ready). 앉은 뒤로는 그대로 둔다 (로봇이 와도 비키지 않음 — _dwell)
+                    since = self._sit_since.setdefault(oid, now * 1e-9)
+                    axis = facing.seated_axis(yaw) if facing is not None else yaw
+                    if sit_ready((x, y), motion.seat, yaw, axis, now * 1e-9 - since):
+                        self._sat.add(oid)
+                    else:
+                        z_goal = 0.0
+                        hx, hy = seat_hold((x, y), motion.seat)
+                        bx, by, _ = body_twist(hx, hy, yaw)
+                if motion.seat is None:
+                    self._sit_since.pop(oid, None)
+                    self._sat.discard(oid)
                 z_gain = SEATED_STILL_Z_GAIN  # 앉기·일어나기 높이를 한 주기 안에 바꾼다 (actor가 걷기·앉기를 바로 고른다)
             plan = self._story.guest_plan(oid, now * 1e-9) if self._story else None
             if plan is not None:

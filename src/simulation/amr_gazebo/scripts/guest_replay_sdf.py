@@ -3,6 +3,7 @@
 
     python3 guest_replay_sdf.py <gt_poses.jsonl> > guests_actor.sdf.part     # 손님(crowd_·routine_·party_) 전부
     python3 guest_replay_sdf.py --ids routine_01 crowd_03 > part
+    python3 guest_replay_sdf.py <gt_poses.jsonl> --guests <판 손님 파일.yaml>   # 섞은 손님: 파일의 look으로 같은 몸
 
 재생 월드 복사본의 </world> 바로 앞에 넣고, 원래 손님 모델(dynamic_customer, 보이는 메시)은 빼거나 이름을 바꾼다
 (몸 모델 이름 = 손님 id라서 같은 이름이 둘이면 안 된다). 필요한 것:
@@ -27,7 +28,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('gt_poses', nargs='?')
     ap.add_argument('--ids', nargs='*')
+    ap.add_argument('--guests', help='판에 쓴 손님 파일 (dynamic_obstacles yaml). look이 있는 손님은 그 몸으로')
     a = ap.parse_args()
+    looks = {}
+    if a.guests:
+        import yaml
+        with open(a.guests, encoding='utf-8') as f:
+            looks = {o['id']: o['look'] for o in yaml.safe_load(f)['obstacles'] if o.get('look')}
     if a.ids:
         ids = a.ids
     elif a.gt_poses:
@@ -37,7 +44,7 @@ def main():
         ap.error('gt_poses 또는 --ids')
     print('<!-- 손님 actor (amr_gazebo scripts/guest_replay_sdf.py) -->')
     for g in ids:
-        print(replay_guest_elements(g))
+        print(replay_guest_elements(g, look=looks.get(g)))
 
 
 if __name__ == '__main__':

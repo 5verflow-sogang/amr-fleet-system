@@ -205,7 +205,7 @@ def test_cancelled_guest_walks_back_and_sits():
     goal, _, z = s.guest_plan(h.guest, t_mid + 0.5)
     assert goal == seat and z == 0.0                          # 선 채 의자로
     goal, _, z = s.guest_plan(h.guest, t_mid + hs.RETURN_S - 0.5)
-    assert goal == seat and z == -hs.GUEST_SEATED_DIP_M       # 앉기
+    assert goal is None and z == -hs.GUEST_SEATED_DIP_M       # 그 자리에 앉기 (앉으며 끌리지 않게)
     assert s.guest_plan(h.guest, t_mid + hs.RETURN_S + 0.1) is None
     assert s.due(300.0) == []
 

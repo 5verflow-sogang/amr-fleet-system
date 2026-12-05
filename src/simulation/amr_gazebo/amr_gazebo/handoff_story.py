@@ -290,7 +290,9 @@ class Story:
             if t >= until:
                 del self.returning[guest]
             else:
-                return seat, look, (0.0 if until - t > 1.0 else -GUEST_SEATED_DIP_M)
+                if until - t > 1.0:
+                    return seat, look, 0.0
+                return None, look, -GUEST_SEATED_DIP_M        # 그 자리에 앉는다 (앉으며 끌리지 않게)
         for h in self.active.values():
             if h.guest != guest:
                 continue
@@ -317,7 +319,7 @@ class Story:
                 return out, (sx, sy), 0.0
             if el < GUEST['done']:
                 return seat, table, 0.0                              # 의자로 가며 식탁 쪽으로 돈다 (선 채)
-            return seat, table, -GUEST_SEATED_DIP_M                  # 다 돈 뒤 앉는다
+            return None, table, -GUEST_SEATED_DIP_M                  # 다 돈 뒤 그 자리에 앉는다 (앉으며 끌리지 않게)
         return None
 
     def due(self, t: float) -> List[Handoff]:

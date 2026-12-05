@@ -138,6 +138,7 @@ def _system(context):
                                avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map'),
                                yield_overrides=arg('guest_yield'), natural_facing=arg('guest_natural_facing'),
                                robot_detour=arg('guest_robot_detour'), natural_walk=arg('guest_natural_walk'),
+                               seat_snap=arg('guest_seat_snap'), lively=arg('guest_lively'),
                                guest_look=arg('guest_look'), handoff_stations_file=handoff_stations,
                                handoff_robots=robot_names))
     if arg('staff_file') not in ('', 'none'):
@@ -256,6 +257,11 @@ def generate_launch_description():
         ('guest_natural_walk', 'auto',
          '손님끼리 사람처럼 걷기 (amr_gazebo dynamic_obstacles natural_walk). auto = realism handoff 판에서만 켬(지금), '
          'true/false = 강제 — 같은 SHA 켬/끔 비교 판용'),
+        ('guest_seat_snap', 'false',
+         '손님 actor: 앉은 손님을 가까운 의자 자리에 그린다 (amr_gazebo dynamic_obstacles seat_snap). 라이다 정강이 점이 최대 약 11 cm '
+         '옮겨지므로 기본 끔, 시연 시나리오(demo_s3_story)에서만 켠다'),
+        ('guest_lively', 'false',
+         '손님 actor: 앉은 손님마다 박자·위상을 다르게, 먹기·대화·쉬기를 섞는다 (amr_gazebo dynamic_obstacles lively). 기본 끔'),
         ('guest_robot_detour', 'false',
          '손님이 물러난 뒤 멈춘 로봇이 3 s 넘게 길을 막으면 로봇 옆을 0.8 m 넘게 띄워 돌아간다 (amr_gazebo obstacle_motion). '
          '기본 false = 로봇이 떠날 때까지 기다림(예전). 로봇 주변 사람 배치가 바뀌므로 켬/끔 비교 판 뒤에 켠다'),

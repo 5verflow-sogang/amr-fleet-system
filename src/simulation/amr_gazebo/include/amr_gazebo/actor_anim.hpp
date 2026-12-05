@@ -11,7 +11,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace amr_gazebo
 {
@@ -58,6 +62,12 @@ struct State
   std::string stable;   // 고르기를 거친 want (settle_s > 0일 때)
   std::string pending;
   double pending_t{0.0};
+  // 손님마다 다른 박자 (12/5 '복제처럼 같은 박자'): 고리 동작(앉음·서기·손 뻗기) 시각은 rate 배로 흐르고, 처음 고리에
+  // 놓일 때는 phase에서 시작한다. 판 시작에 앉은 손님은 모두 같은 순간 sit_down을 끝내 예전엔 시각 0에서 같이 움직였다.
+  // 그 뒤 앉기는 0에서 시작한다 (사이 동작 끝 자세와 이어지게). 기본 rate 1·phase 0이면 예전과 같다.
+  double rate{1.0};
+  double phase{0.0};
+  bool first_loop{true};
 };
 
 inline bool z_driven(const std::string & a) {return a == "sit" || a == "reach";}
@@ -98,7 +108,8 @@ inline void step(State & s, const std::string & want_raw, bool moving, double dt
     if (s.left > 0.0) {return;}
     s.left = 0.0;
     s.anim = settled(s.anim);
-    s.t = 0.0;
+    s.t = s.first_loop ? s.phase : 0.0;
+    s.first_loop = false;
     const std::string n = next(s.anim, want);
     if (n != s.anim) {set(n);}
     return;
@@ -109,8 +120,69 @@ inline void step(State & s, const std::string & want_raw, bool moving, double dt
   } else if (s.anim == "walk") {
     s.t += dist * walk_gain;
   } else {
-    s.t += dt;
+    s.t += dt * s.rate;
   }
+}
+
+// 앉은 손님을 그릴 의자 자리. 몸(구 반지름 0.25 m)은 식탁 가운데에서 0.583 m인 의자(x -7.275 통로 옆, 11/6 로봇용으로
+// 0.12 m 당김)에서 식탁 위판에 밀려 의자 자리까지 못 들어가고 앉은 채 뒤로 약 10 cm 흐른다 → actor가 몸을 따라가면 엉덩이가
+// 등받이를 뚫는다 (12/5). 앉아 있는 동안은 max_d 안 가장 가까운 의자(월드 *_chair_* 모델) 자리에 그린다. 몸·충돌은
+// 그대로지만 gpu_lidar는 actor 메시를 보므로 라이다 점(정강이)은 같이 옮겨진다 → 기본 끔(max_d 0). 의자가 없으면 false
+inline bool seat_of(double x, double y, const std::vector<std::pair<double, double>> & chairs, double max_d,
+                    double & sx, double & sy)
+{
+  double best = max_d;
+  bool found = false;
+  for (const auto & c : chairs) {
+    const double d = std::hypot(c.first - x, c.second - y);
+    if (d < best) {
+      best = d;
+      sx = c.first;
+      sy = c.second;
+      found = true;
+    }
+  }
+  return found;
+}
+
+// 그리는 자리 어긋남을 tau [s]로 부드럽게 (앉을 때 의자로, 일어날 때 몸으로 미끄러지듯 옮긴다)
+inline double ease_to(double cur, double goal, double dt, double tau)
+{
+  return cur + (goal - cur) * std::min(1.0, dt / tau);
+}
+
+
+// 손님 이름 해시 (FNV-1a 64). std::hash는 컴파일러마다 달라 판 밖(파이썬 관문)에서 같은 박자·동작을 다시 셀 수 없다
+inline std::uint64_t fnv1a(const std::string & s)
+{
+  std::uint64_t h = 1469598103934665603ULL;
+  for (unsigned char c : s) {h = (h ^ c) * 1099511628211ULL;}
+  return h;
+}
+
+// lively 앉은 손님 (seated_still 판만, 12/5): 앉음 고리 "sit"을 손님마다 바꿔 보인다. 고리 한 바퀴(12 s)마다 새로 고른다.
+//   대화(일행이 옆·건너편에 앉아 있을 때만 35 %) — 일행 방향이 몸 앞 50° 안이면 talk_f(건너편), 왼쪽(+)이면 talk_l, 오른쪽이면 talk_r
+//   나머지는 먹기 70 % · 쉬기 30 %.  h: 손님·바퀴마다 다른 해시, mate_bearing: 일행 방향 − 몸 방향 [rad]
+// 모든 sit_<kind> 고리는 t = 0 자세가 같아(guest_actor_pose.sit_act) 바퀴 경계에서 바꿔도 끊기지 않는다.
+inline std::string pick_sit_kind(std::size_t h, bool has_mate, double mate_bearing)
+{
+  const double u = static_cast<double>(h % 1000) / 1000.0;
+  if (has_mate && u < 0.35) {
+    if (std::abs(mate_bearing) < 0.87) {return "talk_f";}
+    return mate_bearing > 0.0 ? "talk_l" : "talk_r";
+  }
+  const double v = has_mate ? (u - 0.35) / 0.65 : u;
+  return v < 0.7 ? "eat" : "rest";
+}
+
+// Gazebo에 트는 애니메이션 이름: lively면 앉음 고리는 sit_<kind>, 앉기·일어서기는 팔을 식탁 위로 가져가는 _t 판
+inline std::string shown_name(const std::string & anim, bool lively, const std::string & kind)
+{
+  if (!lively) {return anim;}
+  if (anim == "sit") {return "sit_" + kind;}
+  if (anim == "sit_down") {return "sit_down_t";}
+  if (anim == "stand_up") {return "stand_up_t";}
+  return anim;
 }
 
 }  // namespace actor_anim

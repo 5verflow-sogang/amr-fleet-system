@@ -8,7 +8,7 @@
 #   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml --label story_on
 #   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml --label story_off
 # 관문(판마다, 하나라도 없으면 무효): amr_bt 'handoff_confirm' 켬 줄 ×5 · 손님 노드 '/fleet/handoff_done' 줄 · realism 항목 줄 ·
-#   stack.log '[robot_status_display]: amr_0N →' 5대(gz -v 2라 ignmsg 안 찍힘)·libamr_*.so 셋 · 받는손님_세기.py '받는 손님 없음' 0 · DDS 참가자 수 · 자동 충전 [opportunity|legacy] · 기존 demo_s3 관문(jemalloc ×5, 굳음 감시 ×5, mp4, bag).
+#   stack.log '[robot_status_display]: amr_0N →' 5대(gz -v 2라 ignmsg 안 찍힘)·libamr_*.so 셋 · 받는손님_세기.py '받는 손님 없음' 0 · DDS 참가자 수 · 자동 충전 [opportunity|legacy] · 'guest_actor: seat_snap=on lively=on' · 기존 demo_s3 관문(jemalloc ×5, 굳음 감시 ×5, mp4, bag).
 # 길이: 사람 손(싣기 10~16 · 꺼내기 8~12 s)이 배달마다 약 20 s 더해져 몰림 끝이 늦어진다 → 첫 판으로 재고 정한다 (지금 값은 추정).
 name: demo_s3_story
 extends: demo_s3
@@ -27,4 +27,7 @@ params:
   guest_robot_detour: "false"
   # 손님끼리 사람처럼 걷기 (auto = 이 판에선 켬). 끔 비교 판: --set guest_natural_walk=false
   guest_natural_walk: auto
+  # 앉은 손님 의자 자리에 그리기 + 앉은 동작 섞기 (guest-mix, 연우 B안). 관문: stack.log 'guest_actor: seat_snap=on lively=on'
+  guest_seat_snap: "true"
+  guest_lively: "true"
   duration_s: 480

@@ -145,7 +145,7 @@ def _world_tables(sdf):
     return out
 
 
-@pytest.mark.parametrize('name', ['', '_peak', '_demo', '_demo3'])
+@pytest.mark.parametrize('name', ['', '_peak', '_demo', '_demo3', '_demo3_mix'])
 def test_generated_seated_guests_face_their_table(name):
     # 만든 손님 파일 모두: 앉는 단계마다 앉은 몸 방향(처음부터 앉아 있으면 스폰 yaw, 걸어 와 앉으면 마지막 걸음 방향,
     # 둘 다 seated_still이 쓰는 가까운 90° 축으로도)의 시선이 의자에서 1 m 안에 자기 식탁(가장 가까운 식탁) 위판을 지나고,
@@ -191,3 +191,47 @@ def test_generated_seated_guests_face_their_table(name):
 def test_read_pgm_with_comment():
     raw = b'P5\n# c\n2 1\n255\n' + bytes([0, 254])
     assert _read_pgm(raw) == (2, 1, 255, bytes([0, 254]))
+
+
+def test_guest_overrides_change_look_and_speed_only(tmp_path):
+    from amr_gazebo.guest_routes import load_spec
+    (tmp_path / 'base.yaml').write_text(
+        'places: {a: [0.5, 0.5], b: [1.5, 0.5]}\n'
+        'guests:\n  - {id: g1, start: a, steps: [{go: b, wait_s: [1, 2]}, {go: a, wait_s: [1, 2]}], loop_from: 0}\n',
+        encoding='utf-8')
+    (tmp_path / 'mix.yaml').write_text(
+        'include: [base.yaml]\nguest_overrides: {g1: {look: ef0, speed_range_mps: [0.3, 0.45]}}\n', encoding='utf-8')
+    g = load_spec(tmp_path / 'mix.yaml')['guests'][0]
+    assert g['look'] == 'ef0' and g['speed_range_mps'] == [0.3, 0.45] and g['steps'][0]['go'] == 'b'
+    assert 'look' not in load_spec(tmp_path / 'base.yaml')['guests'][0]
+    for bad in ('{nobody: {look: m0}}', '{g1: {steps: []}}'):
+        (tmp_path / 'bad.yaml').write_text(f'include: [base.yaml]\nguest_overrides: {bad}\n', encoding='utf-8')
+        with pytest.raises(ValueError):
+            load_spec(tmp_path / 'bad.yaml')
+
+
+def test_demo3_mix_kids_never_sit_on_the_robot_side():
+    """아이는 받는 사람으로 뽑히면 안 된다 (손이 쟁반 1.06 m에 안 닿는다): 같은 테이블 어른보다 로봇 정차 자리에서 멀어야 한다."""
+    import os
+    import yaml
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    obs = yaml.safe_load(open(os.path.join(here, 'config', 'dynamic_obstacles_restaurant_routine_demo3_mix.yaml'),
+                              encoding='utf-8'))['obstacles']
+    rel = os.path.join('src', 'fleet', 'amr_fleet_manager', 'config', 'stations_restaurant.yaml')
+    up = here
+    while not os.path.isfile(os.path.join(up, rel)) and os.path.dirname(up) != up:
+        up = os.path.dirname(up)          # 저장소 루트를 위로 찾는다 (설치본에서 돌아도)
+    if not os.path.isfile(os.path.join(up, rel)):
+        pytest.skip('정차 자리 파일(저장소)이 없다')
+    st = yaml.safe_load(open(os.path.join(up, rel), encoding='utf-8'))
+    stations = {k: v for k, v in (st.get('stations') or st).items() if isinstance(v, list) and len(v) == 3}
+    kids = [o for o in obs if str(o.get('look', '')).startswith('k')]
+    assert kids
+    for kid in kids:
+        kx, ky = kid['spawn']['x'], kid['spawn']['y']
+        sx, sy, _ = min(stations.values(), key=lambda s: math.hypot(s[0] - kx, s[1] - ky))
+        d_kid = math.hypot(sx - kx, sy - ky)
+        adults = [o for o in obs if not str(o.get('look', '')).startswith('k')
+                  and math.hypot(o['spawn']['x'] - kx, o['spawn']['y'] - ky) < 1.5]
+        assert adults, kid['id']
+        assert all(math.hypot(sx - o['spawn']['x'], sy - o['spawn']['y']) < d_kid - 0.3 for o in adults), kid['id']

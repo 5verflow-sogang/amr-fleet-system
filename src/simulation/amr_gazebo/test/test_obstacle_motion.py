@@ -335,10 +335,12 @@ def test_customer_yields_to_serving_robot_size():
 
 
 # 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명, 시연 각본(_demo)은
-# peak와 같은 20명, 시연 3(_demo3)은 기본 10명 + 주문한 테이블 일행 12명 + 오른쪽 벤치 손님 4명. 모두 일과(routine)가 있다
+# peak와 같은 20명, 시연 3(_demo3)은 기본 10명 + 주문한 테이블 일행 12명 + 오른쪽 벤치 손님 4명, 섞은 손님(_demo3_mix)은
+# 거기에 가족 테이블 의자 4명(아이 셋·엄마)을 더한다. 모두 일과(routine)가 있다
 RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
                      'dynamic_obstacles_restaurant_routine_demo.yaml': 20,
-                     'dynamic_obstacles_restaurant_routine_demo3.yaml': 26}
+                     'dynamic_obstacles_restaurant_routine_demo3.yaml': 26,
+                     'dynamic_obstacles_restaurant_routine_demo3_mix.yaml': 30}
 
 
 def _restaurant_guests(name):
@@ -942,23 +944,29 @@ def test_routine_seated_dwell_does_not_evade():
     assert not m.evading and m.evades == 0 and m.dwelling
 
 
-def test_seated_guest_holds_its_seat_against_table_push():
-    # 식탁 위판에 밀리는 앉은 손님 몸(12/5 0.5 m 의자: 평형 약 10 cm 뒤로)을 seat_hold가 의자 자리 1 cm 안에 둔다.
-    # 자리는 seated 단계의 마지막 경유점이고, 앉아 있지 않으면 None (걷는 손님은 그대로 걷는다)
-    from amr_gazebo.obstacle_motion import seat_hold
+def test_guest_lines_up_on_the_seat_before_sitting():
+    # 12/5 맥 시연 판: 의자 15 cm 안(REACH_TOLERANCE)에 오면 바로 앉아 의자 앞에 비스듬히 앉았다가 앉은 채 8 cm 미끄러지고
+    # 31° 돌았다. seated_still이면 선 채 자리(seated 단계 마지막 경유점)로 들어가 식탁 축으로 돈 뒤 앉는다 (sit_ready).
+    from amr_gazebo.obstacle_motion import SIT_ALIGN_MAX_S, seat_hold, sit_ready
     m = ObstacleMotion(_routine(steps=[{'name': 'seat', 'path': [[1.0, 0.0], [0.0, 0.0]], 'wait_s': [5.0, 5.0],
                                         'evade_dirs': [], 'seated': True},
                                        {'name': 'go', 'path': [[2.0, 0.0]], 'wait_s': [1.0, 1.0],
                                         'evade_dirs': []}], loop_from=0), random.Random(0))
     assert m.step((2.0, 0.0), {}, 0.0) != (0.0, 0.0) and m.seat is None
     m.step((1.0, 0.0), {}, 0.1)
-    assert m.step((0.0, 0.0), {}, 0.2) == (0.0, 0.0) and m.seat == (0.0, 0.0)
-    xy, dt, push = [0.0, 0.0], 0.05, (-0.08, 0.0)     # 위판이 뒤(-x)로 미는 속도
-    for _ in range(int(40 / dt)):
+    arrived = (0.12, -0.05)                                    # 15 cm 안: 머물기 시작
+    assert m.step(arrived, {}, 0.2) == (0.0, 0.0) and m.seat == (0.0, 0.0)
+    axis = math.pi                                             # 식탁 축 (걸어온 방향)
+    xy, yaw, dt, t = list(arrived), axis - math.radians(31.0), 0.05, 0.0
+    assert not sit_ready(tuple(xy), m.seat, yaw, axis, 0.0)
+    while not sit_ready(tuple(xy), m.seat, yaw, axis, t):
         vx, vy = seat_hold(tuple(xy), m.seat)
-        xy[0] += (vx + push[0]) * dt
-        xy[1] += (vy + push[1]) * dt
-    assert math.hypot(*xy) < 0.025         # 밀기 0.08 m/s ÷ 이득 4/s = 2 cm (Gazebo 판에서 실제로 잰다)
+        xy[0] += vx * dt
+        xy[1] += vy * dt
+        yaw += max(-1.0, min(1.0, 2.0 * (axis - yaw))) * dt   # guest_facing IDLE 돌기와 비슷하게
+        t += dt
+    assert t < 2.0 and math.dist(xy, m.seat) < 0.02          # 2 s 안에 자리·방향이 맞아 앉는다
+    assert sit_ready((0.1, 0.0), m.seat, axis, axis, SIT_ALIGN_MAX_S)   # 못 들어가는 자리(0.5 m 의자)는 3 s 뒤 그대로 앉는다
     assert seat_hold((0.0, 0.001), (0.0, 0.0)) == (0.0, 0.0)          # 3 mm 안은 가만히
     assert math.hypot(*seat_hold((-1.0, 0.0), (0.0, 0.0))) == pytest.approx(0.3)   # 최고 0.3 m/s
     m.step((0.0, 0.0), {}, 5.3)
