@@ -1,5 +1,6 @@
 """시연 월드 사람·물건 층 (amr_gazebo.realism_world, world.launch.py realism:=...). 기본 off = 원래 월드 그대로,
 붙인 것은 모두 충돌체가 없다 (로봇·손님 물리에 안 닿음)"""
+import math
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -166,3 +167,18 @@ def test_handoff_needs_stations(src):
 def test_write_uses_stations_file(tmp_path):
     out = rw.write(WORLD, 'handoff,kiosk', ROBOTS, str(tmp_path), STATIONS_FILE)
     assert out != WORLD and 'kiosk_t15' in open(out, encoding='utf-8').read()
+
+
+def test_staff_idle_option(src, stations):
+    # 12/5 총괄 1 (시안): 퇴식구 직원 한가할 때 동작은 staffidle=tidy|look로만 켠다 (기본 끔)
+    assert rw.parse('handoff,staff,staffidle=tidy')['staffidle'] == 'tidy'
+    with pytest.raises(ValueError):
+        rw.parse('staffidle=dance')
+    off = rw.build(src, rw.parse('handoff,staff'), ROBOTS, stations)
+    assert '<staff_idle>' not in off
+    on = rw.build(src, rw.parse('handoff,staff,staffidle=look'), ROBOTS, stations)
+    line = [l for l in on.splitlines() if '<staff_idle>' in l][0].split('>')[1].split('<')[0].split()
+    assert line[:2] == ['staff_return', 'look'] and len(line) == 2 + 3 * 2          # 선반 둘 옆 자리
+    spots = sorted((float(line[i]), float(line[i + 2])) for i in (2, 5))
+    assert abs(spots[0][0] + 0.45) < 1e-6 and abs(abs(spots[0][1]) - math.pi) < 1e-3  # 왼쪽 선반 옆, 서쪽(선반)을 봄
+    assert abs(spots[1][0] - 0.45) < 1e-6 and abs(spots[1][1]) < 1e-3

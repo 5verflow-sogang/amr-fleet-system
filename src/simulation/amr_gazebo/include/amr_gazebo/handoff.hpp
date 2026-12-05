@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -275,7 +276,7 @@ public:
   // path = 그 자리 직원 길 (없으면 직원 없이 그릇만), staff_free = 그 직원이 언제부터 한가한가
   void on_status(const std::string & task, int state, const std::string & phase, double t, const Pose & robot,
                  const std::string & station, const std::vector<Surface> & surfaces,
-                 const StaffPath * path = nullptr, double staff_free = 0.0)
+                 const StaffPath * path = nullptr, double staff_free = 0.0, const Pose * staff_at = nullptr)
   {
     if (task == task_ && state == state_ && phase == phase_) {return;}
     surfaces_ = &surfaces;
@@ -322,7 +323,7 @@ public:
       default: break;
     }
     if (by_staff(k)) {
-      if (path && !path->pts.empty() && staff_free <= t) {build_staff(*path, robot);}
+      if (path && !path->pts.empty() && staff_free <= t) {build_staff(*path, robot, staff_at);}
       else {s_ = t0_ + std::max(0.0, d_ - 2 * kXferS); }       // 직원이 없거나 바쁨: 그릇만 (끝 무렵 옮김)
     } else {
       s_ = t0_ + std::max(0.0, d_ - kGDone);
@@ -373,12 +374,14 @@ public:
   std::optional<std::pair<std::string, Pose>> take_unused_table_src() {auto r = unused_src_; unused_src_.reset(); return r;}
 
 private:
-  void build_staff(const StaffPath & p, const Pose & robot)
+  void build_staff(const StaffPath & p, const Pose & robot, const Pose * from = nullptr)
   {
     const auto & q = p.pts;
     const int pick = std::clamp(p.pick, 0, static_cast<int>(q.size()) - 1);
-    // 대본을 0초부터 짜서 길이를 재고, 늦음(d − 대본) 뒤로 민다
-    Script s(0.0, q[0].first, q[0].second, p.home_yaw);
+    // 대본을 0초부터 짜서 길이를 재고, 늦음(d − 대본) 뒤로 민다. 직원이 제자리 밖(한가할 때 동작 중)이면 먼저 제자리로 걷는다
+    const bool away = from && std::hypot(from->x - q[0].first, from->y - q[0].second) > 0.05;
+    Script s(0.0, away ? from->x : q[0].first, away ? from->y : q[0].second, away ? from->yaw : p.home_yaw);
+    if (away) {s.walk(q[0].first, q[0].second);}
     for (int i = 1; i <= pick; ++i) {s.walk(q[i].first, q[i].second);}
     const Pose tr = tray(robot);
     double pick0 = 0, place0 = 0, done = 0;
@@ -550,6 +553,73 @@ private:
   Cargo cargo_{Cargo::kNone};
   Item waiting_, food_left_, dirty_left_;
   double dirty_left_until_{0};
+};
+
+// 한가한 직원 (realism staff_idle, 12/5 총괄 1: 퇴식구 직원이 8분 내내 한 자세 — 마네킹 같음).
+// 주기 kIdlePeriodS마다 정해진 동작 하나(이름 해시로 위상을 엇갈림, 무작위 수 안 씀). 로봇이 kIdleLookR 안에 오면 제자리에서 그쪽을 본다.
+//   tidy: 선반 옆 자리로 걸어가 손을 넣어 두 번 정리하고 돌아온다 (자리를 번갈아)
+//   look: 제자리에서 왼쪽·오른쪽 선반을 차례로 보고, 앞에서 손을 뻗어 한 번 정리한다
+constexpr double kIdlePeriodS = 30.0;
+constexpr double kIdleLookR = 3.5;
+constexpr double kIdleTurnRate = 2.5;   // 로봇 쪽으로 돌 때 rad/s
+
+class Idle
+{
+public:
+  enum class Style { kTidy, kLook };
+  Idle() = default;
+  Idle(const std::string & name, const Pose & home, std::vector<Pose> spots, Style st)
+  : home_(home), spots_(std::move(spots)), st_(st), phase_(unit_hash(name) * kIdlePeriodS), yaw_(home.yaw) {}
+
+  // t의 몸 자세 (z 1 = 손 뻗음). robot = 가장 가까운 로봇 (x, y), 없으면 nullopt. dt = 지난 부름부터
+  Pose at(double t, double dt, const std::optional<std::pair<double, double>> & robot)
+  {
+    const int n = static_cast<int>(std::floor((t - phase_) / kIdlePeriodS));
+    if (paused_) {paused_ = false; n_ = n; script_ = Script();}   // 일 마친 뒤: 이번 고리는 제자리에서 기다리고 다음 고리부터
+    if (n != n_) {n_ = n; script_ = build(n * kIdlePeriodS + phase_, n);}
+    Pose p = home_;
+    if (!script_.empty() && t >= start_ && t <= script_.end()) {p = script_.at(t);}
+    const bool at_home = std::hypot(p.x - home_.x, p.y - home_.y) < 0.05 && p.z < 0.5;
+    double want = p.yaw;
+    if (at_home && robot && std::hypot(robot->first - p.x, robot->second - p.y) < kIdleLookR) {
+      want = std::atan2(robot->second - p.y, robot->first - p.x);
+    }
+    if (!at_home) {yaw_ = p.yaw;}
+    else {
+      const double e = wrap(want - yaw_), m = kIdleTurnRate * std::max(0.0, dt);
+      yaw_ = wrap(yaw_ + std::clamp(e, -m, m));
+    }
+    p.yaw = yaw_;
+    return p;
+  }
+
+  // 일 대본 중(한가하지 않음): 지금 방향을 기억하고, 끝난 뒤 하던 고리 중간으로 순간이동하지 않게
+  void pause(double yaw) {paused_ = true; yaw_ = yaw;}
+
+private:
+  Script build(double c0, int n)
+  {
+    start_ = c0;
+    Script s(c0, home_.x, home_.y, home_.yaw);
+    if (st_ == Style::kTidy && !spots_.empty()) {
+      const Pose & sp = spots_[static_cast<size_t>(((n % static_cast<int>(spots_.size())) + spots_.size()) % spots_.size())];
+      s.walk(sp.x, sp.y); s.turn(sp.yaw);
+      s.dip(); s.hold(1.0); s.undip(); s.hold(0.6); s.dip(); s.hold(0.8); s.undip();
+      s.walk(home_.x, home_.y); s.turn(home_.yaw);
+    } else {
+      s.turn(home_.yaw + 0.7); s.hold(4.0); s.turn(home_.yaw - 0.7); s.hold(4.0); s.turn(home_.yaw); s.hold(3.0);
+      s.dip(); s.hold(1.2); s.undip();
+    }
+    return s;
+  }
+
+  Pose home_;
+  std::vector<Pose> spots_;
+  Style st_{Style::kLook};
+  double phase_{0}, start_{0}, yaw_{0};
+  int n_{std::numeric_limits<int>::min()};
+  bool paused_{false};
+  Script script_;
 };
 
 // 식탁에 놓인 음식 접시 (로봇과 따로, 식탁마다 kTableSlots 자리). 로봇이 다음 배달을 가도 남고(12/5 총괄 5: 30~40 s 뒤 사라짐),

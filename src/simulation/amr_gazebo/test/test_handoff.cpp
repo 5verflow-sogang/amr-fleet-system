@@ -411,6 +411,52 @@ TEST(Handoff, FollowCamBehindRobotAndSmooth)
   EXPECT_LT(std::atan2(c2.y, c2.x) - std::atan2(c.y, c.x), 0.3);
 }
 
+// 12/5 총괄 1 (시안): 한가한 퇴식구 직원. 주기마다 움직이고, 로봇이 가까우면 제자리에서 그쪽으로 천천히 돈다
+TEST(Handoff, IdleStaffMovesAndWatchesRobots)
+{
+  const Pose home{0.0, -6.9, 0.0, M_PI / 2};
+  const std::vector<Pose> spots{{-0.45, -7.6, 0.0, M_PI}, {0.45, -7.6, 0.0, 0.0}};
+  for (auto st : {Idle::Style::kTidy, Idle::Style::kLook}) {
+    Idle idle("staff_return", home, spots, st);
+    double moved = 0, turned = 0, vmax = 0; bool dipped = false; Pose last = idle.at(0.0, 0.0, std::nullopt);
+    for (double t = 1.0 / 30; t < 2 * kIdlePeriodS; t += 1.0 / 30) {
+      const Pose p = idle.at(t, 1.0 / 30, std::nullopt);
+      const double d = std::hypot(p.x - last.x, p.y - last.y);
+      moved += d; vmax = std::max(vmax, d * 30); turned += std::abs(wrap(p.yaw - last.yaw)); dipped |= p.z > 0.5;
+      last = p;
+    }
+    EXPECT_TRUE(dipped);                                      // 손을 넣어 정리
+    EXPECT_GT(turned, 1.0);                                   // 몸 방향을 바꾼다
+    EXPECT_LE(vmax, kWalk + 1e-6);                            // 걷기 속도 안
+    if (st == Idle::Style::kTidy) {EXPECT_GT(moved, 2.0);} else {EXPECT_LT(moved, 1e-6);}
+  }
+  // 로봇이 3.5 m 안: 제자리에서 그쪽으로, kIdleTurnRate로 돈다 (한 번에 튀지 않음)
+  Idle idle("staff_return", home, spots, Idle::Style::kLook);
+  double t = 0.0;
+  for (; t < 60.0; t += 1.0 / 30) {                           // 둘러보기 동작이 끝난 제자리 순간을 찾는다
+    const Pose p = idle.at(t, 1.0 / 30, std::nullopt);
+    if (std::abs(wrap(p.yaw - home.yaw)) < 1e-3 && p.z < 0.5 && std::fmod(t - unit_hash("staff_return") * kIdlePeriodS + 300.0, kIdlePeriodS) > 20.0) {break;}
+  }
+  const std::pair<double, double> robot{-1.15, -6.6};         // 퇴식구 정차 자리 (서쪽 위)
+  const double want = std::atan2(-6.6 + 6.9, -1.15);
+  Pose p = idle.at(t + 1.0 / 30, 1.0 / 30, robot);
+  EXPECT_LE(std::abs(wrap(p.yaw - home.yaw)), kIdleTurnRate / 30 + 1e-6);
+  for (int i = 2; i < 60; ++i) {p = idle.at(t + i / 30.0, 1.0 / 30, robot);}
+  EXPECT_NEAR(wrap(p.yaw - want), 0.0, 1e-3);
+}
+
+// 한가할 때 제자리 밖에 있던 직원은 주고받기 대본을 거기서 시작한다 (제자리로 튀지 않음)
+TEST(Handoff, StaffScriptStartsWhereStaffIs)
+{
+  Robot r;
+  const Pose at{-0.45, -7.6, 0.0, M_PI};
+  r.on_status("r1", 1, "unloading", 60.0, kAtReturn, "return_1", kS, &kReturn, 0.0, &at);
+  const auto sp = r.staff_pose(r.start());
+  ASSERT_TRUE(sp);
+  EXPECT_NEAR(sp->second.x, at.x, 1e-6); EXPECT_NEAR(sp->second.y, at.y, 1e-6);
+  EXPECT_LT(r.start(), r.done_at());
+}
+
 // 새 눈 검토 12/5: 회수 로봇이 왔는데 손님이 안 건네고 떠나면, 식탁에서 빌린 접시는 같은 자리에 그대로
 TEST(Handoff, UncollectedPlateStaysOnTable)
 {
@@ -431,4 +477,28 @@ TEST(Handoff, UncollectedPlateStaysOnTable)
   tb.put_back(back->first, took->first, back->second, 52.0);
   EXPECT_TRUE(tb.slot("t04", 2).shown); EXPECT_NEAR(tb.slot("t04", 2).pose.x, 0.575, 1e-9);
   EXPECT_FALSE(r.take_unused_table_src());                      // 한 번만
+}
+
+// 새 눈 검토 12/5: 한가 동작 고리 중간에 일을 하고 돌아오면, 그 고리의 남은 동작으로 순간이동하지 않고 제자리에서 다음 고리를 기다린다
+TEST(Handoff, IdleResumesAtHomeAfterTask)
+{
+  const Pose home{0.0, -6.9, 0.0, M_PI / 2};
+  const std::vector<Pose> spots{{-0.45, -7.6, 0.0, M_PI}, {0.45, -7.6, 0.0, 0.0}};
+  Idle idle("staff_return", home, spots, Idle::Style::kTidy);
+  double t = 0.0; Pose p = home;
+  for (; t < 2 * kIdlePeriodS; t += 1.0 / 30) {                // 선반 옆에 가 있는 순간
+    p = idle.at(t, 1.0 / 30, std::nullopt);
+    if (std::hypot(p.x - home.x, p.y - home.y) > 0.7) {break;}
+  }
+  ASSERT_GT(std::hypot(p.x - home.x, p.y - home.y), 0.7);
+  idle.pause(-1.0);                                             // 일 대본 중 (고리 한가운데)
+  const Pose q = idle.at(t + 1.0 / 30, 1.0 / 30, std::nullopt);
+  EXPECT_LT(std::hypot(q.x - home.x, q.y - home.y), 1e-6);
+  EXPECT_LE(std::abs(wrap(q.yaw - (-1.0))), kIdleTurnRate / 30 + 1e-6);   // 방향도 튀지 않고 돌기 시작
+  double moved = 0; Pose last = q;
+  for (double u = t + 2.0 / 30; u < t + 2 * kIdlePeriodS; u += 1.0 / 30) {
+    const Pose s = idle.at(u, 1.0 / 30, std::nullopt);
+    moved += std::hypot(s.x - last.x, s.y - last.y); last = s;
+  }
+  EXPECT_GT(moved, 1.0);                                        // 다음 고리부터 다시 정리하러 간다
 }

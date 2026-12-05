@@ -15,6 +15,7 @@
 //   <station>name x y yaw</station> ...                정차 자리 (stations_restaurant.yaml)
 //   <staff_path>stall_3 staff_stall_3 pick home_yaw x0 y0 x1 y1 ...</staff_path> ...  정차 자리마다 직원 길
 //                                                       (0 = 제자리, pick = 그릇 집는 점, 마지막 = 놓는 점). 없으면 그릇만 옮김
+//   <staff_idle>staff_return tidy|look x y yaw ...</staff_idle>  (선택) 한가할 때 동작 (handoff.hpp Idle), 점 = 정리하는 자리
 //   <reach_z>-0.07</reach_z>                           손 뻗는 직원 몸 높이 (amr_guest_actor reach_z -0.05보다 아래)
 //   <follow_robot>amr_02</follow_robot>                (선택) 카메라 모델 <follow_model>을 그 로봇 뒤로
 // </plugin>
@@ -97,6 +98,17 @@ public:
         paths_[station] = p;
       }
     }
+    for (auto s = e->HasElement("staff_idle") ? e->GetElement("staff_idle") : nullptr; s;
+         s = s->GetNextElement("staff_idle")) {
+      std::istringstream in(s->Get<std::string>());
+      std::string name, style; in >> name >> style;
+      std::vector<ho::Pose> spots; double x, y, a;
+      while (in >> x >> y >> a) {spots.push_back({x, y, 0.0, a});}
+      const auto h = staff_.find(name);
+      if (h != staff_.end() && (style == "tidy" || style == "look")) {
+        idle_.emplace(name, ho::Idle(name, h->second, spots, style == "tidy" ? ho::Idle::Style::kTidy : ho::Idle::Style::kLook));
+      }
+    }
     reach_z_ = e->Get<double>("reach_z", reach_z_).first;
     guest_reach_z_ = e->Get<double>("guest_reach_z", guest_reach_z_).first;
     follow_robot_ = e->Get<std::string>("follow_robot", "").first;
@@ -142,7 +154,9 @@ public:
       for (const auto & [rid, other] : robots_) {
         if (rid != m.robot_id && path && other.staff() == path->staff) {free = std::max(free, other.staff_busy_until());}
       }
-      it->second.on_status(m.task_id, m.state, m.phase, t, rp, station, surfaces_, path, free);
+      const auto at = path ? staff_last_.find(path->staff) : staff_last_.end();
+      it->second.on_status(m.task_id, m.state, m.phase, t, rp, station, surfaces_, path, free,
+                           at == staff_last_.end() ? nullptr : &at->second);
       if (it->second.active() == ho::Kind::kTableLoad && before == ho::Kind::kNone && !table_names_.empty()) {
         if (const auto plate = tables_.take_slot(station)) {                 // 먹은 접시를 빈 그릇으로 가져간다
           it->second.use_table_src(plate->second); taken_slot_[m.robot_id] = plate->first;
@@ -211,6 +225,21 @@ public:
     for (const auto & [name, home] : staff_) {
       auto it = staff_now.find(name);
       ho::Pose p = it == staff_now.end() ? home : it->second;
+      auto id = idle_.find(name);
+      if (it == staff_now.end() && id != idle_.end()) {
+        std::optional<std::pair<double, double>> near;                // 가장 가까운 로봇
+        double bd = 1e9;
+        for (const auto & [rid, rob] : robots_) {
+          (void)rob; ho::Pose rp;
+          if (pose_of(ecm, rid, rp) && std::hypot(rp.x - home.x, rp.y - home.y) < bd) {
+            bd = std::hypot(rp.x - home.x, rp.y - home.y); near = std::make_pair(rp.x, rp.y);
+          }
+        }
+        p = id->second.at(t, dt, near);
+      } else if (id != idle_.end()) {
+        id->second.pause(p.yaw);
+      }
+      staff_last_[name] = p;
       p.z = p.z > 0.5 ? reach_z_ : 0.0;                        // 대본 z 1 = 손 뻗음 → 몸을 내린다
       set_pose(ecm, name, p);
     }
@@ -293,7 +322,9 @@ private:
   std::vector<ho::Surface> surfaces_;
   std::vector<ho::Station> stations_;
   std::map<std::string, ho::Pose> staff_;                    // 직원 몸 → 제자리
-  std::map<std::string, ho::StaffPath> paths_;               // 정차 자리 → 직원 길
+  std::map<std::string, ho::StaffPath> paths_;
+  std::map<std::string, ho::Idle> idle_;                     // 한가할 때 동작 (staff_idle)
+  std::map<std::string, ho::Pose> staff_last_;              // 직원 몸 마지막 자세 (대본 시작을 거기서)
   std::map<std::string, ig::Entity> ent_;
   double reach_z_{-0.07}, guest_reach_z_{-0.05};
   std::string follow_robot_, follow_model_;

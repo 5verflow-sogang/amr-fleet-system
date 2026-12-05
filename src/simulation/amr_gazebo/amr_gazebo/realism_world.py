@@ -19,6 +19,9 @@
            ② actor 7개 (손님 20 + 7)  ③ 사람 동작만 (로봇 판 사건으로 움직인다)
   staffreach staff와 같되 매장 직원이 카운터 뒤에서 팔만 뻗는다 (10:0x 안, 정지 화면 (나)). 카운터 깊이 때문에 실제 손은 쟁반에
            안 닿아 그릇이 약 1 m 미끄러진다. staffout은 staff의 옛 이름 (같은 것)
+  staffidle=tidy|look  (시안, 12/5 총괄 1) 퇴식구 직원이 한가할 때 30 s마다 움직인다: tidy = 선반 옆으로 가 그릇 정리,
+           look = 제자리에서 두 선반을 둘러보고 손을 뻗어 정리. 로봇이 3.5 m 안에 오면 그쪽을 본다 (handoff.hpp Idle).
+           ① 걸어 나가면 라이다에 보임(퇴식구 정차 자리 옆 0.7 m 안) ② 없음 ③ 없음
   kiosk    4인 테이블 t01~t15마다 주문 태블릿 거치대 (로봇 반대쪽 끝, 상판 위). ① 안 보임(0.73 m 위) ② 작음 ③ 없음
   follow=<로봇>  그 로봇을 따라가는 카메라 (토픽 /realism/follow/image).     ① 없음 ② 카메라 1대 렌더 ③ 로봇 자세만 읽음
 """
@@ -30,7 +33,8 @@ from amr_gazebo import handoff_story
 from amr_gazebo.guest_actor_sdf import actor_element
 
 FOLLOW_TOPIC = '/realism/follow/image'
-ITEMS = ('handoff', 'staff', 'staffout', 'staffreach', 'kiosk', 'follow')
+ITEMS = ('handoff', 'staff', 'staffout', 'staffreach', 'staffidle', 'kiosk', 'follow')
+IDLE_STYLES = ('tidy', 'look')
 STAFF_BACK_M = 0.25          # 카운터 뒷면에서 직원 몸 가운데까지
 STAFF_REACH_Z = -0.07        # 손 뻗는 직원 몸 높이 (amr_guest_actor reach_z -0.05 아래)
 RETURN_STAFF = 'staff_return'
@@ -57,6 +61,8 @@ def parse(spec):
             raise ValueError(f'realism 항목 {k!r}를 모른다 (가능: {", ".join(ITEMS)})')
         if k == 'follow' and not v:
             raise ValueError('follow=<로봇 이름>으로 쓴다')
+        if k == 'staffidle' and v not in IDLE_STYLES:
+            raise ValueError(f'staffidle={"|".join(IDLE_STYLES)}로 쓴다')
         out[k] = v or True
     return out
 
@@ -160,6 +166,20 @@ def staff_paths(src, stations, staff, out=True):
             px = round(rx + math.copysign(RETURN_SIDE_M, hx - rx), 3)
             out_paths[st] = (RETURN_STAFF, 1, ha, [(hx, hy), (px, round(sy - 0.15, 3)), (px, round(ry, 3))])
     return out_paths
+
+
+def idle_spots(src, staff):
+    """퇴식구 직원이 한가할 때 정리하는 자리 [(x, y, yaw)]: 선반마다 제자리 쪽 RETURN_SIDE_M 옆, 선반을 본다 (그릇 넣는 자리와 같다)"""
+    home = {n: (x, y) for n, x, y, _ in staff}
+    if RETURN_STAFF not in home:
+        return []
+    hx, _ = home[RETURN_STAFF]
+    out = []
+    for n, x, y, _, _, _ in sorted(_models(src)):
+        if n.startswith('dish_return_rack_'):
+            px = round(x + math.copysign(RETURN_SIDE_M, hx - x), 3)
+            out.append((px, round(y, 3), round(math.atan2(0.0, x - px), 4)))
+    return out
 
 
 def pass_counters(src):
@@ -283,6 +303,9 @@ def build(src, opts, robots, stations=None):
             for st, (name, pick, yaw, pts) in staff_paths(src, stations, staff, not opts.get('staffreach')).items():
                 xy = ' '.join(f'{x} {y}' for x, y in pts)
                 plugin.append(f'      <staff_path>{st} {name} {pick} {yaw} {xy}</staff_path>')
+            idle = opts.get('staffidle')
+            if idle and staff:
+                plugin.append(f'      <staff_idle>{RETURN_STAFF} {idle} {" ".join(f"{x} {y} {a}" for x, y, a in idle_spots(src, staff))}</staff_idle>')
             plugin.append(f'      <reach_z>{STAFF_REACH_Z}</reach_z>')
             plugin.append(f'      <guest_reach_z>{-0.05}</guest_reach_z>')
         if follow:
