@@ -647,3 +647,28 @@ TEST(PoseSampler, PublishesAtPeriodWithVelocity)
   ASSERT_TRUE(s.due(0.5, Pose{1.0, 0.0, 0.0, 0.0}, vx, vy, wz));           // 시계 되감김(판 다시 시작) → 바로 내고 속도 0
   EXPECT_DOUBLE_EQ(vx, 0.0);
 }
+
+// 서 있는 로봇은 오고 갈 때만 잠깐 돌아본다 (12/5 B안 판: amr_04가 퇴식구에 서 있는 동안 34 s 내내 쳐다봄)
+TEST(Handoff, IdleGlancesAtRobotOnlyWhenItComesAndGoes)
+{
+  const Pose home{0.0, -6.9, 0.0, M_PI / 2};
+  const std::vector<Pose> spots{{-0.45, -7.1, 0.0, -2.55}, {0.45, -7.1, 0.0, -0.59}};
+  const std::pair<double, double> robot{-1.15, -6.6};
+  const double toward = std::atan2(-6.6 + 6.9, -1.15);
+  for (auto st : {Idle::Style::kTidy, Idle::Style::kLook}) {
+    Idle idle("staff_return", home, spots, st);
+    double looked = 0.0, left_look = 0.0;
+    for (double t = 0.0; t < 3 * kIdlePeriodS; t += 1.0 / 30) {        // 로봇이 90 s 서 있다
+      const Pose p = idle.at(t, 1.0 / 30, robot);
+      if (std::abs(wrap(p.yaw - toward)) < 0.1) {looked += 1.0 / 30;}
+      EXPECT_LT(std::hypot(p.x - home.x, p.y - home.y), 1e-6);          // tidy도 로봇 옆으로 안 나감 (ff385412)
+    }
+    EXPECT_GT(looked, 1.5);                                              // 올 때 돌아본다
+    EXPECT_LT(looked, kIdleGlanceS + 0.1);                               // 그 뒤로는 계속 쳐다보지 않는다
+    for (double t = 3 * kIdlePeriodS; t < 3 * kIdlePeriodS + 6.0; t += 1.0 / 30) {   // 떠남: 한 번 더 돌아본다
+      const Pose p = idle.at(t, 1.0 / 30, std::make_pair(-1.15, -2.0));
+      if (std::abs(wrap(p.yaw - std::atan2(-2.0 + 6.9, -1.15))) < 0.15) {left_look += 1.0 / 30;}
+    }
+    EXPECT_GT(left_look, 0.5);
+  }
+}

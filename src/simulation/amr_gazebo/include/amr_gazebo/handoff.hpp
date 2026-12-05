@@ -622,11 +622,13 @@ private:
 };
 
 // 한가한 직원 (realism staff_idle, 12/5 총괄 1: 퇴식구 직원이 8분 내내 한 자세 — 마네킹 같음).
-// 주기 kIdlePeriodS마다 정해진 동작 하나(이름 해시로 위상을 엇갈림, 무작위 수 안 씀). 로봇이 kIdleLookR 안에 오면 제자리에서 그쪽을 본다.
+// 주기 kIdlePeriodS마다 정해진 동작 하나(이름 해시로 위상을 엇갈림, 무작위 수 안 씀). 로봇이 kIdleLookR 안에 들어오거나 나갈 때
+// 제자리에 있으면 kIdleGlanceS 동안 그쪽을 돌아본다 (12/5: 서 있는 로봇을 30 s 넘게 쳐다보던 것 — 사람은 오고 갈 때 잠깐 본다).
 //   tidy: 선반 옆 자리로 걸어가 손을 넣어 두 번 정리하고 돌아온다 (자리를 번갈아)
 //   look: 제자리에서 왼쪽·오른쪽 선반을 차례로 보고, 앞에서 손을 뻗어 한 번 정리한다
 constexpr double kIdlePeriodS = 30.0;
 constexpr double kIdleLookR = 3.5;
+constexpr double kIdleGlanceS = 4.0;   // 돌아보기 (돌기 약 1 s + 보기 약 3 s)
 constexpr double kIdleTurnRate = 1.2;   // 로봇 쪽으로 돌 때 rad/s (약 70°/s: 사람이 무심히 돌아보는 몸 돌기 60~90°/s, 12/5 총괄 ③ — 2.5는 홱 돈다)
 
 class Idle
@@ -651,9 +653,12 @@ public:
     Pose p = home_;
     if (!script_.empty() && t >= start_ && t <= script_.end()) {p = script_.at(t);}
     const bool at_home = std::hypot(p.x - home_.x, p.y - home_.y) < 0.05 && p.z < 0.5;
+    const bool near = robot && std::hypot(robot->first - home_.x, robot->second - home_.y) < kIdleLookR;
+    if (near != robot_near_) {robot_near_ = near; glance_until_ = t + kIdleGlanceS;}   // 오거나 떠날 때 한 번
+    if (robot) {glance_at_ = *robot;}
     double want = p.yaw, rate = kIdleScriptTurnRate;
-    if (at_home && robot && std::hypot(robot->first - p.x, robot->second - p.y) < kIdleLookR) {
-      want = std::atan2(robot->second - p.y, robot->first - p.x); rate = kIdleTurnRate;
+    if (at_home && t < glance_until_) {
+      want = std::atan2(glance_at_.second - p.y, glance_at_.first - p.x); rate = kIdleTurnRate;
     }
     // 방향은 늘 따라가되 한 번에 튀지 않게 (로봇 보던 방향에서 대본으로 돌아갈 때도)
     const double e = wrap(want - yaw_), m = rate * std::max(0.0, dt);
@@ -689,6 +694,9 @@ private:
   double phase_{0}, start_{0}, yaw_{0};
   int n_{std::numeric_limits<int>::min()};
   bool paused_{false};
+  bool robot_near_{false};
+  double glance_until_{-1.0};
+  std::pair<double, double> glance_at_{0.0, 0.0};
   Script script_;
 };
 
