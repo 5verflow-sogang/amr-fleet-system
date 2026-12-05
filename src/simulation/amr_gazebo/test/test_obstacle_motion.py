@@ -1511,3 +1511,14 @@ def test_peer_steer_does_not_step_aside_into_a_stopped_robot():
         t += DT
     assert closest >= PEER_ROBOT_M - 0.02
     assert xy['a'][0] > 2.0          # 반대쪽(로봇 없는 쪽)으로 돌아 지나간다
+
+
+def test_load_spec_replace_places_moves_an_included_place(tmp_path):
+    from amr_gazebo.guest_routes import load_spec
+    (tmp_path / 'base.yaml').write_text('places: {a: [0.0, 0.0], b: [1.0, 0.0]}\nguests: [{id: g1, start: a}]\n')
+    (tmp_path / 'top.yaml').write_text('include: [base.yaml]\nreplace_places: {a: [5.0, 5.0]}\nplaces: {c: [2.0, 0.0]}\n')
+    spec = load_spec(tmp_path / 'top.yaml')
+    assert spec['places'] == {'a': [5.0, 5.0], 'b': [1.0, 0.0], 'c': [2.0, 0.0]}
+    (tmp_path / 'bad.yaml').write_text('include: [base.yaml]\nreplace_places: {zz: [5.0, 5.0]}\n')
+    with pytest.raises(ValueError):
+        load_spec(tmp_path / 'bad.yaml')
