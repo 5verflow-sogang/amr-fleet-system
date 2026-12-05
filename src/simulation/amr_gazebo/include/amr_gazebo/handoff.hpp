@@ -181,10 +181,16 @@ inline Pose hand_of(const Pose & body)
 }
 
 // 든 그릇 자리: 손 뻗은 정도 r(0 = 가슴 앞, 1 = 팔 끝)
-inline Pose held_of(const Pose & body, double r)
+// 들고 있을 때 쟁반 가운데 자리 (몸 기준): 앞 fwd·높이 z·왼쪽 side(m), 쟁반 방향 = 몸 방향 + yaw.
+// 기본값은 지금 모습 그대로. 들기 동작(guest-mix carry, 12/5 쟁반들기_명세_v1)이 생기면 그 손 자리로 SDF <carry_hold>에서 바꾼다
+struct Hold { double fwd{kCarryFwd}, z{kCarryZ}, side{0.0}, yaw{0.0}; };
+
+// 든 그릇 자리: 손 뻗은 정도 r(0 = 든 자리, 1 = 팔 끝 kHandFwd·kHandZ, 쟁반 방향 = 몸 방향)
+inline Pose held_of(const Pose & body, double r, const Hold & h = Hold{})
 {
-  const double f = kCarryFwd + (kHandFwd - kCarryFwd) * r, z = kCarryZ + (kHandZ - kCarryZ) * r;
-  return {body.x + f * std::cos(body.yaw), body.y + f * std::sin(body.yaw), z, body.yaw};
+  const double f = h.fwd + (kHandFwd - h.fwd) * r, z = h.z + (kHandZ - h.z) * r, sd = h.side * (1.0 - r);
+  const double c = std::cos(body.yaw), sn = std::sin(body.yaw);
+  return {body.x + f * c - sd * sn, body.y + f * sn + sd * c, z, body.yaw + h.yaw * (1.0 - r)};
 }
 
 // 로봇 앞 d m 지점에서 가장 가까운 윗면 위 점 (카운터 직원 쪽·식탁 로봇 쪽 끝·선반)
@@ -200,7 +206,8 @@ inline Pose carry(const Pose & a, const Pose & b, double u, double lift = kLift)
 {
   u = std::clamp(u, 0.0, 1.0);
   const double s = u * u * (3 - 2 * u);
-  return {a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, a.z + (b.z - a.z) * s + lift * std::sin(M_PI * s), b.yaw};
+  const double e = std::atan2(std::sin(b.yaw - a.yaw), std::cos(b.yaw - a.yaw));   // 방향도 같이 돌린다 (한 번에 튀지 않게)
+  return {a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s, a.z + (b.z - a.z) * s + lift * std::sin(M_PI * s), a.yaw + e * s};
 }
 
 inline double wrap(double a) {return std::atan2(std::sin(a), std::cos(a));}
@@ -374,6 +381,8 @@ public:
   // 손님이 식탁에 막 내려놓은 음식 (한 번만 돌려준다) — 플러그인이 식탁 접시 자리(Tables)에 둔다
   std::optional<Pose> take_placed() {auto p = placed_; placed_.reset(); return p;}
   // 식탁 회수: 그 식탁에 놓인 접시 자리를 빈 그릇 출발 자리로 (플러그인이 단계 시작에 부른다)
+  void set_hold(const Hold & h) {hold_ = h;}
+  const Hold & hold() const {return hold_;}
   void use_table_src(const Pose & p) {if (active_ == Kind::kTableLoad) {src_ = p; have_src_ = true; table_src_ = true;}}
   // 회수하러 왔는데 손님이 손을 안 뻗고 로봇이 떠남: 식탁에서 빌려 온 접시를 (식탁, 자리) 그대로 돌려준다 (한 번만)
   std::optional<std::pair<std::string, Pose>> take_unused_table_src() {auto r = unused_src_; unused_src_.reset(); return r;}
@@ -440,9 +449,9 @@ private:
     if (t < pick0_) {return Item{true, src};}
     double r = 0.0;
     const Pose body = script_.at(t, &r);
-    if (t < pick0_ + kXferS) {return Item{true, carry(src, held_of(body, r), (t - pick0_) / kXferS, 0.04)};}
-    if (t < place0_) {return Item{true, held_of(body, r)};}
-    if (t < place0_ + kXferS) {return Item{true, carry(held_of(body, r), dst, (t - place0_) / kXferS, 0.04)};}
+    if (t < pick0_ + kXferS) {return Item{true, carry(src, held_of(body, r, hold_), (t - pick0_) / kXferS, 0.04)};}
+    if (t < place0_) {return Item{true, held_of(body, r, hold_)};}
+    if (t < place0_ + kXferS) {return Item{true, carry(held_of(body, r, hold_), dst, (t - place0_) / kXferS, 0.04)};}
     finish(t);
     return std::nullopt;
   }
@@ -476,11 +485,11 @@ private:
     if (t < s_ + kGUndip) {return Item{true, hand_of(b)};}
     if (t < s_ + kGDone) {
       const double r = 1.0 - std::clamp((t - s_ - kGUndip) / kReachOutS, 0.0, 1.0);
-      return Item{true, held_of(b, r)};
+      return Item{true, held_of(b, r, hold_)};
     }
     if (!seat_set_) {seat_set_ = seat_spot(b);}
     const Pose to = seat_set_ ? seat_dst_ : dst;
-    if (t < s_ + kGDone + kXferS) {return Item{true, carry(held_of(b, 0.0), to, (t - s_ - kGDone) / kXferS, 0.04)};}
+    if (t < s_ + kGDone + kXferS) {return Item{true, carry(held_of(b, 0.0, hold_), to, (t - s_ - kGDone) / kXferS, 0.04)};}
     finish(t);
     return std::nullopt;
   }
@@ -550,6 +559,7 @@ private:
   BodyLookup body_;
   Pose last_body_, seat_dst_;
   bool table_src_{false};
+  Hold hold_;
   std::optional<std::pair<std::string, Pose>> unused_src_;
   bool seat_set_{false};
   std::optional<Pose> placed_;

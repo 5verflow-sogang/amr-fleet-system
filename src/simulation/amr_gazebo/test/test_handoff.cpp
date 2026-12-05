@@ -520,3 +520,30 @@ TEST(Handoff, IdleTurnsAtHumanSpeed)
   }
   EXPECT_LE(kIdleTurnRate, 1.6);                                // 90°/s 이하
 }
+
+// 쟁반들기_명세_v1: 든 쟁반 자리·방향은 Hold로 바꾼다 (기본 = 예전 가슴 앞 0.30 m·1.02 m·몸 방향). 손 뻗으면(r 1) 늘 손 끝
+TEST(Handoff, HoldPoseConfigurable)
+{
+  const Pose b{1.0, 2.0, 0.0, M_PI / 2};
+  const Pose d = held_of(b, 0.0);
+  EXPECT_NEAR(d.x, 1.0, 1e-9); EXPECT_NEAR(d.y, 2.0 + kCarryFwd, 1e-9); EXPECT_NEAR(d.z, kCarryZ, 1e-9); EXPECT_NEAR(d.yaw, M_PI / 2, 1e-9);
+  const Hold h{0.32, 0.99, 0.1, M_PI / 2};                    // 앞 0.32·높이 0.99·왼쪽 0.1, 긴 변을 몸 좌우로
+  const Pose a = held_of(b, 0.0, h);
+  EXPECT_NEAR(a.x, 1.0 - 0.1, 1e-9); EXPECT_NEAR(a.y, 2.32, 1e-9); EXPECT_NEAR(a.z, 0.99, 1e-9);
+  EXPECT_NEAR(wrap(a.yaw - M_PI), 0.0, 1e-9);
+  const Pose f = held_of(b, 1.0, h);
+  EXPECT_NEAR(f.y, 2.0 + kHandFwd, 1e-9); EXPECT_NEAR(f.z, kHandZ, 1e-9); EXPECT_NEAR(f.x, 1.0, 1e-9); EXPECT_NEAR(f.yaw, M_PI / 2, 1e-9);
+  // 옮기는 동안 방향도 고르게 돈다 (예전엔 시작에 도착 방향으로 튐)
+  const Pose m = carry(Pose{0, 0, 1, 0.0}, Pose{1, 0, 1, M_PI / 2}, 0.5, 0.0);
+  EXPECT_NEAR(m.yaw, M_PI / 4, 1e-9);
+  // 로봇에 넣으면 대본 그릇 자리가 따른다
+  Robot r; r.set_hold(h);
+  r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS, &kStallOut);
+  bool seen = false;
+  for (double t = r.start(); t < r.done_at(); t += 0.05) {
+    const View v = r.update(t, kAtStall, guest(false));
+    const auto sp = r.staff_pose(t);
+    if (v.food.shown && sp && sp->second.z < 0.5 && std::abs(v.food.pose.z - 0.99) < 1e-6) {seen = true; break;}
+  }
+  EXPECT_TRUE(seen);
+}

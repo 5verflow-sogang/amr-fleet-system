@@ -110,6 +110,14 @@ public:
       }
     }
     reach_z_ = e->Get<double>("reach_z", reach_z_).first;
+    if (e->HasElement("carry_hold")) {                         // 든 쟁반 자리 "앞 높이 [왼쪽 [방향]]" (기본 = handoff.hpp Hold)
+      std::istringstream in(e->Get<std::string>("carry_hold"));
+      ho::Hold h; in >> h.fwd >> h.z;
+      if (!(in >> h.side)) {h.side = 0.0;}
+      if (!(in >> h.yaw)) {h.yaw = 0.0;}
+      for (auto & [rid, rob] : robots_) {(void)rid; rob.set_hold(h);}
+      ignmsg << "[FleetHandoff] carry_hold " << h.fwd << " " << h.z << " " << h.side << " " << h.yaw << "\n";
+    }
     guest_reach_z_ = e->Get<double>("guest_reach_z", guest_reach_z_).first;
     follow_robot_ = e->Get<std::string>("follow_robot", "").first;
     follow_model_ = e->Get<std::string>("follow_model", "realism_follow").first;
