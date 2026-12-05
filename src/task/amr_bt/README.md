@@ -20,7 +20,7 @@
 | Publish | `/fleet/task_status` | `amr_msgs/msg/TaskStatus` | 상태·단계가 바뀔 때 |
 | Publish | `/fleet/robot_states` | `amr_msgs/msg/RobotState` | `state_rate_hz`(2 Hz) |
 | Subscribe | `zone_client/state` | `std_msgs/msg/String` | 구역 상태 (#137). `waiting`·`blocked`·`backing`이면 이동을 멈춘다 |
-| Subscribe | `<prefix>/handoff_done` | `std_msgs/msg/String` | `handoff_confirm`일 때만. 사람이 싣기·내리기를 끝냄 (JSON `robot_id`·`task_id`·`phase`·`by`·`station`) |
+| Subscribe | `/fleet/handoff_done` | `std_msgs/msg/String` | `handoff_confirm`일 때만. 사람이 싣기·내리기를 끝냄 (JSON `robot_id`·`task_id`·`phase`·`by`·`station`) |
 | Subscribe | `kidnap_recovery/state` | `std_msgs/msg/String` | 위치 복구 상태 (#79). `tracking`이 아니면 이동을 멈춘다 |
 | Action client | `navigate_to_pose` | `nav2_msgs/action/NavigateToPose` | `MoveTo` (`use_nav2`). `map` 기준 pickup·dropoff 자세 |
 | Action client | `docking/dock` | `amr_msgs/action/Dock` | `Dock` (`use_docking`). 한 번 호출에 한 번 시도 |
@@ -131,7 +131,7 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 ### 사람과 주고받기 (`Dwell`, `handoff_confirm`)
 
 - 끄면(기본) 싣기·내리기는 `dwell_s`만 흘린다 (지금과 같다, 구독도 안 만든다)
-- 켜면 `loading`·`unloading`에서 시간 대신 사람 신호를 기다린다: `<prefix>/handoff_done`의 이 로봇·이 작업·이 단계. 받은 뒤 `handoff_leave_s`(2 s, 손을 뗄 시간) 있다 떠난다. 닿기 전에 온 신호는 닿은 때부터 센다
+- 켜면 `loading`·`unloading`에서 시간 대신 사람 신호를 기다린다: `/fleet/handoff_done`(중계 prefix와 상관없이 원본)의 이 로봇·이 작업·이 단계. 받은 뒤 `handoff_leave_s`(2 s, 손을 뗄 시간) 있다 떠난다. 닿기 전에 온 신호는 닿은 때부터 센다
 - `handoff_timeout_s`(60 s, 0 = 끔)를 넘기면 직원 호출을 한 번 알리고(`IN_PROGRESS` + `TASK_TIMEOUT` 진행 보고, 관제 예외 관리가 `staff_call`로 남김) **떠나지 않고** 계속 기다린다. 직원이 끝내면 직원이 같은 신호(`by: staff`)를 낸다
 - 싣기부터는 짐을 실은 것으로 보아 서버 취소를 거절하는 규칙(`carrying`)은 그대로다. 작업 전체 상한(`task_timeout_s`)은 기다림에도 걸린다
 - 실은 채 실패한 작업을 다시 받으면(#396) 픽업을 건너뛰고 내리기에서 기다린다. 이미 받은 신호는 600 s 남긴다

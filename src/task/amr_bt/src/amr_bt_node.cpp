@@ -387,8 +387,9 @@ public:
       });
 
     if (ctx_->handoff_confirm) {
+      // 사람 신호는 관제 서버를 거치지 않으므로 장애 주입기 중계(prefix)가 아니라 원본 토픽을 듣는다
       handoff_sub_ = create_subscription<std_msgs::msg::String>(
-        prefix + "/handoff_done", qos,
+        "/fleet/handoff_done", qos,
         [this](const std_msgs::msg::String & msg) {on_handoff(msg.data);});
     }
     RCLCPP_INFO(
