@@ -250,6 +250,11 @@ private:
       [this](TaskStatus::ConstSharedPtr m) {
         std::lock_guard<std::mutex> lk(mu_);
         auto & n = news_[m->robot_id];
+        if (n.status_task_id != m->task_id) {
+          n.in.prev_phase.clear();
+        } else if (n.in.phase != m->phase) {
+          n.in.prev_phase = n.in.phase;
+        }
         n.status_task_id = m->task_id;
         n.in.have_status = true;
         n.in.task_state = m->state;
@@ -315,6 +320,7 @@ private:
     if (n.status_task_id != n.in.current_task_id) {
       n.in.have_status = false;
       n.in.phase.clear();
+      n.in.prev_phase.clear();
     }
     auto it = tasks_.find(n.in.current_task_id);
     n.in.have_task = it != tasks_.end();

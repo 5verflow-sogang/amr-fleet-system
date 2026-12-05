@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """재생 월드에 붙일 손님 SDF 조각: 손님마다 보이지 않는 몸 모델 + 걷기·서기·앉기 actor.
 
-    python3 guest_replay_sdf.py <gt_poses.jsonl> > guests_actor.sdf.part     # 손님(crowd_·routine_) 전부
+    python3 guest_replay_sdf.py <gt_poses.jsonl> > guests_actor.sdf.part     # 손님(crowd_·routine_·party_) 전부
     python3 guest_replay_sdf.py --ids routine_01 crowd_03 > part
 
 재생 월드 복사본의 </world> 바로 앞에 넣고, 원래 손님 모델(dynamic_customer, 보이는 메시)은 빼거나 이름을 바꾼다
@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from amr_gazebo.guest_actor_sdf import replay_guest_elements  # noqa: E402
 
-CUSTOMER = ('crowd_', 'routine_')
+CUSTOMER = ('crowd_', 'routine_', 'party_')     # party_ = 시연 3 앉은 일행 (12/5 빠지던 것)
 
 
 def main():
