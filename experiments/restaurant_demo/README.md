@@ -49,6 +49,9 @@
 seed는 `meta.json`의 `scene_seed`(없으면 `seed`)다. 하네스 로컬 폴더(`results/demo_s11-on_<시각>_<nn>[_failN]/`)를 그대로 줘도 된다.
 장면 3 배터리 최저값(계획 A)은 #343이 dev에 들어온 뒤 더한다.
 
+결과: [results/remeasure2_1130](results/remeasure2_1130/README.md) (11/30, seed 101~120 켬·끔 20쌍, 커밋 `db6e899`).
+1-1 도착 중앙값 62.7 → 22.8 s(KPI 달성), 1-2 43.9 → 66.2 s(미달, 원인과 실행 번호는 그 README).
+
 ## 손님만 돌려 구역 인원 보기 (`guest_occupancy.py`)
 
 손님 장면을 고칠 때 Gazebo 스모크 전에, 손님 파일만 로봇 없이 돌려 혼잡 구역 인원·혼잡도와 1-1 켬 배정(1호·3호 비용)을 본다.
