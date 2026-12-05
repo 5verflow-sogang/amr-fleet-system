@@ -20,9 +20,9 @@ LOCALIZATION_KPI = {'stationary': 0.03, 'straight': 0.05, 'rotation': 0.08}
 # 원 명세서 응답 시간 KPI [ms]. "50회 이상" 측정이라 움직임을 찾은 명령이 그보다 적으면 판정을 비운다
 RESPONSE_KPI_MS = 200.0
 RESPONSE_MIN_N = 50
-# 판정할 응답 시간 지표 → 그 표본 수 지표
-RESPONSE_KPI = {'fleet.response_ms.mean': 'fleet.response_ms.n',
-                'fleet.response_recv_ms.mean': 'fleet.response_recv_ms.n'}
+# 판정할 응답 시간 지표 → 그 표본 수 지표. 시뮬레이션 시간으로 판정한다 (11/15 #274): 실제 시간 값은 RTF만큼 부풀어
+# (GCP 0.3~0.67) 같은 코드도 기계에 따라 판정이 바뀐다. 실제 시간 값(response_ms·response_recv_ms)은 참고로 계속 낸다
+RESPONSE_KPI = {'fleet.response_sim_ms.mean': 'fleet.response_sim_ms.n'}
 # 원 명세서 CPU 사용률 KPI [%]. 실행한 컨테이너가 쓸 수 있는 코어 기준 (기준 기기는 docker --cpus로 맞춘다)
 CPU_KPI_PCT = 80.0
 # 교착 판정 (4주차 10/13 결정): 구역 허가 장기 대기·이동 중 정체가 0건이어야 "5대 교착 없이 수행"
@@ -275,7 +275,7 @@ def fleet_metrics(run_dir: Path) -> dict[str, float]:
         # 수신 기준 (로봇이 받은 시각 → 첫 움직임). 원 명세 성능 요구사항 "명령 수신 ~ 로봇 반응"
         _put_dist(out, 'fleet.response_recv_ms', sorted(_floats(timed, 'latency_recv_ms')), 'mean', 'max', 'n')
         # 시뮬레이션 시간 기준 (발행 → 움직임). RTF < 1이면 실제 시간 값이 부푼다. 시간 KPI는 이 시계 (11/3 결정)
-        _put_dist(out, 'fleet.response_sim_ms', sorted(_floats(timed, 'latency_sim_ms')), 'mean', 'max')
+        _put_dist(out, 'fleet.response_sim_ms', sorted(_floats(timed, 'latency_sim_ms')), 'mean', 'max', 'n')
         if resp:
             # 움직임을 찾은 명령의 비율. 못 찾은 명령은 평균에서 조용히 빠지므로 같이 본다 (#171 리뷰 3)
             out['fleet.response_coverage'] = len(resp) / len(timed)
