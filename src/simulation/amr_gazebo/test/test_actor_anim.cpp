@@ -91,3 +91,17 @@ TEST(ActorAnim, SettleSkipsSitBandWhileDippingToReach)
   step(w, "walk", true, dt, 0.01, 1, 1.2, 0.2);
   EXPECT_EQ(w.anim, "walk");
 }
+
+TEST(ActorAnim, SeatedGuestIsDrawnOnTheNearestChair)
+{
+  // 12/5: 0.583 m 의자 손님 몸이 위판에 밀려 의자 뒤로 10 cm 흘러도 actor는 의자 자리에 그린다 (0.25 m 안의 의자만)
+  const std::vector<std::pair<double, double>> chairs{{-8.3, 2.0}, {-8.3, 1.4}, {-6.25, 2.0}};
+  double sx = 0, sy = 0;
+  ASSERT_TRUE(seat_of(-8.199, 2.0, chairs, 0.25, sx, sy));
+  EXPECT_DOUBLE_EQ(sx, -8.3);
+  EXPECT_DOUBLE_EQ(sy, 2.0);
+  EXPECT_FALSE(seat_of(-7.9, 2.0, chairs, 0.25, sx, sy));     // 의자 40 cm 밖: 몸 자리
+  double off = 0.0;
+  for (int i = 0; i < 100; ++i) {off = ease_to(off, -0.1, 0.01, 0.3);}   // 1 s
+  EXPECT_NEAR(off, -0.1, 0.005);
+}

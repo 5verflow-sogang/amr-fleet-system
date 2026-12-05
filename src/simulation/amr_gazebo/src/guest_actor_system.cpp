@@ -17,6 +17,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <ignition/gazebo/System.hh>
 #include <ignition/gazebo/components/Actor.hh>
@@ -50,6 +52,7 @@ public:
     transitionS_ = _sdf->Get<double>("transition_s", transitionS_).first;
     settleS_ = _sdf->Get<double>("settle_s", settleS_).first;
     roll_ = _sdf->Get<double>("roll", roll_).first;
+    seatSnapM_ = _sdf->Get<double>("seat_snap_m", seatSnapM_).first;
     // 손님마다 다른 위상 (서기·앉기 고리가 모두 같은 박자로 움직이지 않게)
     st_.t = static_cast<double>(std::hash<std::string>{}(target_) % 12000) / 1000.0;
     st_.anim = "idle";
@@ -76,6 +79,16 @@ public:
       if (firstSearchT_ < 0.0)
         firstSearchT_ = now;
       body_ = _ecm.EntityByComponents(ig::components::Model(), ig::components::Name(target_));
+      if (chairs_.empty()) {
+        // 의자 자리 (월드의 정적 모델 이름에 "_chair"가 있는 것. 앉은 손님을 그 자리에 그린다, actor_anim::seat_of)
+        _ecm.Each<ig::components::Model, ig::components::Name, ig::components::Pose>(
+          [&](const ig::Entity &, const ig::components::Model *, const ig::components::Name * n,
+              const ig::components::Pose * q) -> bool {
+            if (n->Data().find("_chair") != std::string::npos)
+              chairs_.emplace_back(q->Data().Pos().X(), q->Data().Pos().Y());
+            return true;
+          });
+      }
       if (body_ == ig::kNullEntity) {
         if (!warned_ && now - firstSearchT_ > 10.0) {
           ignwarn << "amr_guest_actor: 몸 모델 '" << target_ << "'을 10 s 넘게 못 찾음 (actor는 바닥 아래에 숨긴 채)\n";
@@ -125,10 +138,20 @@ public:
         std::chrono::duration<double>(st_.t)));
       _ecm.SetChanged(actor_, ig::components::AnimationTime::typeId, ig::ComponentState::PeriodicChange);
     }
+    // 앉아 있는 동안은 가까운 의자 자리에 그린다 (겉모습만, actor_anim::seat_of). 앉기·일어나기 사이 동작 동안 부드럽게 옮긴다
+    double gx = 0.0, gy = 0.0, sx = 0.0, sy = 0.0;
+    if ((st_.anim == "sit" || st_.anim == "sit_down") &&
+      actor_anim::seat_of(p.Pos().X(), p.Pos().Y(), chairs_, seatSnapM_, sx, sy))
+    {
+      gx = sx - p.Pos().X();
+      gy = sy - p.Pos().Y();
+    }
+    offX_ = actor_anim::ease_to(offX_, gx, dt, 0.3);
+    offY_ = actor_anim::ease_to(offY_, gy, dt, 0.3);
     auto trajComp = _ecm.Component<ig::components::TrajectoryPose>(actor_);
     if (trajComp) {
       *trajComp = ig::components::TrajectoryPose(
-        ignition::math::Pose3d(p.Pos().X(), p.Pos().Y(), 0.0, roll_, 0.0, p.Rot().Yaw()));
+        ignition::math::Pose3d(p.Pos().X() + offX_, p.Pos().Y() + offY_, 0.0, roll_, 0.0, p.Rot().Yaw()));
       _ecm.SetChanged(actor_, ig::components::TrajectoryPose::typeId, ig::ComponentState::PeriodicChange);
     }
   }
@@ -159,6 +182,10 @@ private:
   double transitionS_{1.2};
   double settleS_{0.2};      // 몸 높이로 정하는 동작(앉기·손 뻗기) 고르기 시간 (actor_anim::settle)
   double roll_{0.0};
+  std::vector<std::pair<double, double>> chairs_;
+  double seatSnapM_{0.25};   // 이 안의 의자에 앉은 것으로 본다 (몸 흐름 약 10 cm + 도착 여유)
+  double offX_{0.0};
+  double offY_{0.0};
 };
 }  // namespace amr_gazebo
 

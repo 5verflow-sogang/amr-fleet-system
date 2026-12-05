@@ -11,7 +11,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace amr_gazebo
 {
@@ -111,6 +114,33 @@ inline void step(State & s, const std::string & want_raw, bool moving, double dt
   } else {
     s.t += dt;
   }
+}
+
+// 앉은 손님을 그릴 의자 자리. 몸(구 반지름 0.25 m)은 식탁 가운데에서 0.583 m인 의자(x -7.275 통로 옆, 11/6 로봇용으로
+// 0.12 m 당김)에서 식탁 위판에 밀려 의자 자리까지 못 들어가고 앉은 채 뒤로 약 10 cm 흐른다 → actor가 몸을 따라가면 엉덩이가
+// 등받이를 뚫는다 (12/5). 앉아 있는 동안은 max_d 안 가장 가까운 의자(월드 *_chair_* 모델) 자리에 그린다. 겉모습만 — 몸·충돌·
+// 라이다는 그대로. 의자가 없으면 false (몸 자리에 그린다)
+inline bool seat_of(double x, double y, const std::vector<std::pair<double, double>> & chairs, double max_d,
+                    double & sx, double & sy)
+{
+  double best = max_d;
+  bool found = false;
+  for (const auto & c : chairs) {
+    const double d = std::hypot(c.first - x, c.second - y);
+    if (d < best) {
+      best = d;
+      sx = c.first;
+      sy = c.second;
+      found = true;
+    }
+  }
+  return found;
+}
+
+// 그리는 자리 어긋남을 tau [s]로 부드럽게 (앉을 때 의자로, 일어날 때 몸으로 미끄러지듯 옮긴다)
+inline double ease_to(double cur, double goal, double dt, double tau)
+{
+  return cur + (goal - cur) * std::min(1.0, dt / tau);
 }
 
 }  // namespace actor_anim
