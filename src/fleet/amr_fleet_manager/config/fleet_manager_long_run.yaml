@@ -1,0 +1,7 @@
+# 길게 도는 운용(연속 4시간 restaurant_soak)용 Fleet 서버 덮어쓰기. fleet_manager.yaml 위에 얹는다
+# (system.launch.py fleet_params_file:=fleet_manager_long_run.yaml, 다른 덮어쓰기와 쉼표로 같이 쓸 수 있다).
+fleet_manager:
+  ros__parameters:
+    # 끝난 작업은 10분만 작업표에 싣는다. 모두 실으면 4시간 뒤 작업표가 621건, 건당 124 KB였다 (12/4 restaurant_soak).
+    # 10분: 로봇이 끊겼다 돌아오는 시간(연구 1 최장 60 s)보다 넉넉하게 (dispatcher.table_tasks)
+    task_table_finished_keep_s: 600.0

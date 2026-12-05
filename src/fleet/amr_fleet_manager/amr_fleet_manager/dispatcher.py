@@ -476,6 +476,8 @@ class Dispatcher:
         self._lost_sessions: dict[str, tuple[str, str, str]] = {}
         # 로봇이 "작업 없음"을 보고하기 시작한 시각 (서버 장부에는 그 로봇이 맡은 작업이 있을 때만). orphan_timeout_s에 쓴다
         self._orphan_since: dict[str, float] = {}
+        # 끝난 작업을 작업표에서 처음 본 시각 (table_tasks)
+        self._finished_seen: dict[str, float] = {}
         # 기회 충전 취소 뒤 다시 기회 충전에 들어가지 않는 시각 (로봇별)
         self._cooldown_until: dict[str, float] = {}
         # 마지막 일반 업무가 끝난 시각 (처음 본 로봇은 처음 본 시각). min_idle_s에 쓴다
@@ -1884,6 +1886,25 @@ class Dispatcher:
         task = self.tasks.get(task_id)
         return (task is not None and not task.for_robot and task.loaded and task.departed
                 and task.retry_robot == robot_id and task.info.pickup_xy is not None)
+
+    def table_tasks(self, now: float, finished_keep_s: float = 0.0) -> list[TaskEntry]:
+        """작업표(FleetTaskTable)에 실을 작업. finished_keep_s > 0이면 끝난 작업은 끝난 것을 처음 본 뒤 그 시간만 싣는다.
+
+        끝난 작업을 계속 실으면 작업표가 실행 길이만큼 커진다 (12/4 restaurant_soak 4시간: 작업 621건, 건당 124 KB를
+        1 s마다 로봇 5대에게). 바로 빼지 않는 까닭: 끊겼던 로봇은 작업표에 없는 방송 작업을 분산 모드에서 경매한다
+        (amr_fleet_decentralized _on_task_table). 끊긴 동안 끝난 작업이 표에서 사라지면 그 작업을 다시 하게 되므로,
+        끊김보다 넉넉히 길게 둔다. 0이면 예전처럼 모두 싣는다 (기본, 연구 1 조건 그대로). now는 늘어나기만 하면 된다.
+        """
+        if finished_keep_s <= 0:
+            return list(self.tasks.values())
+        out = []
+        for task_id, t in self.tasks.items():
+            if t.state not in FINISHED:
+                self._finished_seen.pop(task_id, None)      # 되돌려 다시 맡긴 작업
+                out.append(t)
+            elif now - self._finished_seen.setdefault(task_id, now) < finished_keep_s:
+                out.append(t)
+        return out
 
     def pending_ids(self) -> set[int]:
         """Ack를 기다리는 assignment_id."""
