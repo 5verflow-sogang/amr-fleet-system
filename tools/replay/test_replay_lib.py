@@ -137,7 +137,7 @@ def test_face_seated_only_when_sitting_at_the_seat():
 
 
 def test_demo3_party_guests_face_their_table():
-    """시연 3 일행(party_*) 모두: 앉은 방향 시선이 의자에서 1 m 안에 자기 테이블 상판을 지나고, 테이블 가운데와 ±40° 안.
+    """시연 3 일행(party_*, 주문 테이블 12 + 오른쪽 벤치 4) 모두: 앉은 방향 시선이 의자에서 1 m 안에 자기 테이블 상판을 지나고, 테이블 가운데와 ±40° 안.
     (가운데 ±30°는 4인석 구석 의자가 의자 점에서 재면 최대 38° — 사람은 가운데가 아니라 바로 앞 모서리를 보고 앉는다)"""
     import re
     yaml = pytest.importorskip('yaml')
@@ -145,7 +145,7 @@ def test_demo3_party_guests_face_their_table():
     world = open(os.path.join(GZ, 'worlds', 'restaurant.sdf')).read()
     fix = seat_yaws(routines)
     party = [g['id'] for g in routines['guests'] if g['id'].startswith('party_')]
-    assert len(party) == 12 and set(party) <= set(fix)
+    assert len(party) == 16 and set(party) <= set(fix)
     for g in party:
         yaw, (sx, sy) = fix[g]
         tid = g.split('_')[1]

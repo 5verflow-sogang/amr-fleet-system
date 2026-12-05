@@ -88,3 +88,31 @@ def test_demo3_walkers_do_not_sit_at_delivered_tables():
                                 bad.append((g['id'], 'first wait', t, first['wait_s'][0], ordered[t]))
     assert bad == []
     assert {'t04', 't14', 't03', 't09'} <= owners         # 기본 손님 테이블에도 받을 주인은 남아 있다
+
+
+def test_demo3_right_bench_guests_sit_clear_of_backrest_and_robot_stops():
+    # 홀 동쪽 1/4(6인석 벤치 L01~L04)에 판 내내 앉은 손님이 있다 (12/5 손님엉킴: 8분 내내 비어 있던 흠).
+    # 걷지 않는다(경로 = 의자 한 점, 앉은 채 시작). 앉는 점은 로봇 정차 자리에서 0.6 m 넘게, 몸 구(0.25 m)가 벤치 등받이 안쪽 면에
+    # 안 닿게 (등받이: 벤치 모델 원점에서 등 쪽 0.219 m, 두께 0.08 m — restaurant.sdf L0N_bench_w/e)
+    stations_file = _repo_file('src/fleet/amr_fleet_manager/config/stations_restaurant.yaml')
+    world = _repo_file('src/simulation/amr_gazebo/worlds/restaurant.sdf')
+    if stations_file is None or world is None:
+        pytest.skip('원본 트리가 아니다')
+    import re
+    stops = [s[:2] for s in handoff_story.load_stations(str(stations_file)).values()]
+    benches = {}
+    for m in re.finditer(r'<model name="(L0\d)_bench_([we])"><static>true</static><pose>([^<]+)</pose>',
+                         world.read_text(encoding='utf-8')):
+        x, y = (float(v) for v in m.group(3).split()[:2])
+        face = x + (-0.219 + 0.04 if m.group(2) == 'w' else 0.219 - 0.04)     # 등받이 안쪽 면 x
+        benches[(m.group(1), m.group(2))] = (face, y)
+    assert len(benches) == 8
+    bench = [g for g in _demo3_guests() if 5.0 <= g['spawn']['x'] <= 10.5 and -2.5 <= g['spawn']['y'] <= 3.0]
+    assert 2 <= len(bench) <= 4
+    for g in bench:
+        p = (g['spawn']['x'], g['spawn']['y'])
+        assert all(st.get('seated') and st['path'] == [list(p)] for st in g['steps']), g['id']
+        assert min(math.dist(p, s) for s in stops) >= 0.6, g['id']
+        face, by = min(benches.values(), key=lambda b: math.hypot(b[0] - p[0], b[1] - p[1]))
+        assert abs(p[1] - by) <= 0.936 - 0.25, g['id']                   # 벤치 길이(1.872 m) 안
+        assert abs(p[0] - face) >= 0.25, g['id']                         # 등받이에 몸이 안 닿는다

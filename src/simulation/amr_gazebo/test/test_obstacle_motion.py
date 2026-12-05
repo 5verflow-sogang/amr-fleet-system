@@ -335,10 +335,10 @@ def test_customer_yields_to_serving_robot_size():
 
 
 # 식당 손님 파일 → 손님 수: 기본은 일과 손님 10명, 혼잡도 시연 1-1·1-2는 몰림 손님 10명을 더한 20명, 시연 각본(_demo)은
-# peak와 같은 20명, 시연 3(_demo3)은 기본 10명 + 주문한 테이블 일행 12명. 모두 일과(routine)가 있다
+# peak와 같은 20명, 시연 3(_demo3)은 기본 10명 + 주문한 테이블 일행 12명 + 오른쪽 벤치 손님 4명. 모두 일과(routine)가 있다
 RESTAURANT_GUESTS = {'dynamic_obstacles_restaurant_routine.yaml': 10, 'dynamic_obstacles_restaurant_routine_peak.yaml': 20,
                      'dynamic_obstacles_restaurant_routine_demo.yaml': 20,
-                     'dynamic_obstacles_restaurant_routine_demo3.yaml': 22}
+                     'dynamic_obstacles_restaurant_routine_demo3.yaml': 26}
 
 
 def _restaurant_guests(name):
