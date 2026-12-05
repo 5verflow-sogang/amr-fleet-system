@@ -1322,3 +1322,81 @@ def test_demo3_guests_keep_off_robot_stops_and_start_seated():
                     near = min(_seg_point_dist(prev, p, s) for s in stops)
                     assert near >= 0.6 - 1e-9, (g['id'], st['name'], prev, p, round(near, 2))
                 prev = p
+
+
+# ---------------------------------------------------------------- peer_steer: 손님끼리 비켜 지나가기 (12/5, 시연 판 스위치)
+def _walker(oid, start, goal, speed=0.6, wait=30.0):
+    """start에서 goal로 한 번 걸어가 오래 머무는 routine 손님."""
+    return {'id': oid, 'type': 'customer', 'pattern': 'routine', 'speed_range_mps': [speed, speed],
+            'spawn': {'x': start[0], 'y': start[1]},
+            'steps': [{'name': 'here', 'path': [list(start)], 'wait_s': [0.0, 0.0], 'evade_dirs': []},
+                      {'name': 'there', 'path': [list(goal)], 'wait_s': [wait, wait], 'evade_dirs': []},
+                      {'name': 'here', 'path': [list(start)], 'wait_s': [wait, wait], 'evade_dirs': []}],
+            'loop_from': 1}
+
+
+def _crowd(specs, seconds, steer=True, side_clear=None):
+    """손님 여럿을 노드처럼 한 주기에 같이 진행한다 (다른 손님 위치 = peers). 시각별 위치 목록을 돌려준다."""
+    ms = {s['id']: ObstacleMotion(s, random.Random(0), keep_away_m=1.2, side_clear=side_clear, peer_steer=steer)
+          for s in specs}
+    xy = {s['id']: (s['spawn']['x'], s['spawn']['y']) for s in specs}
+    log, t = [], 0.0
+    for _ in range(int(seconds / DT)):
+        v = {o: m.step(xy[o], {}, t, [p for q, p in xy.items() if q != o]) for o, m in ms.items()}
+        xy = {o: (xy[o][0] + v[o][0] * DT, xy[o][1] + v[o][1] * DT) for o in xy}
+        log.append((t, dict(xy)))
+        t += DT
+    return log, ms
+
+
+def _min_gap(log, a, b):
+    return min(math.dist(p[a], p[b]) for _, p in log)
+
+
+def test_peer_steer_head_on_pass_keeps_right_without_touching_or_turning_back():
+    # 넓은 곳에서 마주 오는 두 손님: 서로 오른쪽으로 미리 틀어 몸이 닿지 않게(중심 0.5 m 넘게) 엇갈리고, 둘 다 목표에 닿는다.
+    # 예전 규칙(서서 기다리다 돌아서기)과 달리 목표 반대쪽으로 0.2 m 넘게 되걸어가지 않는다
+    log, ms = _crowd([_walker('a', (0.0, 0.0), (6.0, 0.0)), _walker('b', (6.0, 0.0), (0.0, 0.0))], 16.0)
+    assert _min_gap(log, 'a', 'b') >= 0.5
+    end = log[-1][1]
+    assert math.dist(end['a'], (6.0, 0.0)) < 0.2 and math.dist(end['b'], (0.0, 0.0)) < 0.2
+    # 엇갈리는 순간 a(+x로 감)는 b보다 남쪽(오른쪽), b(-x로 감)는 북쪽(자기 오른쪽)
+    t, p = min(log, key=lambda e: abs(e[1]['a'][0] - e[1]['b'][0]))
+    assert p['a'][1] < p['b'][1]
+    for o, sign in (('a', 1), ('b', -1)):
+        xs = [sign * e[1][o][0] for e in log]
+        assert all(xs[i + 1] >= xs[i] - 0.2 * DT * 10 for i in range(len(xs) - 1)), o     # 되걸어가지 않는다
+    assert ms['a'].peer_turn_backs == ms['b'].peer_turn_backs == 0
+
+
+def test_peer_steer_crossing_paths_do_not_touch():
+    # 교차로: 동쪽으로 가는 손님과 북쪽으로 가는 손님이 같은 때 교차점에 온다 → 한쪽이 늦추거나 틀어 닿지 않는다
+    log, _ = _crowd([_walker('a', (-3.0, 0.0), (3.0, 0.0)), _walker('b', (0.0, -3.0), (0.0, 3.0))], 16.0)
+    assert _min_gap(log, 'a', 'b') >= 0.5
+    end = log[-1][1]
+    assert math.dist(end['a'], (3.0, 0.0)) < 0.2 and math.dist(end['b'], (0.0, 3.0)) < 0.2
+
+
+def test_peer_steer_queues_behind_a_guest_at_the_same_spot():
+    # 반납대처럼 같은 자리로 가는데 먼저 온 손님이 그 자리에 서 있으면 뒤에 서서 기다린다 (그 자리로 걸어 들어가지 않는다)
+    first = _walker('first', (2.0, 0.0), (2.0, 0.0), wait=60.0)
+    log, ms = _crowd([first, _walker('late', (-1.0, 0.0), (2.0, 0.0))], 10.0)
+    assert _min_gap(log, 'first', 'late') >= 0.5
+    assert math.dist(log[-1][1]['late'], (2.0, 0.0)) < 1.0 and ms['late'].peer_waiting
+
+
+def test_peer_steer_follows_a_slower_guest_in_a_narrow_corridor():
+    # 폭 0.9 m 통로(지도: |y| < 0.45만 빔)에서 앞의 느린 손님: 옆으로 못 비키니 뒤에서 간격을 두고 따라간다
+    def side_clear(p, q):
+        return abs(q[1]) < 0.45 - 0.25
+    log, _ = _crowd([_walker('slow', (1.0, 0.0), (8.0, 0.0), speed=0.3), _walker('fast', (0.0, 0.0), (8.0, 0.0))],
+                    8.0, side_clear=side_clear)
+    assert _min_gap(log, 'slow', 'fast') >= 0.5
+    assert log[-1][1]['fast'][0] < log[-1][1]['slow'][0]           # 앞지르지 않았다
+
+
+def test_peer_steer_off_keeps_the_old_wait_and_turn_back_rule():
+    # 스위치를 끄면 예전 그대로: 앞에 선 손님 앞에서 서서 기다리다 돌아선다 (기본 판 diff 0)
+    log, ms = _crowd([_walker('stand', (2.0, 0.0), (2.0, 0.0), wait=60.0),
+                      _walker('walk', (0.0, 0.0), (4.0, 0.0))], 6.0, steer=False)
+    assert ms['walk'].peer_turn_backs >= 1
