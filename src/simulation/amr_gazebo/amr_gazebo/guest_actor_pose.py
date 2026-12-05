@@ -203,7 +203,6 @@ TABLE_EDGE_X = 0.125
 TABLE_TOP_Z = (0.697, 0.727)
 THIGH_TILT_MAX = np.radians(18.0)    # 무릎을 엉덩이보다 이만큼까지 내려 발을 바닥에 댄다 (넘으면 발이 뜬 채 — 어린이)
 ARM_RAISE_MAX = np.radians(60.0)
-ARM_LOWER_MAX = np.radians(20.0)
 _FIT: Dict[str, tuple] = {}
 
 
@@ -219,14 +218,14 @@ def seat_thigh_bottom(s: Skel, loc) -> float:
     return float(v[m, 2].min())
 
 
-def _sit_raw(s: Skel, f: float, t: float, period: float, tilt: float, arm: float):
+def _sit_raw(s: Skel, f: float, t: float, period: float, tilt: float, arm=(0.0, 0.0)):
     loc = stand(s)
     for side in ('L', 'R'):
         # 허벅지 앞으로(-88°) + 무릎 내리기(tilt). 정강이는 허벅지를 따라 tilt만큼 뒤로 기운다 (발이 무릎 밑 조금 뒤)
         loc = world_rot(s, loc, f'UpperLeg_{side}', [0, 1, 0], (np.radians(-88) + tilt) * f)
         loc = world_rot(s, loc, f'LowerLeg_{side}', [0, 1, 0], np.radians(88) * f)
-        loc = world_rot(s, loc, f'UpperArm_{side}', [0, 1, 0], (np.radians(-35) - arm) * f)
-        loc = world_rot(s, loc, f'LowerArm_{side}', [0, 1, 0], np.radians(-55) * f)
+        loc = world_rot(s, loc, f'UpperArm_{side}', [0, 1, 0], (np.radians(-35) - arm[0]) * f)
+        loc = world_rot(s, loc, f'LowerArm_{side}', [0, 1, 0], (np.radians(-55) + arm[1]) * f)
     b = np.sin(2 * np.pi * t / (period / 4))
     e = np.sin(2 * np.pi * t / (period / 3))
     h = np.sin(2 * np.pi * t / (period / 2))
@@ -241,15 +240,14 @@ def seat_fit(s: Skel) -> tuple:
     ① 허벅지 밑이 의자 앉는 면(SEAT_TOP_Z)에 닿게 하고 발은 바닥에 댄다: 다리가 길면 무릎을 내려(tilt) 맞추고,
        THIGH_TILT_MAX로도 안 닿으면(어린이) 무릎은 그대로 두고 발이 뜬다. 12/5 전에는 발을 바닥에 맞춰 남자 허벅지가
        의자 면 6.5 cm 아래로, 여자 8.7 cm 아래로 꺼져 있었다.
-    ② 팔(위팔·아래팔·손)이 식탁 위판(가장자리 TABLE_EDGE_X부터, 두께 TABLE_TOP_Z ± 1~2 cm)을 뚫지 않게 위팔 각도를
-       가장 작게 바꾼다 — 팔꿈치를 식탁 위로 들거나(어른) 손을 무릎 쪽으로 내린다(어깨가 낮은 어린이).
-       먹는 손 움직임 한 바퀴 전체에서 본다."""
+    ② 팔(위팔·아래팔·손)이 식탁 위판(가장자리 TABLE_EDGE_X부터, 두께 TABLE_TOP_Z ± 1~2 cm)을 뚫지 않고 손이 어깨보다
+       높지 않게, 위팔·아래팔 각도를 가장 작게 바꾼다 (먹는 손 움직임 한 바퀴 전체에서 본다). arm = (위팔 듦, 아래팔 폄) [rad]."""
     key = s.path
     if key in _FIT:
         return _FIT[key]
 
     def gap(tilt):
-        return SEAT_TOP_Z - seat_thigh_bottom(s, _sit_raw(s, 1.0, 0.0, 12.0, tilt, 0.0))
+        return SEAT_TOP_Z - seat_thigh_bottom(s, _sit_raw(s, 1.0, 0.0, 12.0, tilt))
 
     if gap(THIGH_TILT_MAX) > 0.0:
         tilt = 0.0                              # 다리가 짧다 (어린이): 무릎 그대로, 발이 뜬다
@@ -262,18 +260,36 @@ def seat_fit(s: Skel) -> tuple:
     lift = max(0.0, gap(tilt))
     arm_m = _mask(s, 'UpperArm', 'LowerArm', 'Hand', 'Fingers', 'Thumb')
 
-    def arm_hits(arm):
+    def arm_hand(arm):
+        """위판을 뚫으면 None, 아니면 13 순간 중 (손 높이 − 어깨 높이)의 가장 큰 값 [m]."""
+        hz = -9.0
         for t in np.linspace(0.0, 12.0, 13):
-            v = s.skin(_sit_raw(s, 1.0, t, 12.0, tilt, arm))[arm_m]
+            loc = _sit_raw(s, 1.0, t, 12.0, tilt, arm)
+            v = s.skin(loc)[arm_m]
             z = v[:, 2] + lift
             if ((v[:, 0] > TABLE_EDGE_X - 0.01) & (z > TABLE_TOP_Z[0] - 0.01) & (z < TABLE_TOP_Z[1] + 0.02)).any():
-                return True
-        return False
+                return None
+            w = s.world(loc)
+            hz = max(hz, *(w[f'Hand_{k}'][2, 3] - w[f'UpperArm_{k}'][2, 3] for k in ('L', 'R')))
+        return hz
 
-    # 가장 작게 바꾸는 팔 각도: 0, -2°, +2°, -4°, … (- = 손을 무릎 쪽으로 내림, + = 팔꿈치를 식탁 위로 듦)
-    steps = sorted({k for k in range(-int(np.degrees(ARM_LOWER_MAX)), int(np.degrees(ARM_RAISE_MAX)) + 1, 2)},
-                   key=lambda k: (abs(k), k))
-    arm = next((np.radians(k) for k in steps if not arm_hits(np.radians(k))), ARM_RAISE_MAX)
+    # 가장 작게 바꾸는 (위팔 듦, 아래팔 폄) [°]: 위팔 - = 내림 / + = 팔꿈치를 식탁 쪽으로 듦, 아래팔 + = 덜 굽힘(식탁 위에 눕힘).
+    # 손이 어깨보다 2 cm 넘게 높으면 손을 든 것처럼 보인다 (어린이 팔 50° 들기, 12/5). 그런 값이 없으면 (등 굽은 지팡이 할머니:
+    # 어깨가 낮아 숨 쉬는 동안 손이 어깨를 살짝 넘는다) 위판을 안 뚫는 값 중 손이 가장 낮은 것.
+    cands = sorted(((ua, fa) for ua in range(-20, 62, 4) for fa in range(-20, 61, 5)), key=lambda c: (abs(c[0]) + abs(c[1]), c))
+    arm, best = None, None
+    for c in cands:
+        a = tuple(np.radians(c))
+        hz = arm_hand(a)
+        if hz is None:
+            continue
+        if hz <= 0.02:
+            arm = a
+            break
+        if best is None or hz < best[0]:
+            best = (hz, a)
+    if arm is None:
+        arm = best[1] if best else (ARM_RAISE_MAX, 0.0)
     _FIT[key] = (tilt, lift, arm)
     return _FIT[key]
 
