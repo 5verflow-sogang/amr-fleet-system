@@ -55,12 +55,33 @@ struct State
   std::string anim{"idle"};
   double t{0.0};      // 애니메이션 시각
   double left{0.0};   // 사이 동작 남은 시간
+  std::string stable;   // 고르기를 거친 want (settle_s > 0일 때)
+  std::string pending;
+  double pending_t{0.0};
 };
 
-// 한 스텝. dist = 이번 스텝 몸 이동 거리 (걷기 박자), walk_gain = 1 / walk_anim_speed × cadence_gain
-inline void step(State & s, const std::string & want, bool moving, double dt, double dist, double walk_gain,
-                 double transition_s)
+inline bool z_driven(const std::string & a) {return a == "sit" || a == "reach";}
+
+// 몸 높이로 정하는 동작(sit·reach)은 settle_s 동안 같은 값이어야 바꾼다: 서 있는 몸(z 0)을 손 뻗기(-0.07)로 내리는 동안
+// 앉기 띠(-0.015 ~ -0.05)를 잠깐 지나가며 sit_down(1.2 s)이 시작되지 않게 (12/5). 걷기 ↔ 서기는 바로.
+inline std::string settle(State & s, const std::string & want, double dt, double settle_s)
 {
+  if (settle_s <= 0.0) {return want;}
+  if (s.stable.empty()) {s.stable = want;}
+  if (want == s.stable || !(z_driven(want) || z_driven(s.stable))) {
+    s.stable = want; s.pending.clear(); s.pending_t = 0.0;
+    return want;
+  }
+  if (want == s.pending) {s.pending_t += dt;} else {s.pending = want; s.pending_t = dt;}
+  if (s.pending_t >= settle_s) {s.stable = want; s.pending.clear(); s.pending_t = 0.0;}
+  return s.stable;
+}
+
+// 한 스텝. dist = 이번 스텝 몸 이동 거리 (걷기 박자), walk_gain = 1 / walk_anim_speed × cadence_gain
+inline void step(State & s, const std::string & want_raw, bool moving, double dt, double dist, double walk_gain,
+                 double transition_s, double settle_s = 0.0)
+{
+  const std::string want = settle(s, want_raw, dt, settle_s);
   auto set = [&](const std::string & a) {
       if (is_transition(a)) {s.t = 0.0; s.left = transition_s;}
       s.anim = a;     // 고리 동작은 시각을 이어서 (서기↔걷기 박자가 튀지 않게)
