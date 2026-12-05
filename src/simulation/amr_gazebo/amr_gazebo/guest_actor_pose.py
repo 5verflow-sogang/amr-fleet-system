@@ -194,15 +194,38 @@ def idle(s: Skel, t: float, period: float = 12.0):
     return ground(s, loc)
 
 
-def sit(s: Skel, f: float = 1.0, t: float = 0.0, period: float = 12.0):
-    """앉기. f 0 = 서 있음 ~ 1 = 앉음 (앉는·일어서는 동작은 f를 바꾼다). t: 앉아 있는 동안의 움직임
-    (숨 period/4, 먹기 — 오른 팔뚝 위아래 period/3, 고개 period/2. 모두 period를 나눠 고리가 이어진다)."""
+# 식당 의자·식탁 (worlds/restaurant.sdf, 의자 원점 = 앉은 손님 골반 = 원점, 손님은 +x 식탁 쪽):
+#   의자 앉는 면 충돌 상자 위 0.435 m, 앞 끝 +0.18 m / 식탁 위판 0.697~0.727 m, 가까운 가장자리 +0.125 m — 4인석 의자 64개 중
+#   12개는 식탁 가운데에서 0.5 m(나머지 0.62 m)라 가까운 쪽에 맞춘다 (0.5 − 0.75/2)
+SEAT_TOP_Z = 0.435
+SEAT_FRONT_X = 0.18
+TABLE_EDGE_X = 0.125
+TABLE_TOP_Z = (0.697, 0.727)
+THIGH_TILT_MAX = np.radians(18.0)    # 무릎을 엉덩이보다 이만큼까지 내려 발을 바닥에 댄다 (넘으면 발이 뜬 채 — 어린이)
+ARM_RAISE_MAX = np.radians(60.0)
+_FIT: Dict[str, tuple] = {}
+
+
+def _mask(s: Skel, *prefix) -> np.ndarray:
+    names = np.array(s.joint_names)[s.W.argmax(1)]
+    return np.array([n.startswith(prefix) for n in names])
+
+
+def seat_thigh_bottom(s: Skel, loc) -> float:
+    """의자 앉는 면 위(앞 끝 안쪽)에 있는 허벅지 정점 가운데 가장 낮은 z — 앉는 면에 닿는 높이."""
+    v = s.skin(loc)
+    m = _mask(s, 'UpperLeg') & (v[:, 0] < SEAT_FRONT_X - 0.02)
+    return float(v[m, 2].min())
+
+
+def _sit_raw(s: Skel, f: float, t: float, period: float, tilt: float, arm=(0.0, 0.0)):
     loc = stand(s)
     for side in ('L', 'R'):
-        loc = world_rot(s, loc, f'UpperLeg_{side}', [0, 1, 0], np.radians(-88) * f)
+        # 허벅지 앞으로(-88°) + 무릎 내리기(tilt). 정강이는 허벅지를 따라 tilt만큼 뒤로 기운다 (발이 무릎 밑 조금 뒤)
+        loc = world_rot(s, loc, f'UpperLeg_{side}', [0, 1, 0], (np.radians(-88) + tilt) * f)
         loc = world_rot(s, loc, f'LowerLeg_{side}', [0, 1, 0], np.radians(88) * f)
-        loc = world_rot(s, loc, f'UpperArm_{side}', [0, 1, 0], np.radians(-35) * f)
-        loc = world_rot(s, loc, f'LowerArm_{side}', [0, 1, 0], np.radians(-55) * f)
+        loc = world_rot(s, loc, f'UpperArm_{side}', [0, 1, 0], (np.radians(-35) - arm[0]) * f)
+        loc = world_rot(s, loc, f'LowerArm_{side}', [0, 1, 0], (np.radians(-55) + arm[1]) * f)
     b = np.sin(2 * np.pi * t / (period / 4))
     e = np.sin(2 * np.pi * t / (period / 3))
     h = np.sin(2 * np.pi * t / (period / 2))
@@ -211,6 +234,75 @@ def sit(s: Skel, f: float = 1.0, t: float = 0.0, period: float = 12.0):
     loc = world_rot(s, loc, 'Head', [0, 0, 1], np.radians(15) * h * f)
     return ground(s, loc)
 
+
+def seat_fit(s: Skel) -> tuple:
+    """몸마다 의자에 맞춘 값 (무릎 내림 tilt [rad], 골반 올림 lift [m], 팔 올림 arm [rad]).
+    ① 허벅지 밑이 의자 앉는 면(SEAT_TOP_Z)에 닿게 하고 발은 바닥에 댄다: 다리가 길면 무릎을 내려(tilt) 맞추고,
+       THIGH_TILT_MAX로도 안 닿으면(어린이) 무릎은 그대로 두고 발이 뜬다. 12/5 전에는 발을 바닥에 맞춰 남자 허벅지가
+       의자 면 6.5 cm 아래로, 여자 8.7 cm 아래로 꺼져 있었다.
+    ② 팔(위팔·아래팔·손)이 식탁 위판(가장자리 TABLE_EDGE_X부터, 두께 TABLE_TOP_Z ± 1~2 cm)을 뚫지 않고 손이 어깨보다
+       높지 않게, 위팔·아래팔 각도를 가장 작게 바꾼다 (먹는 손 움직임 한 바퀴 전체에서 본다). arm = (위팔 듦, 아래팔 폄) [rad]."""
+    key = s.path
+    if key in _FIT:
+        return _FIT[key]
+
+    def gap(tilt):
+        return SEAT_TOP_Z - seat_thigh_bottom(s, _sit_raw(s, 1.0, 0.0, 12.0, tilt))
+
+    if gap(THIGH_TILT_MAX) > 0.0:
+        tilt = 0.0                              # 다리가 짧다 (어린이): 무릎 그대로, 발이 뜬다
+    else:
+        lo, hi = 0.0, THIGH_TILT_MAX
+        for _ in range(20):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if gap(mid) > 0 else (lo, mid)
+        tilt = hi
+    lift = max(0.0, gap(tilt))
+    arm_m = _mask(s, 'UpperArm', 'LowerArm', 'Hand', 'Fingers', 'Thumb')
+
+    def arm_hand(arm):
+        """위판을 뚫으면 None, 아니면 13 순간 중 (손 높이 − 어깨 높이)의 가장 큰 값 [m]."""
+        hz = -9.0
+        for t in np.linspace(0.0, 12.0, 13):
+            loc = _sit_raw(s, 1.0, t, 12.0, tilt, arm)
+            v = s.skin(loc)[arm_m]
+            z = v[:, 2] + lift
+            if ((v[:, 0] > TABLE_EDGE_X - 0.01) & (z > TABLE_TOP_Z[0] - 0.01) & (z < TABLE_TOP_Z[1] + 0.02)).any():
+                return None
+            w = s.world(loc)
+            hz = max(hz, *(w[f'Hand_{k}'][2, 3] - w[f'UpperArm_{k}'][2, 3] for k in ('L', 'R')))
+        return hz
+
+    # 가장 작게 바꾸는 (위팔 듦, 아래팔 폄) [°]: 위팔 - = 내림 / + = 팔꿈치를 식탁 쪽으로 듦, 아래팔 + = 덜 굽힘(식탁 위에 눕힘).
+    # 손이 어깨보다 2 cm 넘게 높으면 손을 든 것처럼 보인다 (어린이 팔 50° 들기, 12/5). 그런 값이 없으면 (등 굽은 지팡이 할머니:
+    # 어깨가 낮아 숨 쉬는 동안 손이 어깨를 살짝 넘는다) 위판을 안 뚫는 값 중 손이 가장 낮은 것.
+    cands = sorted(((ua, fa) for ua in range(-20, 62, 4) for fa in range(-20, 61, 5)), key=lambda c: (abs(c[0]) + abs(c[1]), c))
+    arm, best = None, None
+    for c in cands:
+        a = tuple(np.radians(c))
+        hz = arm_hand(a)
+        if hz is None:
+            continue
+        if hz <= 0.02:
+            arm = a
+            break
+        if best is None or hz < best[0]:
+            best = (hz, a)
+    if arm is None:
+        arm = best[1] if best else (ARM_RAISE_MAX, 0.0)
+    _FIT[key] = (tilt, lift, arm)
+    return _FIT[key]
+
+
+def sit(s: Skel, f: float = 1.0, t: float = 0.0, period: float = 12.0):
+    """앉기. f 0 = 서 있음 ~ 1 = 앉음 (앉는·일어서는 동작은 f를 바꾼다). t: 앉아 있는 동안의 움직임
+    (숨 period/4, 먹기 — 오른 팔뚝 위아래 period/3, 고개 period/2. 모두 period를 나눠 고리가 이어진다).
+    허벅지는 식당 의자 앉는 면에, 발은 바닥에, 팔은 식탁 위판 위에 온다 (seat_fit)."""
+    tilt, lift, arm = seat_fit(s)
+    loc = _sit_raw(s, f, t, period, tilt, arm)
+    if lift > 0:
+        loc = world_move(s, loc, 'Spine1', [0, 0, lift * f])
+    return loc
 
 
 def aim(s: Skel, loc, joint: str, child: str, direction, f: float = 1.0):

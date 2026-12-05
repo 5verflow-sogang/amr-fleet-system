@@ -64,8 +64,8 @@ def test_nearest_seated_guest_of_that_table_takes_food():
     d = hs.duration('table_unload', 'k1', 'unloading')
     assert h.done_at() == 100.0 + d and h.start() == 100.0 + d - hs.GUEST['done']
     seat = GUESTS[h.guest][:2]
-    goal, face, z = s.guest_plan(h.guest, 100.0)             # 늦음: 앉은 채 로봇을 본다
-    assert goal is None and face == T04 and z == -hs.GUEST_SEATED_DIP_M
+    goal, face, z = s.guest_plan(h.guest, 100.0)             # 늦음: 앉은 채 식탁(축)을 본다 — 의자 위에서 돌지 않음
+    assert goal is None and face == hs.seat_face(seat, hs.table_center(STATIONS['t04'])) and z == -hs.GUEST_SEATED_DIP_M
     goal, face, z = s.guest_plan(h.guest, h.start() + 3.0)   # 한 걸음 나와 손 뻗음
     assert z == -hs.GUEST_REACH_DIP_M and face == T04
     step = ((goal[0] - seat[0]) ** 2 + (goal[1] - seat[1]) ** 2) ** 0.5
@@ -248,3 +248,42 @@ def test_collect_holds_pickup_table_failed_and_staff_stations_ignored():
     # 표에서 빠진 작업 (끝남으로 본다): HOLD_AFTER_S 뒤 놓는다
     s.on_table([], 5.0)
     assert s.awaited(34.0) == ['t05'] and s.awaited(35.5) == []
+
+
+def test_receiving_guest_turns_only_while_standing():
+    # 12/5 GCP story_on: 받는 손님이 앉은 채 로봇 쪽으로 120° 돌고, 받은 뒤 앉고 나서 130° 돌았다 (앉은손님_관문 ±5°).
+    # 노드의 돌기·높이 법칙으로 대본을 돌려 본다: 앉아 있는 동안(z < -0.015) 돈 각도 5° 안, 손 뻗기 땐 로봇을 본다.
+    # 로봇 쪽(북) 의자는 식탁을 보고 있어 180° 돌아야 한다
+    import math
+    from amr_gazebo.obstacle_motion import height_hold
+    tc = hs.table_center(STATIONS['t04'])
+    seats = {'west': (-0.27, 2.0), 'east': (0.97, 2.0), 'north': (0.05, tc[1] + 0.62)}
+    for name, seat in seats.items():
+        s = hs.Story(STATIONS)
+        h, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 100.0, T04, {'g': (*seat, True)})
+        assert h.guest == 'g', name
+        f = hs.seat_face(seat, tc)
+        yaw, z, dt = math.atan2(f[1] - seat[1], f[0] - seat[0]), -hs.GUEST_SEATED_DIP_M, 0.01
+        sit_yaw, worst, t = yaw, 0.0, 99.0
+        while t < h.start() + hs.GUEST['end'] + 1.0:
+            plan = s.guest_plan('g', t)
+            if plan is not None:
+                _, face, z_goal = plan
+                err = math.atan2(face[1] - seat[1], face[0] - seat[0]) - yaw
+                err = math.atan2(math.sin(err), math.cos(err))
+                yaw += max(-hs.HANDOFF_TURN_MAX, min(hs.HANDOFF_TURN_MAX, hs.HANDOFF_TURN_GAIN * err)) * dt
+                z += height_hold(z, z_goal, hs.HANDOFF_Z_GAIN, hs.HANDOFF_Z_MAX_V) * dt
+            if -0.05 < z < -0.015:       # 앉아 있다 (손 뻗기 -0.07은 선 자세)
+                d = math.atan2(math.sin(yaw - sit_yaw), math.cos(yaw - sit_yaw))
+                worst = max(worst, abs(math.degrees(d)))
+            else:
+                sit_yaw = yaw
+            el = t - h.start()
+            if hs.GUEST['dip'] + 0.05 <= el < hs.GUEST['undip']:
+                to_robot = math.atan2(T04[1] - seat[1], T04[0] - seat[0]) - yaw
+                assert abs(math.degrees(math.atan2(math.sin(to_robot), math.cos(to_robot)))) < 15.0, (name, el)
+            t += dt
+        assert worst <= 5.0, (name, worst)
+        end = yaw - math.atan2(f[1] - seat[1], f[0] - seat[0])
+        end = math.atan2(math.sin(end), math.cos(end))
+        assert abs(math.degrees(end)) < 3.0, (name, math.degrees(end))   # 앉은 뒤 식탁 축을 본다 (다시 돌지 않음)

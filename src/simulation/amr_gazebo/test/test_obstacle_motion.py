@@ -942,6 +942,29 @@ def test_routine_seated_dwell_does_not_evade():
     assert not m.evading and m.evades == 0 and m.dwelling
 
 
+def test_seated_guest_holds_its_seat_against_table_push():
+    # 식탁 위판에 밀리는 앉은 손님 몸(12/5 0.5 m 의자: 평형 약 10 cm 뒤로)을 seat_hold가 의자 자리 1 cm 안에 둔다.
+    # 자리는 seated 단계의 마지막 경유점이고, 앉아 있지 않으면 None (걷는 손님은 그대로 걷는다)
+    from amr_gazebo.obstacle_motion import seat_hold
+    m = ObstacleMotion(_routine(steps=[{'name': 'seat', 'path': [[1.0, 0.0], [0.0, 0.0]], 'wait_s': [5.0, 5.0],
+                                        'evade_dirs': [], 'seated': True},
+                                       {'name': 'go', 'path': [[2.0, 0.0]], 'wait_s': [1.0, 1.0],
+                                        'evade_dirs': []}], loop_from=0), random.Random(0))
+    assert m.step((2.0, 0.0), {}, 0.0) != (0.0, 0.0) and m.seat is None
+    m.step((1.0, 0.0), {}, 0.1)
+    assert m.step((0.0, 0.0), {}, 0.2) == (0.0, 0.0) and m.seat == (0.0, 0.0)
+    xy, dt, push = [0.0, 0.0], 0.05, (-0.08, 0.0)     # 위판이 뒤(-x)로 미는 속도
+    for _ in range(int(40 / dt)):
+        vx, vy = seat_hold(tuple(xy), m.seat)
+        xy[0] += (vx + push[0]) * dt
+        xy[1] += (vy + push[1]) * dt
+    assert math.hypot(*xy) < 0.025         # 밀기 0.08 m/s ÷ 이득 4/s = 2 cm (Gazebo 판에서 실제로 잰다)
+    assert seat_hold((0.0, 0.001), (0.0, 0.0)) == (0.0, 0.0)          # 3 mm 안은 가만히
+    assert math.hypot(*seat_hold((-1.0, 0.0), (0.0, 0.0))) == pytest.approx(0.3)   # 최고 0.3 m/s
+    m.step((0.0, 0.0), {}, 5.3)
+    assert not m.seated and m.seat is None
+
+
 def test_routine_stops_for_robot_and_peer_while_walking():
     # 다 머물고 water로 걷기 시작한 뒤 (로봇이 1.5 m 안에 있으면 걷기 전에 먼저 비킨다)
     m = ObstacleMotion(_routine(), random.Random(0), keep_away_m=1.2)

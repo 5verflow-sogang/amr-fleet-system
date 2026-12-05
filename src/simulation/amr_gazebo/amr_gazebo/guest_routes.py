@@ -297,10 +297,16 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
             steps.append({k: step[k] for k in ('name', 'path', 'wait_s', 'evade_dirs', 'seated') if k in step})
             here_name = st['go']
         x0, y0 = seats.get(g['start'], places[g['start']])
+        # 의자에서 시작하는 손님은 식탁 쪽(다가갈 점 → 의자 방향)을 보고 놓는다. 앉아서 시작한 손님은 걷기 전까지 몸 방향의
+        # 기준이 스폰 방향이라(guest_facing base = 처음 받은 yaw) 늘 0(동쪽)이던 때 동쪽 의자 손님이 식탁을 등지고 앉았다 (12/5 연우)
+        yaw0 = 0.0
+        if g['start'] in seats:
+            at = spec['places'][g['start']]['at']
+            yaw0 = round(math.atan2(y0 - float(at[1]), x0 - float(at[0])), 4)
         ob = {'id': g['id'], 'type': 'customer', 'pattern': 'routine'}
         ob.update({k: v for k, v in defaults.items()})
         ob.update({k: v for k, v in g.items() if k not in ('id', 'start', 'steps', 'loop_from', 'note')})
-        ob['spawn'] = {'x': round(x0, 3), 'y': round(y0, 3), 'yaw': 0.0}
+        ob['spawn'] = {'x': round(x0, 3), 'y': round(y0, 3), 'yaw': yaw0}
         ob['steps'] = steps
         ob['loop_from'] = loop_from
         if 'note' in g:

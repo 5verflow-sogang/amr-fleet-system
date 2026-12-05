@@ -89,7 +89,7 @@ obstacles:
   spawn:
     x: 0.97
     y: -1.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t09_e
     path: [[0.97, -1.0]]
@@ -118,7 +118,7 @@ obstacles:
   spawn:
     x: -0.27
     y: -4.0
-    yaw: 0.0
+    yaw: 0.1158
   steps:
   - name: t14_w
     path: [[-0.27, -4.0]]
@@ -147,7 +147,7 @@ obstacles:
   spawn:
     x: -3.32
     y: 2.0
-    yaw: 0.0
+    yaw: 0.1158
   steps:
   - name: t03_w
     path: [[-3.32, 2.0]]
@@ -176,7 +176,7 @@ obstacles:
   spawn:
     x: -2.08
     y: -4.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t13_e
     path: [[-2.08, -4.0]]
@@ -213,7 +213,7 @@ obstacles:
   spawn:
     x: -2.08
     y: -1.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t08_e
     path: [[-2.08, -1.0]]
@@ -243,7 +243,7 @@ obstacles:
   spawn:
     x: -0.27
     y: 2.0
-    yaw: 0.0
+    yaw: 0.1158
   steps:
   - name: t04_w
     path: [[-0.27, 2.0]]
@@ -301,7 +301,7 @@ obstacles:
   spawn:
     x: 0.97
     y: -4.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t14_e
     path: [[0.97, -4.0]]
@@ -330,7 +330,7 @@ obstacles:
   spawn:
     x: 4.02
     y: -4.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t15_ne
     path: [[4.02, -4.0]]
@@ -350,7 +350,7 @@ obstacles:
   spawn:
     x: -5.13
     y: 2.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t02_ne
     path: [[-5.13, 2.0]]
@@ -370,7 +370,7 @@ obstacles:
   spawn:
     x: -6.25
     y: 2.0
-    yaw: 0.0
+    yaw: 0.1158
   steps:
   - name: t02_nw
     path: [[-6.25, 2.0]]
@@ -390,7 +390,7 @@ obstacles:
   spawn:
     x: -5.13
     y: 1.4
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t02_se
     path: [[-5.13, 1.4]]
@@ -410,7 +410,7 @@ obstacles:
   spawn:
     x: 4.02
     y: -1.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t10_ne
     path: [[4.02, -1.0]]
@@ -430,7 +430,7 @@ obstacles:
   spawn:
     x: 2.78
     y: -1.0
-    yaw: 0.0
+    yaw: 0.1158
   steps:
   - name: t10_nw
     path: [[2.78, -1.0]]
@@ -450,7 +450,7 @@ obstacles:
   spawn:
     x: -8.3
     y: 2.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t01_ne
     path: [[-8.3, 2.0]]
@@ -470,7 +470,7 @@ obstacles:
   spawn:
     x: -8.3
     y: 1.4
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t01_se
     path: [[-8.3, 1.4]]
@@ -490,7 +490,7 @@ obstacles:
   spawn:
     x: 4.02
     y: 2.0
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t05_ne
     path: [[4.02, 2.0]]
@@ -510,7 +510,7 @@ obstacles:
   spawn:
     x: 2.78
     y: 2.0
-    yaw: 0.0
+    yaw: 0.1158
   steps:
   - name: t05_nw
     path: [[2.78, 2.0]]
@@ -530,7 +530,7 @@ obstacles:
   spawn:
     x: 4.02
     y: 1.4
-    yaw: 0.0
+    yaw: 3.0258
   steps:
   - name: t05_se
     path: [[4.02, 1.4]]
@@ -550,7 +550,7 @@ obstacles:
   spawn:
     x: 2.78
     y: 1.4
-    yaw: 0.0
+    yaw: 0.1158
   steps:
   - name: t05_sw
     path: [[2.78, 1.4]]
