@@ -301,6 +301,7 @@ class ObstacleMotion:
             self.evade_dirs.append((float(d[0]) / n, float(d[1]) / n))
         self.evade_m = float(spec.get('evade_m', EVADE_M))
         self.evading = False                      # stand: 로봇을 피해 비켜 서는 중 (또는 비킨 자리에 서 있는 중)
+        self.giving_way = False                   # 움직이는 로봇 진행선에서 옆으로 비키는 중 (_make_way, 이번 주기)
         self.returning = False                    # stand: 제자리로 돌아가는 중
         self._evade_goal: Optional[Point] = None
         self._evade_speed = EVADE_SPEED
@@ -377,6 +378,7 @@ class ObstacleMotion:
         if self.keep_away_m > 0 and self._keep_away(xy, robots or {}, t):
             return 0.0, 0.0
         way = self._make_way(xy, robots or {}, t) if self.keep_away_m > 0 else None
+        self.giving_way = way is not None
         if way is not None:
             return way
         if self.yield_to and self._must_wait(xy, robots or {}, t):
@@ -719,6 +721,7 @@ class ObstacleMotion:
         if self.keep_away_m > 0 and self._keep_away(xy, robots, t):
             return 0.0, 0.0
         way = self._make_way(xy, robots, t) if self.keep_away_m > 0 else None
+        self.giving_way = way is not None
         if way is not None:
             return way
         if self.yield_to and self._must_wait(xy, robots, t):
