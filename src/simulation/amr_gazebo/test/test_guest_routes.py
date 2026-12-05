@@ -131,19 +131,37 @@ def _repo_file(rel):
     return None
 
 
+def _world_tables(sdf):
+    # 월드의 식탁 = 위판 충돌(collision "top") 상자가 있는 모델: 이름 → (x, y, yaw, 가로, 세로)
+    import re
+    out = {}
+    for m in re.finditer(r'<model name="([^"]+)"><static>true</static><pose>([^<]+)</pose>(.*?)</model>',
+                         sdf.read_text(encoding='utf-8')):
+        top = re.search(r'<collision name="top"><pose>[^<]+</pose><geometry><box><size>([^<]+)</size>', m.group(3))
+        if top:
+            x, y, _, _, _, yaw = (float(v) for v in m.group(2).split())
+            sx, sy, _ = (float(v) for v in top.group(1).split())
+            out[m.group(1)] = (x, y, yaw, sx, sy)
+    return out
+
+
 @pytest.mark.parametrize('name', ['', '_peak', '_demo', '_demo3'])
 def test_generated_seated_guests_face_their_table(name):
     # 만든 손님 파일 모두: 앉는 단계마다 앉은 몸 방향(처음부터 앉아 있으면 스폰 yaw, 걸어 와 앉으면 마지막 걸음 방향,
-    # 둘 다 seated_still이 쓰는 가까운 90° 축으로도)으로 0.6 m 앞은 식탁(지도 점유), 0.45 m 뒤는 통로(빈 칸)여야 한다
-    gt = _repo_file('src/localization/amr_mapping/maps/restaurant_gt.yaml')
+    # 둘 다 seated_still이 쓰는 가까운 90° 축으로도)의 시선이 의자에서 1 m 안에 자기 식탁(가장 가까운 식탁) 위판을 지나고,
+    # 식탁 가운데 방향에서 40° 안이다. 사람은 4인석 모서리 의자에서 식탁 가운데가 아니라 앞 가장자리를 본다 (12/5 총괄 기준)
+    world = _repo_file('src/simulation/amr_gazebo/worlds/restaurant.sdf')
     cfg = _repo_file(f'src/simulation/amr_gazebo/config/dynamic_obstacles_restaurant_routine{name}.yaml')
-    if gt is None or cfg is None:
+    if world is None or cfg is None:
         pytest.skip('원본 트리가 아니다')
-    grid = GridMap.load(str(gt))
+    tables = _world_tables(world)
+    assert len(tables) >= 15
 
-    def occupied(p):
-        c = grid.cell(p)
-        return (not grid.inside(c)) or grid.occupied[c[1]][c[0]]
+    def over_table(t, p):
+        x, y, yaw, sx, sy = t
+        dx, dy = p[0] - x, p[1] - y
+        lx, ly = math.cos(yaw) * dx + math.sin(yaw) * dy, -math.sin(yaw) * dx + math.cos(yaw) * dy
+        return abs(lx) <= sx / 2 and abs(ly) <= sy / 2
 
     with open(cfg, encoding='utf-8') as f:
         obstacles = yaml.safe_load(f)['obstacles']
@@ -159,14 +177,16 @@ def test_generated_seated_guests_face_their_table(name):
             else:
                 assert (ob['spawn']['x'], ob['spawn']['y']) == (sx, sy), ob['id']
                 yaw = ob['spawn']['yaw']
+            own = min(tables.values(), key=lambda t: math.dist((t[0], t[1]), (sx, sy)))
+            to_center = math.atan2(own[1] - sy, own[0] - sx)
             for h in (yaw, round(yaw / (math.pi / 2)) * (math.pi / 2)):
-                ahead = occupied((sx + 0.6 * math.cos(h), sy + 0.6 * math.sin(h)))
-                behind = occupied((sx - 0.45 * math.cos(h), sy - 0.45 * math.sin(h)))
-                if not ahead or behind:
-                    bad.append((ob['id'], i, round(h, 2)))
+                hits = any(over_table(own, (sx + d * math.cos(h), sy + d * math.sin(h)))
+                           for d in [k * 0.02 for k in range(51)])
+                off = abs(math.degrees(math.atan2(math.sin(to_center - h), math.cos(to_center - h))))
+                if not hits or off > 40.0:
+                    bad.append((ob['id'], i, round(h, 2), round(off)))
             checked += 1
     assert checked > 0 and bad == []
-
 
 def test_read_pgm_with_comment():
     raw = b'P5\n# c\n2 1\n255\n' + bytes([0, 254])
