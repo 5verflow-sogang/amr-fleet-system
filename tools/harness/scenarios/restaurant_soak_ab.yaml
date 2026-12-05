@@ -43,7 +43,8 @@ params:
   # 프로필을 얹는다. 그 전 판들은 이 줄이 없어 기본값 legacy(30 % 밑 놀 때만)로 돌았다 — 고른 게 아니라 물려받은 값.
   # legacy 기준선은 --set fleet_params=fleet_manager_restaurant.yaml --set min_in_service=3 (빈 값은 launch가 거절)
   # 식당 시연 설정(우선순위 aging·대치 양보)을 먼저, 그 위에 수시 충전 — 측정 조건 = 시연·운용 조건
-  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+  # long_run: 끝난 작업은 작업표에 10분만 (#411). bag에서 뺀 것과 별개로 관제·중계 부하가 판 길이만큼 커지지 않게
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_long_run.yaml
   # 프로필 값(fleet_manager_foodcourt.yaml 2, 수요 추정 + 예비 1대가 올림)과 같게 적는다. 비우면 "min_in_service:="가 되어
   # ros2 launch가 기동을 거절한다(12/4 bv3_long 첫 시도 malformed launch argument). legacy 판은 3
   min_in_service: "2"
