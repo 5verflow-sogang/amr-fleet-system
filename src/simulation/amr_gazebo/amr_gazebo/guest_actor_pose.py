@@ -363,8 +363,21 @@ def _place_arm(s: Skel, loc, sd: str, elbow, hand, f: float = 1.0):
     return aim(s, loc, f'LowerArm_{sd}', f'Hand_{sd}', np.asarray(hand) - _joint(s, loc, f'LowerArm_{sd}'), f)
 
 
+_LAT: Dict[str, float] = {}
+SHOULDER_M = 0.171         # 남자 몸 앉은 어깨 반폭 [m] — 옆(y) 목표는 이 몸 기준 값이다
+
+
+def _lat(s: Skel) -> float:
+    """팔 옆(y) 목표 비율 = 이 몸 어깨 반폭 / 남자 어깨 반폭 (남자·할아버지 1.0, 어린이 0.67). 좁은 어깨에 남자 폭
+    목표를 주면 팔꿈치가 옆으로 벌어져 옆 자리 아이와 닿았다 (12/5 섞은 손님 lively, t09 어린이 둘 0.3 cm)."""
+    if s.path not in _LAT:
+        _LAT[s.path] = round(abs(float(_joint(s, sit(s, 1.0, 0.0), "UpperArm_R")[1])) / SHOULDER_M, 2)   # 두 자리: 남자 1.00 그대로
+    return _LAT[s.path]
+
+
 def _side(s: Skel, loc, sd: str) -> float:
-    return float(np.sign(_joint(s, loc, f'UpperArm_{sd}')[1]))
+    """사람 왼쪽 +1·오른쪽 −1에 몸 어깨 비율(_lat)을 곱한 옆 목표 배율."""
+    return float(np.sign(_joint(s, loc, f'UpperArm_{sd}')[1])) * _lat(s)
 
 
 def _table_arms(s: Skel, loc, f: float = 1.0, right_hand=None, right_elbow=None, pull: float = 0.0):
