@@ -45,9 +45,10 @@ from amr_bringup.robots import smoother_topics
 from ament_index_python.packages import get_package_share_directory
 import launch.logging
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler, TimerAction
+from launch.event_handlers import OnProcessStart
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-from launch_ros.actions import ComposableNodeContainer, Node
+from launch_ros.actions import ComposableNodeContainer, LoadComposableNodes, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
@@ -77,6 +78,50 @@ def allocator_env(paths=JEMALLOC_PATHS, exists=os.path.exists):
         return {}
     pre = os.environ.get('LD_PRELOAD', '')
     return {'LD_PRELOAD': f'{lib}:{pre}' if pre else lib}
+
+
+# Nav2가 죽으면 다시 띄운다 (12/5 4시간 운용 1순위 위험: 전에는 nav2_container가 죽으면 그 로봇이 판 끝까지 빠졌다).
+# amr_bt와 같은 지연 (amr_bt.launch.py). 굳은 Nav2는 amr_bt가 죽여(nav_kill_on_hang_n) 이 재시작에 넘긴다
+RESPAWN_DELAY_S = 2.0
+# 다시 뜬 컨테이너에 부품을 싣기 전 기다리는 시간 [s, 벽시계]. launch_ros(Humble 0.19)는 컨테이너가 다시 떠도 부품을
+# 다시 싣지 않는다(LoadComposableNodes는 처음 execute 때 한 번뿐) → 그대로면 빈 컨테이너가 떠서 respawn이 소용없다.
+# 그래서 프로세스가 뜰 때마다(OnProcessStart) 싣는다. 다시 뜰 때는 죽은 컨테이너의 load_node 서비스가 DDS 그래프에
+# 잠깐 남아 wait_for_service가 바로 통과할 수 있고, 새 서비스와 연결되기 전에 보낸 요청은 답이 없어 영영 기다린다
+# (Humble LoadComposableNodes에 시간 제한 없음). 새 프로세스의 서비스가 보일 만큼 넉넉히 기다린 뒤 보낸다 - 늦게 실려도 잃는 것은
+# 몇 초지만(그동안 amr_bt는 nav_fault_hold_s 시뮬 60 s 쉰다), 너무 일찍 보내 요청이 사라지면 빈 컨테이너로 남는다. 그래도 남으면
+# amr_bt가 서버 없음을 응답 없음으로 세어 다시 끊는다(nav_kill_on_hang_n) → 다시 뜨며 또 싣는다 (뒷받침)
+RELOAD_DELAY_S = 10.0
+
+
+def _container_with_reload(container_kwargs, descriptions, respawn):
+    """컴포지션 컨테이너 + 부품 싣기. respawn이면 프로세스가 뜰 때마다 다시 싣는다 (처음은 바로, 다시 뜰 때는 RELOAD_DELAY_S 뒤)."""
+    if not respawn:
+        return [ComposableNodeContainer(composable_node_descriptions=descriptions, **container_kwargs)]
+    container = ComposableNodeContainer(respawn=True, respawn_delay=RESPAWN_DELAY_S, **container_kwargs)
+    starts = []
+
+    def load(event, context):
+        starts.append(event.pid)
+        action = LoadComposableNodes(composable_node_descriptions=descriptions, target_container=container)
+        if len(starts) == 1:
+            return [action]
+        launch.logging.get_logger('nav2.launch').warning(
+            f'{container_kwargs["namespace"]} nav2_container 다시 뜸 (pid {event.pid}, {len(starts) - 1}번째): '
+            f'{RELOAD_DELAY_S:.0f} s 뒤 Nav2 부품 {len(descriptions)}개를 다시 싣는다')
+
+        def load_if_same_process(context):
+            # 기다리는 동안 또 죽고 다시 떴으면 이 싣기는 버린다: 새 프로세스는 자기 시작 때 따로 싣는다 (안 그러면 같은
+            # 부품이 두 번 실려 planner_server·lifecycle_manager가 둘씩 생긴다 - 12/5 새 눈 검토)
+            now = (container.process_details or {}).get('pid')
+            if now != event.pid:
+                launch.logging.get_logger('nav2.launch').warning(
+                    f'{container_kwargs["namespace"]} nav2_container pid {event.pid} 싣기 버림 (지금 pid {now})')
+                return []
+            return [action]
+
+        return [TimerAction(period=RELOAD_DELAY_S, actions=[OpaqueFunction(function=load_if_same_process)])]
+
+    return [container, RegisterEventHandler(OnProcessStart(target_action=container, on_start=load))]
 
 
 def _nav2(context):
@@ -171,9 +216,16 @@ def _nav2(context):
             'velocity_smoother', [controller_params, use_sim_time, overrides_file.name],
             [('cmd_vel', topics['smoother_in']), ('cmd_vel_smoothed', topics['smoother_out'])]))
 
+    respawn = arg('nav2_respawn').lower() == 'true'
     if arg('use_composition').lower() != 'true':
+        # 따로 뜨는 노드도 다시 띄운다. 서버 하나가 죽으면 lifecycle_manager가 bond 끊김을 보고 나머지를 내린 뒤,
+        # 다시 뜬 노드가 bond_respawn_max_duration(10 s) 안에 보이면 모두 다시 켠다 (Nav2 1.1.20
+        # attempt_respawn_reconnection 기본 true - Nav2가 respawn과 짝으로 만든 장치). respawn이 없으면 죽은 서버가
+        # 영영 안 돌아와 지금과 같다. lifecycle_manager 자신이 다시 뜨면 autostart가 이미 켜진 노드를 다시 켜려다
+        # 실패 로그를 남기지만 노드들은 켜진 채라 주행은 된다 (확인 안 함: 이 경로는 시연·운용 판이 안 쓴다)
         return [Node(package=pkg, executable=exe, name=name, namespace=ns, parameters=params,
-                     remappings=remaps, output='screen')
+                     remappings=remaps, output='screen',
+                     **({'respawn': True, 'respawn_delay': RESPAWN_DELAY_S} if respawn else {}))
                 for pkg, exe, _, name, params, remaps in servers]
 
     # 컴포지션: 5개(식당은 평활기까지 6개)를 프로세스 하나로 (DDS 참가자 5 → 1). 식당 시연 5대에 추적을 켜면 프로세스가 120개를 넘어
@@ -184,14 +236,15 @@ def _nav2(context):
     # 소크 숫자를 비교하려면 어느 할당기로 떴는지 남아야 한다 (이미지에 lib가 없으면 조용히 glibc라서)
     launch.logging.get_logger('nav2.launch').info(
         f'{ns} nav2_container 메모리 할당기: ' + (env['LD_PRELOAD'].split(':')[0] if env else 'glibc (jemalloc 없음)'))
-    return [ComposableNodeContainer(
-        name='nav2_container', namespace=ns, package='rclcpp_components',
-        executable='component_container_isolated', output='screen', additional_env=env,
-        parameters=[planner_params, use_sim_time, overrides_file.name],
-        composable_node_descriptions=[
-            ComposableNode(package=pkg, plugin=plugin, name=name, namespace=ns, remappings=remaps,
-                           parameters=[planner_params if p is controller_params else p for p in params])
-            for pkg, _, plugin, name, params, remaps in servers])]
+    # lifecycle_manager도 같은 컨테이너 안이라(autostart) 다시 실린 뒤 스스로 서버들을 configure·activate한다
+    return _container_with_reload(
+        dict(name='nav2_container', namespace=ns, package='rclcpp_components',
+             executable='component_container_isolated', output='screen', additional_env=env,
+             parameters=[planner_params, use_sim_time, overrides_file.name]),
+        [ComposableNode(package=pkg, plugin=plugin, name=name, namespace=ns, remappings=remaps,
+                        parameters=[planner_params if p is controller_params else p for p in params])
+         for pkg, _, plugin, name, params, remaps in servers],
+        respawn)
 
 
 def generate_launch_description():
@@ -222,5 +275,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'use_composition', default_value='false',
             description='Nav2 서버 5개를 컨테이너 프로세스 하나로 (DDS 참가자를 줄인다, 식당 시연 녹화)'),
+        DeclareLaunchArgument(
+            'nav2_respawn', default_value='true',
+            description='Nav2(컨테이너 또는 따로 뜬 서버)가 죽으면 다시 띄운다. 컨테이너는 다시 뜰 때 부품을 다시 싣는다 (12/5)'),
         OpaqueFunction(function=_nav2),
     ])
