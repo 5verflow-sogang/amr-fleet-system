@@ -209,16 +209,15 @@ class DynamicObstacles(Node):
             self.get_logger().info(f'{oid}: {name} 알림을 듣고 비킨다 (t = {now:.2f} s)')
 
     def _on_task_status(self, msg):
+        # 로봇 위치가 아직 없어도 작업 표의 정차 자리로 주고받기를 시작한다 (12/5 총괄 C: 사건을 놓치면 영구 대기)
         robot = self._robots.get(msg.robot_id)
-        if robot is None:
-            return
         t = self.get_clock().now().nanoseconds * 1e-9
-        guests = {oid: (*self._pose[oid][:2], m.seated) for oid, m in self._motions.items() if oid in self._pose}
-        h, note = self._story.on_status(msg.robot_id, msg.task_id, msg.state, msg.phase, t, robot[:2], guests)
+        h, note = self._story.on_status(msg.robot_id, msg.task_id, msg.state, msg.phase, t,
+                                        robot[:2] if robot is not None else None, self._guest_seats())
         if note:
             self.get_logger().warn(note)
-        elif h is not None:
-            who = h.guest or '직원'
+        if h is not None:
+            who = h.guest or ('직원' if handoff_story.by_staff(h.kind) else '없음')
             self.get_logger().info(f'주고받기 시작: {h.robot} {h.phase} @ {h.station} ({h.kind}, {who}, t = {t:.2f} s)')
 
     def _on_task_table(self, msg):
@@ -226,8 +225,14 @@ class DynamicObstacles(Node):
         self._story.on_table([(r.task.task_id, r.task.task_type, r.task.pickup_station_id,
                                r.task.dropoff_station_id, r.state) for r in msg.records], t)
 
+    def _guest_seats(self):
+        return {oid: (*self._pose[oid][:2], m.seated) for oid, m in self._motions.items() if oid in self._pose}
+
     def _control(self):
         now = self.get_clock().now().nanoseconds
+        if self._story is not None and self._story.waiting():
+            for note in self._story.tick(now * 1e-9, self._guest_seats()):
+                self.get_logger().warn(note)
         robots = {name: r[:4] for name, r in self._robots.items() if now - r[4] < ROBOT_TIMEOUT_NS}
         if self._avoid_peers:
             spots = {oid: p[:2] for oid, p in self._pose.items() if now - self._pose_ns.get(oid, 0) < ROBOT_TIMEOUT_NS}

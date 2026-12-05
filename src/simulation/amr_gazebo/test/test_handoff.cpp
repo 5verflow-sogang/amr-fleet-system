@@ -43,7 +43,10 @@ TEST(Handoff, KindFromStationAndPhase)
   EXPECT_EQ(staff_of("return_2"), "staff_return");
   ASSERT_NE(station_at(kSt, 0.4, 2.8), nullptr);
   EXPECT_EQ(station_at(kSt, 0.4, 2.8)->name, "t04");
-  EXPECT_EQ(station_at(kSt, 0.35, 2.0), nullptr);            // 0.6 m 밖
+  ASSERT_NE(station_at(kSt, 0.35 + 0.8, 2.9), nullptr);           // 0.8 m 벗어나 서도 (kStationFarR 1.0)
+  EXPECT_EQ(station_at(kSt, 0.35 + 0.8, 2.9)->name, "t04");
+  EXPECT_EQ(station_at(kSt, 0.35 + 1.1, 2.9), nullptr);
+  EXPECT_EQ(station_at(kSt, 0.35, 1.8), nullptr);            // 1.0 m 밖
 }
 
 TEST(Handoff, DurationFromHashWithinContract)
@@ -156,6 +159,28 @@ TEST(Handoff, NoGuestKeepsFoodOnTray)
   ASSERT_TRUE(v.food.shown);
   EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);
   EXPECT_FALSE(v.food_left.shown);
+}
+
+// 12/5 총괄 A: 단계 시작 때 손님이 없다가 늦게 와 손을 뻗으면 그때부터 그릇을 옮긴다 (그 전에는 쟁반 위에 그대로)
+TEST(Handoff, LateGuestTakesFoodWhenReaching)
+{
+  Robot r;
+  r.on_status("k1", 1, "loading", 0.0, kAtStall, "stall_3", kS);
+  r.update(30.0, kAtStall, guest(false));
+  r.on_status("k1", 1, "unloading", 50.0, kAtTable, "t04", kS);
+  View v = r.update(r.start() + kGX1, kAtTable, guest(false));
+  EXPECT_TRUE(r.missing());
+  ASSERT_TRUE(v.food.shown);
+  EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);
+  v = r.update(r.start() + kGX1 + 0.1, kAtTable, guest(false));     // kRelookS 안: 다시 안 찾음
+  const double tl = 90.0;                                            // 늦은 손님이 손을 뻗고 있다
+  v = r.update(tl, kAtTable, guest(true));
+  EXPECT_TRUE(r.late());
+  EXPECT_NEAR(r.start(), tl - kGDip - 0.05, 1e-9);
+  EXPECT_NEAR(v.food.pose.z, kTrayZ, 1e-9);                          // 손에 닿기 전
+  v = r.update(r.start() + kGX3 + 0.01, kAtTable, guest(true));
+  EXPECT_FALSE(v.food.shown);
+  ASSERT_TRUE(v.food_left.shown);                                    // 식탁 위에 놓였다
 }
 
 TEST(Handoff, ReturnRoundTrip)

@@ -50,7 +50,8 @@ def test_kind_and_station():
     assert hs.kind_of('return_2', 'unloading') == 'return_unload'
     assert hs.kind_of('L01', 'unloading') is None and hs.kind_of('stall_3', 'unloading') is None
     assert hs.station_at(STATIONS, 0.4, 2.8) == 't04'
-    assert hs.station_at(STATIONS, 0.35, 2.0) is None
+    assert hs.station_at(STATIONS, 0.35, 2.0) == "t04"          # 0.9 m: 1.0 m 안이면 그 자리 (AMCL 도착 오차)
+    assert hs.station_at(STATIONS, 0.35, 1.75) is None
     cx, cy = hs.table_center(STATIONS['t04'])
     assert abs(cx - 0.35) < 1e-6 and abs(cy - 1.7) < 1e-6
 
@@ -86,7 +87,83 @@ def test_no_guest_no_done():
     s = hs.Story(STATIONS)
     h, note = s.on_status('amr_02', 'k1', 1, 'unloading', 0.0, T04, {'far': (3.4, 1.7, True)})
     assert h.guest is None and '앉은 손님이 없다' in note
-    assert s.due(100.0) == []
+    assert s.due(80.0) == []
+    # 12/5 총괄: 끝내 아무도 없으면 SAFETY_S(45 s)에 직원이 대신 받은 것으로 by staff 한 번
+    assert s.waiting() and s.tick(44.9, {'far': (3.4, 1.7, True)}) == []
+    notes = s.tick(45.0, {'far': (3.4, 1.7, True)})
+    assert len(notes) == 1 and '직원이 대신 받음' in notes[0] and '받는 손님 없음' in notes[0]
+    out = s.due(45.0)
+    assert [json.loads(o.message()) for o in out] == [
+        {'robot_id': 'amr_02', 'task_id': 'k1', 'phase': 'unloading', 'by': 'staff', 'station': 't04'}]
+    assert s.due(200.0) == [] and s.tick(200.0, {}) == [] and not s.waiting()
+
+
+def test_safety_net_when_station_unknown():
+    # 정차 자리를 못 알아봐도(AMCL 도착 vs 정답 위치 1 m 넘게) 45 s에 가장 가까운 자리 이름으로 by staff
+    s = hs.Story(STATIONS)
+    far_off = (STATIONS['stall_3'][0] + 1.2, STATIONS['stall_3'][1])
+    h, note = s.on_status('amr_01', 'k9', 1, 'loading', 0.0, far_off, GUESTS)
+    assert h is None and '사람 동작이 없는 자리' in note
+    assert s.due(44.0) == [] and s.tick(44.0, GUESTS) == []
+    assert '사람 동작 없는 자리' in s.tick(45.0, GUESTS)[0]
+    msg = json.loads(s.due(45.0)[0].message())
+    assert msg['by'] == 'staff' and msg['task_id'] == 'k9' and msg['phase'] == 'loading' and msg['station']
+
+
+def test_safety_net_cuts_slow_late_guest_and_sends_once():
+    s = hs.Story(STATIONS)
+    s.on_status('amr_02', 'k1', 1, 'unloading', 0.0, T04, {})
+    assert s.tick(40.0, {'routine_01': GUESTS['routine_01']})            # 40 s에 늦게 와 앉음 → 대본 끝은 47.8 s
+    assert s.tick(45.0, {'routine_01': GUESTS['routine_01']})            # 45 s 안전망이 먼저
+    out = s.due(45.0)
+    assert len(out) == 1 and json.loads(out[0].message())['by'] == 'staff'
+    assert s.due(50.0) == [] and s.guest_plan('routine_01', 46.0) is not None   # 일어나던 손님은 의자로 돌아간다
+    # 계약 범위 안에 끝나는 보통 주고받기는 안전망에 안 걸린다
+    s = hs.Story(STATIONS)
+    h, _ = s.on_status('amr_03', 'k5', 1, 'loading', 0.0, T04, GUESTS)
+    out = s.due(h.done_at())
+    assert len(out) == 1 and json.loads(out[0].message())['by'] == 'guest'
+    assert s.tick(100.0, GUESTS) == []
+
+
+def test_late_guest_sits_and_takes_food():
+    # 12/5 총괄 A: 단계 시작 때 빈 테이블 → 손님이 20 s 뒤 와 앉으면 그 순간 대본을 시작하고 대본 끝에 by guest
+    s = hs.Story(STATIONS)
+    h, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 100.0, T04, {'walker': (0.35, 2.5, False)})
+    assert h.guest is None
+    assert s.tick(110.0, {'walker': (-0.5, 1.0, False)}) == []          # 아직 걷는 중 (앉지 않음)
+    notes = s.tick(120.0, {'routine_01': GUESTS['routine_01']})
+    assert notes == ['amr_02 늦은 받는 손님 routine_01 (대기 20.0 s) @ t04 unloading']
+    assert h.start() == 120.0 and h.done_at() == 120.0 + hs.GUEST['done']
+    assert s.guest_plan('routine_01', 120.0 + hs.GUEST['dip'] + 0.1)[2] == -hs.GUEST_REACH_DIP_M   # 늦음 없이 바로 손 뻗기
+    assert s.due(120.0 + hs.GUEST['done'] - 0.01) == []
+    out = s.due(120.0 + hs.GUEST['done'])
+    assert [json.loads(o.message())['by'] for o in out] == ['guest']
+    assert s.tick(300.0, {}) == []                                       # 다시 붙이거나 직원 대신을 내지 않는다
+
+
+def test_station_from_task_table_and_slightly_off_stop():
+    # 12/5 총괄 C: 로봇이 정차 자리에서 조금 벗어나 서도(0.6~1.0 m), 위치를 아직 몰라도 주고받기는 시작한다
+    s = hs.Story(STATIONS)
+    off = (T04[0] + 0.8, T04[1])
+    h, note = s.on_status('amr_02', 'k1', 1, 'unloading', 0.0, off, GUESTS)
+    assert h.station == 't04' and '0.80 m 벗어나' in note and h.guest in ('routine_01', 'routine_02')
+    s = hs.Story(STATIONS)
+    s.on_table([('k2', 0, 'stall_3', 't04', 1)], 0.0)
+    h, _ = s.on_status('amr_02', 'k2', 1, 'unloading', 1.0, None, GUESTS)        # 위치 없음: 작업 표 dropoff
+    assert h.station == 't04' and h.guest is not None
+    h, _ = s.on_status('amr_03', 'k2', 1, 'loading', 1.0, (20.0, 20.0), GUESTS)   # 표의 pickup이 위치보다 먼저
+    assert h.station == 'stall_3' and h.kind == 'stall_load'
+    s = hs.Story(STATIONS)
+    h, note = s.on_status('amr_02', 'k3', 1, 'unloading', 0.0, (T04[0] + 1.1, T04[1]), GUESTS)
+    assert h is None and 't04' in note                                     # 1 m 밖: 사람 동작 없이 안전망만
+
+
+def test_busy_guest_not_picked_twice():
+    s = hs.Story(STATIONS)
+    a, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 0.0, T04, {'routine_01': GUESTS['routine_01']})
+    b, _ = s.on_status('amr_03', 'k2', 1, 'loading', 0.0, T04, {'routine_01': GUESTS['routine_01']})
+    assert a.guest == 'routine_01' and b.guest is None
 
 
 def test_staff_stations_done_and_repeat_ignored():
@@ -114,7 +191,8 @@ def test_robot_leaves_early_no_done():
 def test_other_phases_and_unknown_stations_ignored():
     s = hs.Story(STATIONS)
     assert s.on_status('amr_02', 'k1', 1, 'move_to_dropoff', 0.0, T04, GUESTS) == (None, '')
-    assert s.on_status('amr_02', 'k1', 1, 'unloading', 0.0, (20.0, 20.0), GUESTS) == (None, '')
+    h, note = s.on_status('amr_02', 'k1', 1, 'unloading', 0.0, (20.0, 20.0), GUESTS)
+    assert h is None and '사람 동작이 없는 자리' in note                  # 사람 동작은 없고 안전망만 건다
 
 
 def test_cancelled_guest_walks_back_and_sits():
