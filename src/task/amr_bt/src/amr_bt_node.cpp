@@ -724,14 +724,14 @@ private:
       reply.error_message = "busy with " + ctx_->task->task_id;
       return reply;
     }
-    ctx_->assign(msg.task);
+    ctx_->assign(msg.task, msg.loaded);
     start_time_ = now();
     distance_ = 0.0;
     last_xy_.reset();
     publish_status(TaskStatus::STATE_PENDING, "", ErrorInfo(), false);
     RCLCPP_INFO(
-      get_logger(), "작업 수락: %s (assignment_id=%u)", msg.task.task_id.c_str(),
-      msg.assignment_id);
+      get_logger(), "작업 수락: %s (assignment_id=%u)%s", msg.task.task_id.c_str(),
+      msg.assignment_id, ctx_->carrying() ? (msg.loaded ? " - 서버: 이미 실음, 픽업 건너뜀" : " - 실은 짐 그대로, 픽업 건너뜀") : "");
     return reply;
   }
 
