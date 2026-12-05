@@ -306,6 +306,15 @@ class FleetManager(Node):
                 # 마주 선 작업 중 두 대만 이만큼 서도 대치 (standoff.py 모듈 설명). 0이면 still_s와 같다(예전)
                 facing_still_s=self.declare_parameter('traffic.standoff.facing_still_s', 0.0).value or None)
             self._standoff = StandoffDetector(standoff_config)
+        # 켜졌는지 판 관문이 센다 (12/4 시연 판은 꺼진 채 돌았는데 로그로 못 잡았다). 글자를 바꾸면 story_gate.py도 고친다
+        if self._standoff is not None:
+            c = standoff_config
+            self.get_logger().info(
+                f'대치 양보 켬: still_s {c.still_s:.1f}, '
+                f'facing_still_s {(c.facing_still_s if c.facing_still_s is not None else c.still_s):.1f}, '
+                f'cooldown_s {c.cooldown_s:.1f}')
+        else:
+            self.get_logger().info('대치 양보 끔')
         csv_path = self.declare_parameter('assignments_csv', '').value
         self._log = AssignmentLog(csv_path) if csv_path else None
 
