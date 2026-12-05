@@ -72,6 +72,8 @@ STAND_TURN_S = 0.8
 HANDOFF_TURN_GAIN = 4.0      # 바라볼 방향 오차 → 돌기 속도 (1/s, dynamic_obstacles_node)
 HANDOFF_TURN_MAX = 3.0       # 그 최고 [rad/s] (180°를 약 1.1 s)
 STEP_M = 0.45            # 의자에서 로봇 쪽 한 걸음 (의자 → 로봇 앞면 약 0.88 m, 장면표 W5)
+SIT_NEAR_M = 0.25        # 의자 이 안에서만 그 자리에 앉는다 (= guest_actor_sdf SEAT_SNAP_M); 밖이면 선 채 의자로 계속 걷는다
+SIT_WALK_S = 1.0         # 의자 앞에서 앉기까지 (거둔 손님 마지막 1 s)
 RETURN_S = 2.5           # 거둔 손님이 의자로 돌아가 앉는 시간 (한 걸음 0.45 m + 앉기)
 HOLD_AFTER_S = 30.0      # 주문한 테이블 손님은 작업이 끝나고도 이만큼 더 앉아 있다 (12/5 총괄: 하역 끝 + 30 s)
 STEP_KEEP_M = 0.62       # 한 걸음 뒤 로봇 가운데까지 최소 (로봇 반길이 0.28 + 0.34)
@@ -311,12 +313,19 @@ class Story:
                              f'(대기 {t - h.t0:.1f} s, {why})')
         return notes
 
-    def guest_plan(self, guest: str, t: float) -> Optional[Tuple[Optional[Tuple[float, float]], Tuple[float, float], float]]:
+    def guest_plan(self, guest: str, t: float, xy: Optional[Tuple[float, float]] = None
+                   ) -> Optional[Tuple[Optional[Tuple[float, float]], Tuple[float, float], float]]:
         """그 손님이 주고받기 중이면 (가야 할 자리 또는 None = 제자리, 바라볼 점, 몸 높이 목표), 아니면 None.
-        늦음 동안은 앉은 채 로봇을 본다."""
+        늦음 동안은 앉은 채 로봇을 본다. xy(손님 몸 자리)를 주면 의자에서 SIT_NEAR_M 밖일 때는 시간이 다 돼도
+        앉지 않고 선 채 의자로 계속 걷는다 (로봇·다른 손님에 막혀 늦으면 통로에 앉아 버림 — 12/5 총괄)."""
+        def far(seat):
+            return xy is not None and math.hypot(xy[0] - seat[0], xy[1] - seat[1]) > SIT_NEAR_M
         back = self.returning.get(guest)
         if back is not None:
             seat, until, look = back
+            if until - t <= SIT_WALK_S and far(seat):
+                self.returning[guest] = (seat, t + SIT_WALK_S, look)   # 의자에 닿을 때까지 앉기를 미룬다
+                return seat, look, 0.0
             if t >= until:
                 del self.returning[guest]
             else:
@@ -361,6 +370,9 @@ class Story:
                 return None
             if el < sit:
                 return seat, table, 0.0                              # 뒷걸음하며 식탁 쪽으로 돌고, 선 채 그릇을 놓는다
+            if far(seat):                                            # 막혀 의자에 못 닿음: 의자로 돌아가 닿은 뒤 앉는다
+                self.returning[guest] = (seat, t + SIT_WALK_S, table)
+                return seat, table, 0.0
             return None, table, -GUEST_SEATED_DIP_M                  # 놓은 뒤 그 자리에 앉는다 (끌지 않음, lively와 같은 꼴)
         return None
 

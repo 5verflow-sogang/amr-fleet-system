@@ -221,6 +221,38 @@ def test_cancelled_guest_walks_back_and_sits():
     assert s.due(300.0) == []
 
 
+def test_blocked_guest_sits_only_after_reaching_the_chair():
+    # 12/5 총괄: 로봇·다른 손님에 막혀 늦은 손님은 시간이 다 돼도 통로에 앉지 않고, 의자 SIT_NEAR_M 안에 닿은 뒤에만 앉는다
+    def walk_until_seated(s, gid, seat, t, far_until):
+        far = (seat[0] + 0.5, seat[1])                        # 의자에서 0.5 m (막혀 서 있다)
+        while t < far_until:
+            goal, _, z = s.guest_plan(gid, t, far)
+            assert goal == seat and z == 0.0, t               # 선 채 의자로 계속 걷는다
+            t += 0.05
+        near = (seat[0] + 0.2, seat[1])                       # 의자 0.25 m 안에 닿음
+        goal, _, z = s.guest_plan(gid, t, near)
+        assert goal is None and z == -hs.GUEST_SEATED_DIP_M  # 닿자마자 그 자리에 앉기 (이미 1 s 넘게 늦음)
+        assert s.guest_plan(gid, t + hs.SIT_WALK_S + 0.1, near) is None
+        assert gid not in s.returning
+
+    # 거둔 손님 (로봇이 먼저 떠남)
+    s = hs.Story(STATIONS)
+    h, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 100.0, T04, GUESTS)
+    t_mid = h.start() + 3.0
+    s.on_status('amr_02', 'k1', 2, '', t_mid, T04, GUESTS)
+    seat = GUESTS[h.guest][:2]
+    walk_until_seated(s, h.guest, seat, t_mid + 0.1, t_mid + hs.RETURN_S + 5.0)
+
+    # 다 받은 손님 (놓은 뒤 앉을 때 의자에서 멂)
+    s = hs.Story(STATIONS)
+    h, _ = s.on_status('amr_02', 'k1', 1, 'unloading', 100.0, T04, GUESTS)
+    seat = GUESTS[h.guest][:2]
+    s.guest_plan(h.guest, h.start() + hs.GUEST['step_back'][0] + 0.01)   # 물러서기 시작 (돌 각도 정함)
+    _, sit, end = hs.guest_times(h.back_turn)
+    walk_until_seated(s, h.guest, seat, h.start() + sit + 0.01, h.start() + end + 5.0)
+    assert s.due(300.0) and s.guest_plan(h.guest, 400.0, seat) is None    # done은 막힘과 상관없이 그대로
+
+
 def test_handoff_dip_crosses_sit_band_faster_than_actor_settle():
     # 0 → -0.07(손 뻗기)과 그 반대로 갈 때 앉기 띠(-0.015~-0.05)에 머무는 시간 < actor 고르기 0.2 s (12/5 새 눈 2)
     from amr_gazebo.obstacle_motion import height_hold

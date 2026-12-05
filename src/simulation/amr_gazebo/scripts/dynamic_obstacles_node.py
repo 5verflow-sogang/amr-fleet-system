@@ -330,7 +330,7 @@ class DynamicObstacles(Node):
                     self._sit_since.pop(oid, None)
                     self._sat.discard(oid)
                 z_gain = SEATED_STILL_Z_GAIN  # 앉기·일어나기 높이를 한 주기 안에 바꾼다 (actor가 걷기·앉기를 바로 고른다)
-            plan = self._story.guest_plan(oid, now * 1e-9) if self._story else None
+            plan = self._story.guest_plan(oid, now * 1e-9, (x, y)) if self._story else None
             if plan is not None:
                 # 주고받기: 일어나 로봇 쪽 한 걸음 → 손 뻗기 → 의자로 (handoff_story.GUEST). 몸을 더 내리면 actor가 손을 뻗는다
                 goal, face, z_goal = plan
