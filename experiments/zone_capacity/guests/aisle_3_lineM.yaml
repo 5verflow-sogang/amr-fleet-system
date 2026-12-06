@@ -1,0 +1,76 @@
+# 구역 분할 비교 실험: 한 토막에 손님 2명이 통로 서쪽 가장자리에 한 줄로 선다 (blockN·blockM은 마주 서서 통로를 막는다)
+obstacles:
+- id: guest_1
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -1.6
+    y: -0.625
+    yaw: 1.5707963
+  steps:
+  - name: seat
+    path:
+    - - -1.6
+      - -0.625
+    wait_s:
+    - 36000.0
+    - 36000.0
+    evade_dirs:
+    - - 1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+    - - 1
+      - 1
+    - - 1
+      - -1
+  note: 통로 서쪽 가장자리에 한 줄로 서서 머무는 손님 (옆으로 지나갈 수 있다)
+- id: guest_2
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -1.6
+    y: -1.525
+    yaw: 1.5707963
+  steps:
+  - name: seat
+    path:
+    - - -1.6
+      - -1.525
+    wait_s:
+    - 36000.0
+    - 36000.0
+    evade_dirs:
+    - - 1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+    - - 1
+      - 1
+    - - 1
+      - -1
+  note: 통로 서쪽 가장자리에 한 줄로 서서 머무는 손님 (옆으로 지나갈 수 있다)
