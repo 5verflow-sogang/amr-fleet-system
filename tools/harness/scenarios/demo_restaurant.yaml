@@ -123,6 +123,10 @@ params:
   # 오래 서는 장면이 있어, 켜면 핵심 주문이 다른 로봇으로 넘어간다
   stall_s: "0"
   # 영상 편집 키트용 (meta.json params로 남는다. 비워 두면 키트가 순간 목록에서 고른다)
+  # 실시간 시연 (GPU 노트북, 12/06 연우 "정해진 시간에 몇 분만"): 모두 기본 끔. 켜는 곳은 demo_s3_live.yaml 한 곳
+  gui: "false"                                   # Gazebo 화면 창 (E-Stop 버튼 노드는 따라 켜지지 않게 false로 고정 - DDS 참가자 5개)
+  physics_step: ""                               # 물리 스텝 [s], 빈 값 = 월드 그대로 1 ms. 실시간은 0.002
+  rviz_config: ""                                # RViz 설정 파일 (빈 값 = RViz 안 띄움)
   video_hero: ""                                 # 주인공 로봇 (amr_01)
   video_task: ""                                 # 핵심 작업 id (장면 스크립트 없는 실험은 이 작업이 생긴 시각을 0초로 쓴다)
   video_metric: ""                               # 비교 지표 이름 (experiments/restaurant_demo/analyze.py)
@@ -145,6 +149,7 @@ processes:
       stations_file:=stations_restaurant.yaml
       zone_stop_margin_m:=1.0 seat_speed:={seat_speed}
       idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m} stall_s:={stall_s}
+      gui:={gui} estop_button:=false $(test -n "{physics_step}" && echo physics_step:={physics_step})
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:
@@ -164,6 +169,10 @@ processes:
       - timeout -k 5 20 ros2 topic list | grep -q '^/demo_cam/'
     ready_timeout_s: 60
     settle_s: 5
+  - name: rviz
+    enabled: "{rviz_config}"                     # 빈 값이면 꺼짐 (runner._enabled)
+    cmd: rviz2 -d {rviz_config} --ros-args -p use_sim_time:=true
+    settle_s: 1
   - name: cpu_monitor
     cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 1.0
     settle_s: 1

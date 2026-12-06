@@ -357,3 +357,16 @@ def test_seated_guest_look_switches_are_off_except_scene3_story():
     for name in ('demo_restaurant', 'demo_s3'):
         args = _stack_launch_args(_demo_procs(name))
         assert 'guest_seat_snap:=false' in args and 'guest_lively:=false' in args, name
+
+
+def test_live_demo_only_flips_the_live_switches():
+    """실시간 시연(demo_s3_live)은 이야기 판에 실시간 스위치만 켠다 — 나머지 장면·설정은 같아야 한다 (12/06)."""
+    story, live = _demo_procs('demo_s3_story'), _demo_procs('demo_s3_live')
+    s_cmd, l_cmd = story['stack']['cmd'], live['stack']['cmd']
+    assert 'gui:=false estop_button:=false $(test -n "" && echo physics_step:=)' in s_cmd   # 빈 값 = launch에 안 넘김
+    assert 'gui:=true estop_button:=false $(test -n "0.002" && echo physics_step:=0.002)' in l_cmd
+    assert l_cmd.replace('gui:=true', 'gui:=false').replace('"0.002" && echo physics_step:=0.002', '"" && echo physics_step:=') == s_cmd
+    assert 'cameras' in story and 'cameras' not in live and 'camera_bag' not in live
+    assert 'rviz' not in story and 'rviz' not in live              # RViz 설정 파일은 노트북 live.sh가 --set으로 준다
+    assert 'rviz' in _demo_procs('demo_s3_live', rviz_config='/x.rviz')
+    assert set(story) - {'cameras', 'camera_bag'} == set(live)
