@@ -61,9 +61,13 @@ def actor_sdf(oid: str, variant: int = None, look: str = None, seat_snap: bool =
         speed = f'<walk_anim_speed>{MIX_BODIES[body][2]}</walk_anim_speed>'
     else:
         skin = f'guest_{variant_of(oid) if variant is None else variant}'
+    # 앉은 동작(LIVELY_ANIMATIONS)은 lively가 꺼진 actor에도 넣는다 (12/7): 그리기 엔진은 같은 skin 파일의 뼈대를 처음 한 번만
+    # 만든다. 월드에 먼저 들어가는 매장 직원(realism_world, lively 없음)이 동작 8개로 뼈대를 만들면, 같은 skin의 손님이 나중에
+    # 더한 앉은 동작을 못 찾아 선 자세로 그려진다 (stack.log 'Skeleton animation name not found: sit_eat', 12/6 demo_s3_loop).
+    # 어느 동작을 틀지는 plugin의 <lively>가 정하므로 넣기만 해서는 움직임이 안 바뀐다
     anims = ''.join(
         f'<animation name="{a}"><filename>model://guest_actor/meshes/{head}{a}.dae</filename>'
-        f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS + (LIVELY_ANIMATIONS if lively else ()))
+        f'<interpolate_x>false</interpolate_x></animation>' for a in ANIMATIONS + LIVELY_ANIMATIONS)   # 늘 다 넣는다: 아래 설명
     return (
         '<?xml version="1.0"?><sdf version="1.8">'
         f'<actor name="{oid}{SUFFIX}"><pose>0 0 0 0 0 0</pose>'
