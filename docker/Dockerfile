@@ -105,7 +105,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       fluxbox \
       xterm \
       ros-humble-rviz2 \
+      ros-humble-rviz-2d-overlay-plugins \
+      ros-humble-rviz-2d-overlay-msgs \
     && rm -rf /var/lib/apt/lists/*
+# rviz-2d-overlay: 실시간 시연 RViz 오른쪽 토픽 창 (tools/demo/live_panel.py, 12/06)
 
 ENV DISPLAY=:99 \
     LIBGL_ALWAYS_SOFTWARE=1
