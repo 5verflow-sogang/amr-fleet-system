@@ -1,0 +1,17 @@
+# 부스 옆 반복 재생 영상용 연속 주문 (demo_s3_loop, 12/6 임시): 20분 동안 30 s마다 배달 1건.
+# 자리는 시연 3 장면(tasks/demo_s3.yaml)과 같은 테이블 9곳만 쓴다 - 받는 손님이 앉아 있는 자리라 사람 주고받기 신호가 온다
+# (다른 테이블로 보내면 로봇이 손님 신호를 영영 기다린다, amr_bt_handoff.yaml).
+# 형식은 tasks/restaurant_soak.yaml과 같다
+count: 45
+start_delay_s: 20.0
+arrival: fixed
+interval_s: 30.0
+flows:
+  - type: delivery
+    pickup: [stall_*]
+    dropoff: [t01, t02, t03, t04, t05, t09, t10, t14, t15]
+    weight: 1.0
+items:
+  small: 1.0
+priority: [0, 0]
+deadline_s: 0.0
