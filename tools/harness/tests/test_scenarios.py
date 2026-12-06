@@ -357,3 +357,23 @@ def test_seated_guest_look_switches_are_off_except_scene3_story():
     for name in ('demo_restaurant', 'demo_s3'):
         args = _stack_launch_args(_demo_procs(name))
         assert 'guest_seat_snap:=false' in args and 'guest_lively:=false' in args, name
+
+
+def test_live_demo_only_flips_the_live_switches():
+    """실시간 시연(demo_s3_live)은 이야기 판에 실시간 스위치만 켠다 — 나머지 장면·설정은 같아야 한다 (12/06)."""
+    story, live = _demo_procs('demo_s3_story'), _demo_procs('demo_s3_live')
+    s_cmd, l_cmd = story['stack']['cmd'], live['stack']['cmd']
+    assert 'gui:=false estop_button:=false $(test -n "" && echo physics_step:=)' in s_cmd   # 빈 값 = launch에 안 넘김
+    assert 'gui:=true estop_button:=false $(test -n "0.002" && echo physics_step:=0.002)' in l_cmd
+    assert l_cmd.replace('gui:=true', 'gui:=false').replace('"0.002" && echo physics_step:=0.002', '"" && echo physics_step:=') == s_cmd
+    assert 'cameras' in story and 'cameras' not in live and 'camera_bag' not in live
+    # RViz 1안(12/06 연우)과 그 화면 노드는 실시간 판에서만 같이 켜진다
+    assert 'rviz' not in story and 'demo_panel' not in story
+    assert live['rviz']['cmd'].startswith('rviz2 -d /repo/tools/demo/rviz/live_right.rviz ')
+    assert live['demo_panel']['cmd'] == 'python3 /repo/tools/demo/live_panel.py'
+    assert (Path(run.HERE).parents[1] / 'tools/demo/rviz/live_right.rviz').is_file()
+    off = _demo_procs('demo_s3_live', rviz_config='')
+    assert 'rviz' not in off and 'demo_panel' not in off
+    assert set(story) - {'cameras', 'camera_bag'} == set(live) - {'rviz', 'demo_panel'}
+    # docker_run.sh는 extends를 안 따라가고 이 파일의 packages: 줄만 읽는다
+    assert 'packages: amr_bringup' in (Path(run.HERE) / 'scenarios/demo_s3_live.yaml').read_text()

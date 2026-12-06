@@ -125,7 +125,7 @@ def _system(context):
     handoff_stations = realism_stations if realism_world.parse(arg('realism')).get('handoff') else ''
 
     actions = [_launch('amr_gazebo', 'world.launch.py', gui=arg('gui'), world=arg('world'),
-                       realism=arg('realism'), realism_robots=','.join(r.name for r in robots),
+                       physics_step=arg('physics_step'), realism=arg('realism'), realism_robots=','.join(r.name for r in robots),
                        realism_stations=realism_stations)]
     if opt.localization != 'off':
         # world → map 정적 TF. 지도 원점(map_origin_in_world)을 여기 한 곳에서만 발행하고, world 좌표 설정
@@ -242,6 +242,7 @@ def generate_launch_description():
         ('num_robots', '5', '로봇 수. robots_file 앞에서부터 쓴다'),
         ('robots_file', os.path.join(share, 'config', 'robots.yaml'), '로봇 이름과 스폰 자세 (world)'),
         ('gui', 'false', 'Gazebo 화면. 러너·CI에서는 false'),
+        ('physics_step', '', '물리 스텝 [s] (빈 값 = 월드 그대로 1 ms). 실시간 시연 전용 0.002 (amr_gazebo world.launch)'),
         ('estop_button', 'auto', 'RViz E-Stop 버튼 노드 (true/false/auto). auto면 gui를 따른다 - 화면 없는 실행은 끈다 (DDS 참가자 5개)'),
         ('zone_stop_margin_m', '0.5', '허가 없이 서는 자리: 구역 경계 이만큼 앞 [m]. 식당 하네스는 1.0'),
         ('seat_speed', 'false', '식당 좌석 띠 속도 (zone_client가 Nav2 speed_limit으로). 시연 판만 켠다, congestion_filter:=speed와 같이 못 켬'),

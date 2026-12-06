@@ -1,0 +1,14 @@
+# 시연 3 이야기 판을 실시간으로 보여 준다 (GPU 노트북, 12/06 연우 결정: 대회에서 정해진 시간에 몇 분만).
+# demo_s3_story 그대로에 실시간 스위치만 켠다 — 실시간 시연 스위치는 이 파일 한 곳.
+#   화면 1: Gazebo 창 (gui) · 화면 2: RViz (rviz_config) · 녹화 끔 (카메라 센서가 CPU·GPU를 먹고 화면은 Gazebo 창이 대신)
+#   물리 2 ms: 손님 몸통 26개 × 1 ms 스텝이 RTF 0.49에서 막아서 (12/06 맥 실측 0.88). 주행 영향은 장면 ×3으로 확인한 뒤 씀
+# GPU·화면 docker 인자는 HARNESS_DOCKER_ARGS로 (하네스 밖, 노트북 live.sh)
+name: demo_s3_live
+extends: demo_s3_story
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다 — 12/06 빠뜨려 맥 확인 판 기동 실패)
+packages: amr_bringup
+params:
+  gui: "true"
+  physics_step: "0.002"
+  record_video: "false"
+  rviz_config: /repo/tools/demo/rviz/live_right.rviz   # 1안 (12/06 연우): 지도 + 오른쪽 ros2 topic echo 창
