@@ -1,0 +1,76 @@
+# make_split_configs.py가 만든다 (구역 분할 비교 실험)
+obstacles:
+- id: guest_1
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -1.525
+    y: 1.925
+    yaw: 1.5707963
+  steps:
+  - name: seat
+    path:
+    - - -1.525
+      - 1.925
+    wait_s:
+    - 36000.0
+    - 36000.0
+    evade_dirs:
+    - - 1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+    - - 1
+      - 1
+    - - 1
+      - -1
+  note: 한 토막을 막고 머무는 손님
+- id: guest_2
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -0.825
+    y: 1.925
+    yaw: 1.5707963
+  steps:
+  - name: seat
+    path:
+    - - -0.825
+      - 1.925
+    wait_s:
+    - 36000.0
+    - 36000.0
+    evade_dirs:
+    - - -1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+    - - -1
+      - 1
+    - - -1
+      - -1
+  note: 한 토막을 막고 머무는 손님
