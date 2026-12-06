@@ -37,17 +37,27 @@ class CongestionZone:
     area: tuple[float, float, float, float]
     # 이 인원이면 혼잡도 1.0
     capacity: int
+    # 구역에서 빼는 사각형들 (같은 순서). 그 안의 사람은 세지 않고 마스크도 칠하지 않는다 (테이블 사이 틈: 옆 통로로 빠지는 길)
+    exclude: tuple[tuple[float, float, float, float], ...] = ()
+    # 이 구역이 혼잡하면 마스크에서 같이 칠하는 구역 id들 (옆으로 빠질 길이 없는 끝 토막: 막히면 통로 전체가 막힌 것).
+    # 혼잡도 값(/fleet/congestion)은 그대로다
+    spread_to: tuple[str, ...] = ()
 
     def __post_init__(self):
         x0, x1, y0, y1 = self.area
         if not (x0 < x1 and y0 < y1):
             raise ValueError(f'{self.zone_id}: area는 [x_min, x_max, y_min, y_max] 순서여야 한다: {self.area}')
+        for ex in self.exclude:
+            if len(ex) != 4 or not (ex[0] < ex[1] and ex[2] < ex[3]):
+                raise ValueError(f'{self.zone_id}: exclude는 [x_min, x_max, y_min, y_max] 순서여야 한다: {ex}')
         if self.capacity < 1:
             raise ValueError(f'{self.zone_id}: capacity는 1 이상이어야 한다: {self.capacity}')
 
     def contains(self, p: Point) -> bool:
         x0, x1, y0, y1 = self.area
-        return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
+        if not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
+            return False
+        return not any(ex[0] <= p[0] <= ex[1] and ex[2] <= p[1] <= ex[3] for ex in self.exclude)
 
 
 ZONE_VALID = 'valid'
@@ -80,12 +90,18 @@ class Mask:
 
 def zones_from_dict(data: dict) -> list[CongestionZone]:
     """혼잡도 구역 파일(yaml을 읽은 dict) → 구역 목록. id가 겹치면 ValueError."""
-    zones = [CongestionZone(str(z['id']), tuple(float(v) for v in z['area']), int(z['capacity']))
+    zones = [CongestionZone(str(z['id']), tuple(float(v) for v in z['area']), int(z['capacity']),
+                            tuple(tuple(float(v) for v in ex) for ex in z.get('exclude') or ()),
+                            tuple(str(i) for i in z.get('spread_to') or ()))
              for z in (data or {}).get('zones') or []]
     ids = [z.zone_id for z in zones]
     dup = sorted({i for i in ids if ids.count(i) > 1})
     if dup:
         raise ValueError(f'구역 id가 겹친다: {dup}')
+    for z in zones:
+        missing = sorted(set(z.spread_to) - set(ids))
+        if missing:
+            raise ValueError(f'{z.zone_id}: spread_to에 없는 구역 id가 있다: {missing}')
     return zones
 
 
@@ -177,7 +193,14 @@ def make_mask(zones: Sequence[CongestionZone], values: Sequence[float], resoluti
     width = max(1, math.ceil((x1 - x0) / resolution - 1e-9))
     height = max(1, math.ceil((y1 - y0) / resolution - 1e-9))
     data = [0] * (width * height)
+    # spread_to: 받는 구역은 자기 값과 퍼뜨리는 구역 값 중 큰 값으로 칠한다
+    paint = {z.zone_id: v for z, v in zip(zones, values)}
     for z, v in zip(zones, values):
+        for target in z.spread_to:
+            if target in paint and paint[target] < v:
+                paint[target] = v
+    for z in zones:
+        v = paint[z.zone_id]
         cell = round(min(1.0, max(0.0, v)) * max_value)
         if cell == 0:
             continue
@@ -189,7 +212,10 @@ def make_mask(zones: Sequence[CongestionZone], values: Sequence[float], resoluti
         j1 = min(height - 1, math.floor((zy1 - y0) / resolution - 0.5))
         for j in range(j0, j1 + 1):
             row = j * width
+            cy = y0 + (j + 0.5) * resolution
             for i in range(i0, i1 + 1):
+                if z.exclude and not z.contains((x0 + (i + 0.5) * resolution, cy)):
+                    continue
                 if data[row + i] < cell:
                     data[row + i] = cell
     return Mask((x0, y0), resolution, width, height, data)

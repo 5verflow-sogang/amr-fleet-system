@@ -1,0 +1,73 @@
+# 혼잡도 구역 분할 비교 (민지, 12/4). zone_pass와 같은 주행(aisle_3 남쪽 밖 ↔ 북쪽 밖 10번)에 혼잡도 노드와
+# Nav2 우회 필터(congestion_filter:=keepout)를 켜고, 구역 파일만 바꿔 이동 시간을 비교한다.
+#   tools/harness/docker_run.sh zone_split -n 1 --set zones=B --set guests=blockN --label B_blockN
+# 구역(zones): A 지금 그대로 / B 테이블 사이 틈만 뺌 / C 틈 빼고 세 토막 / D 세 토막(틈 포함) (experiments/zone_capacity/make_split_configs.py)
+# 손님(guests): none / blockN·blockM(북쪽·가운데 토막에 마주 선 2명) / walk4(지나가는 4명)
+# 결과: nav_kpi/nav_pairs.csv(출발~도착 시간·성공·재계획), nav_kpi/gt_track.csv, guests.csv, rosbag(/fleet/congestion)
+name: zone_split
+packages: amr_bringup amr_nav2_plugins amr_fleet_manager
+num_robots: 1
+use_sim_time: true
+seed_base: 1
+# 통과 10번 × 최대 300 s(막힌 경우) = 시뮬레이션 50분
+timeout_s: 5400
+params:
+  zone: aisle_3
+  zones: A
+  guests: none
+  # Nav2 우회 필터: keepout(기본) / none(끔 — 구역을 안 쓰고 손님을 그냥 지나가는 기준값)
+  filter: keepout
+  # 마스크 최대값 (혼잡도 1.0일 때, 0~100). 기본 90은 NavFn에서 1 m를 4.7 m로 본다. 25면 2 m (통과 시간 2배 = 정원 정의)
+  mask_max: "90"
+  # 한 번 통과 제한 (시뮬레이션 s). 넘으면 그 통과는 실패(통과 시간 ≥ 이 값)로 남기고 다음 쌍으로 간다
+  pass_timeout_s: "300"
+processes:
+  - name: system
+    cmd: >-
+      ros2 launch amr_bringup system.launch.py num_robots:=1 gui:=false enable_camera:=false
+      fleet:=false bt:=false nav2:=true congestion_filter:={filter} localization:=ground_truth tracking:=true safety:=true
+      world:=restaurant.sdf body:=serving seed:={seed}
+      robots_file:=/repo/experiments/zone_capacity/robots/{zone}.yaml
+      map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
+      $(if [ "{guests}" = none ]; then echo dynamic_obstacles:=false;
+      else echo dynamic_obstacles:=true dynamic_obstacles_file:=/repo/experiments/zone_capacity/guests/{zone}_{guests}.yaml; fi)
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
+    ready_topic: /amr_01/ground_truth/odom
+    ready_timeout_s: 300
+    ready_cmds:
+      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
+      - timeout 20 ros2 lifecycle get /amr_01/planner_server | grep -q '^active'
+      - timeout 20 ros2 lifecycle get /amr_01/controller_server | grep -q '^active'
+      - timeout 20 ros2 lifecycle get /amr_01/bt_navigator | grep -q '^active'
+    settle_s: 5
+  - name: congestion
+    cmd: >-
+      ros2 run amr_fleet_manager congestion --ros-args -p use_sim_time:=true
+      -p zones_file:=/repo/experiments/zone_capacity/zones/{zones}.yaml -p map_origin_in_world:="[0.0, 0.0, 0.0]"
+      -p mask.max_value:={mask_max} -p robots:="[amr_01]"
+      -p obstacles_file:=$(if [ "{guests}" != none ]; then echo /repo/experiments/zone_capacity/guests/{zone}_{guests}.yaml;
+      else echo $(ros2 pkg prefix amr_gazebo)/share/amr_gazebo/config/dynamic_obstacles_restaurant_routine.yaml; fi)
+  - name: rosbag
+    cmd: exec ros2 bag record -o {run_dir}/rosbag /fleet/congestion /amr_01/plan
+    stop_first: true
+  - name: guest_log
+    cmd: >-
+      if [ "{guests}" = none ]; then exec sleep infinity;
+      else exec python3 /repo/experiments/zone_capacity/log_guests.py
+      --guests /repo/experiments/zone_capacity/guests/{zone}_{guests}.yaml --out {run_dir}/guests.csv
+      --ros-args -p use_sim_time:=true; fi
+driver:
+  mode: command
+  use_sim_time: true
+  timeout_s: 5300
+  cmd: >-
+    python3 /repo/experiments/nav_kpi/nav_kpi.py --out-dir {run_dir}/nav_kpi
+    --waypoints /repo/experiments/zone_capacity/waypoints/{zone}.yaml --origin "[0.0, 0.0, 0.0]"
+    --min-timeout-s {pass_timeout_s} --timeout-factor 1
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[n]av_kpi.py" || true
+  - pkill -9 -f "[d]ynamic_obstacles_node" || true
+  - pkill -9 -f "[c]ongestion" || true

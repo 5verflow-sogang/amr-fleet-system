@@ -1,0 +1,95 @@
+# 정원 실험 12조합 (배치 D, 통로 정원 1)
+zones:
+- id: buffet_line
+  area: [-11.9, -6.1, 3.0, 4.63]
+  capacity: 4
+  description: 서쪽 픽업 자리 앞 (v2 배식대 buffet_1·2, v3 매장 5·6). 손님 줄
+- id: stall_west
+  area: [-6.09, 0.2, 3.0, 4.63]
+  capacity: 3
+  description: 매장 1·2 카운터 앞 (stall_1·2 픽업 자리)
+- id: stall_east
+  area: [0.21, 6.5, 3.0, 4.63]
+  capacity: 3
+  description: 매장 3·4 카운터 앞 (stall_3·4 픽업 자리)
+- id: west_aisle
+  area: [-11.9, -9.73, -5.0, 2.99]
+  capacity: 3
+  description: 서쪽 통로 (셀프 코너 앞, 남서쪽 입구에서 서쪽 픽업 자리로 가는 지름길)
+- id: aisle_1_s
+  area: [-9.72, -5.76, -5.0, -2.8]
+  capacity: 1
+  description: aisle_1 s 토막 (틈 포함)
+- id: aisle_1_m
+  area: [-9.72, -5.76, -2.79, 0.2]
+  capacity: 1
+  description: aisle_1 m 토막 (틈 포함)
+- id: aisle_1_n
+  area: [-9.72, -5.76, 0.21, 2.99]
+  capacity: 1
+  description: aisle_1 n 토막 (틈 포함)
+- id: aisle_2_s
+  area: [-5.75, -2.71, -5.0, -2.8]
+  capacity: 1
+  description: aisle_2 s 토막 (틈 포함)
+- id: aisle_2_m
+  area: [-5.75, -2.71, -2.79, 0.2]
+  capacity: 1
+  description: aisle_2 m 토막 (틈 포함)
+- id: aisle_2_n
+  area: [-5.75, -2.71, 0.21, 2.99]
+  capacity: 1
+  description: aisle_2 n 토막 (틈 포함)
+- id: aisle_3_s
+  area: [-2.7, 0.34, -5.0, -2.8]
+  capacity: 1
+  description: aisle_3 s 토막 (틈 포함)
+- id: aisle_3_m
+  area: [-2.7, 0.34, -2.79, 0.2]
+  capacity: 1
+  description: aisle_3 m 토막 (틈 포함)
+- id: aisle_3_n
+  area: [-2.7, 0.34, 0.21, 2.99]
+  capacity: 1
+  description: aisle_3 n 토막 (틈 포함)
+- id: aisle_4_s
+  area: [0.35, 3.39, -5.0, -2.8]
+  capacity: 1
+  description: aisle_4 s 토막 (틈 포함)
+- id: aisle_4_m
+  area: [0.35, 3.39, -2.79, 0.2]
+  capacity: 1
+  description: aisle_4 m 토막 (틈 포함)
+- id: aisle_4_n
+  area: [0.35, 3.39, 0.21, 2.99]
+  capacity: 1
+  description: aisle_4 n 토막 (틈 포함)
+- id: aisle_5_s
+  area: [3.4, 5.75, -5.0, -2.8]
+  capacity: 1
+  description: aisle_5 s 토막 (틈 포함)
+- id: aisle_5_m
+  area: [3.4, 5.75, -2.79, 0.2]
+  capacity: 1
+  description: aisle_5 m 토막 (틈 포함)
+- id: aisle_5_n
+  area: [3.4, 5.75, 0.21, 2.99]
+  capacity: 1
+  description: aisle_5 n 토막 (틈 포함)
+- id: cafe
+  area: [5.76, 11.9, -5.0, 2.99]
+  capacity: 4
+  description: 동쪽 좌석 (6인 테이블 L01~L04와 그 사이 십자 통로 1.0 m, 동쪽 벽 통로 1.84 m, 2인석 c01·c02,
+    부스 b02)
+- id: east_front
+  area: [6.51, 11.9, 3.0, 4.63]
+  capacity: 2
+  description: 로봇 대기 구역 앞 (매장 4 동쪽 ~ 동쪽 벽, 6인석 북쪽 끝과 대기 줄 사이). 대기 구역 안은 구역 밖
+- id: south_west
+  area: [-11.9, -1.2, -7.3, -5.01]
+  capacity: 3
+  description: 남쪽 통로 서쪽 반 (입구·키오스크·퇴식대 앞, return_1·2)
+- id: south_east
+  area: [-1.19, 11.9, -7.3, -5.01]
+  capacity: 3
+  description: 남쪽 통로 동쪽 반 (정수대 앞 ~ 부스 b03 앞. 충전소는 11/29 북동쪽 대기 구역으로 옮겼다)
