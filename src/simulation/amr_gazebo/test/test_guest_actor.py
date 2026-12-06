@@ -16,13 +16,13 @@ def test_actor_sdf_follows_its_body_and_has_all_animations():
     actor = root.find('actor')
     assert actor.get('name') == 'routine_01_look'
     assert actor.find("plugin[@name='amr_gazebo::GuestActor']/target").text == 'routine_01'
-    assert [a.get('name') for a in actor.findall('animation')] == list(ANIMATIONS)
+    assert [a.get('name') for a in actor.findall('animation')] == list(ANIMATIONS) + list(LIVELY_ANIMATIONS)   # 늘 다 넣는다 (직원이 먼저 뼈대를 만들어도 앉은 동작이 있게, 12/7)
     # 의자 자리에 그리기·lively는 기본 끔 (라이다가 actor 메시를 본다), 판 인자 guest_seat_snap·guest_lively로 따로 켠다
     plug = "plugin[@name='amr_gazebo::GuestActor']"
     assert actor.find(f'{plug}/seat_snap_m') is None and actor.find(f'{plug}/lively') is None
     snap = ET.fromstring(actor_sdf('routine_01', seat_snap=True)).find('actor')
     assert float(snap.find(f'{plug}/seat_snap_m').text) == pytest.approx(0.25)
-    assert snap.find(f'{plug}/lively') is None and [a.get('name') for a in snap.findall('animation')] == list(ANIMATIONS)
+    assert snap.find(f'{plug}/lively') is None and [a.get('name') for a in snap.findall('animation')] == list(ANIMATIONS) + list(LIVELY_ANIMATIONS)
     live = ET.fromstring(actor_sdf('routine_01', lively=True)).find('actor')
     assert live.find(f'{plug}/lively').text == 'true' and live.find(f'{plug}/seat_snap_m') is None
     assert [a.get('name') for a in live.findall('animation')] == list(ANIMATIONS) + list(LIVELY_ANIMATIONS)
@@ -169,7 +169,7 @@ def test_look_picks_body_files_and_no_look_is_unchanged():
     assert 'walk_anim_speed' not in actor_sdf('routine_01')
     a = ET.fromstring(actor_sdf('party_t09_sw', look='k1')).find('actor')
     assert a.find('skin/filename').text.endswith('meshes/guest_k1.dae')
-    assert [e.text.rsplit('/', 1)[1] for e in a.findall('animation/filename')] == [f'anim_k_{n}.dae' for n in ANIMATIONS]
+    assert [e.text.rsplit('/', 1)[1] for e in a.findall('animation/filename')] == [f'anim_k_{n}.dae' for n in ANIMATIONS + LIVELY_ANIMATIONS]
     assert float(a.find("plugin[@name='amr_gazebo::GuestActor']/walk_anim_speed").text) == MIX_BODIES['k'][2]
     # 남자 몸(m)은 남자 동작 파일을 쓴다
     m = ET.fromstring(actor_sdf('x', look='m2')).find('actor')
