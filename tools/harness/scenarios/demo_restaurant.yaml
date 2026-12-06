@@ -173,7 +173,7 @@ processes:
     cmd: ros2 bag record -o {run_dir}/camera_bag -e '/demo_cam/.*|/amr_[0-9][0-9]/camera/color/image_raw'
     settle_s: 1
   - name: rosbag
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/handoff_done|/fleet/events|/fleet/task_assignments|/amr_[0-9][0-9]/stop_reason|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/perception/objects'
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/handoff_done|/fleet/events|/fleet/task_assignments|/amr_[0-9][0-9]/stop_reason|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/safety/status|/amr_[0-9][0-9]/perception/objects'
     settle_s: 3
   # 손님·로봇 실제 위치 (영상 재생용, rosbag에는 손님 위치가 없다). 장면 0초 전부터 남기려고 scene보다 앞에 둔다
   - name: gt_poses
