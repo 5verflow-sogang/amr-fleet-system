@@ -5,8 +5,10 @@
 # GPU·화면 docker 인자는 HARNESS_DOCKER_ARGS로 (하네스 밖, 노트북 live.sh)
 name: demo_s3_live
 extends: demo_s3_story
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다 — 12/06 빠뜨려 맥 확인 판 기동 실패)
+packages: amr_bringup
 params:
   gui: "true"
   physics_step: "0.002"
   record_video: "false"
-  rviz_config: ""
+  rviz_config: /repo/tools/demo/rviz/live_right.rviz   # 1안 (12/06 연우): 지도 + 오른쪽 ros2 topic echo 창

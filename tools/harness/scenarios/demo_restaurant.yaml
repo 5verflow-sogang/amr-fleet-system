@@ -173,6 +173,10 @@ processes:
     enabled: "{rviz_config}"                     # 빈 값이면 꺼짐 (runner._enabled)
     cmd: rviz2 -d {rviz_config} --ros-args -p use_sim_time:=true
     settle_s: 1
+  - name: demo_panel                             # RViz 로봇·손님 표시 + 오른쪽 토픽 창 (tools/demo/live_panel.py), RViz와 같이 켜짐
+    enabled: "{rviz_config}"
+    cmd: python3 /repo/tools/demo/live_panel.py
+    settle_s: 1
   - name: cpu_monitor
     cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 1.0
     settle_s: 1
