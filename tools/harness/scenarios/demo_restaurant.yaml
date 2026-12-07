@@ -188,6 +188,11 @@ processes:
       map_origin_in_world:="[0.0, 0.0, 0.0]"
       stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
       scenario_file:={task_schedule}
+    # 생성기가 Fleet 서버 구독을 찾아 일정을 시작했는지 본다. 12/7 demo_s3_loop 본판에서 20분 내내 서버를 못 찾아
+    # (DDS 탐색 실패) 배달 0건으로 4시간을 버렸다 → 못 찾으면 기동 실패로 같은 판을 다시 띄운다 (run.py max_attempts)
+    ready_cmds:
+      - grep -q '일정 시작' {run_dir}/logs/task_generator.log
+    ready_timeout_s: 180
   # 장면 스크립트 (scene_script가 있을 때만). 장면 기록은 run_dir/scene.json
   - name: scene
     enabled: "{scene_script}"

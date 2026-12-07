@@ -1,5 +1,5 @@
 # 부스 옆 반복 재생 영상 (12/6 임시, 머지 안 함): 시연 이야기 판(demo_s3_story) 화면 그대로 20분 연속 운용을 찍는다.
-# 이야기 판과 다른 것은 주문뿐이다: 장면 스크립트(몰림 10건) 대신 작업 생성기가 30 s마다 1건 (tasks/demo_loop.yaml).
+# 이야기 판과 다른 것은 주문뿐이다: 장면 스크립트(몰림 10건) 대신 작업 생성기가 30 s마다 1건 (tasks/booth_loop.yaml).
 # 카메라 원본이 20분에 약 50 GB(1280x720·15 fps 한 대)라 카메라는 하나만, 러너 디스크 100 GB 안.
 # RTF 0.08이면 약 4시간 10분 → job 한도 240분을 넘으니 s1 슬롯으로 넣는다 (params="slot=s1")
 name: demo_s3_loop
@@ -8,7 +8,7 @@ packages: amr_bringup
 timeout_s: 21600
 params:
   task_generator: "true"
-  task_schedule: /repo/tools/harness/tasks/demo_loop.yaml
+  task_schedule: /repo/tools/harness/tasks/booth_loop.yaml
   scene_script: ""
   scene_file: ""
   duration_s: 1200
