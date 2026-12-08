@@ -185,7 +185,7 @@ def _nav2(context):
     # (패키지, 실행 파일, 컴포넌트 플러그인, 노드 이름, 파라미터, 리맵)
     servers = [
         ('nav2_planner', 'planner_server', 'nav2_planner::PlannerServer', 'planner_server',
-         [planner_params, use_sim_time, {'GridBased.use_astar': False}, planner_params_extra, overrides_file.name], []),
+         [planner_params, use_sim_time, {'GridBased.use_astar': True}, planner_params_extra, overrides_file.name], []),
         ('nav2_controller', 'controller_server', 'nav2_controller::ControllerServer', 'controller_server',
          [controller_params, use_sim_time, overrides_file.name], controller_remap),
         ('nav2_behaviors', 'behavior_server', 'behavior_server::BehaviorServer', 'behavior_server',

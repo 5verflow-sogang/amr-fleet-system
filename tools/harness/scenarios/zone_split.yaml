@@ -17,6 +17,8 @@ params:
   guests: none
   # Nav2 우회 필터: keepout(기본) / none(끔 — 구역을 안 쓰고 손님을 그냥 지나가는 기준값)
   filter: keepout
+  # 전역 planner: navfn(기본, NavFn) / astar(팀 자체 A*, amr_nav2_plugins::AStarGlobalPlanner)
+  planner: navfn
   # 마스크 최대값 (혼잡도 1.0일 때, 0~100). 기본 90은 NavFn에서 1 m를 4.7 m로 본다. 25면 2 m (통과 시간 2배 = 정원 정의)
   mask_max: "90"
   # 한 번 통과 제한 (시뮬레이션 s). 넘으면 그 통과는 실패(통과 시간 ≥ 이 값)로 남기고 다음 쌍으로 간다
@@ -31,7 +33,7 @@ processes:
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       $(if [ "{guests}" = none ]; then echo dynamic_obstacles:=false;
       else echo dynamic_obstacles:=true dynamic_obstacles_file:=/repo/experiments/zone_capacity/guests/{zone}_{guests}.yaml; fi)
-      guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true planner:={planner}
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
     ready_topic: /amr_01/ground_truth/odom
     ready_timeout_s: 300
