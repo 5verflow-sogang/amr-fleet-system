@@ -205,6 +205,8 @@ planner_server:
       # 같은 비율이 0.8 / 50 * 255 ≈ 4.1이라 4.0으로 둔다 - 0이면 inflation 가장자리를 바짝 돈다
       cost_weight: 4.0
       prevent_corner_cutting: True
+      # 목표 칸이 막혔으면(손님이 목표 위에 섬) 이 거리 안 가장 가까운 빈 칸으로 계획 - NavFn tolerance 0.5와 같게
+      goal_tolerance_m: 0.5
       # 평활화: 지름길(가장 먼 보이는 점까지 직선) + 경사 하강(Thrun). 원래 경로보다 비싼 셀로는 옮기지 않는다
       smooth_path: True
       smoothing_shortcut: True
