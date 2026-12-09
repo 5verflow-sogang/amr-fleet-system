@@ -1,0 +1,39 @@
+# make_random_guests.py가 만든다 (무작위 손님 장면, 씨앗 = 장면 번호)
+obstacles:
+- id: guest_1
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -0.974
+    y: 0.222
+    yaw: 1.5707963
+  steps:
+  - name: seat
+    path:
+    - - -0.974
+      - 0.222
+    wait_s:
+    - 36000.0
+    - 36000.0
+    evade_dirs:
+    - - -1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+    - - -1
+      - 1
+    - - -1
+      - -1
+  note: '무작위 장면: 서 있는 손님'
