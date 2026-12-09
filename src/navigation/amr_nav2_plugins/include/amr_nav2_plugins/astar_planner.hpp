@@ -53,6 +53,8 @@ private:
   rclcpp::Clock::SharedPtr clock_;
 
   std::unique_ptr<amr_planning_core::AStarPlanner> planner_;
+  // 목표 칸이 막혔을 때 이 거리(m) 안의 가장 가까운 빈 칸으로 계획 (NavFn tolerance와 같은 역할, 0이면 끔)
+  double goal_tolerance_m_ = 0.0;
   bool smooth_path_ = true;
   // smoothing_point_spacing_m(미터)는 configure에서 costmap 해상도로 나눠 셀로 바꿔 둔다
   double smoothing_point_spacing_m_ = 0.1;

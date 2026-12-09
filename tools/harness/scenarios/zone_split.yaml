@@ -23,6 +23,8 @@ params:
   mask_max: "90"
   # 한 번 통과 제한 (시뮬레이션 s). 넘으면 그 통과는 실패(통과 시간 ≥ 이 값)로 남기고 다음 쌍으로 간다
   pass_timeout_s: "300"
+  # 계획 실패(손님이 목표 칸에 섬 등) 시 이만큼(시뮬레이션 s)까지 1초마다 다시 계획. 0이면 바로 다음 쌍으로 넘긴다
+  plan_retry_s: "60"
 processes:
   - name: system
     cmd: >-
@@ -66,7 +68,7 @@ driver:
   cmd: >-
     python3 /repo/experiments/nav_kpi/nav_kpi.py --out-dir {run_dir}/nav_kpi
     --waypoints /repo/experiments/zone_capacity/waypoints/{zone}.yaml --origin "[0.0, 0.0, 0.0]"
-    --min-timeout-s {pass_timeout_s} --timeout-factor 1
+    --min-timeout-s {pass_timeout_s} --timeout-factor 1 --plan-retry-s {plan_retry_s}
 cleanup:
   - pkill -9 -f "[i]gn gazebo" || true
   - pkill -9 -f "[p]arameter_bridge" || true

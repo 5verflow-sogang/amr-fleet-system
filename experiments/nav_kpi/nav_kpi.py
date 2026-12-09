@@ -238,6 +238,15 @@ class NavKpi(Node):
             row = {'pair': i, 'start_x': round(self.gt[0], 3), 'start_y': round(self.gt[1], 3),
                    'goal_x': gx, 'goal_y': gy, 'narrow': int(i in narrow)}
             ok, plan_ms, plan_wall_ms, path = self.compute_path(goal)
+            # 계획이 안 되면(손님이 목표 칸에 서 있는 등) 바로 다음 쌍으로 넘기지 않고 1초마다 다시 계획한다.
+            # 기다린 시간(plan_wait_s)은 그 쌍의 이동 시간에 더한다. --plan-retry-s 0이면 예전처럼 바로 넘긴다
+            t_wait0 = self.now()
+            while not ok and self.now() - t_wait0 < a.plan_retry_s:
+                t_next = self.now() + 1.0
+                self.spin_until(lambda: self.now() >= t_next, 30)
+                ok, plan_ms, plan_wall_ms, path = self.compute_path(goal)
+            plan_wait = self.now() - t_wait0 if a.plan_retry_s > 0 else 0.0
+            row['plan_wait_s'] = round(plan_wait, 2)
             length = path_length(path) if ok else math.nan
             pred = predicted_time(length, a.cruise_mps, a.accel_mps2) if ok else math.nan
             row.update(plan_ok=int(ok), plan_ms=round(plan_ms, 1), plan_wall_ms=round(plan_wall_ms, 1),
@@ -303,7 +312,7 @@ class NavKpi(Node):
             status = res_fut.result().status if res_fut.done() else None
             result = {GoalStatus.STATUS_SUCCEEDED: 'succeeded', GoalStatus.STATUS_ABORTED: 'aborted',
                       GoalStatus.STATUS_CANCELED: 'timeout'}.get(status, f'status_{status}')
-            actual = self.now() - t0
+            actual = self.now() - t0 + plan_wait
             success = result == 'succeeded'
             cte_rows += [(*r, int(success)) for r in pair_cte]
             err = prediction_error(actual, pred) if success else None
@@ -315,7 +324,8 @@ class NavKpi(Node):
                   file=sys.stderr, flush=True)
 
         fields = ['pair', 'start_x', 'start_y', 'goal_x', 'goal_y', 'narrow', 'plan_ok', 'plan_ms', 'plan_wall_ms',
-                  'path_len_m', 'predicted_s', 'result', 'nav_success', 'actual_s', 'pred_err', 'replan_n', 'recoveries']
+                  'path_len_m', 'predicted_s', 'result', 'nav_success', 'actual_s', 'pred_err', 'replan_n', 'recoveries',
+                  'plan_wait_s']
         with (out / 'nav_pairs.csv').open('w', newline='') as f:
             w = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
             w.writeheader()
@@ -370,6 +380,8 @@ def main():
     ap.add_argument('--cte-hz', type=float, default=10.0)
     ap.add_argument('--timeout-factor', type=float, default=3.0, help='쌍 시간 제한 = 예측 × 이 값 (최소 아래 값)')
     ap.add_argument('--min-timeout-s', type=float, default=60.0)
+    ap.add_argument('--plan-retry-s', type=float, default=0.0,
+                    help='계획 실패 시 이 시간(시뮬레이션 s)까지 1초마다 다시 계획. 기다린 시간은 이동 시간에 더한다')
     ap.add_argument('--recovery-grace-s', type=float, default=2.0, help='복구 동작이 끝난 뒤 CTE에서 더 뺄 시간')
     ap.add_argument('--controller', choices=['nav2', 'pp'], default='nav2',
                     help='nav2: NavigateToPose(DWA) / pp: path_tracker가 계획 경로를 따라감')

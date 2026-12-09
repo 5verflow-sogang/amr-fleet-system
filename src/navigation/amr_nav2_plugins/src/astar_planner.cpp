@@ -1,6 +1,7 @@
 #include "amr_nav2_plugins/astar_planner.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -68,6 +69,7 @@ void AStarGlobalPlanner::configure(
   declareAndGet(node, prefix + "prevent_corner_cutting", config.prevent_corner_cutting);
   planner_ = std::make_unique<amr_planning_core::AStarPlanner>(config);
 
+  declareAndGet(node, prefix + "goal_tolerance_m", goal_tolerance_m_);
   declareAndGet(node, prefix + "smooth_path", smooth_path_);
   declareAndGet(node, prefix + "smoothing_shortcut", smoothing_.shortcut);
   declareAndGet(node, prefix + "smoothing_gradient", smoothing_.gradient);
@@ -127,6 +129,30 @@ nav_msgs::msg::Path AStarGlobalPlanner::createPlan(
   const double origin_y = costmap->getOriginY();
   const amr_planning_core::Grid grid(
     costmap->getSizeInCellsX(), costmap->getSizeInCellsY(), resolution, costmap->getCharMap());
+  // 목표 칸이 막혔으면(손님이 목표 위에 서 있는 등) goal_tolerance_m 안에서 가장 가까운 지나갈 수 있는 칸을 목표로 삼는다.
+  // NavFn의 tolerance와 같은 역할. 0이면 예전처럼 실패한다
+  geometry_msgs::msg::PoseStamped plan_goal = goal;
+  const unsigned char * chars = costmap->getCharMap();
+  const int size_x = static_cast<int>(costmap->getSizeInCellsX());
+  const int size_y = static_cast<int>(costmap->getSizeInCellsY());
+  const uint8_t lethal = planner_->config().lethal_cost_threshold;
+  if (goal_tolerance_m_ > 0.0 && chars[gy * size_x + gx] >= lethal) {
+    const int r = static_cast<int>(std::ceil(goal_tolerance_m_ / resolution));
+    int best_d2 = r * r + 1, bx = -1, by = -1;
+    for (int dy = -r; dy <= r; ++dy) {
+      for (int dx = -r; dx <= r; ++dx) {
+        const int x = static_cast<int>(gx) + dx, y = static_cast<int>(gy) + dy;
+        const int d2 = dx * dx + dy * dy;
+        if (d2 >= best_d2 || x < 0 || y < 0 || x >= size_x || y >= size_y) {continue;}
+        if (chars[y * size_x + x] < lethal) {best_d2 = d2; bx = x; by = y;}
+      }
+    }
+    if (bx >= 0) {
+      gx = static_cast<unsigned int>(bx);
+      gy = static_cast<unsigned int>(by);
+      costmap->mapToWorld(gx, gy, plan_goal.pose.position.x, plan_goal.pose.position.y);
+    }
+  }
   const amr_planning_core::PlanResult result = planner_->plan(
     grid, amr_planning_core::Cell{static_cast<int>(sx), static_cast<int>(sy)},
     amr_planning_core::Cell{static_cast<int>(gx), static_cast<int>(gy)});
@@ -149,7 +175,7 @@ nav_msgs::msg::Path AStarGlobalPlanner::createPlan(
   }
   lock.unlock();
 
-  return toPlanPath(points, origin_x, origin_y, resolution, global_frame, empty.header.stamp, goal);
+  return toPlanPath(points, origin_x, origin_y, resolution, global_frame, empty.header.stamp, plan_goal);
 }
 
 }  // namespace amr_nav2_plugins
