@@ -75,5 +75,23 @@ TEST(Escape, NoFreeCellWithinTheLimitIsNotFound)
   EXPECT_EQ(findEscapeCell(table.grid(), start, config).status, EscapeStatus::kFound);
 }
 
+// A* 목표 허용 오차(AStarGlobalPlanner goal_tolerance_m)가 쓰는 방식: 목표가 장애물(254) 안이면 장애물 셀도 건너서
+// (lethal_cost 255) 가장 가까운 빈 칸을 찾는다. 기본값(254는 못 건넘)이면 둘레가 모두 254라 못 찾는다
+TEST(Escape, GoalInsideAnObstacleIsMovedAcrossItWhenObstacleCellsMayBeCrossed)
+{
+  const TableGrid table(40, 40, 10, 6);   // 장애물 y 0~9, 내접 팽창 y 10~15
+  const Cell goal{20, 7};
+  ASSERT_EQ(table.grid().cost(goal), 254);
+  EscapeConfig config;
+  config.max_distance_cells = 10.0;
+  EXPECT_EQ(findEscapeCell(table.grid(), goal, config).status, EscapeStatus::kNotFound);
+  config.lethal_cost = 255;
+  const EscapeResult result = findEscapeCell(table.grid(), goal, config);
+  ASSERT_EQ(result.status, EscapeStatus::kFound);
+  EXPECT_EQ(result.cell, (Cell{20, 16}));
+  config.max_distance_cells = 8.0;   // 9셀 떨어져 있다
+  EXPECT_EQ(findEscapeCell(table.grid(), goal, config).status, EscapeStatus::kNotFound);
+}
+
 }  // namespace
 }  // namespace amr_planning_core
