@@ -142,3 +142,22 @@ def test_notes_mark_runs_that_ended_with_an_error():
     r = run('1-1', 'on', 101, 40.0, outcome='error')
     assert ag.notes(r) == '오류로 끝남, amr_01'
     assert ag.notes(run('1-1', 'on', 101, 40.0)) == 'amr_01'
+
+
+# ---------------------------------------------------------------- 장면 전제 확인
+def test_premise_section_counts_runs_that_follow_the_scene_premise():
+    def with_route(r, route, cong, issues):
+        return {**r, 'route': {'route_m': route, 'congestion_at_request': cong, 'premise_issues': issues}}
+    results = [
+        with_route(run('1-2', 'off', 101, arrive=40.0), {'aisle_1': 9.0}, {'west_aisle': 1.0, 'aisle_1': 0.3},
+                   ['west_aisle을 안 지남 (0.0 m)']),
+        with_route(run('1-2', 'off', 102, arrive=45.0), {'west_aisle': 7.9}, {'west_aisle': 1.0, 'aisle_1': 0.1}, []),
+        with_route(run('1-2', 'on', 101, arrive=60.0), {'aisle_1': 9.0}, {'west_aisle': 1.0}, []),
+        run('1-1', 'on', 101, arrive=20.0),                            # route 없는 옛 결과는 이 표에서 빠진다
+    ]
+    md = ag.summary_md(results)
+    assert '## 장면 전제 확인' in md
+    assert '| 1-2 | 끔 | amr_01, west_aisle로 | 1/2 | aisle_1 1, west_aisle 1 | west_aisle 1.00, aisle_1 0.20 |' in md
+    assert '| 1-2 | 켬 | amr_01, aisle_1로, west_aisle 피함 | 1/1 | aisle_1 1 | west_aisle 1.00 |' in md
+    assert '- 1-2 끔 1/2회 west_aisle을 안 지남 (seed 101: 0.0 m)' in md
+    assert '| 1-1 |' not in md.split('## 장면 전제 확인')[1].split('##')[0]

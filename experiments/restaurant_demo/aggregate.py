@@ -20,12 +20,15 @@ import argparse
 import json
 import math
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 SCENES = ('1-1', '1-2')
+MODE_KO = {'off': '끔', 'on': '켬'}
+# 주문 시점 혼잡도를 보일 구역 (1-1·1-2 전제에 나오는 구역과 1-2 출발 구역)
+PREMISE_ZONES = ('west_aisle', 'aisle_1', 'south_west')
 
 
 # ---------------------------------------------------------------- 값 (못 든 실행은 하한 + censored)
@@ -257,6 +260,49 @@ def jitter_md(valid: dict) -> list[str]:
             '|---|---|---|---|---|---|', *rows, '']
 
 
+def premise_md(used: dict) -> list[str]:
+    """장면 전제 확인 (analyze.py route): 장면·켬끔마다 전제대로 간 실행 수, 자주 지난 구역, 주문 시점 혼잡도, 다른 실행."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import demo_metrics as dm
+    rows, odd = [], []
+    for scene in SCENES:
+        for mode in ('off', 'on'):
+            runs = [(k[2], r) for k, r in sorted(used.items()) if k[0] == scene and k[1] == mode and r.get('route')]
+            if not runs:
+                continue
+            want = dm.PREMISE.get((scene, mode), {})
+            expect = ', '.join(([want['robot']] if want.get('robot') else [])
+                               + [f'{z}로' for z in want.get('via', ())] + [f'{z} 피함' for z in want.get('avoid', ())])
+            passed = Counter(z for _, r in runs for z, m in r['route']['route_m'].items() if m > dm.PREMISE_PASS_M)
+            cong = []
+            for z in PREMISE_ZONES:
+                vals = [r['route']['congestion_at_request'][z] for _, r in runs if z in r['route']['congestion_at_request']]
+                if vals:
+                    cong.append(f'{z} {sum(vals) / len(vals):.2f}')
+            ok = sum(not r['route']['premise_issues'] for _, r in runs)
+            rows.append(f"| {scene} | {MODE_KO[mode]} | {expect or '-'} | {ok}/{len(runs)} | "
+                        f"{', '.join(f'{z} {n}' for z, n in passed.most_common(4))} | {', '.join(cong) or '-'} |")
+            # 같은 이유(괄호 속 값 빼고)는 한 줄로: seed 목록과 값
+            groups = defaultdict(list)
+            for seed, r in runs:
+                for issue in r['route']['premise_issues']:
+                    head, _, value = issue.partition(' (')
+                    groups[head].append((seed, value.rstrip(')')))
+            for head, items in groups.items():
+                values = ', '.join(f'{s}: {v}' if v else str(s) for s, v in items)
+                odd.append(f'- {scene} {MODE_KO[mode]} {len(items)}/{len(runs)}회 {head} (seed {values})')
+    if not rows:
+        return []
+    lines = ['## 장면 전제 확인', '',
+             f'주문을 맡은 로봇이 요청부터 도착까지 간 길. 구역을 {dm.PREMISE_PASS_M:g} m 넘게 지나면 "지남"이다 '
+             '(전제는 demo_metrics.PREMISE, 지도 위 같은 전제는 tools/harness/tests/test_scene_premise.py).', '',
+             '| 장면 | 켬끔 | 전제 | 전제대로 | 지난 구역 (실행 수) | 주문 시점 혼잡도 평균 |', '|---|---|---|---|---|---|']
+    lines += rows + ['']
+    if odd:
+        lines += ['전제와 다른 실행:', ''] + odd + ['']
+    return lines
+
+
 def summary_md(results: list[dict], gain: float = 0.3) -> str:
     used, invalid, valid = pick(results)
     lines = ['# 식당 시연 2차 측정 1-1·1-2 집계', '']
@@ -268,6 +314,7 @@ def summary_md(results: list[dict], gain: float = 0.3) -> str:
     for scene in SCENES:
         if any(k[0] == scene for k in used):
             lines += scene_md(scene_summary(scene, used, gain), gain)
+    lines += premise_md(used)
     lines += jitter_md(valid)
     if invalid:
         lines += ['## 무효 실행', '', '| 실행 | seed | 이유 |', '|---|---|---|']
