@@ -1,0 +1,6075 @@
+[
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-134406_00",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-134406_00",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 101,
+   "scene_seed": 101,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T13:45:58+0000",
+   "duration_wall_s": 829.0,
+   "real_time_factor": 0.116
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-134406_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 93.2,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 29.0,
+   "arrive_s": 84.0,
+   "request_to_arrive_s": 55.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.2,
+   "stop_window_end_s": 87.2,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 31.5,
+   "stop_ratio": 0.565,
+   "start_wait_s": 2.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     31.5,
+     17.0
+    ],
+    [
+     66.0,
+     9.5
+    ],
+    [
+     76.5,
+     5.0
+    ]
+   ]
+  },
+  "moved_m": 29.16,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-134406_01",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-134406_01",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 102,
+   "scene_seed": 102,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T13:59:55+0000",
+   "duration_wall_s": 991.2,
+   "real_time_factor": 0.119
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-134406_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 111.6,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 25.5,
+   "arrive_s": 92.0,
+   "request_to_arrive_s": 66.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 105.6,
+   "stop_window_end_s": 105.6,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 47.0,
+   "stop_ratio": 0.59,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     27.0,
+     4.5
+    ],
+    [
+     34.5,
+     1.5
+    ],
+    [
+     37.0,
+     3.5
+    ],
+    [
+     47.0,
+     1.5
+    ],
+    [
+     49.0,
+     2.5
+    ],
+    [
+     58.0,
+     9.5
+    ],
+    [
+     71.0,
+     17.5
+    ],
+    [
+     96.0,
+     6.5
+    ]
+   ]
+  },
+  "moved_m": 37.01,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-134406_02",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-134406_02",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 103,
+   "scene_seed": 103,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T14:16:36+0000",
+   "duration_wall_s": 699.5,
+   "real_time_factor": 0.125
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-134406_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 84.5,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 31.5,
+   "arrive_s": 76.0,
+   "request_to_arrive_s": 44.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 78.5,
+   "stop_window_end_s": 78.5,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 22.0,
+   "stop_ratio": 0.473,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     33.0,
+     7.5
+    ],
+    [
+     57.5,
+     7.5
+    ],
+    [
+     65.5,
+     3.5
+    ],
+    [
+     70.5,
+     3.5
+    ]
+   ]
+  },
+  "moved_m": 29.96,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-145919_00",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-145919_00",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 104,
+   "scene_seed": 104,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:01:07+0000",
+   "duration_wall_s": 864.7,
+   "real_time_factor": 0.129
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-145919_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 108.6,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 29.01,
+   "arrive_s": 92.5,
+   "request_to_arrive_s": 63.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 102.5,
+   "stop_window_end_s": 102.5,
+   "stop_window_complete": true,
+   "stops": 5,
+   "stop_s": 43.0,
+   "stop_ratio": 0.597,
+   "start_wait_s": 1.49,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     31.0,
+     17.5
+    ],
+    [
+     55.0,
+     9.0
+    ],
+    [
+     71.5,
+     11.5
+    ],
+    [
+     87.5,
+     2.0
+    ],
+    [
+     96.0,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 33.04,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-145919_01",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-145919_01",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 105,
+   "scene_seed": 105,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:15:40+0000",
+   "duration_wall_s": 924.5,
+   "real_time_factor": 0.126
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-145919_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 117.39,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 36.0,
+   "arrive_s": 93.0,
+   "request_to_arrive_s": 57.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 111.3,
+   "stop_window_end_s": 111.3,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 35.0,
+   "stop_ratio": 0.468,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     37.5,
+     9.5
+    ],
+    [
+     50.5,
+     10.0
+    ],
+    [
+     68.5,
+     1.0
+    ],
+    [
+     81.5,
+     9.5
+    ],
+    [
+     97.0,
+     3.0
+    ],
+    [
+     106.0,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 44.54,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-145919_02",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-145919_02",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 106,
+   "scene_seed": 106,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:31:13+0000",
+   "duration_wall_s": 898.2,
+   "real_time_factor": 0.126
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-145919_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 113.56,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 33.61,
+   "arrive_s": 97.0,
+   "request_to_arrive_s": 63.39,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 107.5,
+   "stop_window_end_s": 107.5,
+   "stop_window_complete": true,
+   "stops": 5,
+   "stop_s": 43.5,
+   "stop_ratio": 0.596,
+   "start_wait_s": 0.89,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     35.0,
+     6.5
+    ],
+    [
+     52.5,
+     2.0
+    ],
+    [
+     60.0,
+     23.5
+    ],
+    [
+     85.5,
+     8.0
+    ],
+    [
+     100.5,
+     3.5
+    ]
+   ]
+  },
+  "moved_m": 35.62,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-165756_00",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-165756_00",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 107,
+   "scene_seed": 107,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:59:43+0000",
+   "duration_wall_s": 1058.5,
+   "real_time_factor": 0.133
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-165756_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 137.02,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 31.0,
+   "arrive_s": 119.5,
+   "request_to_arrive_s": 88.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 130.9,
+   "stop_window_end_s": 130.9,
+   "stop_window_complete": true,
+   "stops": 9,
+   "stop_s": 65.0,
+   "stop_ratio": 0.654,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     32.5,
+     7.0
+    ],
+    [
+     43.5,
+     6.5
+    ],
+    [
+     57.5,
+     9.5
+    ],
+    [
+     69.5,
+     2.0
+    ],
+    [
+     76.0,
+     9.0
+    ],
+    [
+     85.5,
+     20.5
+    ],
+    [
+     109.0,
+     4.0
+    ],
+    [
+     113.5,
+     3.5
+    ],
+    [
+     124.0,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 47.17,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-165756_01",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-165756_01",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 108,
+   "scene_seed": 108,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T17:17:29+0000",
+   "duration_wall_s": 818.1,
+   "real_time_factor": 0.148
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-165756_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 125.14,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 37.5,
+   "arrive_s": 107.5,
+   "request_to_arrive_s": 70.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 119.0,
+   "stop_window_end_s": 119.0,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 47.5,
+   "stop_ratio": 0.586,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     39.0,
+     6.0
+    ],
+    [
+     60.0,
+     2.5
+    ],
+    [
+     67.0,
+     8.5
+    ],
+    [
+     76.5,
+     18.5
+    ],
+    [
+     95.5,
+     8.5
+    ],
+    [
+     112.0,
+     3.5
+    ]
+   ]
+  },
+  "moved_m": 35.76,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-165756_02_fail1",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-165756_02_fail1",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "off",
+   "outcome": "error",
+   "error": "준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s)",
+   "startup_failure": true,
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T17:31:14+0000",
+   "duration_wall_s": 627.7
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s))"
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-165756_02",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-165756_02",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T17:41:42+0000",
+   "duration_wall_s": 669.4,
+   "real_time_factor": 0.147
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-165756_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 103.54,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 39.01,
+   "arrive_s": 94.0,
+   "request_to_arrive_s": 54.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 97.5,
+   "stop_window_end_s": 97.5,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 30.5,
+   "stop_ratio": 0.526,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     40.5,
+     9.5
+    ],
+    [
+     61.5,
+     1.0
+    ],
+    [
+     67.0,
+     8.0
+    ],
+    [
+     79.0,
+     12.0
+    ]
+   ]
+  },
+  "moved_m": 22.76,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-181004_00",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-181004_00",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 110,
+   "scene_seed": 110,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:11:42+0000",
+   "duration_wall_s": 879.3,
+   "real_time_factor": 0.155
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-181004_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 135.17,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 33.5,
+   "arrive_s": 121.0,
+   "request_to_arrive_s": 87.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 129.2,
+   "stop_window_end_s": 129.2,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 59.5,
+   "stop_ratio": 0.678,
+   "start_wait_s": 8.0,
+   "end_stop_s": 1.2,
+   "intervals": [
+    [
+     41.5,
+     7.0
+    ],
+    [
+     52.5,
+     13.0
+    ],
+    [
+     73.5,
+     9.5
+    ],
+    [
+     88.5,
+     15.5
+    ],
+    [
+     107.0,
+     11.5
+    ],
+    [
+     123.5,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 29.0,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-181004_01",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-181004_01",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 111,
+   "scene_seed": 111,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:26:30+0000",
+   "duration_wall_s": 575.7,
+   "real_time_factor": 0.146
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-181004_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 85.94,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 35.53,
+   "arrive_s": 77.5,
+   "request_to_arrive_s": 41.97,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 79.9,
+   "stop_window_end_s": 79.9,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 21.5,
+   "stop_ratio": 0.49,
+   "start_wait_s": 0.48,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     36.5,
+     6.0
+    ],
+    [
+     59.5,
+     15.5
+    ]
+   ]
+  },
+  "moved_m": 23.8,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-181004_02_fail1",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-181004_02_fail1",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "off",
+   "outcome": "error",
+   "error": "준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s)",
+   "startup_failure": true,
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:36:13+0000",
+   "duration_wall_s": 633.3
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s))"
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-181004_02",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-181004_02",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:46:46+0000",
+   "duration_wall_s": 820.7,
+   "real_time_factor": 0.152
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-181004_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 129.47,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 46.01,
+   "arrive_s": 108.0,
+   "request_to_arrive_s": 62.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 123.4,
+   "stop_window_end_s": 123.4,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 43.5,
+   "stop_ratio": 0.566,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     47.5,
+     7.0
+    ],
+    [
+     61.0,
+     2.5
+    ],
+    [
+     68.0,
+     2.0
+    ],
+    [
+     74.5,
+     9.5
+    ],
+    [
+     87.0,
+     10.0
+    ],
+    [
+     100.0,
+     6.0
+    ],
+    [
+     113.0,
+     5.5
+    ],
+    [
+     119.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 29.7,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-201924_00",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-201924_00",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 113,
+   "scene_seed": 113,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:20:57+0000",
+   "duration_wall_s": 756.2,
+   "real_time_factor": 0.149
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-201924_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 114.64,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 36.0,
+   "arrive_s": 90.5,
+   "request_to_arrive_s": 54.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 108.6,
+   "stop_window_end_s": 108.6,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 37.0,
+   "stop_ratio": 0.513,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     37.5,
+     5.0
+    ],
+    [
+     56.0,
+     4.5
+    ],
+    [
+     66.0,
+     21.0
+    ],
+    [
+     94.0,
+     3.5
+    ],
+    [
+     102.5,
+     2.0
+    ],
+    [
+     105.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 28.81,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-201924_01",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-201924_01",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 114,
+   "scene_seed": 114,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:33:40+0000",
+   "duration_wall_s": 806.9,
+   "real_time_factor": 0.146
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-201924_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 126.11,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 44.77,
+   "arrive_s": 109.0,
+   "request_to_arrive_s": 64.24,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 120.0,
+   "stop_window_end_s": 120.0,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 43.0,
+   "stop_ratio": 0.577,
+   "start_wait_s": 0.73,
+   "end_stop_s": 6.5,
+   "intervals": [
+    [
+     46.0,
+     6.5
+    ],
+    [
+     65.5,
+     8.0
+    ],
+    [
+     77.0,
+     4.0
+    ],
+    [
+     81.5,
+     18.0
+    ],
+    [
+     100.0,
+     5.0
+    ],
+    [
+     105.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 43.07,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-201924_02",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-201924_02",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 115,
+   "scene_seed": 115,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:47:15+0000",
+   "duration_wall_s": 707.3,
+   "real_time_factor": 0.151
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-201924_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 107.51,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 34.86,
+   "arrive_s": 99.0,
+   "request_to_arrive_s": 64.15,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 101.5,
+   "stop_window_end_s": 101.5,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 35.5,
+   "stop_ratio": 0.538,
+   "start_wait_s": 0.64,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     36.5,
+     3.0
+    ],
+    [
+     43.5,
+     5.0
+    ],
+    [
+     52.5,
+     1.0
+    ],
+    [
+     54.5,
+     9.0
+    ],
+    [
+     65.0,
+     1.0
+    ],
+    [
+     73.0,
+     1.0
+    ],
+    [
+     81.0,
+     10.5
+    ],
+    [
+     92.0,
+     5.0
+    ]
+   ]
+  },
+  "moved_m": 32.62,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-212849_00",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-212849_00",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 116,
+   "scene_seed": 116,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:30:41+0000",
+   "duration_wall_s": 845.4,
+   "real_time_factor": 0.121
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-212849_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 102.37,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 31.01,
+   "arrive_s": 84.5,
+   "request_to_arrive_s": 53.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 96.3,
+   "stop_window_end_s": 96.3,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 27.0,
+   "stop_ratio": 0.433,
+   "start_wait_s": 2.99,
+   "end_stop_s": 6.8,
+   "intervals": [
+    [
+     34.0,
+     10.5
+    ],
+    [
+     47.0,
+     1.0
+    ],
+    [
+     63.5,
+     12.5
+    ],
+    [
+     77.5,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 31.76,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-212849_01",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-212849_01",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 117,
+   "scene_seed": 117,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:44:55+0000",
+   "duration_wall_s": 839.0,
+   "real_time_factor": 0.122
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-212849_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 103.16,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 33.51,
+   "arrive_s": 79.0,
+   "request_to_arrive_s": 45.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 97.1,
+   "stop_window_end_s": 97.1,
+   "stop_window_complete": true,
+   "stops": 5,
+   "stop_s": 26.0,
+   "stop_ratio": 0.433,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     37.0,
+     7.0
+    ],
+    [
+     62.0,
+     1.0
+    ],
+    [
+     63.5,
+     12.5
+    ],
+    [
+     83.5,
+     3.0
+    ],
+    [
+     90.5,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 28.43,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-212849_02",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-212849_02",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 118,
+   "scene_seed": 118,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:59:03+0000",
+   "duration_wall_s": 972.9,
+   "real_time_factor": 0.124
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-212849_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 121.05,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 33.27,
+   "arrive_s": 103.5,
+   "request_to_arrive_s": 70.24,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 115.1,
+   "stop_window_end_s": 115.1,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 41.5,
+   "stop_ratio": 0.556,
+   "start_wait_s": 7.24,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     41.0,
+     5.0
+    ],
+    [
+     56.5,
+     5.5
+    ],
+    [
+     64.0,
+     2.0
+    ],
+    [
+     67.0,
+     4.0
+    ],
+    [
+     73.0,
+     1.0
+    ],
+    [
+     77.0,
+     1.5
+    ],
+    [
+     81.5,
+     19.5
+    ],
+    [
+     108.5,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 34.52,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-232900_00",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-232900_00",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 119,
+   "scene_seed": 119,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T23:30:53+0000",
+   "duration_wall_s": 802.6,
+   "real_time_factor": 0.126
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-232900_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 100.65,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 32.51,
+   "arrive_s": 80.5,
+   "request_to_arrive_s": 47.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 94.6,
+   "stop_window_end_s": 94.6,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 13.0,
+   "stop_ratio": 0.252,
+   "start_wait_s": 10.49,
+   "end_stop_s": 8.6,
+   "intervals": [
+    [
+     53.0,
+     1.0
+    ],
+    [
+     54.5,
+     2.5
+    ],
+    [
+     60.0,
+     9.5
+    ]
+   ]
+  },
+  "moved_m": 23.0,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-off/demo_s11-off_20261129-232900_01",
+  "scene_dir": "demo_s11-off",
+  "run_id": "demo_s11-off_20261129-232900_01",
+  "scene": "1-1",
+  "mode": "off",
+  "meta": {
+   "seed": 120,
+   "scene_seed": 120,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T23:44:25+0000",
+   "duration_wall_s": 1121.7,
+   "real_time_factor": 0.127
+  },
+  "bag": "/out/data/demo_s11-off/demo_s11-off_20261129-232900_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 138.53,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_01",
+   "station": "stall_6",
+   "request_s": 27.75,
+   "arrive_s": 121.5,
+   "request_to_arrive_s": 93.75,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 132.5,
+   "stop_window_end_s": 132.5,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 73.99,
+   "stop_ratio": 0.711,
+   "start_wait_s": 0.75,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     30.0,
+     5.5
+    ],
+    [
+     39.0,
+     10.0
+    ],
+    [
+     51.5,
+     2.0
+    ],
+    [
+     61.5,
+     9.5
+    ],
+    [
+     73.5,
+     3.5
+    ],
+    [
+     77.5,
+     28.5
+    ],
+    [
+     106.5,
+     11.5
+    ],
+    [
+     125.5,
+     3.5
+    ]
+   ]
+  },
+  "moved_m": 54.82,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-134352_00",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-134352_00",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 101,
+   "scene_seed": 101,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T13:45:44+0000",
+   "duration_wall_s": 631.0,
+   "real_time_factor": 0.106
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-134352_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 70.46,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 40.0,
+   "arrive_s": 61.96,
+   "request_to_arrive_s": 21.96,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 64.36,
+   "stop_window_end_s": 64.36,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.0,
+   "stop_ratio": 0.048,
+   "start_wait_s": 3.46,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     47.96,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 24.58,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-134352_01",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-134352_01",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 102,
+   "scene_seed": 102,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T13:56:24+0000",
+   "duration_wall_s": 536.6,
+   "real_time_factor": 0.115
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-134352_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 60.01,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 28.51,
+   "arrive_s": 51.0,
+   "request_to_arrive_s": 22.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 54.0,
+   "stop_window_end_s": 54.0,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.5,
+   "intervals": []
+  },
+  "moved_m": 24.99,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-134352_02",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-134352_02",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 103,
+   "scene_seed": 103,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T14:05:28+0000",
+   "duration_wall_s": 529.2,
+   "real_time_factor": 0.114
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-134352_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 58.24,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 28.2,
+   "arrive_s": 49.71,
+   "request_to_arrive_s": 21.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 52.21,
+   "stop_window_end_s": 52.21,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 3.5,
+   "end_stop_s": 0.5,
+   "intervals": []
+  },
+  "moved_m": 28.25,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-153600_00",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-153600_00",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 104,
+   "scene_seed": 104,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:37:18+0000",
+   "duration_wall_s": 458.7,
+   "real_time_factor": 0.147
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-153600_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 80.13,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 53.5,
+   "arrive_s": 71.5,
+   "request_to_arrive_s": 18.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 74.1,
+   "stop_window_end_s": 74.1,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 3.0,
+   "end_stop_s": 0.6,
+   "intervals": []
+  },
+  "moved_m": 22.61,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-153600_01",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-153600_01",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 105,
+   "scene_seed": 105,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:45:03+0000",
+   "duration_wall_s": 425.5,
+   "real_time_factor": 0.16
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-153600_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 72.0,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 39.51,
+   "arrive_s": 63.0,
+   "request_to_arrive_s": 23.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 66.0,
+   "stop_window_end_s": 66.0,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.5,
+   "stop_ratio": 0.109,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     44.5,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 33.18,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-153600_02",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-153600_02",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 106,
+   "scene_seed": 106,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:52:16+0000",
+   "duration_wall_s": 763.4,
+   "real_time_factor": 0.155
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-153600_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 137.74,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 71.51,
+   "arrive_s": 129.0,
+   "request_to_arrive_s": 57.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 131.8,
+   "stop_window_end_s": 131.8,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 42.49,
+   "end_stop_s": 0.8,
+   "intervals": []
+  },
+  "moved_m": 29.09,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-164330_00",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-164330_00",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 107,
+   "scene_seed": 107,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:45:00+0000",
+   "duration_wall_s": 432.7,
+   "real_time_factor": 0.16
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-164330_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 73.56,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 40.01,
+   "arrive_s": 65.0,
+   "request_to_arrive_s": 24.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 67.6,
+   "stop_window_end_s": 67.6,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 3.5,
+   "stop_ratio": 0.145,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     49.5,
+     2.0
+    ],
+    [
+     55.0,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 24.33,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-164330_01",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-164330_01",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 108,
+   "scene_seed": 108,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:52:20+0000",
+   "duration_wall_s": 412.2,
+   "real_time_factor": 0.16
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-164330_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 71.0,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 40.51,
+   "arrive_s": 62.0,
+   "request_to_arrive_s": 21.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 64.9,
+   "stop_window_end_s": 64.9,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.0,
+   "stop_ratio": 0.096,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     49.0,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 24.03,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-164330_02_fail1",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-164330_02_fail1",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "on",
+   "outcome": "error",
+   "error": "준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s)",
+   "startup_failure": true,
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:59:19+0000",
+   "duration_wall_s": 608.9
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s))"
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-164330_02",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-164330_02",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T17:09:28+0000",
+   "duration_wall_s": 459.4,
+   "real_time_factor": 0.15
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-164330_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 82.5,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 52.01,
+   "arrive_s": 74.0,
+   "request_to_arrive_s": 22.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 76.4,
+   "stop_window_end_s": 76.4,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.5,
+   "stop_ratio": 0.12,
+   "start_wait_s": 3.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     56.5,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 22.13,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-185756_00",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-185756_00",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 110,
+   "scene_seed": 110,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:59:20+0000",
+   "duration_wall_s": 823.9,
+   "real_time_factor": 0.141
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-185756_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 132.28,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 64.51,
+   "arrive_s": 123.5,
+   "request_to_arrive_s": 58.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 126.1,
+   "stop_window_end_s": 126.1,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 42.99,
+   "end_stop_s": 0.6,
+   "intervals": []
+  },
+  "moved_m": 25.23,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-185756_01",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-185756_01",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 111,
+   "scene_seed": 111,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:13:11+0000",
+   "duration_wall_s": 499.8,
+   "real_time_factor": 0.144
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-185756_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 75.06,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 38.01,
+   "arrive_s": 66.2,
+   "request_to_arrive_s": 28.19,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 69.01,
+   "stop_window_end_s": 69.01,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 3.5,
+   "stop_ratio": 0.128,
+   "start_wait_s": 3.7,
+   "end_stop_s": 0.8,
+   "intervals": [
+    [
+     46.2,
+     2.0
+    ],
+    [
+     55.21,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 22.68,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-185756_02",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-185756_02",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:21:38+0000",
+   "duration_wall_s": 461.8,
+   "real_time_factor": 0.146
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-185756_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 69.36,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 35.5,
+   "arrive_s": 60.5,
+   "request_to_arrive_s": 25.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 63.3,
+   "stop_window_end_s": 63.3,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.0,
+   "stop_ratio": 0.082,
+   "start_wait_s": 3.5,
+   "end_stop_s": 0.8,
+   "intervals": [
+    [
+     47.0,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 23.15,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-200829_00",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-200829_00",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 113,
+   "scene_seed": 113,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:10:04+0000",
+   "duration_wall_s": 463.7,
+   "real_time_factor": 0.144
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-200829_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 74.03,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 43.5,
+   "arrive_s": 65.5,
+   "request_to_arrive_s": 22.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 68.0,
+   "stop_window_end_s": 68.0,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 3.5,
+   "end_stop_s": 0.5,
+   "intervals": []
+  },
+  "moved_m": 25.45,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-200829_01",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-200829_01",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 114,
+   "scene_seed": 114,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:17:55+0000",
+   "duration_wall_s": 495.0,
+   "real_time_factor": 0.138
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-200829_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 76.1,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 41.01,
+   "arrive_s": 67.5,
+   "request_to_arrive_s": 26.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 70.1,
+   "stop_window_end_s": 70.1,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 4.5,
+   "stop_ratio": 0.176,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     46.5,
+     2.5
+    ],
+    [
+     56.5,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 25.67,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-200829_02",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-200829_02",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 115,
+   "scene_seed": 115,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:26:17+0000",
+   "duration_wall_s": 416.0,
+   "real_time_factor": 0.147
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-200829_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 61.71,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 34.01,
+   "arrive_s": 53.0,
+   "request_to_arrive_s": 19.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 55.7,
+   "stop_window_end_s": 55.7,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 4.0,
+   "end_stop_s": 0.7,
+   "intervals": []
+  },
+  "moved_m": 22.92,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-215821_00",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-215821_00",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 116,
+   "scene_seed": 116,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:59:43+0000",
+   "duration_wall_s": 478.8,
+   "real_time_factor": 0.148
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-215821_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 74.71,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 40.0,
+   "arrive_s": 65.5,
+   "request_to_arrive_s": 25.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 68.7,
+   "stop_window_end_s": 68.7,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 4.0,
+   "stop_ratio": 0.159,
+   "start_wait_s": 3.5,
+   "end_stop_s": 0.7,
+   "intervals": [
+    [
+     44.5,
+     2.5
+    ],
+    [
+     53.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 24.18,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-215821_01",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-215821_01",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 117,
+   "scene_seed": 117,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:07:49+0000",
+   "duration_wall_s": 429.2,
+   "real_time_factor": 0.15
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-215821_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 67.56,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 36.0,
+   "arrive_s": 59.0,
+   "request_to_arrive_s": 23.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 61.6,
+   "stop_window_end_s": 61.6,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.0,
+   "stop_ratio": 0.044,
+   "start_wait_s": 3.0,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     46.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 23.66,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-215821_02_fail1",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-215821_02_fail1",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 118,
+   "scene_seed": 118,
+   "label": "on",
+   "outcome": "error",
+   "error": "준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s)",
+   "startup_failure": true,
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:15:06+0000",
+   "duration_wall_s": 803.3
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s))"
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-215821_02",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-215821_02",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 118,
+   "scene_seed": 118,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:28:29+0000",
+   "duration_wall_s": 491.9,
+   "real_time_factor": 0.142
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-215821_02/rosbag",
+  "tasks": 4,
+  "recording_end_s": 78.19,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 46.51,
+   "arrive_s": 69.5,
+   "request_to_arrive_s": 23.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 72.1,
+   "stop_window_end_s": 72.1,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 3.0,
+   "stop_ratio": 0.136,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     51.5,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 24.48,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-230900_00",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-230900_00",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 119,
+   "scene_seed": 119,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T23:10:34+0000",
+   "duration_wall_s": 469.3,
+   "real_time_factor": 0.142
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-230900_00/rosbag",
+  "tasks": 4,
+  "recording_end_s": 72.54,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 41.01,
+   "arrive_s": 63.5,
+   "request_to_arrive_s": 22.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 66.5,
+   "stop_window_end_s": 66.5,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.0,
+   "stop_ratio": 0.089,
+   "start_wait_s": 2.99,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     47.5,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 23.95,
+  "invalid": null
+ },
+ {
+  "run": "demo_s11-on/demo_s11-on_20261129-230900_01",
+  "scene_dir": "demo_s11-on",
+  "run_id": "demo_s11-on_20261129-230900_01",
+  "scene": "1-1",
+  "mode": "on",
+  "meta": {
+   "seed": 120,
+   "scene_seed": 120,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T23:18:30+0000",
+   "duration_wall_s": 448.5,
+   "real_time_factor": 0.147
+  },
+  "bag": "/out/data/demo_s11-on/demo_s11-on_20261129-230900_01/rosbag",
+  "tasks": 4,
+  "recording_end_s": 65.74,
+  "order": {
+   "task_id": "s11_buffet1_t01",
+   "robot": "amr_03",
+   "station": "stall_6",
+   "request_s": 33.0,
+   "arrive_s": 55.5,
+   "request_to_arrive_s": 22.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 59.7,
+   "stop_window_end_s": 59.7,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.5,
+   "stop_ratio": 0.065,
+   "start_wait_s": 3.5,
+   "end_stop_s": 1.7,
+   "intervals": [
+    [
+     42.0,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 27.88,
+  "invalid": null
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-142028_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-142028_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 101,
+   "scene_seed": 101,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T14:21:56+0000",
+   "duration_wall_s": 615.3,
+   "real_time_factor": 0.155
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-142028_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 96.82,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 38.0,
+   "arrive_s": 88.0,
+   "request_to_arrive_s": 50.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 90.7,
+   "stop_window_end_s": 90.7,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 17.5,
+   "stop_ratio": 0.335,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     42.5,
+     9.0
+    ],
+    [
+     52.5,
+     7.0
+    ],
+    [
+     84.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 27.27,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 38.0,
+    "arrive_s": 91.7,
+    "request_to_arrival_s": 53.7,
+    "stops": 3,
+    "stop_s": 17.5,
+    "stop_ratio": 0.329,
+    "start_wait_s": 0.5,
+    "end_stop_s": 0.7,
+    "intervals": [
+     [
+      42.5,
+      9.0
+     ],
+     [
+      52.5,
+      7.0
+     ],
+     [
+      84.5,
+      1.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-142028_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-142028_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 102,
+   "scene_seed": 102,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T14:32:18+0000",
+   "duration_wall_s": 573.3,
+   "real_time_factor": 0.148
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-142028_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 93.5,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 46.01,
+   "arrive_s": 86.0,
+   "request_to_arrive_s": 40.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.4,
+   "stop_window_end_s": 87.4,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 12.5,
+   "stop_ratio": 0.306,
+   "start_wait_s": 0.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     49.0,
+     1.0
+    ],
+    [
+     50.5,
+     1.5
+    ],
+    [
+     53.0,
+     10.0
+    ]
+   ]
+  },
+  "moved_m": 29.44,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 46.01,
+    "arrive_s": 88.4,
+    "request_to_arrival_s": 42.4,
+    "stops": 3,
+    "stop_s": 12.5,
+    "stop_ratio": 0.298,
+    "start_wait_s": 0.49,
+    "end_stop_s": 0.9,
+    "intervals": [
+     [
+      49.0,
+      1.0
+     ],
+     [
+      50.5,
+      1.5
+     ],
+     [
+      53.0,
+      10.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-142028_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-142028_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 103,
+   "scene_seed": 103,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T14:41:59+0000",
+   "duration_wall_s": 597.9,
+   "real_time_factor": 0.156
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-142028_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 91.65,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 36.01,
+   "arrive_s": 78.5,
+   "request_to_arrive_s": 42.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 85.6,
+   "stop_window_end_s": 85.6,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 14.0,
+   "stop_ratio": 0.288,
+   "start_wait_s": 0.99,
+   "end_stop_s": 1.6,
+   "intervals": [
+    [
+     39.5,
+     1.5
+    ],
+    [
+     43.5,
+     1.0
+    ],
+    [
+     45.5,
+     11.5
+    ]
+   ]
+  },
+  "moved_m": 29.2,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 36.01,
+    "arrive_s": 86.6,
+    "request_to_arrival_s": 50.59,
+    "stops": 3,
+    "stop_s": 14.0,
+    "stop_ratio": 0.282,
+    "start_wait_s": 0.99,
+    "end_stop_s": 2.6,
+    "intervals": [
+     [
+      39.5,
+      1.5
+     ],
+     [
+      43.5,
+      1.0
+     ],
+     [
+      45.5,
+      11.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-161200_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-161200_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 104,
+   "scene_seed": 104,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:13:32+0000",
+   "duration_wall_s": 706.6,
+   "real_time_factor": 0.117
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-161200_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 80.27,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 28.65,
+   "arrive_s": 72.5,
+   "request_to_arrive_s": 43.86,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 74.2,
+   "stop_window_end_s": 74.2,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 12.0,
+   "stop_ratio": 0.265,
+   "start_wait_s": 0.36,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     33.5,
+     10.5
+    ],
+    [
+     49.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 31.03,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 28.65,
+    "arrive_s": 75.2,
+    "request_to_arrival_s": 46.56,
+    "stops": 2,
+    "stop_s": 12.0,
+    "stop_ratio": 0.26,
+    "start_wait_s": 0.36,
+    "end_stop_s": 0.7,
+    "intervals": [
+     [
+      33.5,
+      10.5
+     ],
+     [
+      49.5,
+      1.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-161200_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-161200_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 105,
+   "scene_seed": 105,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:25:27+0000",
+   "duration_wall_s": 733.4,
+   "real_time_factor": 0.119
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-161200_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 82.43,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 26.77,
+   "arrive_s": 75.0,
+   "request_to_arrive_s": 48.23,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 76.3,
+   "stop_window_end_s": 76.3,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 16.51,
+   "stop_ratio": 0.338,
+   "start_wait_s": 0.73,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     32.0,
+     10.0
+    ],
+    [
+     56.0,
+     1.5
+    ],
+    [
+     65.5,
+     5.0
+    ]
+   ]
+  },
+  "moved_m": 30.0,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 26.77,
+    "arrive_s": 77.3,
+    "request_to_arrival_s": 50.53,
+    "stops": 3,
+    "stop_s": 16.51,
+    "stop_ratio": 0.331,
+    "start_wait_s": 0.73,
+    "end_stop_s": 0.8,
+    "intervals": [
+     [
+      32.0,
+      10.0
+     ],
+     [
+      56.0,
+      1.5
+     ],
+     [
+      65.5,
+      5.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-161200_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-161200_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 106,
+   "scene_seed": 106,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:37:49+0000",
+   "duration_wall_s": 729.9,
+   "real_time_factor": 0.118
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-161200_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 80.95,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 26.5,
+   "arrive_s": 73.5,
+   "request_to_arrive_s": 47.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 74.9,
+   "stop_window_end_s": 74.9,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 17.5,
+   "stop_ratio": 0.365,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     30.0,
+     1.0
+    ],
+    [
+     32.0,
+     10.5
+    ],
+    [
+     50.0,
+     5.0
+    ],
+    [
+     62.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 30.55,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 26.5,
+    "arrive_s": 75.9,
+    "request_to_arrival_s": 49.4,
+    "stops": 4,
+    "stop_s": 17.5,
+    "stop_ratio": 0.358,
+    "start_wait_s": 0.5,
+    "end_stop_s": 0.0,
+    "intervals": [
+     [
+      30.0,
+      1.0
+     ],
+     [
+      32.0,
+      10.5
+     ],
+     [
+      50.0,
+      5.0
+     ],
+     [
+      62.0,
+      1.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-172402_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-172402_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 107,
+   "scene_seed": 107,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T17:25:23+0000",
+   "duration_wall_s": 848.1,
+   "real_time_factor": 0.145
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-172402_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 117.0,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 28.5,
+   "arrive_s": 92.5,
+   "request_to_arrive_s": 64.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 110.8,
+   "stop_window_end_s": 110.8,
+   "stop_window_complete": true,
+   "stops": 10,
+   "stop_s": 34.5,
+   "stop_ratio": 0.422,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.8,
+   "intervals": [
+    [
+     29.5,
+     2.0
+    ],
+    [
+     38.0,
+     2.0
+    ],
+    [
+     44.5,
+     6.5
+    ],
+    [
+     52.5,
+     3.0
+    ],
+    [
+     57.0,
+     4.5
+    ],
+    [
+     67.5,
+     1.5
+    ],
+    [
+     70.0,
+     1.5
+    ],
+    [
+     75.0,
+     5.5
+    ],
+    [
+     100.5,
+     7.0
+    ],
+    [
+     108.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 31.28,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 28.5,
+    "arrive_s": 111.9,
+    "request_to_arrival_s": 83.4,
+    "stops": 10,
+    "stop_s": 34.5,
+    "stop_ratio": 0.416,
+    "start_wait_s": 0.5,
+    "end_stop_s": 1.9,
+    "intervals": [
+     [
+      29.5,
+      2.0
+     ],
+     [
+      38.0,
+      2.0
+     ],
+     [
+      44.5,
+      6.5
+     ],
+     [
+      52.5,
+      3.0
+     ],
+     [
+      57.0,
+      4.5
+     ],
+     [
+      67.5,
+      1.5
+     ],
+     [
+      70.0,
+      1.5
+     ],
+     [
+      75.0,
+      5.5
+     ],
+     [
+      100.5,
+      7.0
+     ],
+     [
+      108.0,
+      1.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-172402_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-172402_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 108,
+   "scene_seed": 108,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T17:39:39+0000",
+   "duration_wall_s": 740.9,
+   "real_time_factor": 0.143
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-172402_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 104.61,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 35.0,
+   "arrive_s": 93.5,
+   "request_to_arrive_s": 58.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 98.6,
+   "stop_window_end_s": 98.6,
+   "stop_window_complete": true,
+   "stops": 9,
+   "stop_s": 24.99,
+   "stop_ratio": 0.396,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     40.0,
+     1.5
+    ],
+    [
+     42.0,
+     5.0
+    ],
+    [
+     49.5,
+     1.0
+    ],
+    [
+     51.0,
+     1.5
+    ],
+    [
+     58.5,
+     6.5
+    ],
+    [
+     65.5,
+     2.0
+    ],
+    [
+     74.5,
+     2.5
+    ],
+    [
+     85.0,
+     1.0
+    ],
+    [
+     86.5,
+     4.0
+    ]
+   ]
+  },
+  "moved_m": 26.9,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 35.0,
+    "arrive_s": 99.6,
+    "request_to_arrival_s": 64.6,
+    "stops": 9,
+    "stop_s": 24.99,
+    "stop_ratio": 0.39,
+    "start_wait_s": 0.5,
+    "end_stop_s": 1.1,
+    "intervals": [
+     [
+      40.0,
+      1.5
+     ],
+     [
+      42.0,
+      5.0
+     ],
+     [
+      49.5,
+      1.0
+     ],
+     [
+      51.0,
+      1.5
+     ],
+     [
+      58.5,
+      6.5
+     ],
+     [
+      65.5,
+      2.0
+     ],
+     [
+      74.5,
+      2.5
+     ],
+     [
+      85.0,
+      1.0
+     ],
+     [
+      86.5,
+      4.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-172402_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-172402_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T17:52:07+0000",
+   "duration_wall_s": 679.2,
+   "real_time_factor": 0.135
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-172402_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 97.15,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 49.01,
+   "arrive_s": 89.0,
+   "request_to_arrive_s": 39.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 91.1,
+   "stop_window_end_s": 91.1,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 7.0,
+   "stop_ratio": 0.168,
+   "start_wait_s": 0.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     53.0,
+     1.0
+    ],
+    [
+     55.0,
+     6.0
+    ]
+   ]
+  },
+  "moved_m": 31.86,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 49.01,
+    "arrive_s": 92.1,
+    "request_to_arrival_s": 43.09,
+    "stops": 2,
+    "stop_s": 7.0,
+    "stop_ratio": 0.164,
+    "start_wait_s": 0.49,
+    "end_stop_s": 0.6,
+    "intervals": [
+     [
+      53.0,
+      1.0
+     ],
+     [
+      55.0,
+      6.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-193622_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-193622_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 110,
+   "scene_seed": 110,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:37:54+0000",
+   "duration_wall_s": 578.9,
+   "real_time_factor": 0.137
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-193622_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 81.9,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 40.5,
+   "arrive_s": 73.5,
+   "request_to_arrive_s": 33.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 75.9,
+   "stop_window_end_s": 75.9,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 9.0,
+   "stop_ratio": 0.258,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     46.0,
+     9.0
+    ]
+   ]
+  },
+  "moved_m": 27.17,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 40.5,
+    "arrive_s": 76.9,
+    "request_to_arrival_s": 36.4,
+    "stops": 1,
+    "stop_s": 9.0,
+    "stop_ratio": 0.251,
+    "start_wait_s": 0.5,
+    "end_stop_s": 0.9,
+    "intervals": [
+     [
+      46.0,
+      9.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-193622_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-193622_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 111,
+   "scene_seed": 111,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:47:40+0000",
+   "duration_wall_s": 581.4,
+   "real_time_factor": 0.141
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-193622_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 83.82,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 37.73,
+   "arrive_s": 76.0,
+   "request_to_arrive_s": 38.27,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 77.8,
+   "stop_window_end_s": 77.8,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 11.0,
+   "stop_ratio": 0.28,
+   "start_wait_s": 0.77,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     41.0,
+     1.0
+    ],
+    [
+     43.0,
+     10.0
+    ]
+   ]
+  },
+  "moved_m": 30.24,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 37.73,
+    "arrive_s": 78.8,
+    "request_to_arrival_s": 41.07,
+    "stops": 2,
+    "stop_s": 11.0,
+    "stop_ratio": 0.273,
+    "start_wait_s": 0.77,
+    "end_stop_s": 0.8,
+    "intervals": [
+     [
+      41.0,
+      1.0
+     ],
+     [
+      43.0,
+      10.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-193622_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-193622_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:57:29+0000",
+   "duration_wall_s": 874.7,
+   "real_time_factor": 0.152
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-193622_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 134.27,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 43.0,
+   "arrive_s": 126.0,
+   "request_to_arrive_s": 83.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 128.1,
+   "stop_window_end_s": 128.1,
+   "stop_window_complete": true,
+   "stops": 7,
+   "stop_s": 45.99,
+   "stop_ratio": 0.544,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     49.0,
+     1.5
+    ],
+    [
+     51.0,
+     7.5
+    ],
+    [
+     62.5,
+     5.0
+    ],
+    [
+     69.0,
+     5.0
+    ],
+    [
+     74.5,
+     18.0
+    ],
+    [
+     96.5,
+     3.0
+    ],
+    [
+     107.5,
+     6.0
+    ]
+   ]
+  },
+  "moved_m": 30.77,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 43.0,
+    "arrive_s": 129.2,
+    "request_to_arrival_s": 86.2,
+    "stops": 7,
+    "stop_s": 45.99,
+    "stop_ratio": 0.537,
+    "start_wait_s": 0.5,
+    "end_stop_s": 1.2,
+    "intervals": [
+     [
+      49.0,
+      1.5
+     ],
+     [
+      51.0,
+      7.5
+     ],
+     [
+      62.5,
+      5.0
+     ],
+     [
+      69.0,
+      5.0
+     ],
+     [
+      74.5,
+      18.0
+     ],
+     [
+      96.5,
+      3.0
+     ],
+     [
+      107.5,
+      6.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-203956_00_fail1",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-203956_00_fail1",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 113,
+   "scene_seed": 113,
+   "label": "off",
+   "outcome": "error",
+   "error": "준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s)",
+   "startup_failure": true,
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:41:20+0000",
+   "duration_wall_s": 613.7
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s))"
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-203956_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-203956_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 113,
+   "scene_seed": 113,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T20:51:34+0000",
+   "duration_wall_s": 546.3,
+   "real_time_factor": 0.136
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-203956_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 81.21,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 41.0,
+   "arrive_s": 73.0,
+   "request_to_arrive_s": 32.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 75.2,
+   "stop_window_end_s": 75.2,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 6.5,
+   "stop_ratio": 0.193,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     46.0,
+     1.5
+    ],
+    [
+     48.0,
+     2.5
+    ],
+    [
+     51.0,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 24.57,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 41.0,
+    "arrive_s": 76.2,
+    "request_to_arrival_s": 35.2,
+    "stops": 3,
+    "stop_s": 6.5,
+    "stop_ratio": 0.187,
+    "start_wait_s": 0.5,
+    "end_stop_s": 0.7,
+    "intervals": [
+     [
+      46.0,
+      1.5
+     ],
+     [
+      48.0,
+      2.5
+     ],
+     [
+      51.0,
+      2.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-203956_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-203956_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 114,
+   "scene_seed": 114,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:00:47+0000",
+   "duration_wall_s": 582.2,
+   "real_time_factor": 0.144
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-203956_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 82.85,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 31.51,
+   "arrive_s": 75.5,
+   "request_to_arrive_s": 43.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 76.8,
+   "stop_window_end_s": 76.8,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 16.0,
+   "stop_ratio": 0.357,
+   "start_wait_s": 0.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     37.5,
+     8.0
+    ],
+    [
+     46.0,
+     8.0
+    ]
+   ]
+  },
+  "moved_m": 26.7,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 31.51,
+    "arrive_s": 77.8,
+    "request_to_arrival_s": 46.29,
+    "stops": 2,
+    "stop_s": 16.0,
+    "stop_ratio": 0.349,
+    "start_wait_s": 0.49,
+    "end_stop_s": 0.8,
+    "intervals": [
+     [
+      37.5,
+      8.0
+     ],
+     [
+      46.0,
+      8.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-203956_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-203956_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 115,
+   "scene_seed": 115,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:10:37+0000",
+   "duration_wall_s": 676.4,
+   "real_time_factor": 0.14
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-203956_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 93.72,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 32.01,
+   "arrive_s": 80.5,
+   "request_to_arrive_s": 48.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.7,
+   "stop_window_end_s": 87.7,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 20.5,
+   "stop_ratio": 0.371,
+   "start_wait_s": 0.49,
+   "end_stop_s": 1.2,
+   "intervals": [
+    [
+     37.0,
+     1.0
+    ],
+    [
+     38.5,
+     18.5
+    ],
+    [
+     58.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 26.95,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 32.01,
+    "arrive_s": 88.7,
+    "request_to_arrival_s": 56.69,
+    "stops": 3,
+    "stop_s": 20.5,
+    "stop_ratio": 0.365,
+    "start_wait_s": 0.49,
+    "end_stop_s": 2.2,
+    "intervals": [
+     [
+      37.0,
+      1.0
+     ],
+     [
+      38.5,
+      18.5
+     ],
+     [
+      58.5,
+      1.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-224431_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-224431_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 116,
+   "scene_seed": 116,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:46:06+0000",
+   "duration_wall_s": 592.6,
+   "real_time_factor": 0.115
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-224431_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 68.5,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 30.5,
+   "arrive_s": 58.5,
+   "request_to_arrive_s": 28.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 62.5,
+   "stop_window_end_s": 62.5,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 3.0,
+   "stop_ratio": 0.095,
+   "start_wait_s": 0.5,
+   "end_stop_s": 2.0,
+   "intervals": [
+    [
+     46.0,
+     2.0
+    ],
+    [
+     54.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 26.14,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 30.5,
+    "arrive_s": 63.5,
+    "request_to_arrival_s": 33.0,
+    "stops": 2,
+    "stop_s": 3.0,
+    "stop_ratio": 0.092,
+    "start_wait_s": 0.5,
+    "end_stop_s": 3.0,
+    "intervals": [
+     [
+      46.0,
+      2.0
+     ],
+     [
+      54.0,
+      1.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-224431_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-224431_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 117,
+   "scene_seed": 117,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:56:07+0000",
+   "duration_wall_s": 770.1,
+   "real_time_factor": 0.118
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-224431_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 90.42,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 36.0,
+   "arrive_s": 78.0,
+   "request_to_arrive_s": 42.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 84.4,
+   "stop_window_end_s": 84.4,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 12.0,
+   "stop_ratio": 0.251,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.9,
+   "intervals": [
+    [
+     41.5,
+     8.0
+    ],
+    [
+     50.5,
+     2.5
+    ],
+    [
+     56.0,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 24.17,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 36.0,
+    "arrive_s": 85.4,
+    "request_to_arrival_s": 49.4,
+    "stops": 3,
+    "stop_s": 12.0,
+    "stop_ratio": 0.245,
+    "start_wait_s": 0.5,
+    "end_stop_s": 1.9,
+    "intervals": [
+     [
+      41.5,
+      8.0
+     ],
+     [
+      50.5,
+      2.5
+     ],
+     [
+      56.0,
+      1.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-224431_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-224431_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 118,
+   "scene_seed": 118,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T23:09:06+0000",
+   "duration_wall_s": 766.9,
+   "real_time_factor": 0.116
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-224431_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 85.72,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 36.0,
+   "arrive_s": 77.5,
+   "request_to_arrive_s": 41.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 79.7,
+   "stop_window_end_s": 79.7,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 16.5,
+   "stop_ratio": 0.382,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     40.5,
+     13.0
+    ],
+    [
+     55.5,
+     3.5
+    ]
+   ]
+  },
+  "moved_m": 28.64,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 36.0,
+    "arrive_s": 80.7,
+    "request_to_arrival_s": 44.7,
+    "stops": 2,
+    "stop_s": 16.5,
+    "stop_ratio": 0.373,
+    "start_wait_s": 0.5,
+    "end_stop_s": 0.7,
+    "intervals": [
+     [
+      40.5,
+      13.0
+     ],
+     [
+      55.5,
+      3.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-233213_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-233213_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 119,
+   "scene_seed": 119,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T23:33:37+0000",
+   "duration_wall_s": 657.5,
+   "real_time_factor": 0.144
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-233213_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 94.69,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 34.5,
+   "arrive_s": 86.5,
+   "request_to_arrive_s": 52.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 88.5,
+   "stop_window_end_s": 88.5,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 22.5,
+   "stop_ratio": 0.421,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     39.5,
+     10.0
+    ],
+    [
+     51.0,
+     2.0
+    ],
+    [
+     56.0,
+     5.0
+    ],
+    [
+     63.0,
+     5.5
+    ]
+   ]
+  },
+  "moved_m": 30.15,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 34.5,
+    "arrive_s": 89.6,
+    "request_to_arrival_s": 55.1,
+    "stops": 4,
+    "stop_s": 22.5,
+    "stop_ratio": 0.412,
+    "start_wait_s": 0.5,
+    "end_stop_s": 0.6,
+    "intervals": [
+     [
+      39.5,
+      10.0
+     ],
+     [
+      51.0,
+      2.0
+     ],
+     [
+      56.0,
+      5.0
+     ],
+     [
+      63.0,
+      5.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261129-233213_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261129-233213_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 120,
+   "scene_seed": 120,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T23:44:42+0000",
+   "duration_wall_s": 659.2,
+   "real_time_factor": 0.149
+  },
+  "bag": "/out/data/demo_s12-off/demo_s12-off_20261129-233213_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 94.62,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 33.0,
+   "arrive_s": 82.5,
+   "request_to_arrive_s": 49.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 88.6,
+   "stop_window_end_s": 88.6,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 19.0,
+   "stop_ratio": 0.345,
+   "start_wait_s": 0.5,
+   "end_stop_s": 1.6,
+   "intervals": [
+    [
+     39.0,
+     7.0
+    ],
+    [
+     50.0,
+     1.5
+    ],
+    [
+     52.5,
+     10.5
+    ]
+   ]
+  },
+  "moved_m": 28.22,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 33.0,
+    "arrive_s": 89.6,
+    "request_to_arrival_s": 56.6,
+    "stops": 3,
+    "stop_s": 19.0,
+    "stop_ratio": 0.339,
+    "start_wait_s": 0.5,
+    "end_stop_s": 2.6,
+    "intervals": [
+     [
+      39.0,
+      7.0
+     ],
+     [
+      50.0,
+      1.5
+     ],
+     [
+      52.5,
+      10.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-143507_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-143507_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 101,
+   "scene_seed": 101,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T14:36:44+0000",
+   "duration_wall_s": 823.4,
+   "real_time_factor": 0.116
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-143507_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 93.27,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 33.0,
+   "arrive_s": 80.5,
+   "request_to_arrive_s": 47.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.2,
+   "stop_window_end_s": 87.2,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 20.0,
+   "stop_ratio": 0.402,
+   "start_wait_s": 4.5,
+   "end_stop_s": 2.2,
+   "intervals": [
+    [
+     38.0,
+     15.0
+    ],
+    [
+     53.5,
+     4.0
+    ],
+    [
+     66.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 27.77,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 33.0,
+    "arrive_s": 88.2,
+    "request_to_arrival_s": 55.2,
+    "stops": 3,
+    "stop_s": 20.0,
+    "stop_ratio": 0.395,
+    "start_wait_s": 4.5,
+    "end_stop_s": 3.2,
+    "intervals": [
+     [
+      38.0,
+      15.0
+     ],
+     [
+      53.5,
+      4.0
+     ],
+     [
+      66.5,
+      1.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-143507_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-143507_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 102,
+   "scene_seed": 102,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T14:50:36+0000",
+   "duration_wall_s": 1267.2,
+   "real_time_factor": 0.124
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-143507_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 150.22,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 25.5,
+   "arrive_s": 142.5,
+   "request_to_arrive_s": 117.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 144.2,
+   "stop_window_end_s": 144.2,
+   "stop_window_complete": true,
+   "stops": 7,
+   "stop_s": 79.5,
+   "stop_ratio": 0.69,
+   "start_wait_s": 3.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     30.0,
+     14.5
+    ],
+    [
+     49.5,
+     36.0
+    ],
+    [
+     86.0,
+     3.0
+    ],
+    [
+     93.5,
+     9.5
+    ],
+    [
+     107.5,
+     1.0
+    ],
+    [
+     111.0,
+     13.5
+    ],
+    [
+     127.5,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 32.43,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 25.5,
+    "arrive_s": 145.2,
+    "request_to_arrival_s": 119.7,
+    "stops": 7,
+    "stop_s": 79.5,
+    "stop_ratio": 0.684,
+    "start_wait_s": 3.5,
+    "end_stop_s": 0.7,
+    "intervals": [
+     [
+      30.0,
+      14.5
+     ],
+     [
+      49.5,
+      36.0
+     ],
+     [
+      86.0,
+      3.0
+     ],
+     [
+      93.5,
+      9.5
+     ],
+     [
+      107.5,
+      1.0
+     ],
+     [
+      111.0,
+      13.5
+     ],
+     [
+      127.5,
+      2.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-143507_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-143507_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 103,
+   "scene_seed": 103,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:11:52+0000",
+   "duration_wall_s": 1000.9,
+   "real_time_factor": 0.128
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-143507_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 120.51,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 28.01,
+   "arrive_s": 106.5,
+   "request_to_arrive_s": 78.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 114.4,
+   "stop_window_end_s": 114.4,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 42.5,
+   "stop_ratio": 0.516,
+   "start_wait_s": 4.0,
+   "end_stop_s": 2.4,
+   "intervals": [
+    [
+     32.5,
+     22.0
+    ],
+    [
+     61.0,
+     7.5
+    ],
+    [
+     77.0,
+     5.0
+    ],
+    [
+     82.5,
+     8.0
+    ]
+   ]
+  },
+  "moved_m": 29.56,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 28.01,
+    "arrive_s": 115.4,
+    "request_to_arrival_s": 87.39,
+    "stops": 4,
+    "stop_s": 42.5,
+    "stop_ratio": 0.51,
+    "start_wait_s": 4.0,
+    "end_stop_s": 3.4,
+    "intervals": [
+     [
+      32.5,
+      22.0
+     ],
+     [
+      61.0,
+      7.5
+     ],
+     [
+      77.0,
+      5.0
+     ],
+     [
+      82.5,
+      8.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-155245_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-155245_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 104,
+   "scene_seed": 104,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T15:54:19+0000",
+   "duration_wall_s": 664.8,
+   "real_time_factor": 0.163
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-155245_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 108.96,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 37.5,
+   "arrive_s": 99.5,
+   "request_to_arrive_s": 62.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 102.8,
+   "stop_window_end_s": 102.8,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 32.0,
+   "stop_ratio": 0.494,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     40.5,
+     1.0
+    ],
+    [
+     42.0,
+     2.0
+    ],
+    [
+     44.5,
+     6.0
+    ],
+    [
+     51.5,
+     2.0
+    ],
+    [
+     54.0,
+     8.5
+    ],
+    [
+     63.0,
+     4.5
+    ],
+    [
+     68.0,
+     1.0
+    ],
+    [
+     88.5,
+     7.0
+    ]
+   ]
+  },
+  "moved_m": 30.84,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 37.5,
+    "arrive_s": 103.8,
+    "request_to_arrival_s": 66.3,
+    "stops": 8,
+    "stop_s": 32.0,
+    "stop_ratio": 0.486,
+    "start_wait_s": 0.5,
+    "end_stop_s": 0.8,
+    "intervals": [
+     [
+      40.5,
+      1.0
+     ],
+     [
+      42.0,
+      2.0
+     ],
+     [
+      44.5,
+      6.0
+     ],
+     [
+      51.5,
+      2.0
+     ],
+     [
+      54.0,
+      8.5
+     ],
+     [
+      63.0,
+      4.5
+     ],
+     [
+      68.0,
+      1.0
+     ],
+     [
+      88.5,
+      7.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-155245_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-155245_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 105,
+   "scene_seed": 105,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:05:31+0000",
+   "duration_wall_s": 838.2,
+   "real_time_factor": 0.156
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-155245_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 141.84,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 57.51,
+   "arrive_s": 127.5,
+   "request_to_arrive_s": 69.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 135.8,
+   "stop_window_end_s": 135.8,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 35.5,
+   "stop_ratio": 0.456,
+   "start_wait_s": 0.49,
+   "end_stop_s": 3.8,
+   "intervals": [
+    [
+     60.0,
+     1.0
+    ],
+    [
+     61.5,
+     1.5
+    ],
+    [
+     64.5,
+     14.5
+    ],
+    [
+     79.5,
+     1.5
+    ],
+    [
+     83.0,
+     2.0
+    ],
+    [
+     86.5,
+     8.0
+    ],
+    [
+     104.0,
+     1.5
+    ],
+    [
+     118.5,
+     5.5
+    ]
+   ]
+  },
+  "moved_m": 27.2,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 57.51,
+    "arrive_s": 136.8,
+    "request_to_arrival_s": 79.29,
+    "stops": 8,
+    "stop_s": 35.5,
+    "stop_ratio": 0.45,
+    "start_wait_s": 0.49,
+    "end_stop_s": 4.8,
+    "intervals": [
+     [
+      60.0,
+      1.0
+     ],
+     [
+      61.5,
+      1.5
+     ],
+     [
+      64.5,
+      14.5
+     ],
+     [
+      79.5,
+      1.5
+     ],
+     [
+      83.0,
+      2.0
+     ],
+     [
+      86.5,
+      8.0
+     ],
+     [
+      104.0,
+      1.5
+     ],
+     [
+      118.5,
+      5.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-155245_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-155245_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 106,
+   "scene_seed": 106,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T16:19:36+0000",
+   "duration_wall_s": 1012.2,
+   "real_time_factor": 0.173
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-155245_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 171.21,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 35.01,
+   "arrive_s": 145.0,
+   "request_to_arrive_s": 109.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 165.2,
+   "stop_window_end_s": 165.2,
+   "stop_window_complete": true,
+   "stops": 13,
+   "stop_s": 81.5,
+   "stop_ratio": 0.643,
+   "start_wait_s": 3.49,
+   "end_stop_s": 0.7,
+   "intervals": [
+    [
+     39.5,
+     14.5
+    ],
+    [
+     59.0,
+     3.0
+    ],
+    [
+     62.5,
+     20.5
+    ],
+    [
+     84.0,
+     6.5
+    ],
+    [
+     98.0,
+     8.5
+    ],
+    [
+     107.5,
+     1.5
+    ],
+    [
+     109.5,
+     3.0
+    ],
+    [
+     113.0,
+     1.0
+    ],
+    [
+     114.5,
+     9.5
+    ],
+    [
+     129.0,
+     2.5
+    ],
+    [
+     132.0,
+     1.0
+    ],
+    [
+     148.5,
+     3.5
+    ],
+    [
+     156.0,
+     6.5
+    ]
+   ]
+  },
+  "moved_m": 33.83,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 35.01,
+    "arrive_s": 166.2,
+    "request_to_arrival_s": 131.19,
+    "stops": 13,
+    "stop_s": 81.5,
+    "stop_ratio": 0.638,
+    "start_wait_s": 3.49,
+    "end_stop_s": 0.7,
+    "intervals": [
+     [
+      39.5,
+      14.5
+     ],
+     [
+      59.0,
+      3.0
+     ],
+     [
+      62.5,
+      20.5
+     ],
+     [
+      84.0,
+      6.5
+     ],
+     [
+      98.0,
+      8.5
+     ],
+     [
+      107.5,
+      1.5
+     ],
+     [
+      109.5,
+      3.0
+     ],
+     [
+      113.0,
+      1.0
+     ],
+     [
+      114.5,
+      9.5
+     ],
+     [
+      129.0,
+      2.5
+     ],
+     [
+      132.0,
+      1.0
+     ],
+     [
+      148.5,
+      3.5
+     ],
+     [
+      156.0,
+      6.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-175916_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-175916_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 107,
+   "scene_seed": 107,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:00:36+0000",
+   "duration_wall_s": 1041.5,
+   "real_time_factor": 0.156
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-175916_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 157.6,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 39.01,
+   "arrive_s": 149.5,
+   "request_to_arrive_s": 110.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 151.5,
+   "stop_window_end_s": 151.5,
+   "stop_window_complete": true,
+   "stops": 8,
+   "stop_s": 74.5,
+   "stop_ratio": 0.68,
+   "start_wait_s": 3.0,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     42.0,
+     1.0
+    ],
+    [
+     44.0,
+     16.0
+    ],
+    [
+     65.5,
+     44.5
+    ],
+    [
+     116.5,
+     1.0
+    ],
+    [
+     118.5,
+     2.5
+    ],
+    [
+     121.5,
+     2.5
+    ],
+    [
+     124.5,
+     1.0
+    ],
+    [
+     132.0,
+     6.0
+    ]
+   ]
+  },
+  "moved_m": 26.98,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 39.01,
+    "arrive_s": 152.5,
+    "request_to_arrival_s": 113.5,
+    "stops": 8,
+    "stop_s": 74.5,
+    "stop_ratio": 0.674,
+    "start_wait_s": 3.0,
+    "end_stop_s": 1.0,
+    "intervals": [
+     [
+      42.0,
+      1.0
+     ],
+     [
+      44.0,
+      16.0
+     ],
+     [
+      65.5,
+      44.5
+     ],
+     [
+      116.5,
+      1.0
+     ],
+     [
+      118.5,
+      2.5
+     ],
+     [
+      121.5,
+      2.5
+     ],
+     [
+      124.5,
+      1.0
+     ],
+     [
+      132.0,
+      6.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-175916_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-175916_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 108,
+   "scene_seed": 108,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:18:05+0000",
+   "duration_wall_s": 701.3,
+   "real_time_factor": 0.146
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-175916_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 101.16,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 33.0,
+   "arrive_s": 89.0,
+   "request_to_arrive_s": 56.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 95.1,
+   "stop_window_end_s": 95.1,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 26.0,
+   "stop_ratio": 0.448,
+   "start_wait_s": 4.0,
+   "end_stop_s": 1.1,
+   "intervals": [
+    [
+     37.5,
+     20.5
+    ],
+    [
+     63.0,
+     2.5
+    ],
+    [
+     66.0,
+     1.0
+    ],
+    [
+     67.5,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 30.66,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 33.0,
+    "arrive_s": 96.1,
+    "request_to_arrival_s": 63.1,
+    "stops": 4,
+    "stop_s": 26.0,
+    "stop_ratio": 0.44,
+    "start_wait_s": 4.0,
+    "end_stop_s": 2.1,
+    "intervals": [
+     [
+      37.5,
+      20.5
+     ],
+     [
+      63.0,
+      2.5
+     ],
+     [
+      66.0,
+      1.0
+     ],
+     [
+      67.5,
+      2.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-175916_02_fail1",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-175916_02_fail1",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "on",
+   "outcome": "error",
+   "error": "준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s)",
+   "startup_failure": true,
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:29:54+0000",
+   "duration_wall_s": 613.9
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s))"
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-175916_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-175916_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T18:40:07+0000",
+   "duration_wall_s": 609.1,
+   "real_time_factor": 0.25
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-175916_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 136.78,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 58.11,
+   "arrive_s": 124.0,
+   "request_to_arrive_s": 65.89,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 130.7,
+   "stop_window_end_s": 130.7,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 33.0,
+   "stop_ratio": 0.477,
+   "start_wait_s": 3.39,
+   "end_stop_s": 1.2,
+   "intervals": [
+    [
+     63.0,
+     20.0
+    ],
+    [
+     88.0,
+     5.5
+    ],
+    [
+     99.5,
+     5.0
+    ],
+    [
+     116.5,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 26.11,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 58.11,
+    "arrive_s": 131.7,
+    "request_to_arrival_s": 73.59,
+    "stops": 4,
+    "stop_s": 33.0,
+    "stop_ratio": 0.47,
+    "start_wait_s": 3.39,
+    "end_stop_s": 2.2,
+    "intervals": [
+     [
+      63.0,
+      20.0
+     ],
+     [
+      88.0,
+      5.5
+     ],
+     [
+      99.5,
+      5.0
+     ],
+     [
+      116.5,
+      2.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-190659_00_fail1",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-190659_00_fail1",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 110,
+   "scene_seed": 110,
+   "label": "on",
+   "outcome": "error",
+   "error": "준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s)",
+   "startup_failure": true,
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:08:38+0000",
+   "duration_wall_s": 613.0
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s))"
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-190659_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-190659_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 110,
+   "scene_seed": 110,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:18:51+0000",
+   "duration_wall_s": 675.0,
+   "real_time_factor": 0.144
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-190659_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 101.13,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 39.0,
+   "arrive_s": 91.0,
+   "request_to_arrive_s": 52.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 95.1,
+   "stop_window_end_s": 95.1,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 23.0,
+   "stop_ratio": 0.446,
+   "start_wait_s": 4.5,
+   "end_stop_s": 2.1,
+   "intervals": [
+    [
+     44.0,
+     20.0
+    ],
+    [
+     74.5,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 29.49,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 39.0,
+    "arrive_s": 96.1,
+    "request_to_arrival_s": 57.1,
+    "stops": 2,
+    "stop_s": 23.0,
+    "stop_ratio": 0.437,
+    "start_wait_s": 4.5,
+    "end_stop_s": 3.1,
+    "intervals": [
+     [
+      44.0,
+      20.0
+     ],
+     [
+      74.5,
+      3.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-190659_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-190659_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 111,
+   "scene_seed": 111,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:30:13+0000",
+   "duration_wall_s": 972.0,
+   "real_time_factor": 0.153
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-190659_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 147.9,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 35.5,
+   "arrive_s": 134.0,
+   "request_to_arrive_s": 98.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 141.8,
+   "stop_window_end_s": 141.8,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 65.0,
+   "stop_ratio": 0.632,
+   "start_wait_s": 3.5,
+   "end_stop_s": 2.3,
+   "intervals": [
+    [
+     40.5,
+     14.5
+    ],
+    [
+     61.0,
+     46.0
+    ],
+    [
+     116.0,
+     4.5
+    ]
+   ]
+  },
+  "moved_m": 30.61,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 35.5,
+    "arrive_s": 142.8,
+    "request_to_arrival_s": 107.3,
+    "stops": 3,
+    "stop_s": 65.0,
+    "stop_ratio": 0.626,
+    "start_wait_s": 3.5,
+    "end_stop_s": 3.3,
+    "intervals": [
+     [
+      40.5,
+      14.5
+     ],
+     [
+      61.0,
+      46.0
+     ],
+     [
+      116.0,
+      4.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-190659_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-190659_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T19:46:33+0000",
+   "duration_wall_s": 895.2,
+   "real_time_factor": 0.15
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-190659_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 133.52,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 35.51,
+   "arrive_s": 126.0,
+   "request_to_arrive_s": 90.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 127.5,
+   "stop_window_end_s": 127.5,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 57.01,
+   "stop_ratio": 0.641,
+   "start_wait_s": 2.99,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     40.0,
+     14.0
+    ],
+    [
+     60.0,
+     2.5
+    ],
+    [
+     64.5,
+     1.5
+    ],
+    [
+     69.0,
+     35.0
+    ],
+    [
+     104.5,
+     1.5
+    ],
+    [
+     109.5,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 32.49,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 35.51,
+    "arrive_s": 128.5,
+    "request_to_arrival_s": 92.99,
+    "stops": 6,
+    "stop_s": 57.01,
+    "stop_ratio": 0.633,
+    "start_wait_s": 2.99,
+    "end_stop_s": 0.5,
+    "intervals": [
+     [
+      40.0,
+      14.0
+     ],
+     [
+      60.0,
+      2.5
+     ],
+     [
+      64.5,
+      1.5
+     ],
+     [
+      69.0,
+      35.0
+     ],
+     [
+      104.5,
+      1.5
+     ],
+     [
+      109.5,
+      2.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-210546_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-210546_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 113,
+   "scene_seed": 113,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:07:08+0000",
+   "duration_wall_s": 582.6,
+   "real_time_factor": 0.135
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-210546_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 82.01,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 39.5,
+   "arrive_s": 74.0,
+   "request_to_arrive_s": 34.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 76.0,
+   "stop_window_end_s": 76.0,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.5,
+   "stop_ratio": 0.074,
+   "start_wait_s": 2.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     54.0,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 25.46,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 39.5,
+    "arrive_s": 77.0,
+    "request_to_arrival_s": 37.5,
+    "stops": 1,
+    "stop_s": 2.5,
+    "stop_ratio": 0.071,
+    "start_wait_s": 2.5,
+    "end_stop_s": 0.5,
+    "intervals": [
+     [
+      54.0,
+      2.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-210546_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-210546_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 114,
+   "scene_seed": 114,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:16:58+0000",
+   "duration_wall_s": 1277.3,
+   "real_time_factor": 0.157
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-210546_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 195.5,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 37.0,
+   "arrive_s": 188.0,
+   "request_to_arrive_s": 151.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 189.4,
+   "stop_window_end_s": 189.4,
+   "stop_window_complete": true,
+   "stops": 7,
+   "stop_s": 115.49,
+   "stop_ratio": 0.776,
+   "start_wait_s": 3.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     42.0,
+     16.0
+    ],
+    [
+     63.5,
+     48.5
+    ],
+    [
+     112.5,
+     1.0
+    ],
+    [
+     114.0,
+     1.0
+    ],
+    [
+     116.5,
+     43.0
+    ],
+    [
+     160.0,
+     2.0
+    ],
+    [
+     168.5,
+     4.0
+    ]
+   ]
+  },
+  "moved_m": 31.41,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 37.0,
+    "arrive_s": 190.4,
+    "request_to_arrival_s": 153.4,
+    "stops": 7,
+    "stop_s": 115.49,
+    "stop_ratio": 0.77,
+    "start_wait_s": 3.5,
+    "end_stop_s": 0.0,
+    "intervals": [
+     [
+      42.0,
+      16.0
+     ],
+     [
+      63.5,
+      48.5
+     ],
+     [
+      112.5,
+      1.0
+     ],
+     [
+      114.0,
+      1.0
+     ],
+     [
+      116.5,
+      43.0
+     ],
+     [
+      160.0,
+      2.0
+     ],
+     [
+      168.5,
+      4.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-210546_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-210546_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 115,
+   "scene_seed": 115,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T21:38:23+0000",
+   "duration_wall_s": 771.1,
+   "real_time_factor": 0.155
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-210546_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 116.57,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 34.39,
+   "arrive_s": 102.0,
+   "request_to_arrive_s": 67.62,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 110.5,
+   "stop_window_end_s": 110.5,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 37.0,
+   "stop_ratio": 0.507,
+   "start_wait_s": 3.12,
+   "end_stop_s": 3.0,
+   "intervals": [
+    [
+     37.5,
+     1.0
+    ],
+    [
+     39.5,
+     20.0
+    ],
+    [
+     63.0,
+     1.0
+    ],
+    [
+     65.0,
+     10.0
+    ],
+    [
+     75.5,
+     2.0
+    ],
+    [
+     84.5,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 31.2,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 34.39,
+    "arrive_s": 111.5,
+    "request_to_arrival_s": 77.12,
+    "stops": 6,
+    "stop_s": 37.0,
+    "stop_ratio": 0.5,
+    "start_wait_s": 3.12,
+    "end_stop_s": 4.0,
+    "intervals": [
+     [
+      37.5,
+      1.0
+     ],
+     [
+      39.5,
+      20.0
+     ],
+     [
+      63.0,
+      1.0
+     ],
+     [
+      65.0,
+      10.0
+     ],
+     [
+      75.5,
+      2.0
+     ],
+     [
+      84.5,
+      3.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-222241_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-222241_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 116,
+   "scene_seed": 116,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:24:16+0000",
+   "duration_wall_s": 735.5,
+   "real_time_factor": 0.154
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-222241_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 117.62,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 46.01,
+   "arrive_s": 108.5,
+   "request_to_arrive_s": 62.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 111.7,
+   "stop_window_end_s": 111.7,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 34.5,
+   "stop_ratio": 0.55,
+   "start_wait_s": 3.0,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     51.0,
+     20.0
+    ],
+    [
+     78.0,
+     2.5
+    ],
+    [
+     81.0,
+     7.0
+    ],
+    [
+     92.0,
+     5.0
+    ]
+   ]
+  },
+  "moved_m": 25.14,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 46.01,
+    "arrive_s": 112.7,
+    "request_to_arrival_s": 66.69,
+    "stops": 4,
+    "stop_s": 34.5,
+    "stop_ratio": 0.542,
+    "start_wait_s": 3.0,
+    "end_stop_s": 1.2,
+    "intervals": [
+     [
+      51.0,
+      20.0
+     ],
+     [
+      78.0,
+      2.5
+     ],
+     [
+      81.0,
+      7.0
+     ],
+     [
+      92.0,
+      5.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-222241_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-222241_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 117,
+   "scene_seed": 117,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:36:39+0000",
+   "duration_wall_s": 731.6,
+   "real_time_factor": 0.154
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-222241_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 114.36,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 40.01,
+   "arrive_s": 106.5,
+   "request_to_arrive_s": 66.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 108.3,
+   "stop_window_end_s": 108.3,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 33.0,
+   "stop_ratio": 0.517,
+   "start_wait_s": 4.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     44.5,
+     15.0
+    ],
+    [
+     60.5,
+     2.0
+    ],
+    [
+     70.0,
+     2.5
+    ],
+    [
+     73.5,
+     2.0
+    ],
+    [
+     80.5,
+     4.0
+    ],
+    [
+     95.5,
+     7.5
+    ]
+   ]
+  },
+  "moved_m": 30.26,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 40.01,
+    "arrive_s": 109.3,
+    "request_to_arrival_s": 69.29,
+    "stops": 6,
+    "stop_s": 33.0,
+    "stop_ratio": 0.509,
+    "start_wait_s": 4.49,
+    "end_stop_s": 0.8,
+    "intervals": [
+     [
+      44.5,
+      15.0
+     ],
+     [
+      60.5,
+      2.0
+     ],
+     [
+      70.0,
+      2.5
+     ],
+     [
+      73.5,
+      2.0
+     ],
+     [
+      80.5,
+      4.0
+     ],
+     [
+      95.5,
+      7.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261129-222241_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261129-222241_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 118,
+   "scene_seed": 118,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-29T22:48:58+0000",
+   "duration_wall_s": 791.5,
+   "real_time_factor": 0.147
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261129-222241_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 122.11,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 49.01,
+   "arrive_s": 108.0,
+   "request_to_arrive_s": 58.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 116.0,
+   "stop_window_end_s": 116.0,
+   "stop_window_complete": true,
+   "stops": 5,
+   "stop_s": 28.5,
+   "stop_ratio": 0.432,
+   "start_wait_s": 0.99,
+   "end_stop_s": 2.5,
+   "intervals": [
+    [
+     55.0,
+     3.0
+    ],
+    [
+     59.0,
+     5.0
+    ],
+    [
+     65.0,
+     10.5
+    ],
+    [
+     76.0,
+     3.5
+    ],
+    [
+     98.0,
+     6.5
+    ]
+   ]
+  },
+  "moved_m": 28.2,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 49.01,
+    "arrive_s": 117.0,
+    "request_to_arrival_s": 67.99,
+    "stops": 5,
+    "stop_s": 28.5,
+    "stop_ratio": 0.425,
+    "start_wait_s": 0.99,
+    "end_stop_s": 3.5,
+    "intervals": [
+     [
+      55.0,
+      3.0
+     ],
+     [
+      59.0,
+      5.0
+     ],
+     [
+      65.0,
+      10.5
+     ],
+     [
+      76.0,
+      3.5
+     ],
+     [
+      98.0,
+      6.5
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261130-001100_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261130-001100_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 119,
+   "scene_seed": 119,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-30T00:12:42+0000",
+   "duration_wall_s": 964.3,
+   "real_time_factor": 0.114
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261130-001100_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 103.16,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 26.51,
+   "arrive_s": 72.0,
+   "request_to_arrive_s": 45.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 97.1,
+   "stop_window_end_s": 97.1,
+   "stop_window_complete": true,
+   "stops": 5,
+   "stop_s": 31.5,
+   "stop_ratio": 0.477,
+   "start_wait_s": 4.49,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     31.0,
+     15.0
+    ],
+    [
+     47.0,
+     2.0
+    ],
+    [
+     76.0,
+     3.5
+    ],
+    [
+     83.5,
+     10.0
+    ],
+    [
+     94.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 33.61,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 26.51,
+    "arrive_s": 98.1,
+    "request_to_arrival_s": 71.59,
+    "stops": 5,
+    "stop_s": 31.5,
+    "stop_ratio": 0.469,
+    "start_wait_s": 4.49,
+    "end_stop_s": 1.6,
+    "intervals": [
+     [
+      31.0,
+      15.0
+     ],
+     [
+      47.0,
+      2.0
+     ],
+     [
+      76.0,
+      3.5
+     ],
+     [
+      83.5,
+      10.0
+     ],
+     [
+      94.0,
+      1.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261130-001100_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261130-001100_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 120,
+   "scene_seed": 120,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "db6e899",
+   "started_at": "2026-11-30T00:28:55+0000",
+   "duration_wall_s": 902.2,
+   "real_time_factor": 0.111
+  },
+  "bag": "/out/data/demo_s12-on/demo_s12-on_20261130-001100_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 95.09,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_5",
+   "request_s": 27.0,
+   "arrive_s": 82.0,
+   "request_to_arrive_s": 55.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 89.1,
+   "stop_window_end_s": 89.1,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 27.0,
+   "stop_ratio": 0.465,
+   "start_wait_s": 4.0,
+   "end_stop_s": 3.6,
+   "intervals": [
+    [
+     31.5,
+     21.0
+    ],
+    [
+     58.0,
+     6.0
+    ]
+   ]
+  },
+  "moved_m": 27.99,
+  "invalid": null,
+  "scene12": [
+   {
+    "task_id": "s12_buffet2_t11",
+    "robot": "amr_01",
+    "request_s": 27.0,
+    "arrive_s": 90.1,
+    "request_to_arrival_s": 63.1,
+    "stops": 2,
+    "stop_s": 27.0,
+    "stop_ratio": 0.457,
+    "start_wait_s": 4.0,
+    "end_stop_s": 4.6,
+    "intervals": [
+     [
+      31.5,
+      21.0
+     ],
+     [
+      58.0,
+      6.0
+     ]
+    ]
+   }
+  ]
+ }
+]
