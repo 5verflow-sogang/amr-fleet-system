@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Callable, Collection, Iterable, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -32,6 +32,26 @@ from ..walkable import OccupancyMap
 from .types import CostFn, Point, RobotInfo, TaskInfo
 
 CongestedArea = tuple[tuple[float, float, float, float], float]
+
+# (구역 이름, 범위 [x_min, x_max, y_min, y_max], 사람 수, 혼잡도). amr_msgs/ZoneCongestion 한 개와 같은 내용
+ZoneReading = tuple[str, Sequence[float], int, float]
+
+
+def occupied_step(zones: Iterable[ZoneReading], step_zones: Collection[str]) -> list[CongestedArea]:
+    """route_time에 넣을 구역 혼잡도. step_zones에 든 구역은 사람이 1명이라도 있으면 1.0, 나머지는 혼잡도 그대로.
+
+    좁은 통로는 지연이 인원에 비례하지 않고 1명부터 계단처럼 뛴다 (12/9~11 무작위 손님 장면, aisle_3 폭 1.37 m, 필터 끔,
+    80번 통과): 빈 통로 평균 26.4 s, 통로 안 손님 1·2·3명 이상에서 1.71·1.76·1.66배. 늘어난 시간은 거의 멈춘 시간이다
+    (움직인 시간은 약 25 s로 일정). 정원 3의 혼잡도(1명 = 0.33)로는 1 / (1 − 0.45 × 0.33) = 1.18배라 지연을 크게 낮춰
+    잡는다. 1.0이면 1 / (1 − slowdown 0.45) = 1.82배로 실측에 가깝다. 정원은 keepout·속도 필터도 같이 쓰므로 바꾸지 않고
+    배정 비용에서만 계단으로 본다.
+
+    사람 수는 혼잡도 노드의 people_count(평활 전)다. metric walkable이면 통로(통행 칸)에 닿는 사람만 센다. metric count면
+    구역 안 테이블에 앉은 손님도 세어 늘 1.0이 될 수 있으니 walkable과 같이 쓴다.
+    """
+    step = set(step_zones)
+    return [(tuple(float(v) for v in area), 1.0 if zone_id in step and people >= 1 else float(value))
+            for zone_id, area, people, value in zones]
 
 
 class RoutePlanner:
