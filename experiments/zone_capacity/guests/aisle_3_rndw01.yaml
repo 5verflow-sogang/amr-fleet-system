@@ -1,0 +1,153 @@
+# make_random_guests.py가 만든다 (무작위 손님 장면, 씨앗 101)
+obstacles:
+- id: guest_1
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: 1.225
+    y: 4.09
+    yaw: 1.5707963
+  steps:
+  - name: start
+    path:
+    - - 1.225
+      - 4.09
+    wait_s:
+    - 0.0
+    - 12.0
+    evade_dirs:
+    - - 1
+      - 0
+    - - -1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+  - name: south
+    path:
+    - - -1.475
+      - 3.19
+    - - -1.475
+      - -5.2
+    - - 1.225
+      - -6.3
+    wait_s:
+    - 3.0
+    - 10.0
+    evade_dirs:
+    - - 1
+      - 0
+    - - -1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+  - name: north
+    path:
+    - - -0.875
+      - -5.2
+    - - -0.875
+      - 3.19
+    - - 1.225
+      - 4.09
+    wait_s:
+    - 3.0
+    - 10.0
+    evade_dirs:
+    - - 1
+      - 0
+    - - -1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+  loop_from: 1
+  retreat_ahead_m: 2.0
+  note: '무작위 장면: 지나가는 손님'
+- id: guest_2
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -1.036
+    y: -3.055
+    yaw: 1.5707963
+  steps:
+  - name: seat
+    path:
+    - - -1.036
+      - -3.055
+    wait_s:
+    - 36000.0
+    - 36000.0
+    evade_dirs:
+    - - -1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+    - - -1
+      - 1
+    - - -1
+      - -1
+  note: '무작위 장면: 서 있는 손님'
+- id: guest_3
+  type: customer
+  pattern: routine
+  speed_range_mps:
+  - 0.5
+  - 0.8
+  yield_to_robots:
+  - amr_01
+  yield_robot_size:
+  - 0.565
+  - 0.537
+  yield_patience_s: 3.0
+  yield_progress_m: 0.1
+  spawn:
+    x: -1.412
+    y: -2.523
+    yaw: 1.5707963
+  steps:
+  - name: seat
+    path:
+    - - -1.412
+      - -2.523
+    wait_s:
+    - 36000.0
+    - 36000.0
+    evade_dirs:
+    - - 1
+      - 0
+    - - 0
+      - 1
+    - - 0
+      - -1
+    - - 1
+      - 1
+    - - 1
+      - -1
+  note: '무작위 장면: 서 있는 손님'
