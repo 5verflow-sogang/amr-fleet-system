@@ -57,6 +57,16 @@ start_trigger(선택, {robot, x, y, within_m})를 주면 그 로봇 중심이 �
 (돌발 손님 회피 장면: 로봇이 다가오면 테이블 사이에서 손님이 나온다). 한번 걷기 시작하면 다시 서지 않는다.
 패턴과 상관없이 본다 (stand·routine도 신호 전에는 비키지도 일과를 시작하지도 않고 그 자리에 선다).
 once(선택, 기본 false)를 주면 straight·curve 패턴이 왕복하지 않고 경로 끝(돌아섰으면 처음 점)에 닿으면 그 자리에 선다.
+
+plans(step 인자, 로봇 이름 → 그 로봇 전역 경로 점 목록, world 기준)를 주면 routine·stand 손님이 로봇 길을 비켜 준다
+(clear_way, 12/12): 로봇이 CLEAR_NEAR_M 안에서 CLEAR_PATIENCE_S 넘게 멈춰 있고, 그 로봇 경로 앞 CLEAR_LOOK_M이
+손님 몸에 (로봇 반폭 + 손님 반지름 + CLEAR_MARGIN_M)보다 가까우면, 그 경로 앞 CLEAR_KEEP_M에서 그만큼 떨어진 빈 자리 중
+걸어갈 길이 가장 짧은 곳으로 EVADE_SPEED로 간다 (곧게, 또는 x·y 한 번 꺾어. side_clear를 주면 지도에서 몸이 지나가는지
+본다. 로봇 몸에는 지금보다 가까이 가지 않는다). 로봇이 CLEAR_NEAR_M 밖으로 가고 처음 자리가 그 로봇 경로 앞에서 벗어나면
+(로봇이 지나가면) 끝낸다. 머물던 손님은 처음 자리로 돌아가고, 걷던 손님은 원래 경유점으로 간다.
+로봇 반경 바로 밖까지만 조금씩 물러나다 뒤가 막혀 로봇과 서로 기다리거나(12/11 DWB 판 마주침 교착 평균 28 s),
+로봇이 가려는 쪽으로 비켜 서서 끝까지 막던 것(12/11 MPPI 판 rndw01: 통로 입구에서 판 끝까지 정지)을 고친다.
+plans를 안 주면 예전과 같다. 앉은 손님과 yield_on이 patience가 아닌 손님은 비키지 않는다.
 """
 
 from __future__ import annotations
@@ -137,6 +147,26 @@ RETREAT_SAMPLE_M = 0.1
 # 손님이 실행 끝까지 못 움직였다 (12/11 정원 실험 무작위 장면 rndw01·02: 걷는 손님이 통로 북쪽 끝에서 107·164 s부터 멈춤).
 # keep_away_m 1.2 + KEEP_AWAY_CLEAR_M 0.5보다 길어, 로봇이 바로 앞길에 서 있으면 지금처럼 기다린다
 RESUME_AHEAD_M = 3.0
+# clear_way (plans를 줄 때): 로봇이 이 거리 [m] 안에서 멈춰 있으면 본다 (로봇 중심 - 손님 중심). 비킨 뒤 이 밖으로 가야 끝낸다.
+# 로봇은 앞길에 사람이 있으면 1~2 m 앞에서 선다 (작은 닫힌 고리 시험: 1.6 m에 선 로봇을 1.5 m로는 못 봤다)
+CLEAR_NEAR_M = 2.5
+# 로봇이 이만큼 [s] 넘게 멈춰 있어야 비킨다 (로봇이 잠깐 서는 것에는 안 비킨다)
+CLEAR_PATIENCE_S = 3.0
+# 로봇 경로를 로봇 자리에서 이만큼 [m] 앞까지 보고 손님이 길 위인지 정한다
+CLEAR_LOOK_M = 3.0
+# 비킬 자리는 로봇 경로 앞 이만큼 [m]에서 떨어져야 한다 (곧 지나갈 길에 다시 서지 않게)
+CLEAR_KEEP_M = 6.0
+# 길 위 판단 여유 [m]: 로봇 반폭 + 손님 반지름 + 이 값보다 경로에 가까우면 길 위. MPPI 몸 여유(위치 오차 0.05 + 여유 0.05)보다 크게
+CLEAR_MARGIN_M = 0.15
+# 비킬 자리 후보: 손님 자리에서 이 거리들 [m] × CLEAR_DIRS 방향
+CLEAR_RADII = (0.4, 0.7, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0, 3.5)
+CLEAR_DIRS = 16
+# 비킨 채 이만큼 [s] 지나면 (로봇이 끝내 안 지나가면) 끝낸다
+CLEAR_MAX_S = 60.0
+# 비킨 자리가 로봇 새 경로 위면 다시 비키는 최대 횟수
+CLEAR_RETRIES = 3
+# 비킬 자리에 닿았다고 보는 거리 [m]. REACH_TOLERANCE(0.15)로 보면 그만큼 덜 가서 아직 길 위에 선다
+CLEAR_REACH_M = 0.03
 # 로봇 차체 [m] (amr_description, avoidance_eval robot_length·width). yield_robot_size가 없을 때 쓴다
 ROBOT_LENGTH = 0.6
 ROBOT_WIDTH = 0.4
@@ -261,6 +291,18 @@ class ObstacleMotion:
         self._evade_goal: Optional[Point] = None
         self._evade_speed = EVADE_SPEED
         self.evades = 0                           # 비킨 횟수
+        # clear_way: 로봇 길을 비켜 주는 중이면 그 로봇 이름·가는 길(남은 점)·도착점, 시작 시각·자리, 돌아갈 자리
+        self._plans: Mapping[str, Sequence[Point]] = {}
+        self._clear_from: Optional[str] = None
+        self._clear_route: List[Point] = []
+        self._clear_goal: Optional[Point] = None
+        self._clear_since: Optional[float] = None   # 길 위에서 멈춘 로봇을 처음 본 시각 [s]
+        self._clear_t0 = 0.0
+        self._clear_start: Optional[Point] = None
+        self._clear_tries = 0
+        self._clear_back: Optional[Point] = None    # 머물던 손님: 다 비킨 뒤 돌아갈 자리
+        self._clear_last: Optional[Point] = None    # 마지막으로 비켜 섰던 자리 (돌아가다 로봇이 다시 오면 거기로)
+        self.clears = 0                             # 로봇 길을 비켜 준 횟수
         self.peer_waiting = False                 # 다른 손님에 막혀 서 있는 중
         self.peer_turn_backs = 0                  # 다른 손님에 막혀 돌아선 횟수
         self._peer_since: Optional[float] = None
@@ -304,18 +346,23 @@ class ObstacleMotion:
     @property
     def claimed(self) -> Optional[Point]:
         """stand: 비켜 가는 자리 (다른 손님이 같은 자리로 비키지 않게 알린다). 비키는 중이 아니면 None."""
-        return self._evade_goal if self.evading else None
+        if self.evading:
+            return self._evade_goal
+        return self._clear_goal
 
     def step(self, xy: Point, robots: Optional[Mapping[str, RobotState]] = None,
-             t: Optional[float] = None, peers: Optional[Sequence[Point]] = None) -> Tuple[float, float]:
+             t: Optional[float] = None, peers: Optional[Sequence[Point]] = None,
+             plans: Optional[Mapping[str, Sequence[Point]]] = None) -> Tuple[float, float]:
         """현재 위치 xy에서 낼 월드 기준 속도. 목표점에 닿으면 다음 목표점으로 넘긴다.
 
         robots: 로봇 네임스페이스 → RobotState (world 기준). yield_to_robots의 로봇이 앞길을 막으면 (0, 0).
         t: 지금 시각 [s]. 없으면 돌아서지 않고 로봇이 비킬 때까지 기다린다.
         peers: 다른 손님 위치 (자기는 빼고). 앞길에 있으면 선다. 없으면 손님끼리 보지 않는다.
         start_trigger가 있으면 그 로봇이 들어오기 전까지, once면 경로 끝에 닿은 뒤로 (0, 0).
+        plans: 로봇 이름 → 전역 경로 점 목록 (world). 주면 routine·stand 손님이 멈춘 로봇의 길을 비켜 준다 (clear_way).
         """
         peers = peers or ()
+        self._plans = plans or {}
         # 출발 신호는 stand·routine 분기보다 먼저 본다 (뒤에 두면 그 패턴은 신호를 무시하고 바로 움직인다)
         if not self.started:
             if not self._triggered(robots or {}):
@@ -623,6 +670,9 @@ class ObstacleMotion:
 
     def _routine_step(self, xy: Point, robots: Mapping[str, RobotState], peers: Sequence[Point],
                       t: Optional[float]) -> Tuple[float, float]:
+        v = self._clear_way(xy, robots, peers, t)
+        if v is not None:
+            return v
         if self.dwelling:
             v = self._dwell(xy, robots, peers, t)
             if v is not None:
@@ -712,6 +762,9 @@ class ObstacleMotion:
     # ---------------------------------------------------------------- stand: 서 있다가 로봇이 오면 비킨다
     def _stand_step(self, xy: Point, robots: Mapping[str, RobotState], peers: Sequence[Point],
                     t: Optional[float]) -> Tuple[float, float]:
+        v = self._clear_way(xy, robots, peers, t)
+        if v is not None:
+            return v
         seen = self._threat(xy, robots)
         threat = self._held(seen, t)
         if seen is not None and threat is None:
@@ -739,6 +792,115 @@ class ObstacleMotion:
         while math.dist(xy, self._goal) < REACH_TOLERANCE:
             self._advance()
         return _toward(xy, self._goal, self.speed)
+
+    # ---------------------------------------------------------------- clear_way: 멈춘 로봇의 길을 비켜 준다
+    def _clear_need(self) -> float:
+        """로봇 경로에서 손님 중심이 이만큼 [m]보다 가까우면 길 위다 (로봇 반폭 + 손님 반지름 + 여유)."""
+        return self.robot_half[1] + self.radius + CLEAR_MARGIN_M
+
+    def _in_robot_way(self, p: Point, robot: RobotState, plan: Sequence[Point]) -> bool:
+        ahead = _plan_ahead(plan, robot[:2], CLEAR_LOOK_M)
+        return _polyline_distance(ahead, p) < self._clear_need()
+
+    def _clear_way(self, xy: Point, robots: Mapping[str, RobotState], peers: Sequence[Point],
+                   t: Optional[float]) -> Optional[Tuple[float, float]]:
+        """로봇 길을 비켜 주는 속도. 비킬 일이 없으면 None (원래 동작)."""
+        plans = self._plans
+        if not plans or t is None or self._seated or self.yield_on != 'patience':
+            self._clear_since = None
+            return None
+        if self._clear_goal is not None:
+            r, plan = robots.get(self._clear_from), plans.get(self._clear_from)
+            done = (r is None or plan is None or t - self._clear_t0 > CLEAR_MAX_S
+                    or (math.dist(xy, r[:2]) > CLEAR_NEAR_M and not self._in_robot_way(self._clear_start, r, plan)))
+            if not done:
+                while self._clear_route and math.dist(xy, self._clear_route[0]) < CLEAR_REACH_M:
+                    self._clear_route.pop(0)
+                if self._clear_route:
+                    return _toward(xy, self._clear_route[0], EVADE_SPEED)
+                # 비킨 자리에 섰는데 로봇이 새 경로로 또 이 자리를 지나려 하면 한 번 더 비킨다
+                if r[3] < STOPPED_SPEED and self._clear_tries < CLEAR_RETRIES and self._in_robot_way(xy, r, plan):
+                    route = self._pick_clear(xy, r, plan, peers)
+                    if route:
+                        self._clear_route, self._clear_goal = route, route[-1]
+                        self._clear_tries += 1
+                        return _toward(xy, route[0], EVADE_SPEED)
+                return 0.0, 0.0
+            self._clear_last = self._clear_goal
+            self._clear_goal, self._clear_route, self._clear_from, self._clear_since = None, [], None, None
+        if self._clear_back is not None:
+            if math.dist(xy, self._clear_back) <= CLEAR_REACH_M:
+                self._clear_back = None
+            else:
+                near = [(r, plans[n]) for n, r in robots.items()
+                        if n in plans and math.dist(r[:2], xy) < CLEAR_NEAR_M + 0.5]
+                # 돌아가다 로봇이 다시 와서 지금 자리가 그 길 위면, 길 위에 서서 기다리지 않고 비켜 섰던 자리로 간다
+                if self._clear_last is not None and any(self._in_robot_way(xy, r, plan) for r, plan in near):
+                    return _toward(xy, self._clear_last, EVADE_SPEED)
+                # 돌아갈 자리가 아직 가까운 로봇 길 위면 기다린다
+                if any(self._in_robot_way(self._clear_back, r, plan) for r, plan in near) \
+                        or self._peer_wait(xy, self._clear_back, peers, t):
+                    return 0.0, 0.0
+                return _toward(xy, self._clear_back, EVADE_SPEED)
+        best = None
+        for name, r in robots.items():
+            plan = plans.get(name)
+            if plan is None or r[3] >= STOPPED_SPEED or math.dist(xy, r[:2]) > CLEAR_NEAR_M:
+                continue
+            if not self._in_robot_way(xy, r, plan):
+                continue
+            if best is None or math.dist(xy, r[:2]) < math.dist(xy, robots[best][:2]):
+                best = name
+        if best is None:
+            self._clear_since = None
+            return None
+        if self._clear_since is None:
+            self._clear_since = t
+        if t - self._clear_since < CLEAR_PATIENCE_S:
+            return None
+        route = self._pick_clear(xy, robots[best], plans[best], peers)
+        if not route:
+            return None          # 비킬 데가 없다: 원래 동작 (서거나 물러난다)
+        self.clears += 1
+        self._clear_from, self._clear_t0, self._clear_start = best, t, xy
+        self._clear_route, self._clear_goal, self._clear_tries = route, route[-1], 0
+        # 머물던 손님은 다 비킨 뒤 이번 단계의 머무는 자리로 돌아간다 (stand식으로 비켜 서 있던 자리가 아니라)
+        self._clear_back = tuple(self._steps[self.step_index]['path'][-1]) if self.dwelling else None
+        # 걷던 일과는 물러나기·서기를 끝낸다 (다 비킨 뒤 원래 경유점으로 간다)
+        self._detour, self._retreat_from = None, ()
+        self.keeping_away, self._keep_since, self.waiting, self._stuck_since = False, None, False, None
+        # 머물던 손님의 stand식 비키기도 끝낸다 (비킨 자리는 clear_way가 정하고, 돌아가기는 _clear_back이 한다)
+        self.evading, self.returning, self._evade_goal = False, False, None
+        return _toward(xy, route[0], EVADE_SPEED)
+
+    def _pick_clear(self, xy: Point, robot: RobotState, plan: Sequence[Point],
+                    peers: Sequence[Point]) -> Optional[List[Point]]:
+        """로봇 경로 앞 CLEAR_KEEP_M에서 _clear_need() + 0.05 m 떨어진 빈 자리로 가는 길 (경유점 목록). 없으면 None.
+        걸어갈 길이가 가장 짧은 곳. 로봇 몸에는 지금보다 가까이 가지 않고, 다른 손님 PEER_GAP_M 안인 자리는 고르지 않는다."""
+        keep = _plan_ahead(plan, robot[:2], CLEAR_KEEP_M)
+        need = self._clear_need() + 0.05
+        body = min(math.hypot(*self.robot_half) + self.radius + 0.05, math.dist(xy, robot[:2]) - 1e-6)
+        best = None
+        for rad in CLEAR_RADII:
+            if best is not None and best[0] <= rad:
+                break            # 더 먼 후보는 걸어갈 길이가 rad 이상이라 더 짧을 수 없다
+            for k in range(CLEAR_DIRS):
+                a = 2.0 * math.pi * k / CLEAR_DIRS
+                c = (xy[0] + rad * math.cos(a), xy[1] + rad * math.sin(a))
+                if _polyline_distance(keep, c) < need or any(math.dist(c, p) < PEER_GAP_M for p in peers):
+                    continue
+                for route in ([c], [(xy[0], c[1]), c], [(c[0], xy[1]), c]):
+                    pts = [xy] + route
+                    legs = list(zip(pts, pts[1:]))
+                    if any(_segment_point_distance(a0, b0, robot[:2]) < body for a0, b0 in legs):
+                        continue
+                    if self._side_clear is not None and not all(self._side_clear(a0, b0) for a0, b0 in legs):
+                        continue
+                    length = sum(math.dist(a0, b0) for a0, b0 in legs)
+                    if best is None or length < best[0] - 1e-9:
+                        best = (length, route)
+                    break
+        return list(best[1]) if best else None
 
     def _held(self, threat: Optional[RobotState], t: Optional[float]) -> Optional[RobotState]:
         """yield_on: 다가온 로봇에 아직 안 비키면 None (그 자리에 버틴다). 이미 비키는 중이면 그대로 둔다."""
@@ -963,6 +1125,23 @@ def _segment_point_distance(a: Point, b: Point, p: Point) -> float:
     n = ax * ax + ay * ay
     k = 0.0 if n == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ax + (p[1] - a[1]) * ay) / n))
     return math.dist(p, (a[0] + k * ax, a[1] + k * ay))
+
+
+def _polyline_distance(points: Sequence[Point], p: Point) -> float:
+    """꺾은선 points와 점 p 사이 거리 (점이 하나면 그 점까지, 없으면 무한대)."""
+    if not points:
+        return math.inf
+    if len(points) == 1:
+        return math.dist(points[0], p)
+    return min(_segment_point_distance(a, b, p) for a, b in zip(points, points[1:]))
+
+
+def _plan_ahead(plan: Sequence[Point], start: Point, length: float) -> List[Point]:
+    """경로 plan에서 start(로봇 자리)에 가장 가까운 점 다음부터, start에서 시작해 length [m]만 자른 꺾은선."""
+    if not plan:
+        return [tuple(start)]
+    i = min(range(len(plan)), key=lambda k: math.dist(plan[k], start))
+    return _path_head([tuple(start)] + [tuple(q) for q in plan[i + 1:]], length)
 
 
 def blocks_path(xy: Point, u: Point, reach: float, robot: RobotState, clearance: float,

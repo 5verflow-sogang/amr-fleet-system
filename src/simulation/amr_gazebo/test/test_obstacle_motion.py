@@ -1356,3 +1356,153 @@ def test_demo3_guests_keep_off_robot_stops_and_start_seated():
                     near = min(_seg_point_dist(prev, p, s) for s in stops)
                     assert near >= 0.6 - 1e-9, (g['id'], st['name'], prev, p, round(near, 2))
                 prev = p
+
+
+# ---------------------------------------------------------------- clear_way: 멈춘 로봇의 길을 비켜 준다 (plans)
+SERVING = [0.565, 0.537]
+
+
+def _clear_need():
+    from amr_gazebo.obstacle_motion import CLEAR_MARGIN_M
+    return 0.5 * SERVING[1] + 0.25 + CLEAR_MARGIN_M
+
+
+def _plan_dist(plan, robot_xy, p, length=3.0):
+    from amr_gazebo.obstacle_motion import _plan_ahead, _polyline_distance
+    return _polyline_distance(_plan_ahead(plan, robot_xy, length), p)
+
+
+def _standing_guest(at, **kw):
+    """at에 오래 머무는 일과 손님 (무작위 장면의 서 있는 손님과 같은 꼴, 서빙 로봇 크기)."""
+    spec = _routine(spawn={'x': at[0], 'y': at[1]}, yield_robot_size=SERVING, yield_patience_s=3.0,
+                    yield_progress_m=0.1, yield_to_robots=['amr_01'],
+                    steps=[{'name': 'seat', 'path': [list(at)], 'wait_s': [1000.0, 1000.0],
+                            'evade_dirs': [[1, 0], [0, 1], [0, -1], [1, 1], [1, -1]]}], loop_from=0)
+    spec.update(kw)
+    return ObstacleMotion(spec, random.Random(0), keep_away_m=1.2)
+
+
+def _run_plans(m, xy, t, robots, plans, seconds):
+    for _ in range(int(seconds / DT)):
+        r = robots(t) if callable(robots) else robots
+        p = plans(t) if callable(plans) else plans
+        vx, vy = m.step(xy, r, t, (), p)
+        xy, t = (xy[0] + vx * DT, xy[1] + vy * DT), t + DT
+    return xy, t
+
+
+# 12/11 MPPI 판 rndw01: 남쪽으로 가던 로봇이 통로 입구 앞 (-0.64, -3.34)에서 섰고, 서 있던 손님이 그 입구 (-1.41, -3.32)에
+# 비켜 서 있어 남은 폭 0.64 m < MPPI가 쓰는 0.74 m. 판 끝까지 둘 다 그대로였다
+MOUTH_ROBOT = (-0.64, -3.34, -math.pi / 2, 0.0)
+# 그때 로봇 전역 경로 (rosbag /amr_01/plan, t 73~196 s 같은 경로): 손님 중심에서 0.53 m
+MOUTH_PLAN = [(-0.65, -3.3), (-0.79, -3.37), (-0.89, -3.48), (-0.96, -3.61), (-1.02, -3.75), (-1.06, -3.89),
+              (-1.11, -4.03), (-1.16, -4.18), (-1.2, -4.48), (-1.2, -5.5)]
+
+
+HOME_RND01 = (-1.41, -2.52)              # 그 손님이 원래 서 있던 자리 (무작위 장면 rndw01 guest_3)
+WHOLE_PLAN = [(-0.8, 0.0), (-0.7, -2.0)] + MOUTH_PLAN
+
+
+def _coming_south(tt):
+    """북쪽에서 0.5 m/s로 내려와 6.6 s에 통로 입구 앞에서 서는 로봇 (그 판 2번째 통과)."""
+    if tt < 6.6:
+        k = tt / 6.6
+        return {'amr_01': (-0.8 + 0.15 * k, -3.3 * k, -math.pi / 2, 0.5)}
+    return {'amr_01': MOUTH_ROBOT}
+
+
+def test_clear_way_off_reproduces_the_guest_parked_in_the_aisle_mouth():
+    m = _standing_guest(HOME_RND01)
+    xy, t = _run_plans(m, HOME_RND01, 0.0, _coming_south, {}, 40.0)
+    assert _plan_dist(MOUTH_PLAN, MOUTH_ROBOT[:2], xy) < _clear_need()            # 로봇 길 위에 비켜 서서 그대로
+
+
+def test_clear_way_standing_guest_leaves_the_aisle_mouth_then_goes_home():
+    m = _standing_guest(HOME_RND01)
+    plans = {'amr_01': WHOLE_PLAN}
+    xy, t = _run_plans(m, HOME_RND01, 0.0, _coming_south, plans, 9.0)
+    assert m.clears == 0                                                          # 로봇이 선 지 3 s 전에는 안 비킨다
+    xy, t = _run_plans(m, xy, t, _coming_south, plans, 10.0)
+    assert m.clears == 1
+    assert _plan_dist(MOUTH_PLAN, MOUTH_ROBOT[:2], xy, 6.0) >= _clear_need()        # 로봇 길에서 벗어났다
+    assert math.dist(xy, MOUTH_ROBOT[:2]) > 0.7                                   # 로봇에 붙지 않았다
+
+    def leaving(tt):                                                              # 로봇이 경로대로 남쪽으로 빠진다
+        return {'amr_01': (-1.0, max(-5.5, -3.34 - 0.5 * (tt - t)), -math.pi / 2, 0.5)}
+    xy, t = _run_plans(m, xy, t, leaving, plans, 15.0)
+    assert math.dist(xy, HOME_RND01) < 0.1 and m.dwelling                         # 원래 자리로 돌아와 머문다
+
+
+def test_clear_way_walking_guest_steps_off_the_robot_path_instead_of_creeping_back():
+    # 12/11 DWB 판 rndw01 4번째 통과: 마주친 손님이 로봇 반경 밖까지만 조금씩 물러나다 뒤가 막혀 서로 90 s 기다렸다
+    m, xy, t = _walking_routine([[2.0, 0.0], [4.0, 0.0], [4.0, -10.0]])
+    xy, t = _run_plans(m, xy, t, {}, {}, 2.0)                                    # 긴 구간을 조금 걸어 들어간다
+    robot_xy = (4.0, xy[1] - 0.9)
+    robots = {'amr_01': (*robot_xy, math.pi / 2, 0.0)}                           # 손님 앞 0.9 m에 북쪽을 보고 선 로봇
+    plan = [robot_xy, (4.0, 6.0)]
+    start = xy
+    xy, t = _run_plans(m, xy, t, robots, {'amr_01': plan}, 10.0)
+    assert m.clears == 1
+    assert abs(xy[0] - 4.0) >= _clear_need()                                     # 옆으로 비켰다
+    assert math.dist(xy, start) < 2.0                                            # 멀리 물러나지 않았다
+
+    def passing(tt):                                                             # 로봇이 북쪽으로 지나간다
+        return {'amr_01': (4.0, robot_xy[1] + 0.5 * (tt - t), math.pi / 2, 0.5)}
+    xy, t = _run_plans(m, xy, t, passing, {'amr_01': plan}, 12.0)
+    xy, t = _run_plans(m, xy, t, {}, {}, 10.0)
+    assert xy[1] < start[1] - 3.0                                                # 원래 가던 남쪽으로 간다
+
+
+def test_clear_way_guest_going_home_does_not_wait_on_the_path_when_the_robot_comes_back():
+    # 작은 닫힌 고리 rndw12: 비켰다 돌아가던 손님이 다시 온 로봇 길 위에서 서서 기다려 로봇과 300 s 서로 막았다
+    home = (-1.2, 0.0)
+    m = _standing_guest(home)
+    plans = {'amr_01': [(-1.2, -5.0), (-1.2, 5.0)]}
+    near = {'amr_01': (-1.2, -1.5, math.pi / 2, 0.0)}
+    xy, t = _run_plans(m, home, 0.0, near, plans, 8.0)
+    assert m.clears == 1
+    xy, t = _run_plans(m, xy, t, {'amr_01': (-1.2, -5.0, math.pi / 2, 0.0)}, plans, 0.6)   # 로봇이 멀어져 돌아가기 시작
+    xy, t = _run_plans(m, xy, t, near, plans, 6.0)                                          # 로봇이 다시 와서 선다
+    assert _plan_dist(plans['amr_01'], near['amr_01'][:2], xy) >= _clear_need()
+
+
+def test_clear_way_ignores_moving_robots_and_guests_off_the_path():
+    mouth = (-1.41, -3.32)
+    moving = {'amr_01': (*MOUTH_ROBOT[:3], 0.3)}
+    m = _standing_guest(mouth, steps=[{'name': 'seat', 'path': [list(mouth)], 'wait_s': [1000.0, 1000.0]}])
+    _run_plans(m, mouth, 0.0, moving, {'amr_01': MOUTH_PLAN}, 10.0)
+    assert m.clears == 0
+    far = (-2.4, -3.32)                                                           # 경로에서 1 m 넘게 떨어진 손님
+    m = _standing_guest(far)
+    _run_plans(m, far, 0.0, {'amr_01': MOUTH_ROBOT}, {'amr_01': MOUTH_PLAN}, 10.0)
+    assert m.clears == 0
+
+
+def test_clear_way_off_for_guests_that_do_not_yield():
+    m = _standing_guest(HOME_RND01, yield_on='never')
+    _run_plans(m, HOME_RND01, 0.0, _coming_south, {'amr_01': WHOLE_PLAN}, 30.0)
+    assert m.clears == 0
+
+
+def test_clear_way_uses_the_map_to_pick_a_reachable_spot():
+    # 지도에서 서쪽(x < -1.51)만 비었으면 그쪽으로 비킨다
+    mouth = (-1.41, -3.32)
+    spec = _routine(spawn={'x': mouth[0], 'y': mouth[1]}, yield_robot_size=SERVING,
+                    steps=[{'name': 'seat', 'path': [list(mouth)], 'wait_s': [1000.0, 1000.0]}], loop_from=0)
+    free_west = lambda a, b: b[0] < mouth[0] - 0.1                               # noqa: E731
+    m = ObstacleMotion(spec, random.Random(0), keep_away_m=1.2, side_clear=free_west)
+    route = m._pick_clear(mouth, MOUTH_ROBOT, MOUTH_PLAN, ())
+    assert route and route[-1][0] < mouth[0] - 0.1
+    assert all(free_west(a, b) for a, b in zip([mouth] + route, route))
+    assert _plan_dist(MOUTH_PLAN, MOUTH_ROBOT[:2], route[-1], 6.0) >= _clear_need()
+    m = ObstacleMotion(spec, random.Random(0), keep_away_m=1.2, side_clear=lambda a, b: False)
+    assert m._pick_clear(mouth, MOUTH_ROBOT, MOUTH_PLAN, ()) is None              # 갈 데가 없으면 비키지 않는다
+
+
+def test_plan_ahead_starts_at_the_robot_and_skips_the_path_behind_it():
+    from amr_gazebo.obstacle_motion import _plan_ahead, _polyline_distance
+    plan = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (10.0, 0.0)]
+    ahead = _plan_ahead(plan, (2.1, 0.1), 3.0)
+    assert ahead[0] == (2.1, 0.1) and math.isclose(ahead[-1][0], 3.0 + (3.0 - math.hypot(0.9, 0.1)), abs_tol=1e-6)
+    assert _polyline_distance(ahead, (0.5, 0.0)) > 1.0                          # 로봇 뒤 경로는 안 본다
+    assert _polyline_distance([], (0.0, 0.0)) == math.inf

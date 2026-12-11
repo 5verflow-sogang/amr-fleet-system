@@ -136,6 +136,7 @@ def _system(context):
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
                                config=obstacles, keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
                                avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map'),
+                               clear_way=arg('guest_clear_way'),
                                yield_overrides=arg('guest_yield'), natural_facing=arg('guest_natural_facing'),
                                guest_look=arg('guest_look'), handoff_stations_file=handoff_stations,
                                handoff_robots=robot_names))
@@ -250,6 +251,8 @@ def generate_launch_description():
          '손님·직원이 로봇 중심 이 반경 [m] 안에서 로봇 쪽으로 걷지 않고 선다 (식당 시연 1.2). 0이면 끔(물류센터 회피 시험 조건)'),
         ('guest_avoid_peers', 'false',
          '손님·직원끼리 서로 본다: 앞에 다른 손님이 있으면 서고, 다른 손님 자리로 비키지 않는다 (식당 시연 true). false면 서로 겹쳐 지나간다'),
+        ('guest_clear_way', 'false',
+         '손님이 멈춘 로봇의 전역 경로 위에 서 있으면 경로 밖 빈 자리로 비켜 준다 (12/12 정원 실험). false면 예전 그대로'),
         ('guest_natural_facing', 'false',
          '손님 몸 방향을 사람처럼: 걸을 때 빨리 돌고, 서 있으면 로봇·옆 손님·카운터를 본다 (궤적은 그대로). 기본 false: gpu_lidar는 메시 겉모습을 보므로 몸을 돌리면 라이다 모양이 바뀐다 → 관문 판 뒤에 켠다'),
         ('realism', 'off',

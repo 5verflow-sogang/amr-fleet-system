@@ -13,6 +13,9 @@ handoff_stations_file(파라미터, realism handoff)을 주면 음식·빈 그�
 /fleet/task_status에서 로봇이 테이블에서 loading·unloading에 들어가면 그 테이블에 앉은 손님이 일어나 로봇을 보고 손을 뻗고
 (몸을 더 내려 actor가 안다), 동작이 끝나면 /fleet/handoff_done(String JSON)을 낸다. 매장·퇴식구 직원 동작의 handoff_done도
 같은 시각표로 여기서 낸다 (직원 몸·그릇은 Gazebo 플러그인 fleet_handoff_system). 새 프로세스 없음.
+
+clear_way(파라미터)를 켜면 keep_away_robots·yield_to_robots 로봇의 전역 경로(/<ns>/plan, map 기준)를 받아, 멈춘 로봇의
+길 위에 선 손님이 그 경로 밖 빈 자리로 비켜 준다 (obstacle_motion plans). free_map처럼 map = world인 지도에서만 쓴다.
 """
 
 import re
@@ -23,7 +26,7 @@ import random
 import rclpy
 import yaml
 from geometry_msgs.msg import Twist
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, Path
 from std_msgs.msg import String
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -39,6 +42,10 @@ _PEER_TOPIC = re.compile(r'^/dynamic_obstacles/([^/]+)/ground_truth/odom$')
 
 # 로봇 GT가 이보다 오래 [ns] 끊기면 그 로봇을 모르는 것으로 본다 (마지막 정지 값에 계속 비켜 서 있지 않게)
 ROBOT_TIMEOUT_NS = 1_000_000_000
+# clear_way: 로봇 전역 경로가 이보다 오래 [ns] 안 오면 쓰지 않는다 (식당 BT는 1 s마다 다시 계획한다. 복구 대기 5 s를 넘게 둔다)
+PLAN_TIMEOUT_NS = 10_000_000_000
+# clear_way: 경로 점을 이 간격 [m]으로 솎아 둔다 (Nav2 경로는 0.05 m 간격)
+PLAN_SPACING_M = 0.2
 # yield_on announce 손님이 로봇 알림(/<ns>/announce)을 듣는 거리 [m] (로봇 중심 - 손님 중심). 식당 소리·말풍선이 닿는 거리
 HEAR_M = 3.0
 # seated_still: 이 속력 [m/s] 넘게 움직이면 아직 걷는 중이라 앉지 않는다 (guest_facing.MOVING_SPEED와 같음), 높이 이득
@@ -81,6 +88,8 @@ class DynamicObstacles(Node):
         # 비었는지 보고, 막혔으면(테이블·벽) 서 있는다. 비우면 안 본다. 시작할 때 한 번 읽는다 (식당 지도 약 1 s),
         # 그 뒤로는 로봇이 keep_away_m 안에 있는 손님만 주기마다 칸 몇 개를 본다
         free_map = self.declare_parameter('free_map', '').value
+        # 멈춘 로봇의 길을 비켜 준다 (로봇 전역 경로를 받는다, 12/12 정원 실험). 기본 끔: 다른 판은 그대로다
+        clear_way = bool(self.declare_parameter('clear_way', False).value)
         side_clear = None
         if free_map:
             grid = GridMap.load(free_map)
@@ -132,6 +141,12 @@ class DynamicObstacles(Node):
                 Odometry, f'/{name}/ground_truth/odom',
                 lambda msg, name=name: self._on_robot(name, msg), 10)
 
+        # clear_way: 로봇 전역 경로. 이름 → (점 목록, 받은 시각 [ns])
+        self._plans = {}
+        if clear_way:
+            for name in sorted(set(yield_to) | set(keep_away_robots)):
+                self.create_subscription(Path, f'/{name}/plan', lambda msg, name=name: self._on_plan(name, msg), 10)
+
         # yield_on announce 손님이 있으면 그 로봇들의 알림을 듣는다 (amr_safety 탈출 노드가 손님 대기 때 낸다)
         if any(m.yield_on == 'announce' for m in self._motions.values()):
             for name in sorted(set(yield_to) | set(keep_away_robots)):
@@ -174,6 +189,7 @@ class DynamicObstacles(Node):
                if keep_away_m > 0 and keep_away_robots else '')
             + (', 손님끼리 봄' if self._avoid_peers else '')
             + (f', 비킬 쪽 지도 확인: {free_map}' if free_map else '')
+            + (', 멈춘 로봇 경로에서 비킴(clear_way)' if clear_way else '')
             + ''.join(f', {m.id} 비키기 {m.yield_on}' + (f'(버티기 {m.stubborn_s:g} s)' if m.stubborn_s else '')
                       for m in self._motions.values() if m.yield_on != 'patience')
             + (f', 멈춘 로봇에 비킴: {", ".join(yield_to)}' if yield_to else '')
@@ -199,6 +215,18 @@ class DynamicObstacles(Node):
         p, v = msg.pose.pose, msg.twist.twist.linear
         self._robots[name] = (p.position.x, p.position.y, _yaw(p.orientation), math.hypot(v.x, v.y),
                               self.get_clock().now().nanoseconds)
+
+    def _on_plan(self, name: str, msg: Path):
+        pts = []
+        for ps in msg.poses:
+            p = (ps.pose.position.x, ps.pose.position.y)
+            if not pts or math.dist(pts[-1], p) >= PLAN_SPACING_M:
+                pts.append(p)
+        if msg.poses:
+            last = (msg.poses[-1].pose.position.x, msg.poses[-1].pose.position.y)
+            if pts[-1] != last:
+                pts.append(last)
+        self._plans[name] = (pts, self.get_clock().now().nanoseconds)
 
     def _on_announce(self, name: str):
         """로봇 name이 \"비켜 주세요\"를 냈다: HEAR_M 안의 yield_on announce 손님이 듣는다."""
@@ -240,6 +268,8 @@ class DynamicObstacles(Node):
             for note in self._story.tick(now * 1e-9, self._guest_seats()):
                 self.get_logger().warn(note)
         robots = {name: r[:4] for name, r in self._robots.items() if now - r[4] < ROBOT_TIMEOUT_NS}
+        plans = {name: p for name, (p, ns) in self._plans.items()
+                 if name in robots and p and now - ns < PLAN_TIMEOUT_NS}
         if self._avoid_peers:
             spots = {oid: p[:2] for oid, p in self._pose.items() if now - self._pose_ns.get(oid, 0) < ROBOT_TIMEOUT_NS}
         for oid, motion in self._motions.items():
@@ -247,7 +277,7 @@ class DynamicObstacles(Node):
             if pose is None:
                 continue
             x, y, yaw = pose
-            waiting, turn_backs, keeping = motion.waiting, motion.turn_backs, motion.keeping_away
+            waiting, turn_backs, keeping, clears = motion.waiting, motion.turn_backs, motion.keeping_away, motion.clears
             started, finished = motion.started, motion.finished
             peers = None
             if self._avoid_peers:
@@ -265,14 +295,16 @@ class DynamicObstacles(Node):
             if held:
                 vx, vy = 0.0, 0.0       # 일과(일어나 떠나기)를 멈춘다: 앉은 채로 있다
             else:
-                vx, vy = motion.step((x, y), robots, now * 1e-9, peers)
+                vx, vy = motion.step((x, y), robots, now * 1e-9, peers, plans)
             if motion.started != started:
                 # 장면 편집이 이 시각을 찾는다 (손님이 나오는 순간)
                 self.get_logger().info(f'{oid}: 출발 신호 — {motion.start_trigger[0]}이 들어와 걷기 시작한다 '
                                        f'(t = {now * 1e-9:.2f} s)')
             if motion.finished != finished:
                 self.get_logger().info(f'{oid}: 경로 끝에 닿아 선다 (once, t = {now * 1e-9:.2f} s)')
-            if motion.turn_backs != turn_backs:
+            if motion.clears != clears:
+                self.get_logger().info(f'{oid}: 멈춘 로봇의 경로 위라 비켜 준다 → {motion.claimed} (t = {now * 1e-9:.2f} s)')
+            elif motion.turn_backs != turn_backs:
                 self.get_logger().info(f'{oid}: 로봇이 계속 멈춰 있어 돌아선다')
             elif motion.keeping_away != keeping:
                 self.get_logger().info(

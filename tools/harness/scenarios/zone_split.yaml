@@ -25,6 +25,8 @@ params:
   pass_timeout_s: "300"
   # 계획 실패(손님이 목표 칸에 섬 등) 시 이만큼(시뮬레이션 s)까지 1초마다 다시 계획. 0이면 바로 다음 쌍으로 넘긴다
   plan_retry_s: "60"
+  # 손님이 멈춘 로봇의 전역 경로 위에 있으면 경로 밖 빈 자리로 비켜 준다 (12/12). false면 12/11 판과 같은 손님
+  clear_way: "true"
 processes:
   - name: system
     cmd: >-
@@ -35,7 +37,7 @@ processes:
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       $(if [ "{guests}" = none ]; then echo dynamic_obstacles:=false;
       else echo dynamic_obstacles:=true dynamic_obstacles_file:=/repo/experiments/zone_capacity/guests/{zone}_{guests}.yaml; fi)
-      guest_keep_away_m:=1.2 guest_avoid_peers:=true planner:={planner}
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_clear_way:={clear_way} planner:={planner}
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
     ready_topic: /amr_01/ground_truth/odom
     ready_timeout_s: 300

@@ -95,6 +95,7 @@ def _obstacles(context):
                 'only': only or [''],
                 'avoid_peers': LaunchConfiguration('avoid_peers').perform(context).lower() == 'true',
                 'free_map': LaunchConfiguration('free_map').perform(context),
+                'clear_way': LaunchConfiguration('clear_way').perform(context).lower() == 'true',
                 'yield_overrides': LaunchConfiguration('yield_overrides').perform(context),
                 'natural_facing': LaunchConfiguration('natural_facing').perform(context).lower() == 'true',
                 # actor 손님: 앉은 손님 몸을 이만큼 내려 actor 시스템에 앉음을 알린다 (amr_guest_actor seated_z -0.015)
@@ -139,6 +140,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'avoid_peers', default_value='false',
             description='손님끼리 본다: 앞에 다른 장애물이 있으면 서고, 비킬 때 다른 장애물 자리를 피한다 (다른 이동 노드 것 포함)'),
+        DeclareLaunchArgument(
+            'clear_way', default_value='false',
+            description='멈춘 로봇의 전역 경로(/<ns>/plan) 위에 선 손님이 경로 밖 빈 자리로 비켜 준다 (map = world 지도에서만)'),
         DeclareLaunchArgument(
             'free_map', default_value='',
             description='지도 yaml (map = world인 지도만). 주면 움직이는 로봇에 길을 비킬 때 비킬 쪽이 막혔으면 선다. 비우면 안 본다'),
