@@ -22,6 +22,11 @@ fleet_manager:
         slowdown: 0.45
         min_speed_mps: 0.1
         budget_s: 0.2
+        # 사람이 1명이라도 있으면 혼잡도 1.0(1.82배)으로 볼 구역. 좁은 통로는 1명부터 지연이 계단처럼 뛴다 (aisle_3 실측
+        # 1·2·3명 이상 1.71·1.76·1.66배, amr_fleet_core route.occupied_step). 비우면(기본) 혼잡도 그대로.
+        # congestion_metric:=walkable과 같이 쓴다 (count면 테이블에 앉은 손님도 세어 늘 1.0이 될 수 있다). 예:
+        #   occupied_step_zones: [west_aisle, aisle_1, aisle_2, aisle_3, aisle_4, aisle_5]
+        occupied_step_zones: ['']
     charging:
       # 정차 자리 점검용 (시작할 때 스테이션이 경로 지도 본 덩어리에 붙는지 본다). 충전은 켜지 않는다 (charging.enabled 그대로).
       # 수시 충전 프로필과 같은 식당 스테이션·원점 (map = world)
