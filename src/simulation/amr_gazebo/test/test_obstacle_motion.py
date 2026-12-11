@@ -1363,8 +1363,8 @@ SERVING = [0.565, 0.537]
 
 
 def _clear_need():
-    from amr_gazebo.obstacle_motion import CLEAR_MARGIN_M
-    return 0.5 * SERVING[1] + 0.25 + CLEAR_MARGIN_M
+    from amr_gazebo.obstacle_motion import CLEAR_GUEST_BAND_M, CLEAR_MARGIN_M
+    return 0.5 * SERVING[1] + CLEAR_GUEST_BAND_M + CLEAR_MARGIN_M
 
 
 def _plan_dist(plan, robot_xy, p, length=3.0):
@@ -1443,7 +1443,7 @@ def test_clear_way_walking_guest_steps_off_the_robot_path_instead_of_creeping_ba
     start = xy
     xy, t = _run_plans(m, xy, t, robots, {'amr_01': plan}, 10.0)
     assert m.clears == 1
-    assert abs(xy[0] - 4.0) >= _clear_need()                                     # 옆으로 비켰다
+    assert _plan_dist(plan, robot_xy, xy, 6.0) >= m._clear_need()                 # 로봇 앞길에서 벗어났다 (물류 로봇 크기)
     assert math.dist(xy, start) < 2.0                                            # 멀리 물러나지 않았다
 
     def passing(tt):                                                             # 로봇이 북쪽으로 지나간다
@@ -1464,6 +1464,15 @@ def test_clear_way_guest_going_home_does_not_wait_on_the_path_when_the_robot_com
     xy, t = _run_plans(m, xy, t, {'amr_01': (-1.2, -5.0, math.pi / 2, 0.0)}, plans, 0.6)   # 로봇이 멀어져 돌아가기 시작
     xy, t = _run_plans(m, xy, t, near, plans, 6.0)                                          # 로봇이 다시 와서 선다
     assert _plan_dist(plans['amr_01'], near['amr_01'][:2], xy) >= _clear_need()
+
+
+def test_clear_way_guest_inside_the_robots_guest_band_steps_further_off():
+    # 12/12 MPPI 스모크 rndw02: 경로에서 0.68 m에 선 손님을 로봇 탈출 노드는 "손님 대기"로 봤다 (띠 0.719 m)
+    home = (-1.2 - 0.68, 0.0)
+    m = _standing_guest(home)
+    plans = {'amr_01': [(-1.2, -5.0), (-1.2, 5.0)]}
+    xy, _ = _run_plans(m, home, 0.0, {'amr_01': (-1.2, -1.5, math.pi / 2, 0.0)}, plans, 10.0)
+    assert m.clears == 1 and abs(xy[0] + 1.2) >= 0.5 * SERVING[1] + 0.45
 
 
 def test_clear_way_ignores_moving_robots_and_guests_off_the_path():

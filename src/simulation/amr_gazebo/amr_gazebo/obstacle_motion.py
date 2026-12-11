@@ -60,7 +60,7 @@ once(선택, 기본 false)를 주면 straight·curve 패턴이 왕복하지 않�
 
 plans(step 인자, 로봇 이름 → 그 로봇 전역 경로 점 목록, world 기준)를 주면 routine·stand 손님이 로봇 길을 비켜 준다
 (clear_way, 12/12): 로봇이 CLEAR_NEAR_M 안에서 CLEAR_PATIENCE_S 넘게 멈춰 있고, 그 로봇 경로 앞 CLEAR_LOOK_M이
-손님 몸에 (로봇 반폭 + 손님 반지름 + CLEAR_MARGIN_M)보다 가까우면, 그 경로 앞 CLEAR_KEEP_M에서 그만큼 떨어진 빈 자리 중
+손님 중심에 (로봇 반폭 + CLEAR_GUEST_BAND_M + CLEAR_MARGIN_M = 서빙 로봇 0.82 m)보다 가까우면, 그 경로 앞 CLEAR_KEEP_M에서 그만큼 떨어진 빈 자리 중
 걸어갈 길이 가장 짧은 곳으로 EVADE_SPEED로 간다 (곧게, 또는 x·y 한 번 꺾어. side_clear를 주면 지도에서 몸이 지나가는지
 본다. 로봇 몸에는 지금보다 가까이 가지 않는다). 로봇이 CLEAR_NEAR_M 밖으로 가고 처음 자리가 그 로봇 경로 앞에서 벗어나면
 (로봇이 지나가면) 끝낸다. 머물던 손님은 처음 자리로 돌아가고, 걷던 손님은 원래 경유점으로 간다.
@@ -156,8 +156,12 @@ CLEAR_PATIENCE_S = 3.0
 CLEAR_LOOK_M = 3.0
 # 비킬 자리는 로봇 경로 앞 이만큼 [m]에서 떨어져야 한다 (곧 지나갈 길에 다시 서지 않게)
 CLEAR_KEEP_M = 6.0
-# 길 위 판단 여유 [m]: 로봇 반폭 + 손님 반지름 + 이 값보다 경로에 가까우면 길 위. MPPI 몸 여유(위치 오차 0.05 + 여유 0.05)보다 크게
-CLEAR_MARGIN_M = 0.15
+# 로봇이 손님 때문에 서는 띠 반폭 = 몸 반폭 + 이 값 [m] (amr_safety config/escape.yaml ladder guest_margin, 경로에서 손님 중심까지).
+# 처음엔 몸 반폭 + 손님 반지름 + 0.15 = 0.67 m로 봤더니, 경로에서 0.68 m에 선 손님은 비키지 않고 로봇은 그 손님을 기다려
+# 판 끝까지 서로 막았다 (12/12 MPPI 스모크 rndw02: 탈출 노드 "손님 대기" 360 s)
+CLEAR_GUEST_BAND_M = 0.45
+# 그 띠보다 이만큼 [m] 더 떨어져야 길 밖으로 본다 (LiDAR 트랙 위치 흔들림)
+CLEAR_MARGIN_M = 0.10
 # 비킬 자리 후보: 손님 자리에서 이 거리들 [m] × CLEAR_DIRS 방향
 CLEAR_RADII = (0.4, 0.7, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0, 3.5)
 CLEAR_DIRS = 16
@@ -795,8 +799,8 @@ class ObstacleMotion:
 
     # ---------------------------------------------------------------- clear_way: 멈춘 로봇의 길을 비켜 준다
     def _clear_need(self) -> float:
-        """로봇 경로에서 손님 중심이 이만큼 [m]보다 가까우면 길 위다 (로봇 반폭 + 손님 반지름 + 여유)."""
-        return self.robot_half[1] + self.radius + CLEAR_MARGIN_M
+        """로봇 경로에서 손님 중심이 이만큼 [m]보다 가까우면 길 위다 (로봇이 손님에 서는 띠 + 여유)."""
+        return self.robot_half[1] + CLEAR_GUEST_BAND_M + CLEAR_MARGIN_M
 
     def _in_robot_way(self, p: Point, robot: RobotState, plan: Sequence[Point]) -> bool:
         ahead = _plan_ahead(plan, robot[:2], CLEAR_LOOK_M)
