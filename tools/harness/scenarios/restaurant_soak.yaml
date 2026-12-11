@@ -22,6 +22,8 @@ params:
   delay_ms: 100
   loss_pct: 0
   duration_s: 14400
+  # 녹화할 토픽 정규식. 응답 시간을 재는 짧은 실행(restaurant_response)은 여기에 로봇 odom을 더한다
+  bag_regex: "/fleet/.*|/amr_[0-9][0-9]/fleet/.*|^/clock$"
   # 로봇 몸. meta.json에 남아 요약이 로봇끼리 접촉(fleet.robot_contacts)을 이 몸 크기로 센다
   body: serving
   guests: dynamic_obstacles_restaurant_routine.yaml
@@ -120,7 +122,7 @@ processes:
   - name: rosbag
     # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다). /clock은 ^…$로 묶는다: 그냥 /clock이면 Gazebo 원본 시계
     # /clock_raw(1 kHz, 4시간 1,440만 건)까지 녹화된다 (12/4)
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|^/clock$'
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '{bag_regex}'
     settle_s: 3
   - name: task_generator
     cmd: >-
