@@ -60,7 +60,7 @@ once(선택, 기본 false)를 주면 straight·curve 패턴이 왕복하지 않�
 
 plans(step 인자, 로봇 이름 → 그 로봇 전역 경로 점 목록, world 기준)를 주면 routine·stand 손님이 로봇 길을 비켜 준다
 (clear_way, 12/12): 로봇이 CLEAR_NEAR_M 안에서 CLEAR_PATIENCE_S 넘게 멈춰 있고, 그 로봇 경로 앞 CLEAR_LOOK_M이
-손님 중심에 (로봇 반폭 + CLEAR_GUEST_BAND_M + CLEAR_MARGIN_M = 서빙 로봇 0.82 m)보다 가까우면, 그 경로 앞 CLEAR_KEEP_M에서 그만큼 떨어진 빈 자리 중
+손님 중심에 (로봇 반폭 + CLEAR_GUEST_BAND_M + CLEAR_MARGIN_M = 서빙 로봇 0.97 m)보다 가까우면, 그 경로 앞 CLEAR_KEEP_M에서 그만큼 떨어진 빈 자리 중
 걸어갈 길이 가장 짧은 곳으로 EVADE_SPEED로 간다 (곧게, 또는 x·y 한 번 꺾어. side_clear를 주면 지도에서 몸이 지나가는지
 본다. 로봇 몸에는 지금보다 가까이 가지 않는다). 로봇이 CLEAR_NEAR_M 밖으로 가고 처음 자리가 그 로봇 경로 앞에서 벗어나면
 (로봇이 지나가면) 끝낸다. 머물던 손님은 처음 자리로 돌아가고, 걷던 손님은 원래 경유점으로 간다.
@@ -160,8 +160,18 @@ CLEAR_KEEP_M = 6.0
 # 처음엔 몸 반폭 + 손님 반지름 + 0.15 = 0.67 m로 봤더니, 경로에서 0.68 m에 선 손님은 비키지 않고 로봇은 그 손님을 기다려
 # 판 끝까지 서로 막았다 (12/12 MPPI 스모크 rndw02: 탈출 노드 "손님 대기" 360 s)
 CLEAR_GUEST_BAND_M = 0.45
-# 그 띠보다 이만큼 [m] 더 떨어져야 길 밖으로 본다 (LiDAR 트랙 위치 흔들림)
-CLEAR_MARGIN_M = 0.10
+# 그 띠보다 이만큼 [m] 더 떨어져야 길 밖으로 본다. 로봇의 손님 트랙 위치는 LiDAR에 보이는 쪽 점들의 평균이라 손님 중심보다
+# 로봇 쪽으로 약 2r/π = 0.16 m (손님 반지름 0.25) 가깝다 + 흔들림. 0.10이면 경로에서 0.84 m에 비켜 선 손님을 로봇은 띠 안으로 보고
+# 116 s 기다렸다 (12/12 본측정 rndw03 9번째 통과)
+CLEAR_MARGIN_M = 0.25
+# clear_at(지도 여유 [m])을 주면 비킬 길은 이만큼 [m] 여유를 지나고, 선 자리가 이미 그보다 좁으면(테이블 옆에 비켜 서 있던
+# 손님) 지금 여유보다 좁은 데로는 안 가는 길을 본다. 비킬 자리 자체는 늘 이만큼 비어야 한다. side_clear(이 여유로 본 참·거짓)만
+# 보면 그 자리에서 나가는 길이 모두 막힌 것으로 나와 비키지 못했다 (12/12 본측정 rndw18·rndw05: 로봇이 200 s 넘게 기다림)
+CLEAR_MAP_M = 0.25
+# 그 비교에서 봐주는 지도 칸 흔들림 [m]
+CLEAR_MAP_SLACK_M = 0.02
+# 그 길을 이 간격 [m]의 절반마다 본다 (식당 지도 칸 0.05 m)
+MAP_SAMPLE_M = 0.05
 # 비킬 자리 후보: 손님 자리에서 이 거리들 [m] × CLEAR_DIRS 방향
 CLEAR_RADII = (0.4, 0.7, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0, 3.5)
 CLEAR_DIRS = 16
@@ -204,7 +214,8 @@ class ObstacleMotion:
     """장애물 1개의 이동 상태. step()에 현재 위치를 주면 낼 속도 (vx, vy) [m/s, 월드 기준]를 돌려준다."""
 
     def __init__(self, spec: dict, rng: random.Random, keep_away_m: float = 0.0,
-                 side_clear: Optional[Callable[[Point, Point], bool]] = None):
+                 side_clear: Optional[Callable[[Point, Point], bool]] = None,
+                 clear_at: Optional[Callable[[Point], float]] = None):
         self.id = spec['id']
         self.pattern = spec['pattern']
         if self.pattern not in PATTERNS:
@@ -257,6 +268,7 @@ class ObstacleMotion:
         self._passing: Tuple[str, ...] = ()
         self._way_from: Optional[Point] = None        # 움직이는 로봇에 길을 비키기 시작한 자리 (MAKE_WAY_M 기준점)
         self._side_clear = side_clear                 # (a, b) → a에서 b까지 몸이 지날 수 있나 (지도). None이면 안 본다
+        self._clear_at = clear_at                     # p → 지도 여유 [m] (clear_way 길 고르기). None이면 side_clear로 본다
         self._stuck_since: Optional[float] = None   # 막은 로봇이 계속 멈춰 있기 시작한 시각 [s]
         self._steps: List[dict] = []
         if self.pattern == 'routine':
@@ -898,13 +910,29 @@ class ObstacleMotion:
                     legs = list(zip(pts, pts[1:]))
                     if any(_segment_point_distance(a0, b0, robot[:2]) < body for a0, b0 in legs):
                         continue
-                    if self._side_clear is not None and not all(self._side_clear(a0, b0) for a0, b0 in legs):
+                    if not self._route_clear(pts):
                         continue
                     length = sum(math.dist(a0, b0) for a0, b0 in legs)
                     if best is None or length < best[0] - 1e-9:
                         best = (length, route)
                     break
         return list(best[1]) if best else None
+
+    def _route_clear(self, pts: Sequence[Point]) -> bool:
+        """비킬 길 pts(첫 점 = 손님 자리)를 지도에서 걸을 수 있나. clear_at이 있으면 길 위 여유가 min(CLEAR_MAP_M, 지금 여유)
+        넘게 안 줄고 끝 자리는 CLEAR_MAP_M 넘게 빈다. 없으면 side_clear로 다리마다 본다. 둘 다 없으면 참."""
+        if self._clear_at is not None:
+            res = 0.5 * MAP_SAMPLE_M
+            floor = min(CLEAR_MAP_M, self._clear_at(pts[0])) - CLEAR_MAP_SLACK_M
+            for a, b in zip(pts, pts[1:]):
+                n = max(1, int(math.ceil(math.dist(a, b) / res)))
+                if any(self._clear_at((a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)) < floor
+                       for k in range(1, n + 1)):
+                    return False
+            return self._clear_at(pts[-1]) >= CLEAR_MAP_M
+        if self._side_clear is not None:
+            return all(self._side_clear(a, b) for a, b in zip(pts, pts[1:]))
+        return True
 
     def _held(self, threat: Optional[RobotState], t: Optional[float]) -> Optional[RobotState]:
         """yield_on: 다가온 로봇에 아직 안 비키면 None (그 자리에 버틴다). 이미 비키는 중이면 그대로 둔다."""

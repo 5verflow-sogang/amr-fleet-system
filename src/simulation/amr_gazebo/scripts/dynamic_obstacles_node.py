@@ -90,12 +90,14 @@ class DynamicObstacles(Node):
         free_map = self.declare_parameter('free_map', '').value
         # 멈춘 로봇의 길을 비켜 준다 (로봇 전역 경로를 받는다, 12/12 정원 실험). 기본 끔: 다른 판은 그대로다
         clear_way = bool(self.declare_parameter('clear_way', False).value)
-        side_clear = None
+        side_clear = clear_at = None
         if free_map:
             grid = GridMap.load(free_map)
 
             def side_clear(a, b):
                 return grid.segment_clear(a, b, EVADE_CLEARANCE_M)
+
+            clear_at = grid.clear_at
 
         with open(config, encoding='utf-8') as f:
             specs = yaml.safe_load(f)['obstacles']
@@ -124,7 +126,7 @@ class DynamicObstacles(Node):
             oid = spec['id']
             self._motions[oid] = ObstacleMotion(spec, random.Random(master.random()),
                                                 keep_away_m=keep_away_m if keep_away_robots else 0.0,
-                                                side_clear=side_clear)
+                                                side_clear=side_clear, clear_at=clear_at)
             self._cmd_pub[oid] = self.create_publisher(Twist, f'/dynamic_obstacles/{oid}/cmd_vel', 10)
             if natural_facing and spec.get('type') == 'customer':
                 self._facing[oid] = GuestFacing(oid, seated_still=self._seated_still)

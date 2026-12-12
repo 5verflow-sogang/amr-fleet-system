@@ -1515,3 +1515,62 @@ def test_plan_ahead_starts_at_the_robot_and_skips_the_path_behind_it():
     assert ahead[0] == (2.1, 0.1) and math.isclose(ahead[-1][0], 3.0 + (3.0 - math.hypot(0.9, 0.1)), abs_tol=1e-6)
     assert _polyline_distance(ahead, (0.5, 0.0)) > 1.0                          # 로봇 뒤 경로는 안 본다
     assert _polyline_distance([], (0.0, 0.0)) == math.inf
+
+
+def _restaurant_grid():
+    from amr_gazebo.guest_routes import GridMap
+    maps = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'localization', 'amr_mapping', 'maps')
+    return GridMap.load(os.path.join(maps, 'restaurant_gt.yaml'))
+
+
+# 12/12 MPPI 본측정: 서 있던 손님이 원래 비키기(evade_dirs +x 0.8 m)로 테이블 옆에 붙어 섰고, 그 자리는 지도 여유 0.25 m 안이라
+# side_clear로는 거기서 나가는 길이 모두 막혀 보였다. 손님은 그대로 서고 로봇은 그 손님을 기다려 판 끝까지 섰다
+# (rndw18 200 s 넘게·통과 3번 실패, rndw05 300 s 시간 초과). 로봇 경로는 그 판 rosbag /amr_01/plan
+TABLE_SIDE_CASES = [
+    ('rndw18', (-0.55, -4.47), (-1.29, -4.641, -math.pi / 2, 0.0),
+     [(-1.3, -4.65), (-1.29, -5.05), (-1.25, -5.45), (-1.18, -5.5)]),
+    ('rndw05', (-1.721, -1.059), (-0.89, -0.53, -math.pi / 2, 0.0),
+     [(-0.9, -0.55), (-1.05, -0.93), (-1.08, -1.36), (-1.17, -1.77), (-1.24, -2.19), (-1.39, -2.59), (-1.35, -3.01),
+      (-1.21, -3.4), (-1.2, -3.82), (-1.2, -4.22), (-1.2, -4.62), (-1.2, -5.02), (-1.2, -5.45), (-1.18, -5.5)]),
+]
+
+
+@pytest.mark.parametrize('scene,guest,robot,plan', TABLE_SIDE_CASES, ids=[c[0] for c in TABLE_SIDE_CASES])
+def test_clear_way_steps_off_from_a_spot_beside_a_table(scene, guest, robot, plan):
+    from amr_gazebo.guest_routes import EVADE_CLEARANCE_M
+    from amr_gazebo.obstacle_motion import CLEAR_MAP_M
+    grid = _restaurant_grid()
+
+    def side_clear(a, b):
+        return grid.segment_clear(a, b, EVADE_CLEARANCE_M)
+
+    assert grid.clear_at(guest) < CLEAR_MAP_M                  # 테이블 옆: 참·거짓 지도 확인으로는 못 나간다
+    m = _standing_guest(guest)
+    m._side_clear = side_clear
+    assert m._in_robot_way(guest, robot, plan)
+    assert m._pick_clear(guest, robot, plan, ()) is None       # 고치기 전 (지도 여유 없이 참·거짓만 볼 때)
+    m._clear_at = grid.clear_at
+    route = m._pick_clear(guest, robot, plan, ())
+    assert route
+    assert _plan_dist(plan, robot[:2], route[-1], 6.0) >= m._clear_need()
+    assert grid.clear_at(route[-1]) >= CLEAR_MAP_M             # 비킨 자리는 제대로 빈 자리
+    pts = [guest] + route
+    for a, b in zip(pts, pts[1:]):                            # 지금보다 테이블 쪽으로 파고들지 않는다
+        for k in range(1, 41):
+            p = (a[0] + (b[0] - a[0]) * k / 40, a[1] + (b[1] - a[1]) * k / 40)
+            assert grid.clear_at(p) >= min(CLEAR_MAP_M, grid.clear_at(guest)) - 0.02
+    # 로봇 경로를 가로질러 건너편으로 가지 않는다 (로봇 진행 방향의 옆에서 같은 쪽에 남는다)
+    side = lambda p: (p[0] - robot[0]) * math.sin(robot[2]) - (p[1] - robot[1]) * math.cos(robot[2])   # noqa: E731
+    assert side(route[-1]) * side(guest) > 0
+
+
+def test_clear_way_counts_the_lidar_track_bias_toward_the_robot():
+    # 12/12 rndw03: 경로에서 0.84 m에 비켜 선 손님 (손님 띠 0.719 m 밖)을 로봇은 보이는 쪽 점 평균(중심보다 약 0.16 m 가까움)으로
+    # 띠 안에 보고 116 s 기다렸다. 그 거리는 아직 길 위로 봐서 더 비킨다
+    plan = [(-0.7, 0.53), (-1.2, 1.0), (-1.2, 3.4)]
+    m = _standing_guest((-1.388, 0.009))
+    robot = (-0.7, 0.53, math.pi / 2, 0.0)
+    d = _plan_dist(plan, robot[:2], (-1.388, 0.009), 3.0)
+    band = SERVING[1] / 2 + 0.45
+    assert band < d < band + 0.16 + 0.05
+    assert m._in_robot_way((-1.388, 0.009), robot, plan)
