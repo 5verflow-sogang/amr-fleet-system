@@ -850,14 +850,20 @@ class ObstacleMotion:
             else:
                 near = [(r, plans[n]) for n, r in robots.items()
                         if n in plans and math.dist(r[:2], xy) < CLEAR_NEAR_M + 0.5]
-                # 돌아가다 로봇이 다시 와서 지금 자리가 그 길 위면, 길 위에 서서 기다리지 않고 비켜 섰던 자리로 간다
-                if self._clear_last is not None and any(self._in_robot_way(xy, r, plan) for r, plan in near):
-                    return _toward(xy, self._clear_last, EVADE_SPEED)
+                if any(self._in_robot_way(xy, r, plan) for r, plan in near):
+                    # 돌아가다 로봇이 다시 와서 지금 자리가 그 길 위면, 길 위에 서서 기다리지 않고 비켜 섰던 자리로 간다.
+                    # 그 자리도 로봇 새 경로 위면(로봇이 옮겨 서서) 아래에서 새로 비킬 자리를 고른다. 안 그러면 비켰던 자리에 선 채
+                    # 로봇과 서로 기다렸다 (12/12 재측정 rndw01·rndw11: 경로에서 0.83 m, 판 끝까지)
+                    last = self._clear_last
+                    if last is not None and math.dist(xy, last) > CLEAR_REACH_M \
+                            and not any(self._in_robot_way(last, r, plan) for r, plan in near):
+                        return _toward(xy, last, EVADE_SPEED)
                 # 돌아갈 자리가 아직 가까운 로봇 길 위면 기다린다
-                if any(self._in_robot_way(self._clear_back, r, plan) for r, plan in near) \
+                elif any(self._in_robot_way(self._clear_back, r, plan) for r, plan in near) \
                         or self._peer_wait(xy, self._clear_back, peers, t):
                     return 0.0, 0.0
-                return _toward(xy, self._clear_back, EVADE_SPEED)
+                else:
+                    return _toward(xy, self._clear_back, EVADE_SPEED)
         best = None
         for name, r in robots.items():
             plan = plans.get(name)

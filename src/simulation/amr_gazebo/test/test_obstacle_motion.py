@@ -1574,3 +1574,19 @@ def test_clear_way_counts_the_lidar_track_bias_toward_the_robot():
     band = SERVING[1] / 2 + 0.45
     assert band < d < band + 0.16 + 0.05
     assert m._in_robot_way((-1.388, 0.009), robot, plan)
+
+
+def test_clear_way_picks_a_new_spot_when_the_last_one_is_on_the_robots_new_path():
+    # 12/12 재측정 rndw01: 비켜 섰던 손님이 제자리(-1.036, -3.055)로 돌아가려는데 로봇이 옮겨 서서 그 손님 자리가 새 경로에서
+    # 0.83 m (길 위)가 됐다. 예전엔 "비켰던 자리로 간다"만 해서 그 자리에 선 채 로봇과 판 끝까지 서로 기다렸다
+    home, spot = (-1.036, -3.055), (-1.885, -2.206)
+    robot = (-1.06, -2.08, math.pi / 2, 0.0)
+    plan = [(-1.05, -2.1), (-1.17, -1.6), (-1.2, -1.07), (-1.2, -0.55), (-1.2, -0.05), (-1.2, 0.45), (-1.2, 0.95),
+            (-1.2, 1.45), (-1.2, 1.95), (-1.2, 2.45), (-1.2, 3.4)]
+    m = _standing_guest(home)
+    m.step(home, {}, 0.0, (), {})
+    m._clear_back, m._clear_last = home, spot
+    assert m._in_robot_way(spot, robot, plan)
+    xy, _ = _run_plans(m, spot, 1.0, {'amr_01': robot}, {'amr_01': plan}, 15.0)
+    assert m.clears == 1
+    assert _plan_dist(plan, robot[:2], xy, 6.0) >= m._clear_need()
