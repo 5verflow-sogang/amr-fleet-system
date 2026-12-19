@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "amr_nav2_plugins/plan_path.hpp"
+#include "amr_planning_core/escape.hpp"
 #include "amr_planning_core/grid.hpp"
 #include "nav2_util/node_utils.hpp"
 
@@ -68,6 +69,7 @@ void AStarGlobalPlanner::configure(
   declareAndGet(node, prefix + "prevent_corner_cutting", config.prevent_corner_cutting);
   planner_ = std::make_unique<amr_planning_core::AStarPlanner>(config);
 
+  declareAndGet(node, prefix + "goal_tolerance_m", goal_tolerance_m_);
   declareAndGet(node, prefix + "smooth_path", smooth_path_);
   declareAndGet(node, prefix + "smoothing_shortcut", smoothing_.shortcut);
   declareAndGet(node, prefix + "smoothing_gradient", smoothing_.gradient);
@@ -127,9 +129,25 @@ nav_msgs::msg::Path AStarGlobalPlanner::createPlan(
   const double origin_y = costmap->getOriginY();
   const amr_planning_core::Grid grid(
     costmap->getSizeInCellsX(), costmap->getSizeInCellsY(), resolution, costmap->getCharMap());
+  // 목표 셀이 막혔으면(손님·로봇이 목표 위에 서 있는 등) goal_tolerance_m 안의 가장 가까운 지나갈 수 있는 셀을 목표로 삼는다.
+  // NavFn tolerance와 같은 역할. 장애물(254) 셀도 건너서 찾는다 - 목표가 손님 몸 안이면 둘레가 모두 254라서
+  amr_planning_core::Cell goal_cell{static_cast<int>(gx), static_cast<int>(gy)};
+  geometry_msgs::msg::PoseStamped plan_goal = goal;
+  if (goal_tolerance_m_ > 0.0) {
+    amr_planning_core::EscapeConfig near;
+    near.blocked_cost = planner_->config().lethal_cost_threshold;
+    near.lethal_cost = 255;
+    near.max_distance_cells = goal_tolerance_m_ / resolution;
+    const amr_planning_core::EscapeResult moved = amr_planning_core::findEscapeCell(grid, goal_cell, near);
+    if (moved.status == amr_planning_core::EscapeStatus::kFound) {
+      goal_cell = moved.cell;
+      costmap->mapToWorld(
+        static_cast<unsigned int>(goal_cell.x), static_cast<unsigned int>(goal_cell.y),
+        plan_goal.pose.position.x, plan_goal.pose.position.y);
+    }
+  }
   const amr_planning_core::PlanResult result = planner_->plan(
-    grid, amr_planning_core::Cell{static_cast<int>(sx), static_cast<int>(sy)},
-    amr_planning_core::Cell{static_cast<int>(gx), static_cast<int>(gy)});
+    grid, amr_planning_core::Cell{static_cast<int>(sx), static_cast<int>(sy)}, goal_cell);
   if (result.status != amr_planning_core::PlanStatus::kSuccess) {
     RCLCPP_WARN(logger_, "A* 실패: %s", statusName(result.status));
     return empty;
@@ -149,7 +167,7 @@ nav_msgs::msg::Path AStarGlobalPlanner::createPlan(
   }
   lock.unlock();
 
-  return toPlanPath(points, origin_x, origin_y, resolution, global_frame, empty.header.stamp, goal);
+  return toPlanPath(points, origin_x, origin_y, resolution, global_frame, empty.header.stamp, plan_goal);
 }
 
 }  // namespace amr_nav2_plugins
