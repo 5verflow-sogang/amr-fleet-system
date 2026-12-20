@@ -21,6 +21,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from amr_perception_core.body import WAREHOUSE_ROBOT_LENGTH, WAREHOUSE_ROBOT_WIDTH
 from amr_perception_core.clustering import transform_points_2d
 from amr_perception_core.collision import footprint_clearance, footprint_time_to_collision
 from amr_perception_core.safety import (
@@ -211,14 +212,14 @@ class EvalConfig:
     # 2자유도 χ² 95% (NEES 일관성 비율)
     nees_chi2_95: float = 5.991
     # 접근 판정 TTC에서 중심 거리에서 빼는 값 [m]: 차체 반길이 0.3 + 작업자 반경 0.25 (perception.md 1-7 D1)
-    ttc_offset: float = 0.55
+    ttc_offset: float = WAREHOUSE_ROBOT_LENGTH / 2 + 0.25
     # 로봇 거리가 그때까지의 최솟값보다 이만큼 [m] 늘면 첫 최근접을 지난 것으로 본다 (GT 떨림을 거른다)
     closest_rise: float = 0.05
     # 가짜 동적 트랙 때문에 늘어난 감속·정지 (_false_dynamic_safety). 안전 노드·추적 노드 설정과 같은 값:
-    # 차체 크기 (amr_safety safety.yaml robot_length·robot_width), TTC 범위 (amr_tracking tracking.yaml ttc_horizon),
+    # 차체 크기 (기본은 물류센터. 식당은 amr_tracking tracking_restaurant.yaml이 덮는다), TTC 범위 (amr_tracking tracking.yaml ttc_horizon),
     # 판정 규칙 값 (safety.yaml = SafetyConfig 기본값)
-    robot_length: float = 0.6
-    robot_width: float = 0.4
+    robot_length: float = WAREHOUSE_ROBOT_LENGTH
+    robot_width: float = WAREHOUSE_ROBOT_WIDTH
     ttc_horizon: float = 5.0
     safety: SafetyConfig = field(default_factory=SafetyConfig)
 
