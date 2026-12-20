@@ -1,0 +1,44 @@
+# 식당 관제 교통 (12/2, 설계 원칙 6: 로봇끼리 문제와 마지막 단계는 관제가 푼다). fleet_manager.yaml 위에 얹는다:
+#   ros2 launch amr_bringup system.launch.py ... fleet_params_file:=fleet_manager_restaurant_traffic.yaml \
+#       zone_client:=true zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml
+# 장면 2 aging도 쓰려면 fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_restaurant_traffic.yaml (뒤가 이긴다).
+# 대치 양보만 켜려면 fleet_manager_restaurant_standoff.yaml (시연·운용 판). 이 파일은 그 밖의 식당 교통 설정까지.
+#
+# 이 파일이 켜는 것 (각 기능이 언제 무엇을 하는지는 amr_fleet_core README·traffic/zones.py·deadlock/standoff.py)
+# - 대치 양보(standoff): 다른 로봇은 LiDAR에 지름 8 cm 봉으로만 보여(12/2 실측) 로봇끼리 각자 회피로는 마주 선 두 대가
+#   안 풀린다. 같은 BT라 둘이 같이 물러났다 같이 들어오는 대칭도 생긴다. 서버가 한 대만 비키게 한다
+# - 구역 허가는 launch 인자 zones_file로 준다 (zones_restaurant.yaml: 몸 하나 폭 교차 통로 한 구역, 한 방향 허가)
+fleet_manager:
+  ros__parameters:
+    traffic:
+      standoff:
+        enabled: true
+        # 마주 선 작업 중 두 대 (서로 가장 가까운 작업 중 로봇, 서로를 진행 방향 앞에 둠): 이만큼 서 있으면 그 두 대 중 하나를
+        # 비킨다 (amr_fleet_core standoff.py, 12/5). 4 s = 지나가는 로봇 앞을 비켜 주는 잠깐 멈춤(몸 길이 0.6 + 상대 0.6 m를
+        # 0.5 m/s로 약 2.4 s) + 상태 2 Hz 한 칸 0.5 s + 여유 1 s. 마주 선 두 대는 서로를 기다려 저절로 안 풀리므로(12/5 맥 pick1
+        # 30.6 s·aisle1 28.8 s) 10 s를 기다릴 까닭이 없다. 싣기·내리기·충전 중인 로봇은 묶음에 안 든다(fleet_manager_node)
+        facing_still_s: 4.0
+    assignment:
+      # 안 움직이는 로봇 (이동 단계의 일반 작업을 든 로봇이 0.5 m 안에 이만큼 머물면 픽업 전 작업은 되돌리고 대기 자리로).
+      # 기본 120 s는 대치 양보가 로봇에 안 닿던 때(구역 클라이언트 꺼짐) 마주 선 로봇이 풀리는 데 30~50 s 걸려서 정했다.
+      # 식당 60 s: 그보다 먼저 풀 수단이 다 한 번씩 돌 시간 + 여유.
+      #   대치 양보 1회차 still_s 10 s → 비키기 0.6 m / 0.15 m/s 약 4 s + 서 있기 8 s, cooldown 20 s 뒤 2회차(상대 로봇)가
+      #   30 s에 나가 약 42 s면 두 대가 한 번씩 비켜 본 셈이다. 로봇 쪽 탈출(Nav2 progress checker 10 s + 탈출 수 초)도 그 안.
+      #   42 s + 탈출 한 번(약 15 s) ≈ 57 s → 60 s. 구역 허가 대기는 세지 않으므로(zone_waiting) 통로 앞 줄 서기와 무관하다.
+      # 짧게 잡는 값: 픽업 전 작업만 되돌리고(다른 로봇이 바로 받음) 짐을 실은 로봇은 로그만 남기므로, 저절로 풀릴 로봇을
+      # 60~120 s 사이에 잘못 되돌리는 값(작업 하나 재할당)보다 갇힌 로봇 작업을 60 s 일찍 넘기는 값이 크다.
+      # 더 줄이지 않는 까닭: 두 대가 한 번씩 비켜 보기(약 42 s)와 로봇 쪽 탈출이 끝나기 전에 되돌리게 된다.
+      # restaurant_headon의 stall 지표(60 s 넘게 못 움직임)와도 같은 기준이다
+      # 12/3: 정지 이유가 대기(WAIT_GUEST·WAIT_ROBOT·WAIT_ZONE, 양보 후진 포함)인 동안도 세지 않는다 (아래 stop_reason).
+      # 대치 양보가 한 대 폭 통로 안이면 입구까지(최대 45 s) 물러나지만 그동안 정지 이유가 WAIT_ZONE이라 60 s에 안 걸린다.
+      # 사다리는 대기 시간을 빼고 45 s에 넘기므로, 서버도 대기를 빼고 세야 사다리보다 먼저 뺏지 않는다
+      stall_s: 60.0
+    stop_reason:
+      # 정지 이유가 이보다 오래 안 오면 [s] 대기로 보지 않는다 (탈출 노드 1 Hz 발행)
+      stale_s: 3.0
+      # 같은 대기가 이보다 길면 [s] 다시 센다: 비키지 않는 손님 앞에서 끝없이 기다리지 않게 (설계 U13 '같은 이유 120 s')
+      wait_cap_s: 120.0
+    exception_manager:
+      # 관제 예외 관리 (v3 4단계, README '예외 관리'): 막힌 뒤 행동을 에피소드 시계 하나로. 켜면 위 stall_s와 실패 재시도
+      # (같은 로봇 같은 목표)는 쓰지 않는다. 사다리 지우기·넘기기·호출은 escape.yaml에서 꺼 둔다 (2c, 같이 켜고 끈다)
+      enabled: true

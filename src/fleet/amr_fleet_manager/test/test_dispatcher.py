@@ -296,6 +296,19 @@ def test_load_zones(tmp_path):
     assert load_zones('') == []
 
 
+def test_load_restaurant_one_way_zone_in_map_frame(tmp_path):
+    """한 방향 구역은 모양도 읽는다 (입구를 RobotState 위치로 본다). world → map은 스테이션과 같은 원점."""
+    shipped = Path(__file__).resolve().parents[1] / 'config' / 'zones_restaurant.yaml'
+    zones = load_zones(str(shipped), [0.0, 0.0, 0.0])
+    # 한 대 폭 통로 구간마다 사각형 하나 (12/3, amr_fleet_core permit_zones)
+    assert len(zones) >= 4 and all(z.one_way and len(z.rects) == 1 and z.capacity >= 1 for z in zones)
+
+    path = tmp_path / 'zones.yaml'
+    path.write_text('zones:\n  - id: a\n    one_way: true\n    area_world: [1.0, 3.0, 0.0, 0.5]\n')
+    (zone,) = load_zones(str(path), [1.0, -1.0, 0.0])
+    assert zone.rects == ((0.0, 2.0, 1.0, 1.5),)
+
+
 def test_append_fault_event(tmp_path):
     path = tmp_path / 'run' / 'fault_events.csv'
     assert append_fault_event('', 'kill', now=1.0) == 1.0
@@ -1413,15 +1426,17 @@ def test_at10_cancel_without_final_status_quarantines_then_recovers():
 
 
 def test_at10_restart_and_decentral_switch_never_double_book():
-    # 서버 재시작: 장부는 비었지만 로봇이 옛 충전 작업으로 충전기 위에 있다 → 그 충전기를 다른 로봇에게 주지 않는다
+    # 서버 재시작: 장부는 비었지만 로봇이 옛 충전 작업으로 충전기 위에 있다 → 그 로봇의 장부를 다시 만들고
+    # (11/30 정책 점검 1-다), 그 충전기를 다른 로봇에게 주지 않는다
     d = opp()
     d.update_robot(robot('amr_01', (2.0, -10.0), mode=CHARGING_MODE, battery=60.0), 'charge_amr_01_0007', 6.0)
     robots_at(d, [], 6.0)
     for i, rid in enumerate(('amr_02', 'amr_03', 'amr_04', 'amr_05'), start=2):
         d.update_robot(robot(rid, (float(i), 0.0), battery=50.0), '', 6.0)
     tick(d, 6.0)
-    assert 'charger_c1' not in {s.station for s in d.sessions.values()}
-    assert 'amr_01' not in {s.robot_id for s in d.sessions.values()}
+    assert [(s.robot_id, s.reason) for s in d.sessions.values() if s.station == 'charger_c1'] == [
+        ('amr_01', REASON_REQUIRED)]
+    assert not any(s.cancel_assignment_id for s in d.sessions.values())
     # 분산 전환: 그 로봇의 충전 작업이 끝나기 전에는 충전기를 놓지 않고, 운영 가능으로 세지 않는다
     d = opp()
     _three_charging(d)
@@ -1824,6 +1839,21 @@ def test_idle_return_sends_robot_to_wait_station_after_delay():
     d.on_status(ret[0].task_id, 'amr_01', STATE_COMPLETED, now=30.0)
     d.update_robot(robot('amr_01', (20.0, 2.0)), '', 60.0)
     assert d.plan_charging(60.0) == []
+
+
+def test_return_waits_while_robot_is_in_error_mode_then_goes():
+    # 12/4 상태표 §8: 고장 모드(MODE_ERROR: 구역 후진 한도·위치 잃음, 스스로 풀림)인 로봇에게 복귀를 내면 거절 → 다시 냄을
+    # tick마다 되풀이했다. 풀릴 때까지 기다렸다가 한 번 낸다
+    from amr_fleet_core.assignment.types import MODE_ERROR
+    d = make(idle_return_s=10.0, wait_stations=WAITS)
+    _delivered(d)
+    d.update_robot(robot('amr_01', (50.0, 50.0), mode=MODE_ERROR), '', 10.0)
+    assert d.plan_charging(10.0) == []
+    d.update_robot(robot('amr_01', (50.0, 50.0), mode=MODE_ERROR), '', 30.0)
+    assert d.plan_charging(30.0) == []
+    d.update_robot(robot('amr_01', (50.0, 50.0)), '', 31.0)
+    ret = d.plan_charging(31.0)
+    assert [(o.robot_id, o.task_type, o.station) for o in ret] == [('amr_01', TYPE_RETURN, 'wait_2')]
 
 
 def test_idle_return_off_by_default_and_without_wait_stations():
@@ -2274,6 +2304,18 @@ def test_robot_waiting_for_a_zone_permit_is_not_stalled_and_the_rule_is_off_by_d
         make(stall_s=-1.0)
 
 
+def test_robot_whose_stop_reason_is_waiting_is_not_stalled():
+    # 12/3 층 대조: 사다리는 손님·구역·로봇 대기 동안 시계를 멈춰(최대 30 s) 넘기기가 75 s까지 늦어진다. 서버가 그 대기를
+    # 세면 stall_s 60 s에 사다리보다 먼저 작업을 뺏는다 → 정지 이유가 대기인 동안은 세지 않는다 (구역 대기와 같은 규칙)
+    d = _on(stall_s=60.0)
+    _carrying(d, 'move_to_pickup')
+    d.stop_waiting.add('amr_01')                                        # 손님 앞 대기
+    assert _stand(d, (-1.5, 2.0), 1.0, 200.0, step=5.0) == []
+    d.stop_waiting.clear()                                              # 대기가 끝나면 그때부터 다시 잰다
+    assert _stand(d, (-1.5, 2.0), 201.0, 260.0, step=5.0) == []
+    assert [c.first for c in _stand(d, (-1.5, 2.0), 261.0, 261.0)] == [True]   # 201 s부터 60 s
+
+
 def _quarantined_by_failures(d):
     """amr_01이 (8.5, -4.2)에서 배송을 세 번 연달아 실패해 격리됐다 (마지막 실패 11 s)."""
     for i in range(6):
@@ -2497,6 +2539,31 @@ def test_loaded_retry_falls_back_to_the_queue_when_its_robot_is_gone_or_rejects(
     d.update_robot(robot('amr_01', (40.0, 40.0), battery=10.0), '', 4.0)
     d.update_robot(robot('amr_02', (0.5, 0.0)), '', 4.0)
     assert [(c.robot_id, c.task_id) for c in d.assign(4.0)[0]] == [('amr_02', 't1')]
+
+
+def test_loaded_retry_waits_while_its_robot_cannot_take_work_and_goes_once_it_recovers():
+    # 12/4: 구역 후진 한도(60 s 뒤 스스로 풀림)·위치 잃음 동안 로봇은 MODE_ERROR로 할당을 거절한다. 그때 보내면 거절 → 큐로 →
+    # 다른 로봇이 픽업부터 다시 한다. 실은 재시도는 그 동안 기다렸다가, 로봇이 돌아오면 같은 로봇에 낸다
+    from amr_fleet_core.assignment.types import MODE_ERROR
+    d = make()
+    _loaded_failure(d)
+    d.update_robot(robot('amr_01', (40.0, 40.0), mode=MODE_ERROR), '', 3.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(3.0)[0]] == []
+    assert d.tasks['t1'].loaded and d.tasks['t1'].retry_robot == 'amr_01'
+    d.update_robot(robot('amr_01', (40.0, 40.0)), '', 70.0)
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 70.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(70.0)[0]] == [('amr_01', 't1')]
+
+
+def test_robot_waiting_for_its_loaded_retry_keeps_its_table_and_its_spot():
+    # 12/4 상태표 §7-3·7-5: 짐 실은 로봇이 실패하고 다시 내기를 기다리는 동안(10~60 s) 그 테이블 주문을 다른 로봇에
+    # 주거나, 그 로봇을 "곧 비킬 로봇"으로 봐 그 자리로 다른 작업을 보내면 앞 로봇을 민다
+    d = make(station_clearance_m=1.0, standing_radius_m=0.5)
+    _loaded_failure(d)
+    d._return_after.add('amr_01')                                  # 실패 보고가 복귀 대상으로 넣은 상태
+    assert 'amr_01' in d._standing(3.0)
+    d.add_task(task('t2', (0.0, 1.5), created=3.0))
+    assert 't2' not in [i.task_id for i in d._station_free([d.tasks['t2'].info])]
 
 
 def test_loaded_retry_can_be_turned_off():
