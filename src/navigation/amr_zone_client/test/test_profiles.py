@@ -35,6 +35,13 @@ def nav2_profile():
     return module
 
 
+def test_restaurant_body_matches_nav2_profile():
+    restaurant = params('zone_client_restaurant.yaml')
+    profile = nav2_profile()
+    assert restaurant['body_half_length_m'] == pytest.approx(profile.RESTAURANT_HALF_LENGTH)
+    assert restaurant['body_half_width_m'] == pytest.approx(profile.RESTAURANT_HALF_WIDTH)
+
+
 def test_warehouse_profile_is_base_values():
     base, warehouse = params('zone_client.yaml'), params('zone_client_warehouse.yaml')
     for key, value in warehouse.items():

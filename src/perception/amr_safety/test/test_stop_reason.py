@@ -309,6 +309,23 @@ def _params(name, node):
         return yaml.safe_load(f)[f'/**/{node}']['ros__parameters']
 
 
+def test_body_matches_restaurant_geometry_source():
+    # 손님 띠의 몸 반폭은 escape_node가 안전 노드와 같은 robot_width에서 받는다 → 그 값 = 식당 기하 원본
+    nav = _nav2_profile()
+    restaurant = _params('safety_restaurant.yaml', 'safety')
+    assert restaurant['robot_length'] / 2 == pytest.approx(nav.RESTAURANT_HALF_LENGTH)
+    assert restaurant['robot_width'] / 2 == pytest.approx(nav.RESTAURANT_HALF_WIDTH)
+    assert (P.body_half_length, P.body_half_width) == pytest.approx(
+        (nav.RESTAURANT_HALF_LENGTH, nav.RESTAURANT_HALF_WIDTH))
+    # 손님 띠 = 사람 층이 로봇을 막는 거리: 벽(몸 + 개인 공간 LETHAL) + MPPI 키운 몸 여유. 사람 거르기도 사람 층과 같은 값
+    sr = _params('escape.yaml', 'escape')['stop_reason']
+    blocking = nav.RESTAURANT_PERSON_RADIUS + nav.RESTAURANT_PERSONAL_SPACE + nav.RESTAURANT_BODY_CLEARANCE
+    assert sr['guest_margin'] == pytest.approx(blocking)
+    assert P.guest_margin == pytest.approx(blocking)
+    assert sr['max_guest_radius'] == pytest.approx(nav.RESTAURANT_PERSON_MAX_RADIUS)
+    assert sr['peer_exclusion'] == pytest.approx(nav.RESTAURANT_PERSON_PEER_EXCLUSION)
+
+
 def test_yaml_stop_reason_keys_are_params():
     sr = _params('escape.yaml', 'escape')['stop_reason']
     node_only = {'enabled', 'publish_period', 'tracks_timeout', 'localization_timeout', 'robot_state_timeout',
@@ -318,6 +335,34 @@ def test_yaml_stop_reason_keys_are_params():
     StopReasonParams(**{k: v for k, v in sr.items() if k in fields})
     ladder = _params('escape.yaml', 'escape')['ladder']
     LadderParams(**{k: v for k, v in ladder.items() if k in LadderParams.__dataclass_fields__})
+
+
+def test_time_chain_invariant():
+    # 켜 있는 시계만 순서대로: 3(풀기) < 30(대기 상한) < 55(Nav2 진행 검사). 순서가 뒤집혀 사고가 두 번 났다.
+    # 막힌 뒤 행동은 한 곳만 맡는다 (v3): 관제 예외 관리가 켜 있으면 사다리 넘기기·직원 호출은 꺼져 있고
+    # 풀기 < 관제 판단(20 s) < 관제 직원 호출(60 s). 꺼 있으면 옛 사다리 사슬(… < 넘기기 < 55 < 관제 stall_s)
+    esc = _params('escape.yaml', 'escape')
+    lad = esc['ladder']
+    nav = _nav2_profile()
+    fleet = os.path.join(HERE, '..', '..', '..', 'fleet', 'amr_fleet_manager', 'config',
+                         'fleet_manager_restaurant_traffic.yaml')
+    params = {}
+    if os.path.exists(fleet):
+        with open(fleet) as f:
+            params = yaml.safe_load(f).get('fleet_manager', {}).get('ros__parameters', {})
+    exc = params.get('exception_manager', {})
+    chain = [lad[k] for k in ('unlock_s', 'clear_s', 'wait_cap_s', 'handoff_s') if lad[k] > 0.0]
+    chain.append(nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE)
+    if exc.get('enabled'):
+        assert lad['clear_s'] == 0.0 and lad['handoff_s'] == 0.0 and lad['guest_call_s'] == 0.0, lad
+        assert lad['unlock_s'] < exc.get('decide_s', 20.0) < exc.get('call_s', 60.0)
+    else:
+        stall = params.get('assignment', {}).get('stall_s')
+        if stall is not None:
+            chain.append(stall)
+        # 넘기기 + amr_bt 재시도 취소(재시도마다 최대 3 s × 2)도 Nav2 진행 검사보다 먼저
+        assert lad['handoff_s'] + 2 * lad['handoff_retry_s'] < nav.RESTAURANT_PROGRESS_TIME_ALLOWANCE
+    assert chain == sorted(chain) and len(set(chain)) == len(chain), chain
 
 
 def test_constants_match_messages():
