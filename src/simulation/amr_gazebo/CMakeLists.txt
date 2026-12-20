@@ -61,7 +61,8 @@ install(DIRECTORY launch config worlds models
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
-  ament_add_pytest_test(test_obstacle_motion test/test_obstacle_motion.py)
+  # TIMEOUT: 기본 60 s로는 CI(x86_64 runner)에서 넘는다 (dev 77개 48 s → 101개에서 60 s 초과, 12/20 #425)
+  ament_add_pytest_test(test_obstacle_motion test/test_obstacle_motion.py TIMEOUT 180)
   ament_add_pytest_test(test_guest_facing test/test_guest_facing.py)
   ament_add_pytest_test(test_guest_actor test/test_guest_actor.py)
   ament_add_pytest_test(test_guest_routes test/test_guest_routes.py)
