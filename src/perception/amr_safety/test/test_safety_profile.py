@@ -36,9 +36,18 @@ def test_restaurant_overrides_only_existing_keys(base, restaurant):
 
 
 def test_restaurant_keeps_stop_rules_and_warning_limit(restaurant):
-    # 정지(진행 경로 0.3 m·TTC)와 0.6 m/s 상한은 물류센터와 같다
+    # TTC 정지·0.6 m/s 상한·옆 여유·진행 경로 밖 근접 0.3 m는 물류센터와 같다 (앞 띠만 속도별로)
     for key in ('critical_distance', 'ttc_critical', 'ttc_warning', 'warning_speed_limit', 'side_margin'):
         assert key not in restaurant, key
+
+
+def test_front_band_off_in_warehouse_on_in_restaurant(base, restaurant):
+    # 물류센터는 0.3 m 고정 그대로, 식당만 d(v) = |v|·0.3 + v²/2 + 0.05 (주행 층 공통 값)
+    assert base['front_band_enabled'] is False
+    assert restaurant['front_band_enabled'] is True
+    assert (restaurant['front_band_reaction_time'], restaurant['front_band_decel'],
+            restaurant['front_band_stop_margin'], restaurant['front_band_minimum']) == pytest.approx(
+        (0.3, 1.0, 0.05, 0.05))
 
 
 def test_restaurant_body_is_serving_robot(restaurant):
@@ -52,7 +61,15 @@ def test_restaurant_values_pass_safety_config_checks(base, restaurant):
     config = SafetyConfig(**{k: v for k, v in merged.items() if k in fields})
     assert config.dynamic_slow_distance == pytest.approx(0.4)
     assert config.dynamic_slow_speed_limit == pytest.approx(0.3)
-    assert config.dynamic_warning_distance == pytest.approx(1.0)
+    # 12/3 v3 사람 두 겹 보호: 바깥 0.6 m/s 원은 근접 저속 원과 같게(사실상 끔), 1 m 감속은 성능 층(MPPI) 몫
+    assert config.dynamic_warning_distance == pytest.approx(config.dynamic_slow_distance)
+    # 추적이 끊기면 사람 옆 상한과 같게
+    assert config.tracks_fault_speed_limit == pytest.approx(config.dynamic_slow_speed_limit)
+    assert config.front_margin(0.8) == pytest.approx(0.61)
+    assert config.front_margin(0.05) == pytest.approx(0.06625)
+    warehouse = SafetyConfig(**{k: v for k, v in base.items() if k in fields})
+    assert warehouse.tracks_fault_speed_limit == 0.0
+    assert warehouse.front_margin(0.8) == warehouse.front_margin(0.05) == 0.3
 
 
 def load_launch_module():
@@ -71,3 +88,22 @@ def test_launch_profile_picks_config_files(profile, last):
     assert os.path.basename(files[0]) == 'safety.yaml'
     assert os.path.basename(files[-1]) == last
     assert all(os.path.exists(f) for f in files)
+
+
+@pytest.mark.parametrize('profile, escape, expected', [
+    ('restaurant', 'auto', True), ('warehouse', 'auto', False),
+    ('warehouse', 'true', True), ('restaurant', 'false', False)])
+def test_launch_escape_enabled(profile, escape, expected):
+    assert load_launch_module().escape_enabled(profile, escape) is expected
+
+
+def test_launch_escape_parameters_come_from_safety_files():
+    # 탈출 노드는 안전 노드와 같은 파일에서 몸·앞 띠·옆 여유를 받는다 (기준 하나)
+    module = load_launch_module()
+    params = module.escape_parameters('restaurant', 'cmd_vel_zone_limited')
+    assert (params['robot_length'], params['robot_width']) == pytest.approx((0.565, 0.537))
+    assert params['front_band_enabled'] is True
+    assert params['side_margin'] == pytest.approx(0.05)
+    assert params['escape.cmd_vel_in_topic'] == 'cmd_vel_zone_limited'
+    assert params['escape.cmd_vel_out_topic'] == module.ESCAPE_OUT_TOPIC == 'cmd_vel_escape'
+    assert set(params) - {'escape.cmd_vel_in_topic', 'escape.cmd_vel_out_topic'} <= set(module.ESCAPE_RULE_KEYS)
