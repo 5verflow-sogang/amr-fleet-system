@@ -1,0 +1,27 @@
+# (12/4 운용 판 bv3_3600 3564 s amr_03) 마주 오는 손님이 옆으로 비켜 지나가는데 로봇이 멈칫한다.
+# 2·3행 사이 동서 통로에서 로봇은 동쪽으로(y -2.5), 손님은 서쪽으로 0.8 m 옆 줄(y -3.3)을 0.75 m/s로 걷는다. 두 몸은 옆으로
+# 약 0.2 m 넘게 떨어져 지나가므로 멈출 까닭이 없다. 그런데 사람 층이 손님을 속도 방향으로 1 s(0.75 m) 늘려 LETHAL로 칠해
+# 꼬리가 로봇 앞 0.15 m 안에 들어오면 MPPI 모든 궤적이 충돌 → "Optimizer fail" → follow_path abort → BT 지우기 + 1 s 대기 →
+# 약 2 s 서 있다 다시 간다 (판에서 abort 7번, 손님 지금 몸까지는 0.4 m 넘게 남음).
+# 묻는 것: 지나가는 손님 옆에서 컨트롤러 실패(abort) 없이 가나. 손님 간격 ≥ 0.10 m는 그대로 지키나.
+# 판정 밖 기록(~/Downloads/주행설계_1202/스크립트/follow_path_abort_judge.py): Optimizer fail·follow_path abort 수, 0.1 m/s 밑으로 선 횟수, 안전 정지 시간.
+note: '12/4 운용 판 3564 s: 0.8 m 옆 줄로 마주 지나가는 손님 — 예측 꼬리 멈칫'
+source: {run: restaurant_soak_ab-bv3_3600_20261204-083008_00, robot: amr_03, t_sim: 3564.0}
+expect: pass
+# 로봇 약 8 m, 막힘 없으면 약 15 s. 사건은 시작 뒤 5~12 s 사이 한 번. 도착하면 일찍 끝난다
+time_limit_s: 45
+localization: amcl
+robots:
+  - pose: [-7.3, -2.5, 0.0]
+    goal: [0.5, -2.5, 0.0]
+    note: 판의 amr_03처럼 서쪽에서 동쪽으로 (약 7.8 m)
+guests:
+  - pose: [1.05, -3.35]
+    mode: path
+    path: [[1.05, -3.35], [-6.5, -3.3]]
+    speed: 0.75
+    # 로봇이 출발해 약 1 m 온 뒤 걷기 시작 (처음 거리 8.5 m) → 판처럼 로봇이 통로 가운데쯤에서 손님과 엇갈린다
+    trigger_within_m: 7.5
+    note: 판의 routine_10 길(y -3.3, 0.75 m/s)
+judge:
+  arrive_s: 35

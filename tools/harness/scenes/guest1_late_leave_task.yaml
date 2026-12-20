@@ -1,0 +1,21 @@
+# (12/3 목표 문장 확인) "막은 것이 사라지면 사람 손 없이 다시 간다": 짐 실은 로봇 앞에서 손님이 320 s 버티다 비킨다.
+# 320 s는 amr_bt 이동 시간 상한(nav_timeout_s 300, 손님 대기 시간도 셈)을 넘기게 고른 값이다: 막힌 채 작업이 "실패"로 바뀐 뒤에도
+# 손님이 떠나면 스스로 다시 가는지 본다. 관제: 20 s 판단(기다림) · 60 s 직원 호출 1번 · 넘기기 0. 붙잡혀 다시 안 가면 실패.
+note: '목표 문장 확인: 짐 실은 로봇 앞 손님 320 s 뒤 비킴 — 사람 손 없이 다시 가나'
+source: {run: design_1203_goal_sentence, robot: amr_01, t_sim: 0.0}
+expect: pass
+time_limit_s: 420
+localization: amcl
+robots:
+  - pose: [-8.0, 0.2, -1.5708]
+    task: {pickup: t06, dropoff: t09}
+    note: t06에서 싣고 동쪽 t09로 (약 9 m)
+guests:
+  - pose: [-2.7, 0.2]
+    mode: fixed
+    leave: {after_s: 320, trigger_within_m: 3.0, to: [[-1.2, 0.2], [-1.2, -2.8]], speed: 0.6}
+judge:
+  # 싣기 + 접근 약 25 s + 대기 320 s + 비키기 약 5 s + 남은 4 m
+  arrive_s: 380
+  staff_calls: 1
+  max_fleet_requeues: 0

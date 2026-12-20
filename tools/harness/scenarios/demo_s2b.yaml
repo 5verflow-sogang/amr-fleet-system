@@ -16,7 +16,7 @@ name: demo_s2b
 extends: demo_restaurant
 # docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
 packages: amr_bringup
-timeout_s: 6600
+timeout_s: 7200
 params:
   guests: dynamic_obstacles_restaurant_routine.yaml
   task_generator: "false"

@@ -26,6 +26,10 @@ params:
   body: serving
   guests: dynamic_obstacles_restaurant_routine.yaml
   guests_on: "true"
+  # 안 비키는 손님 섞기 (12/3 v3 목표 문장: 직원 호출 수를 잰다). 비우면 손님 파일 그대로(모두 3 s 기다리다 비킴).
+  # 예: params="guest_yield=routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
+  #   announce = 로봇 알림을 3 m 안에서 들어야 비킴, never:150 = 로봇 앞에서 150 s 버팀 (60 s 직원 호출 뒤 직원이 와 안내한 셈)
+  guest_yield: ""
   # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
   localization: amcl
   tracking: "true"
@@ -50,6 +54,9 @@ params:
   # (sys.mem_mb_rss.growth)을 흐린다. 0.1 s 간격만 받고(로봇당 약 14만 개) 보간 짝짓기 간격을 그보다 넓힌다
   loc_gt_interval_s: "0.1"
   loc_max_gap_s: "0.15"
+  # 식당 전역 costmap 다른 로봇 (system.launch fleet_peer_mode, 12/5): wall = 모두 곧바로 벽(기본, 그 앞과 같음) /
+  # state = 머무는 상태만 벽(U턴 고침 후보). 같은 SHA로 켬/끔을 잴 때: params="fleet_peer_mode=state"
+  fleet_peer_mode: wall
 processes:
   - name: stack
     cmd: >-
@@ -60,11 +67,11 @@ processes:
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
-      guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true $(test -n "{guest_yield}" && echo guest_yield:="{guest_yield}")
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
       stations_file:=stations_restaurant.yaml bt_params_file:=amr_bt_battery_soak.yaml
       charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
-      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m} fleet_peer_mode:={fleet_peer_mode}
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:
@@ -118,9 +125,12 @@ processes:
     stop_first: true
     wait_files: ["{run_dir}/amr_05/eval_amcl/localization_summary.json"]
   - name: rosbag
-    # Fleet 토픽만 (4시간이라 로봇 센서·경로는 뺀다). /clock은 ^…$로 묶는다: 그냥 /clock이면 Gazebo 원본 시계
-    # /clock_raw(1 kHz, 4시간 1,440만 건)까지 녹화된다 (12/4)
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/.*|/amr_[0-9][0-9]/fleet/.*|^/clock$'
+    # Fleet 토픽 + 로봇마다 주행 원인을 가를 토픽(scan·local costmap·전역 경로·최종 cmd_vel·안전 상태).
+    # 막힌 로봇을 재현 없이 bag으로 진단하려고 넣는다. 로봇 1대 실측 약 80 KB/s(scan 56, 경로 18, costmap 5) - 5대·4시간 약 6 GB.
+    # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
+    cmd: >-
+      ros2 bag record -o {run_dir}/rosbag
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason))$'
     settle_s: 3
   - name: task_generator
     cmd: >-

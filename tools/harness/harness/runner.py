@@ -328,6 +328,9 @@ def host_info() -> dict:
 
 
 def git_sha() -> str:
+    # docker_run.sh가 호스트에서 읽어 넘긴 값이 먼저 (git worktree는 컨테이너 안에서 git이 못 읽는다)
+    if os.environ.get('HARNESS_GIT_SHA'):
+        return os.environ['HARNESS_GIT_SHA']
     try:
         sha = subprocess.run(['git', '-C', str(REPO_DIR), 'rev-parse', '--short', 'HEAD'],
                              capture_output=True, text=True, timeout=5).stdout.strip()
