@@ -148,11 +148,13 @@ struct TaskContext
   // 트리의 NeedsPickup이 쓴다
   bool needs_pickup() const {return is_delivery() && !loaded;}
 
-  void assign(const amr_msgs::msg::Task & t)
+  // server_loaded: 서버 장부상 이 로봇이 이 작업의 짐을 이미 실었다 (TaskAssignment.loaded, 12/5). amr_bt가 다시 뜨면
+  // held_cargo가 사라지므로, 그 뒤 같은 작업을 다시 받아도 픽업(주방)에 또 가서 음식이 두 번 나가지 않게 서버 기억을 믿는다
+  void assign(const amr_msgs::msg::Task & t, bool server_loaded = false)
   {
     task = t;
     // 실은 채 실패했던 그 작업이면 실은 상태로 시작한다 (취소도 처음부터 거절한다, carrying)
-    loaded = !held_cargo.empty() && held_cargo == t.task_id && is_delivery();
+    loaded = is_delivery() && ((!held_cargo.empty() && held_cargo == t.task_id) || server_loaded);
     held_cargo.clear();
     task_since = now ? now() : 0.0;
     failure = amr_msgs::msg::ErrorInfo();

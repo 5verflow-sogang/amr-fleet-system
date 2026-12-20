@@ -8,6 +8,9 @@
 //
 // 수신 규칙은 TaskAssignment.msg 주석과 amr_fleet_manager 가짜 로봇(robot_sim.AssignmentFilter)을 따른다.
 
+#include <signal.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -22,6 +25,7 @@
 #include "amr_bt/battery.hpp"
 #include "amr_bt/bt_nodes.hpp"
 #include "amr_bt/handoff_signal.hpp"
+#include "amr_bt/process_finder.hpp"
 #include "amr_bt/task_context.hpp"
 #include "amr_msgs/action/dock.hpp"
 #include "amr_msgs/msg/error_info.hpp"
@@ -79,6 +83,14 @@ public:
   // 굳은 로봇이 또 일을 받았다)
   int fault_streak() const {return fault_streak_;}
   bool seen_ready() const {return seen_ready_;}
+  // 서버 프로세스를 끊어 다시 띄우게 했다 (amr_bt nav_kill_on_hang_n). 잇따름을 1로 되돌려 쉬는 시간을 처음 값(새 Nav2가
+  // 뜰 시간)부터 다시 재고, 바로 다시 보내지 않게 응답 없음 시각을 지금으로 둔다
+  void note_restarted()
+  {
+    unresponsive_at_ = node_->now().seconds();
+    fault_streak_ = 1;
+    no_response_count_ = 0;
+  }
   // 서버가 그래프에 보이면 "한 번 보였다"로 적는다. 목표를 한 번도 안 보낸 채 굳은 로봇(12/4 v2a amr_05)도 그 뒤
   // "server not available"을 응답 없음으로 치게 한다
   void note_ready_if_visible()
@@ -156,6 +168,14 @@ private:
         if (!handle) {
           status_.state = ActionStatus::kFailed;
           status_.message = name_ + " goal rejected";
+          if (progress_timeout_s_ > 0.0 && seen_progress_) {
+            // 한 번 일했던 서버가 거절 = 다시 뜬 Nav2가 활성화되지 못함(bt_navigator가 inactive면 목표를 거절한다) 등.
+            // 그대로면 받는 일마다 바로 실패만 되풀이하고 아무도 안 끊는다(12/5 새 눈 검토) → 응답 없음으로 친다.
+            // 기동 중(아직 한 번도 피드백·결과를 안 준 서버)의 거절은 Nav2가 켜지는 중이라 치지 않는다
+            unresponsive_at_ = node_->now().seconds();
+            ++fault_streak_;
+            status_.code = ErrorInfo::NAV_TIMEOUT;
+          }
           return;
         }
         handle_ = handle;
@@ -198,6 +218,7 @@ private:
 
   void mark_progress()
   {
+    seen_progress_ = true;
     last_progress_ = node_->now().seconds();
     unresponsive_at_ = -1.0;
     no_response_count_ = 0;
@@ -274,6 +295,7 @@ private:
   // 목표를 보냈고 아직 결과가 없다 / 서버가 그래프에서 처음 안 보인 시각 (음수면 보임)
   bool sent_ = false;
   bool seen_ready_ = false;     // 서버가 한 번이라도 보였나 (기동 전 "없음"과 굳어 빠진 "없음"을 가른다)
+  bool seen_progress_ = false;  // 서버가 피드백·결과를 한 번이라도 줬나 (기동 중 거절과 일하던 서버의 거절을 가른다)
   double lost_since_ = -1.0;
   uint64_t gen_ = 0;
   ActionStatus status_;
@@ -433,6 +455,9 @@ private:
     // 그렇게 끝난 뒤 이 시간(s) 동안 MODE_ERROR로 할당에서 빠진다. 지나면 다음 작업으로 서버를 다시 본다
     nav_fault_hold_s_ = declare_parameter<double>("nav_fault_hold_s", 60.0);
     nav_fault_hold_max_s_ = declare_parameter<double>("nav_fault_hold_max_s", 300.0);
+    // 응답 없음이 응답 없이 이만큼 잇따르면 자기 Nav2 컨테이너 프로세스를 SIGKILL로 끊는다 → launch respawn이 다시 띄운다
+    // (nav2.launch.py nav2_respawn). 0이면 끔
+    nav_kill_on_hang_n_ = declare_parameter<int>("nav_kill_on_hang_n", 0);
     const double stub_move_s = declare_parameter<double>("stub_move_s", 5.0);
     const double stub_dock_s = declare_parameter<double>("stub_dock_s", 1.0);
 
@@ -459,7 +484,11 @@ private:
           goal.pose.pose = pose;
           nav_client_->start(goal);
         };
-      ctx_->nav.poll = [this]() {return nav_client_->poll();};
+      ctx_->nav.poll = [this]() {
+          const auto status = nav_client_->poll();
+          kill_nav2_if_hung();
+          return status;
+        };
       ctx_->nav.cancel = [this]() {nav_client_->cancel();};
     } else {
       ctx_->nav = make_stub_port<geometry_msgs::msg::Pose>(ctx_->now, stub_move_s);
@@ -500,8 +529,54 @@ private:
       get_logger(), "이동 %s, 도킹 %s", use_nav2 ? nav_action.c_str() : "자리채움",
       use_docking ? dock_action.c_str() : "자리채움");    // 판마다 켜졌는지 로그 한 줄로 확인한다 (12/4: 켜는 값이 안 실린 채 도는 판을 막기)
     RCLCPP_INFO(
-      get_logger(), "Nav2 굳음 감시: nav_progress_timeout_s=%.1f nav_fault_hold_s=%.1f nav_fault_hold_max_s=%.1f nav_down_s=%.1f (0 = 끔)",
-      nav_progress_timeout_s, nav_fault_hold_s_, nav_fault_hold_max_s_, nav_down_s_);
+      get_logger(), "Nav2 굳음 감시: nav_progress_timeout_s=%.1f nav_fault_hold_s=%.1f nav_fault_hold_max_s=%.1f nav_down_s=%.1f "
+      "nav_kill_on_hang_n=%d (0 = 끔)",
+      nav_progress_timeout_s, nav_fault_hold_s_, nav_fault_hold_max_s_, nav_down_s_, nav_kill_on_hang_n_);
+  }
+
+  // Nav2가 응답 없이 nav_kill_on_hang_n번 잇따라 응답 없음이면(굳음 감시가 친 것: 수락 뒤 피드백 끊김, 수락 없음 2번,
+  // 한 번 보인 서버가 사라짐) 자기 네임스페이스의 nav2_container를 SIGKILL → launch respawn이 다시 띄우고 부품을 다시 싣는다.
+  // 수락 뒤만 세지 않는 이유: 프로세스가 통째로 서면(12/4 시연 판 amr_05, 힙 깨짐 의심) 목표 수락조차 안 온다.
+  // 일하던 서버의 목표 거절(다시 뜬 뒤 활성화 실패)도 센다.
+  // 죽인 뒤에는 새로 N번이 쌓여야 또 죽인다 (다시 뜬 Nav2가 또 굳으면 그때). 응답이 한 번 오면 처음부터 센다
+  void kill_nav2_if_hung()
+  {
+    const int streak = nav_client_->fault_streak();
+    if (streak == 0) {
+      faults_at_kill_ = 0;
+      return;
+    }
+    if (nav_kill_on_hang_n_ <= 0 || streak - faults_at_kill_ < nav_kill_on_hang_n_) {
+      return;
+    }
+    const auto args = nav2_container_args(get_namespace());
+    const auto pids = find_processes_with_args("/proc", args, static_cast<int>(::getpid()));
+    if (pids.empty()) {
+      // 따로 뜬 노드(nav2_composition:=false)나 다른 컴퓨터의 Nav2: 끊을 프로세스가 없다. 쉬는 시간만 늘어난다
+      faults_at_kill_ = streak;
+      RCLCPP_WARN(
+        get_logger(), "Nav2 응답 없음 %d번 잇따름 - 끊을 nav2_container(%s %s)를 못 찾음, 쉬기만 한다",
+        streak, args[0].c_str(), args[1].c_str());
+      return;
+    }
+    ++nav_kills_;
+    faults_at_kill_ = streak;
+    if (pids.size() > 1) {
+      // 같은 프로세스 공간에 같은 이름 로봇이 둘(한 컨테이너에 판 둘 등): 어느 것이 내 것인지 모르니 남의 것을 끊지 않는다
+      RCLCPP_WARN(
+        get_logger(), "Nav2 응답 없음 %d번 잇따름 - nav2_container(%s)가 %zu개라 안 끊음, 쉬기만 한다",
+        streak, args[1].c_str(), pids.size());
+      return;
+    }
+    const int rc = ::kill(pids.front(), SIGKILL);
+    RCLCPP_ERROR(
+      get_logger(), "Nav2 응답 없음 %d번 잇따름 → nav2_container pid %d SIGKILL %s (이 로봇 %d번째, launch respawn이 다시 띄운다)",
+      streak, pids.front(), rc == 0 ? "보냄" : "실패", nav_kills_);
+    if (rc == 0) {
+      // 끊지 못했으면(권한 등) 쉬는 시간은 그대로 두 배씩 늘린다
+      nav_client_->note_restarted();
+      faults_at_kill_ = nav_client_->fault_streak();
+    }
   }
 
   // 작업을 받아도 움직일 수 없는 상태: 이유(오류 코드, 설명). 없으면 nullopt.
@@ -649,14 +724,14 @@ private:
       reply.error_message = "busy with " + ctx_->task->task_id;
       return reply;
     }
-    ctx_->assign(msg.task);
+    ctx_->assign(msg.task, msg.loaded);
     start_time_ = now();
     distance_ = 0.0;
     last_xy_.reset();
     publish_status(TaskStatus::STATE_PENDING, "", ErrorInfo(), false);
     RCLCPP_INFO(
-      get_logger(), "작업 수락: %s (assignment_id=%u)", msg.task.task_id.c_str(),
-      msg.assignment_id);
+      get_logger(), "작업 수락: %s (assignment_id=%u)%s", msg.task.task_id.c_str(),
+      msg.assignment_id, ctx_->carrying() ? (msg.loaded ? " - 서버: 이미 실음, 픽업 건너뜀" : " - 실은 짐 그대로, 픽업 건너뜀") : "");
     return reply;
   }
 
@@ -839,6 +914,9 @@ private:
   std::optional<rclcpp::Time> error_since_;    // MODE_ERROR로 들어간 시각
   double nav_fault_hold_s_ = 60.0;             // Nav2 응답 없음 뒤 MODE_ERROR로 쉬는 시간 (첫 번째)
   double nav_fault_hold_max_s_ = 300.0;        // 잇따른 응답 없음마다 두 배로 늘리는 상한
+  int nav_kill_on_hang_n_ = 0;                 // 응답 없음이 이만큼 잇따르면 nav2_container를 끊는다 (0 = 끔)
+  int faults_at_kill_ = 0;                     // 마지막으로 끊었을 때의 잇따름 수 (그 뒤 새로 N번 쌓여야 또 끊는다)
+  int nav_kills_ = 0;                          // 끊은 횟수 (로그용)
 
   // 응답 없음이 잇따르면 쉬는 시간을 두 배씩 늘린다 (60 → 120 → 240 → … 상한). 굳은 채인 로봇이 60 s마다 풀려 일을 받고
   // 그 일을 늦게 하던 것(12/4 v2a amr_01: 일반 작업 1건·비키기 지시 1건). 응답이 한 번 오면 처음으로 돌아간다
