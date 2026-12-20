@@ -170,6 +170,13 @@ def restaurant():
     return grid, stations, pz.permit_zones(grid, stations, widths)
 
 
+def test_committed_restaurant_zones_match_the_map(restaurant):
+    """지도나 정차 자리를 바꾸면 zones_restaurant.yaml을 다시 만든다 (모듈 설명의 명령)."""
+    _, _, zones = restaurant
+    header = pz.header(RESTAURANT_MAP.name, pz.loc_map_for(RESTAURANT_MAP).name, 'stations_restaurant.yaml')
+    assert (FLEET_CONFIG / 'zones_restaurant.yaml').read_text(encoding='utf-8') == pz.to_yaml(zones, header)
+
+
 def _covers(zones, p):
     return [i for i, z in enumerate(zones) if pz._inside(z.rect, p)]
 
