@@ -1,7 +1,8 @@
 """amr_bt_node를 가짜 Nav2(navigate_to_pose)·도킹(docking/dock) 액션 서버와 함께 띄워 한 사이클을 확인한다 (launch_testing).
 
 작업 수신 → 이동 → 도킹 → 싣기 → 이동 → 도킹 → 내리기 → COMPLETED, 도킹 3회 실패 → FAILED(900번대),
-zone_client/state가 waiting이면 Nav2 목표 취소 → 진행 상태로 돌아오면 다시 보냄. 서버는 이 테스트 노드가 흉내 낸다.
+zone_client/state가 waiting이면 Nav2 목표 취소 → 진행 상태로 돌아오면 다시 보냄, Nav2가 목표를 받고 굳으면(피드백 끊김)
+nav_progress_timeout_s 뒤 실패 → nav_fault_hold_s 동안 MODE_ERROR. 서버는 이 테스트 노드가 흉내 낸다.
 """
 
 import itertools
@@ -44,6 +45,8 @@ def generate_test_description():
             'use_sim_time': False, 'use_nav2': True, 'use_docking': True,
             'dwell_s': 0.3, 'server_wait_s': 5.0, 'resume_hold_s': 0.3,
             'kidnap_state_stale_s': 3.0,
+            # 가짜 Nav2는 0.1 s마다 피드백을 낸다 (진짜 bt_navigator는 BT 한 바퀴마다)
+            'nav_progress_timeout_s': 1.5, 'nav_fault_hold_s': 6.0, 'nav_fault_hold_max_s': 12.0,
         }])
     return launch.LaunchDescription([bt, launch_testing.actions.ReadyToTest()])
 
@@ -51,16 +54,18 @@ def generate_test_description():
 class FakeServers:
     """가짜 Nav2·도킹 액션 서버. 받은 목표와 취소를 기록한다."""
 
-    def __init__(self, node):
+    def __init__(self, node, nav_node):
         self.node = node
         self.lock = threading.Lock()
         self.nav_goals = []       # (x, y)
         self.nav_canceled = 0
         self.dock_goals = []      # station_id
         self.nav_duration = 0.5
+        self.nav_hang = False     # True면 목표를 받고 피드백·결과 없이 멈춘다 (12/4 시연 판 amr_05 nav2_container 굳음)
         group = ReentrantCallbackGroup()
+        # Nav2 서버는 따로 노드에 둔다: test_9가 executor에서 노드째 빼고 지운다(spin 중 엔티티만 지우면 경합)
         ActionServer(
-            node, NavigateToPose, f'/{ROBOT}/navigate_to_pose', self.execute_nav,
+            nav_node, NavigateToPose, f'/{ROBOT}/navigate_to_pose', self.execute_nav,
             goal_callback=lambda _: GoalResponse.ACCEPT,
             cancel_callback=lambda _: CancelResponse.ACCEPT, callback_group=group)
         ActionServer(
@@ -74,12 +79,16 @@ class FakeServers:
             self.nav_goals.append((round(p.x, 3), round(p.y, 3)))
             duration = self.nav_duration
         end = time.monotonic() + duration
-        while time.monotonic() < end:
+        next_feedback = 0.0
+        while time.monotonic() < end or self.nav_hang:
             if goal_handle.is_cancel_requested:
                 with self.lock:
                     self.nav_canceled += 1
                 goal_handle.canceled()
                 return NavigateToPose.Result()
+            if not self.nav_hang and time.monotonic() >= next_feedback:
+                goal_handle.publish_feedback(NavigateToPose.Feedback())
+                next_feedback = time.monotonic() + 0.1
             time.sleep(0.02)
         goal_handle.succeed()
         return NavigateToPose.Result()
@@ -109,7 +118,8 @@ class TestBtActions(unittest.TestCase):
     def setUpClass(cls):
         rclpy.init()
         cls.node = rclpy.create_node('test_bt_actions')
-        cls.servers = FakeServers(cls.node)
+        cls.nav_node = rclpy.create_node('fake_nav2')
+        cls.servers = FakeServers(cls.node, cls.nav_node)
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
         cls.statuses = []
         cls.node.create_subscription(TaskStatus, '/fleet/task_status', cls.statuses.append, qos)
@@ -122,12 +132,15 @@ class TestBtActions(unittest.TestCase):
         cls.kidnap_pub = cls.node.create_publisher(String, f'/{ROBOT}/kidnap_recovery/state', 10)
         cls.executor = MultiThreadedExecutor(num_threads=4)
         cls.executor.add_node(cls.node)
+        cls.executor.add_node(cls.nav_node)
         cls.spin = threading.Thread(target=cls.executor.spin, daemon=True)
         cls.spin.start()
 
     @classmethod
     def tearDownClass(cls):
         cls.executor.shutdown()
+        if cls.nav_node is not None:
+            cls.nav_node.destroy_node()
         cls.node.destroy_node()
         rclpy.shutdown()
 
@@ -282,6 +295,85 @@ class TestBtActions(unittest.TestCase):
         self.assertEqual(last.state, TaskStatus.STATE_FAILED)
         self.assertEqual(last.error.code, ErrorInfo.LOCALIZATION_LOST)
         self.kidnap_pub.publish(String(data='tracking'))
+
+    # Nav2가 목표를 받은 뒤 굳으면(피드백·결과 없음) nav_progress_timeout_s(1.5 s) 뒤 실패. 재시도는 기다리지 않고 바로
+    # 실패라 작업은 약 1.5 s에 FAILED(NAV_TIMEOUT). 그 뒤 nav_fault_hold_s(6 s) 동안 MODE_ERROR·할당 거부, 지나면 IDLE
+    def test_8_nav_hang_fails_fast_then_error_hold(self):
+        # test_7 끝의 kidnap 'tracking'과 이 할당은 다른 토픽이라 순서가 보장되지 않는다. 할당이 먼저 닿으면
+        # 위치 잃음으로 조용히 거부된다(상태 주기 0.5 s 안에 풀려 MODE_ERROR도 안 보임). 새 상태를 두 번 받은 뒤 보낸다
+        n = len(self.states)
+        self.assertTrue(self.wait_until(
+            lambda: len(self.states) >= n + 2 and self.states[-1].mode == RobotState.MODE_IDLE, 5.0))
+        with self.servers.lock:
+            self.servers.nav_duration = 0.3
+            self.servers.nav_hang = True
+            before = len(self.servers.nav_goals)
+        self.assign('t8', Task.TYPE_RETURN, '', 'wait_1', dropoff_xy=(1.0, 0.0))
+        self.assertTrue(self.wait_until(lambda: len(self.servers.nav_goals) == before + 1, 10.0))
+        sent = time.monotonic()
+        last = self.final('t8', 10.0)
+        self.assertLess(time.monotonic() - sent, 4.0)
+        self.assertEqual(last.state, TaskStatus.STATE_FAILED)
+        self.assertEqual(last.error.code, ErrorInfo.NAV_TIMEOUT)
+        self.assertIn('not responding', last.error.message)
+        with self.servers.lock:
+            self.assertEqual(len(self.servers.nav_goals), before + 1)   # 재시도는 다시 보내지 않았다
+        self.assertTrue(self.wait_until(
+            lambda: self.states[-1].mode == RobotState.MODE_ERROR, 2.0))
+        self.assign('t9', Task.TYPE_RETURN, '', 'wait_1', dropoff_xy=(1.0, 0.0))
+        ack_id = self.last_assignment_id
+        self.assertTrue(self.wait_until(lambda: any(a.assignment_id == ack_id for a in self.acks), 5.0))
+        ack = [a for a in self.acks if a.assignment_id == ack_id][0]
+        self.assertEqual(ack.result, TaskAssignmentAck.RESULT_REJECTED)
+        self.assertEqual(ack.error.code, ErrorInfo.NAV_TIMEOUT)
+        # 서버가 살아나면 hold 뒤 IDLE로 돌아와 다시 받는다
+        with self.servers.lock:
+            self.servers.nav_hang = False
+        self.assertTrue(self.wait_until(
+            lambda: self.states[-1].mode == RobotState.MODE_IDLE, 9.0))
+        self.assign('t10', Task.TYPE_RETURN, '', 'wait_1', dropoff_xy=(1.0, 0.0))
+        self.assertEqual(self.final('t10', 15.0).state, TaskStatus.STATE_COMPLETED)
+
+    # 굳은 채로 풀린 뒤 또 응답 없음이면 쉬는 시간이 두 배(6 → 12 s, 상한 12 s)가 된다 (12/4 v2a amr_01: 60 s마다 풀려
+    # 굳은 로봇이 또 일을 받았다). 응답이 한 번 오면 처음(6 s)으로 돌아간다
+    def test_8b_nav_hang_again_doubles_hold(self):
+        self.assertTrue(self.wait_until(
+            lambda: bool(self.states) and self.states[-1].mode == RobotState.MODE_IDLE, 10.0))
+        with self.servers.lock:
+            self.servers.nav_duration = 0.3
+            self.servers.nav_hang = True
+        self.assign('t8b1', Task.TYPE_RETURN, '', 'wait_1', dropoff_xy=(1.0, 0.0))
+        self.assertEqual(self.final('t8b1', 10.0).error.code, ErrorInfo.NAV_TIMEOUT)
+        self.assertTrue(self.wait_until(lambda: self.states[-1].mode == RobotState.MODE_ERROR, 2.0))
+        self.assertTrue(self.wait_until(lambda: self.states[-1].mode == RobotState.MODE_IDLE, 9.0))   # 첫 번째 6 s
+        self.assign('t8b2', Task.TYPE_RETURN, '', 'wait_1', dropoff_xy=(1.0, 0.0))
+        self.assertEqual(self.final('t8b2', 10.0).error.code, ErrorInfo.NAV_TIMEOUT)
+        self.assertTrue(self.wait_until(lambda: self.states[-1].mode == RobotState.MODE_ERROR, 2.0))
+        err = time.monotonic()
+        self.assertFalse(self.wait_until(lambda: self.states[-1].mode == RobotState.MODE_IDLE, 8.0))  # 6 s로 안 풀림
+        self.assertTrue(self.wait_until(lambda: self.states[-1].mode == RobotState.MODE_IDLE, 7.0))
+        self.assertGreater(time.monotonic() - err, 10.0)
+        with self.servers.lock:
+            self.servers.nav_hang = False
+        self.assign('t8b3', Task.TYPE_RETURN, '', 'wait_1', dropoff_xy=(1.0, 0.0))
+        self.assertEqual(self.final('t8b3', 15.0).state, TaskStatus.STATE_COMPLETED)
+
+    # 한 번 보였던 Nav2 서버가 그래프에서 사라진 뒤 받은 일(12/4 sigstop_r1 amr_05: 쉬다 굳어 빠진 뒤 일을 받아
+    # "server not available"로만 끝나 MODE_ERROR가 안 됐다) → server_wait_s(5 s) 뒤 NAV_TIMEOUT 실패 + MODE_ERROR.
+    # 서버를 되살리지 않으므로 마지막 시험이다
+    def test_9_nav_server_gone_marks_error(self):
+        self.assertTrue(self.wait_until(
+            lambda: bool(self.states) and self.states[-1].mode == RobotState.MODE_IDLE, 10.0))
+        nav_node = type(self).nav_node
+        self.executor.remove_node(nav_node)
+        nav_node.destroy_node()
+        type(self).nav_node = None
+        self.assign('t11', Task.TYPE_RETURN, '', 'wait_1', dropoff_xy=(1.0, 0.0))
+        last = self.final('t11', 20.0)
+        self.assertEqual(last.state, TaskStatus.STATE_FAILED)
+        self.assertEqual(last.error.code, ErrorInfo.NAV_TIMEOUT)
+        self.assertTrue(self.wait_until(
+            lambda: self.states[-1].mode == RobotState.MODE_ERROR, 3.0))
 
 
 @launch_testing.post_shutdown_test()
