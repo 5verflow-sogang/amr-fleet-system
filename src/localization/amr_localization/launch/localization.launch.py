@@ -33,6 +33,15 @@ from launch_ros.actions import Node
 BOND_TIMEOUT_S = 30.0
 
 
+def recovery_parameters(share, profile, loc_map):
+    """kidnap_recovery 노드 파라미터 파일·지도. 식당은 kidnap_recovery_restaurant.yaml을 얹는다(임계값·회전 끔 근거는 그 파일).
+    일치율은 AMCL과 같은 지도로 잰다: 위치추정 지도가 있으면 /map_loc (경로 지도는 LiDAR 단면과 모양이 다르다)"""
+    files = [os.path.join(share, 'config', 'kidnap_recovery.yaml')]
+    if profile != 'warehouse':
+        files.append(os.path.join(share, 'config', f'kidnap_recovery_{profile}.yaml'))
+    return files + [{'map_topic': '/map_loc' if loc_map else '/map'}]
+
+
 def _is_true(context, name):
     return LaunchConfiguration(name).perform(context).lower() == 'true'
 
@@ -40,7 +49,6 @@ def _is_true(context, name):
 def _localization(context):
     share = get_package_share_directory('amr_localization')
     ekf_config = os.path.join(share, 'config', 'ekf.yaml')
-    recovery_config = os.path.join(share, 'config', 'kidnap_recovery.yaml')
     amcl_config = os.path.join(share, 'config', 'amcl.yaml')
     # 몸체 프로필 덧씌움 (식당: 빔 건너뛰기). warehouse는 amcl.yaml 그대로
     profile = LaunchConfiguration('profile').perform(context)
@@ -160,7 +168,7 @@ def _localization(context):
             executable='kidnap_recovery',
             name='kidnap_recovery',
             namespace=ns,
-            parameters=[recovery_config, {
+            parameters=recovery_parameters(share, profile, loc_map) + [{
                 'use_sim_time': use_sim_time,
                 'base_frame': 'base_footprint',
                 'cmd_vel_topic': LaunchConfiguration('recovery_cmd_vel_topic').perform(context),
@@ -196,7 +204,8 @@ def generate_launch_description():
             description='EKF에 IMU를 넣을지. IMU가 없는 환경(센서 플러그인 전, sandbox)에서는 false'),
         DeclareLaunchArgument(
             'kidnap_recovery', default_value='false',
-            description='Kidnapped 감지·복구 노드. 켜면 위치를 잃었을 때 재초기화·회전한다 (localization.md 4절)'),
+            description='Kidnapped 감지·복구 노드. 켜면 위치를 잃었을 때 재초기화·회전한다 (localization.md 4절). '
+                        'profile:=restaurant면 config/kidnap_recovery_restaurant.yaml을 얹는다 (회전 없음)'),
         DeclareLaunchArgument(
             'recovery_cmd_vel_topic', default_value='cmd_vel_recovery',
             description='복구 회전 속도 토픽 (상대 이름). 안전 노드 앞에서 내비보다 우선해 합친다'),
