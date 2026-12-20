@@ -30,6 +30,7 @@ setup(
             'fleet_plot = amr_fleet_manager.fleet_plot:main',
             'task_generator = amr_fleet_manager.task_generator_node:main',
             'congestion = amr_fleet_manager.congestion_node:main',
+            'table_kiosk = amr_fleet_manager.table_kiosk_node:main',
         ],
     },
 )
