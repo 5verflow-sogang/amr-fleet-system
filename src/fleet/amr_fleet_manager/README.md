@@ -234,6 +234,8 @@ ros2 launch amr_fleet_manager task_generator.launch.py
 
 비용 [s] = 정적 지도 경로 시간(로봇 → 시작점) + 경로 시간(픽업 → 배달지) + `assignment.route.service_s` (+ 출차 중이면 `charging.exit_s`). 칸 속도는 `speed_mps × (1 − slowdown × 혼잡도)`라 `/fleet/congestion`을 반영한다. Nav2를 부르지 않고 `amr_fleet_core.assignment.route`가 scipy 최단 경로로 목표점 시간 지도를 구해 캐시한다(구역 혼잡도를 0.1 단위로 반올림한 값이 바뀌면 다시 구한다). 경로가 없는 짝은 후보에서 빼고, 계산 한도(`route.budget_s`)를 넘으면 직선 시간으로 대신한다.
 
+**점유 계단 (`assignment.route.occupied_step_zones`, 기본 빈 목록)**: 목록에 든 구역은 사람이 1명이라도 있으면(`people_count` ≥ 1) 혼잡도를 1.0으로 보고 경로 시간을 계산한다(1 / (1 − 0.45) = 1.82배). 좁은 통로는 지연이 인원에 비례하지 않고 1명부터 계단처럼 뛰기 때문이다. aisle_3(폭 1.37 m) 무작위 손님 장면 80번 통과에서 빈 통로는 평균 26.4 s였고, 손님 1·2·3명 이상에서 1.71·1.76·1.66배였다. 정원 3의 혼잡도(1명 = 0.33)로는 1.18배라 지연을 낮춰 잡는다. 정원은 keepout·속도 필터도 같이 쓰므로 바꾸지 않고, 배정 비용에서만 계단으로 본다. `congestion_metric:=walkable`과 같이 쓴다. `count`면 구역 안 테이블에 앉은 손님도 세어 늘 1.0이 될 수 있다. 목록의 이름이 혼잡도 구역에 없으면 첫 혼잡도를 받을 때 경고한다.
+
 설정은 `config/fleet_manager_route.yaml` 하나에 모았다 (지도 `assignment.route.map_file` = `package://amr_mapping/maps/restaurant_gt.yaml`, 정차 자리 점검용 식당 스테이션). 충전·에너지 설정은 바꾸지 않아 수시 충전(`fleet_manager_foodcourt.yaml`)과 따로 켜고 끈다. `cost_fn`은 launch 인자(기본 euclidean)라 프로필에 적지 않는다.
 
 ```bash

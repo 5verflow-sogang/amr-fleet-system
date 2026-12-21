@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, assign_nearest
-from amr_fleet_core.assignment.route import RoutePlanner, make_route_time_cost
+from amr_fleet_core.assignment.route import RoutePlanner, make_route_time_cost, occupied_step
 from amr_fleet_core.walkable import OccupancyMap
 
 REPO = Path(__file__).resolve().parents[4]
@@ -141,3 +141,27 @@ def test_restaurant_stops_attach_to_main_component():
     assert len(stops) >= 38 and p.check_stops(stops) == []
     assert max(p.attach(xy)[1] for xy in stops.values()) < 0.2
     assert p.main_nodes > 0.9 * p.nodes
+
+
+def test_occupied_step_makes_one_person_count_as_full_only_in_listed_zones():
+    zones = [('aisle_3', (3.0, 9.0, 0.0, 4.0), 1, 0.33),     # 통로에 1명: 계단 구역이라 1.0
+             ('aisle_1', (10.0, 12.0, 0.0, 4.0), 0, 0.17),   # 사람은 나갔고 평활 꼬리만 남음: 그대로
+             ('cafe', (13.0, 19.0, 0.0, 4.0), 2, 0.5)]       # 목록에 없는 구역: 혼잡도 그대로
+    assert occupied_step(zones, {'aisle_3', 'aisle_1'}) == [
+        ((3.0, 9.0, 0.0, 4.0), 1.0), ((10.0, 12.0, 0.0, 4.0), 0.17), ((13.0, 19.0, 0.0, 4.0), 0.5)]
+    # 목록이 비면 지금과 똑같다
+    assert occupied_step(zones, ()) == [((3.0, 9.0, 0.0, 4.0), 0.33), ((10.0, 12.0, 0.0, 4.0), 0.17),
+                                        ((13.0, 19.0, 0.0, 4.0), 0.5)]
+
+
+def test_one_person_in_step_zone_costs_like_measured_delay():
+    """6 m 구역을 지나는 시간: 정원 3 혼잡도(1명 0.33)는 1.18배, 계단(1.0)은 1.82배 (실측 1.71배)."""
+    p = planner(corridor())
+    zone = ('aisle', (3.0, 9.0, 0.0, 4.0), 1, 1 / 3)
+    free = p.travel_s((3.0, 2.0), (9.0, 2.0))
+    p.set_congestion(occupied_step([zone], ()))
+    linear = p.travel_s((3.0, 2.0), (9.0, 2.0))
+    p.set_congestion(occupied_step([zone], {'aisle'}))
+    step = p.travel_s((3.0, 2.0), (9.0, 2.0))
+    assert linear / free == pytest.approx(1 / (1 - 0.45 * 0.3), rel=0.05)    # quantum 0.1로 0.33 → 0.3
+    assert step / free == pytest.approx(1 / (1 - 0.45), rel=0.05)

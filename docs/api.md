@@ -387,6 +387,8 @@ CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 6
 (+ 출차 중이면 `charge.exit_s`). 칸 속도 = `speed_mps × (1 − slowdown × 혼잡도)`(0.45 = 속도 필터와 같은 비율). 경로가 없는 짝은
 후보에서 빼고, 계산 한도(`route.budget_s`)를 넘은 짝은 직선 시간으로 대신한다(`assignments.csv`의 `cost_fn` 열은 `route_time`).
 지도·값은 `config/fleet_manager_route.yaml` (`assignment.route.*`, 정차 자리 점검용 식당 스테이션).
+`assignment.route.occupied_step_zones`(기본 빈 목록)에 든 구역은 사람이 1명이라도 있으면 혼잡도 1.0으로 본다 (좁은 통로는 1명부터
+지연이 계단처럼 뛴다, `amr_fleet_core.assignment.route.occupied_step`). 배정 비용에만 쓰고 혼잡도 메시지·마스크는 그대로다.
 
 - 경로가 닿는 후보 로봇이 없는 대기 작업은 "경로 없음 → 배정 보류" 경고(작업마다 30 s에 한 번), 직선 시간 대체는 "경로 계산 한도 초과" 경고(30 s에 한 번, 구간 수)
 - 시작할 때: 통행 칸이 0개면 멈춘다. 스테이션이 경로 그래프의 본 덩어리(가장 큰 연결 성분)에 `snap_m`(1 m) 안으로 안 붙으면 경고한다 (식당 정답 지도: 통행 칸 5129개, 덩어리 8개, 본 덩어리 4695칸, 스테이션 40곳 모두 0.13 m 안)

@@ -20,7 +20,7 @@ import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, has_pickup
-from amr_fleet_core.assignment.route import RoutePlanner
+from amr_fleet_core.assignment.route import RoutePlanner, occupied_step
 from amr_fleet_core.charging import ChargeConfig, Station
 from amr_fleet_core.energy import EnergyModel
 from amr_fleet_core.deadlock import BACK, StandoffConfig, StandoffDetector
@@ -234,6 +234,8 @@ class FleetManager(Node):
             route_budget_s=self.declare_parameter('assignment.route.budget_s', 0.2).value,
         ))
         # 경로 시간 비용 (cost_fn route_time, 명세 C.2): 정적 지도를 읽어 경로 계획기를 넣는다
+        self._step_zones: set[str] = set()
+        self._step_zones_checked = False
         if self._dispatcher.config.cost_fn == 'route_time':
             map_file = self.declare_parameter('assignment.route.map_file', '').value
             if not map_file:
@@ -253,6 +255,13 @@ class FleetManager(Node):
                 # 통행 칸 0개면 어떤 작업도 배정되지 않으므로 시작하지 않는다
                 raise ValueError(f'경로 시간 비용 지도 {map_file}: {e}') from e
             self._dispatcher.set_route_planner(planner)
+            # 사람이 1명이라도 있으면 혼잡도 1.0으로 볼 구역 (좁은 통로, route.occupied_step). 비면 혼잡도 그대로
+            self._step_zones = {z for z in self.declare_parameter('assignment.route.occupied_step_zones', ['']).value
+                                if z}
+            if self._step_zones:
+                self.get_logger().info(
+                    f'경로 시간 비용: 구역 {sorted(self._step_zones)}은 1명부터 혼잡도 1.0 (점유 계단, '
+                    'congestion_metric walkable과 같이 쓴다)')
             self.get_logger().info(
                 f'경로 시간 비용: 지도 {map_file}, 통행 칸 {planner.nodes}개 ({planner.cell:g} m, 덩어리 '
                 f'{planner.components}개, 본 덩어리 {planner.main_nodes}칸), 속도 '
@@ -459,7 +468,17 @@ class FleetManager(Node):
             self._assign()
 
     def _on_congestion(self, msg: ZoneCongestionArray):
-        self._dispatcher.set_congestion([(tuple(z.area), z.value) for z in msg.zones], self._now_sec())
+        if not self._step_zones:
+            self._dispatcher.set_congestion([(tuple(z.area), z.value) for z in msg.zones], self._now_sec())
+            return
+        if not self._step_zones_checked:
+            self._step_zones_checked = True
+            missing = self._step_zones - {z.zone_id for z in msg.zones}
+            if missing:
+                self.get_logger().warn(f'assignment.route.occupied_step_zones 중 혼잡도 구역에 없는 이름: {sorted(missing)}')
+        self._dispatcher.set_congestion(
+            occupied_step([(z.zone_id, z.area, z.people_count, z.value) for z in msg.zones], self._step_zones),
+            self._now_sec())
 
     def _on_robot_mode(self, msg: RobotFleetMode):
         decentral = msg.mode == FleetHeartbeat.MODE_DECENTRALIZED
