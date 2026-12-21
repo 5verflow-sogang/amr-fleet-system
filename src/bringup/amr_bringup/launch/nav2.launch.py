@@ -280,6 +280,7 @@ def generate_launch_description():
             description='Nav2 서버 5개를 컨테이너 프로세스 하나로 (DDS 참가자를 줄인다, 식당 시연 녹화)'),
         DeclareLaunchArgument(
             'nav2_respawn', default_value='true',
-            description='Nav2(컨테이너 또는 따로 뜬 서버)가 죽으면 다시 띄운다. 컨테이너는 다시 뜰 때 부품을 다시 싣는다 (12/5)'),
+            description='Nav2(컨테이너 또는 따로 뜬 서버)가 죽으면 다시 띄운다. 컨테이너는 다시 뜰 때 부품을 다시 싣는다 (12/5). '
+                        'false로 띄우면 amr_bt의 nav_kill_on_hang_n도 0으로 둔다 (끊긴 Nav2가 다시 뜨지 않는다)'),
         OpaqueFunction(function=_nav2),
     ])
