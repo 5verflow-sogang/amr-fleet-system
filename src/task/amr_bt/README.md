@@ -185,6 +185,7 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 | `handoff_leave_s` | `2.0` | 신호를 받은 뒤 떠나기까지 [s] |
 | `nav_timeout_s` | `300.0` | 멈춘 시간을 뺀 이동 시간 상한 [s] |
 | `nav_retries` | `2` | Nav2 실패 때 다시 보내는 횟수 |
+| `nav_kill_on_hang_n` | `0` (`amr_bt.yaml` 2) | Nav2 응답 없음이 이만큼 잇따르면 자기 `nav2_container`를 SIGKILL (0 = 끔). 다시 띄우는 것은 `nav2.launch.py`의 `nav2_respawn`(기본 true)이라, respawn을 끄면 이 값도 0으로 둔다 |
 | `pause_timeout_s` | `60.0` | 구역(`waiting`·`blocked`·`backing`)으로 한 번 멈춘 채 기다리는 상한 [s] |
 | `resume_hold_s` | `0.3` | 진행 상태가 이만큼 이어져야 다시 보낸다 [s] |
 | `task_timeout_s` | `1800.0` | 작업 하나의 전체 시간 상한 [s] (0이면 끔). 넘으면 그 자리에서 FAILED(`TASK_TIMEOUT` 501) |
