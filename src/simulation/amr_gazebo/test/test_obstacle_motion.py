@@ -998,6 +998,40 @@ def test_routine_resumes_after_robot_passes():
     assert m.dwelling and m.step_name == 'go' and math.dist(xy, (6.0, 0.0)) < 0.2
 
 
+def test_routine_resumes_when_robot_shuttles_far_down_the_long_leg():
+    # 12/11 정원 실험 rndw01·02: 걷는 손님이 통로 북쪽 끝에서 로봇에게 물러난 뒤, 다시 갈 길(통로 8 m)을 로봇이 계속
+    # 왕복해 늘 1.2 m 안이라 실행 끝까지(300 s 넘게) 서 있었다. 다시 갈 길은 앞 RESUME_AHEAD_M만 본다
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_PATIENCE_S
+    m, xy, t = _walking_routine([[2.0, 0.0], [4.0, 0.0], [4.0, -10.0]])
+    robot = {'amr_01': (4.0, xy[1] - 0.88, math.pi / 2, 0.0)}    # 긴 구간 들머리, 손님 앞 0.88 m에 선 로봇
+    xy, t, _ = _walk_to(m, xy, t, robot, KEEP_AWAY_PATIENCE_S + 10.0)
+    assert m.turn_backs == 1
+    spot, t0 = xy, t
+
+    def shuttle(tt):                                              # 길 옆 0.3 m로 y -4 ~ -9를 0.4 m/s로 왕복한다
+        k = (0.4 * (tt - t0)) % 10.0
+        y = -4.0 - (k if k < 5.0 else 10.0 - k)
+        return {'amr_01': (4.3, y, -math.pi / 2 if k < 5.0 else math.pi / 2, 0.4)}
+    xy, t, _ = _walk_to(m, xy, t, shuttle, 20.0)
+    assert math.dist(xy, spot) > 1.0                              # 물러난 자리에 서 있지 않고 다시 걷는다
+
+
+def test_routine_still_waits_for_robot_parked_just_ahead_on_the_way_back():
+    # 로봇이 다시 갈 길 바로 앞(3 m 안)에 서 있으면 지금처럼 물러난 자리에서 기다린다
+    from amr_gazebo.obstacle_motion import KEEP_AWAY_PATIENCE_S
+    m, xy, t = _walking_routine([[2.0, 0.0], [4.0, 0.0], [4.0, -10.0]])
+    robot = {'amr_01': (4.0, xy[1] - 0.88, math.pi / 2, 0.0)}
+    xy, t, _ = _walk_to(m, xy, t, robot, KEEP_AWAY_PATIENCE_S + 10.0)
+    xy2, t, _ = _walk_to(m, xy, t, robot, 20.0)
+    assert math.dist(xy, xy2) < 0.05 and m.turn_backs == 1
+
+
+def test_path_head_cuts_polyline_at_length():
+    from amr_gazebo.obstacle_motion import _path_head
+    assert _path_head([(0.0, 0.0), (2.0, 0.0), (2.0, -10.0)], 3.0) == [(0.0, 0.0), (2.0, 0.0), (2.0, -1.0)]
+    assert _path_head([(0.0, 0.0), (1.0, 0.0)], 3.0) == [(0.0, 0.0), (1.0, 0.0)]
+
+
 def test_routine_retreat_stops_short_on_long_leg():
     # 경유점 사이가 길어도(식당 경로는 8 m 구간이 있다) 끝까지 되돌아가지 않고 로봇에서 1.7 m 밖에서 선다
     from amr_gazebo.obstacle_motion import KEEP_AWAY_CLEAR_M, KEEP_AWAY_PATIENCE_S
