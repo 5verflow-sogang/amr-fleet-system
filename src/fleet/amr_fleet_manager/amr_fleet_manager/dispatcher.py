@@ -841,7 +841,7 @@ class Dispatcher:
                 self._close_session(task_id, state, error_code, now)
         return True
 
-    def _fail_to_manager(self, task: TaskEntry, robot_id: str, now: float = 0.0) -> None:
+    def _fail_to_manager(self, task: TaskEntry, robot_id: str, now: float) -> None:
         """예외 관리가 켜진 FAILED (취소 아님): 같은 로봇에게 같은 목표를 그대로 다시 내지 않는다.
 
         - 서버가 낸 충전·복귀: 다시 내지 않고 실패로 남긴다 (복귀 실패는 아래 갇힘 격리로 이어진다)
