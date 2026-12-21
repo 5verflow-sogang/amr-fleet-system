@@ -19,7 +19,7 @@ extends: demo_restaurant
 # docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
 packages: amr_bringup
 # 시뮬레이션 180 s: 11/8 2막 녹화가 RTF 약 0.05(240 s에 5334 s)였다 → 180 s면 약 3600 s + 기동
-timeout_s: 5400
+timeout_s: 7200
 params:
   robots: robots_restaurant_s12.yaml
   guests: dynamic_obstacles_restaurant_routine_peak.yaml   # 일과 손님 20명 (기본 10 + 몰림 10), 모두 혼잡도에 센다

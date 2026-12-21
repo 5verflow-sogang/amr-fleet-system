@@ -2,7 +2,7 @@
 # 식당 월드 + 서빙 로봇 5대 + Nav2·추적·안전 + 손님·직원 + 혼잡도 노드 + 고정 카메라(+ 로봇 시점 카메라) + 작업.
 # 결과:
 #   video/<카메라>.mp4 + video.json  카메라마다 영상(시뮬레이션 시각 15 fps)과 첫 프레임 시각. /demo/t0에 맞춰 자른다
-#   rosbag/                          측정 토픽(task_status·robot_states·task_table·congestion·/demo/t0), 로봇별 Nav2 계획 경로
+#   rosbag/                          측정 토픽(task_status·robot_states·task_table·congestion·/demo/t0), 로봇별 Nav2 계획 경로, 주고받기·사건·배정·멈춤 이유(12/5 가까운 카메라 재생용)
 #                                    (/amr_NN/plan, 편집 영상의 관제 경로 표시), 로봇 시점 인식 결과(perception/objects)만
 #   gt_poses.jsonl                   손님·로봇 실제 위치(Gazebo GT) 10 Hz. 영상 편집 키트가 녹화를 Gazebo에 다시 놓을 때 쓴다
 #                                    (tools/harness/record_gt_poses.py)
@@ -19,7 +19,9 @@ use_sim_time: true
 seed_base: 1
 # 장면 녹화 360 s를 RTF 0.06까지 견딘다 (6000 s + 기동 약 10분). 3600이면 카메라 3대(RTF 0.075) 360 s가 끝나기 전에
 # 끊겨 mp4 변환 없이 카메라 원본(38 GB)이 올라갔다 (11/7 demo_s11). GitHub job 한도 6시간 안
-timeout_s: 7200
+# 12/5: 시연 본판(CCTV 5대 + 탑뷰 + actor 손님 + MPPI)은 RTF 0.045~0.06 추정이라 300 s에 7200이 빠듯해 8400
+#   (RTF 0.036까지). 빌드 30분 + 기동 10분 + 8400 s + 변환·올리기 20분 = 약 200분으로 job 한도 240분 안
+timeout_s: 8400
 params:
   num_robots: 5
   # 로봇 스폰 간격(실제 시간 s). 추적·안전·혼잡도·직원까지 띄워 5 s 간격이면 Nav2 lifecycle_manager의
@@ -43,6 +45,26 @@ params:
   # 혼잡도에 세지 않는 사람 (같은 형식). 기본은 띄우지 않는다 (11/8 매장 안 직원 빼기, 홀 손님만).
   # 매장 직원: dynamic_obstacles_restaurant_staff.yaml
   staff: none
+  # 손님 몸 방향을 사람처럼 (amr_gazebo.guest_facing, 궤적은 그대로). "false" = 예전. 12/5 연우 결정(사람 변경 반영)으로 켬,
+  # 4시간 운용 판(restaurant_soak_ab)과 같게
+  guest_natural_facing: "true"
+  # 손님 겉모습: mesh(예전) / actor(걷기·서기·앉기 하는 사람 8가지, 움직임은 같다). 12/5 actor (운용 판과 같게)
+  guest_look: actor
+  # 멈춘 로봇 앞 손님 돌아가기 (amr_gazebo obstacle_motion robot_detour). "false" = 예전(로봇이 떠날 때까지 기다림).
+  # 12/5 켬/끔 비교 판 전이라 끔 — 켤 때 --set guest_robot_detour=true
+  guest_robot_detour: "false"
+  # 손님끼리 사람처럼 걷기: auto = realism handoff 판에서만 켬. 켬/끔 비교 판은 --set guest_natural_walk=false
+  guest_natural_walk: auto
+  # 앉은 손님 겉모습 (guest_look actor): 의자 자리에 그리기(라이다 정강이 점 최대 약 11 cm 옮김)·앉은 동작 섞기. 기본 끔, demo_s3_story만 켬
+  guest_seat_snap: "false"
+  guest_lively: "false"
+  # 판 월드 스위치 층 (amr_gazebo world.launch.py realism): off / handoff,staff,kiosk. 기본 끔
+  realism: "off"
+  # 로봇 겉모습 (amr_description look): classic(지금) / realistic(실제 서빙 로봇처럼 흰 둥근 몸·앞 탑 화면·얼굴 머리, 시각만 바뀜).
+  # 로봇 위 상태 표시 (amr_gazebo robot_status, 머리 위·앞 화면 글·몸 LED 색·바닥 빛·쟁반 불, 관제 토픽만 읽음).
+  # 둘 다 기본 끔: 시연 이야기 시나리오(demo_s3_story)가 켠다. 12/5 Gazebo만 RTF 끔 0.112 / 켬 0.106 (×3, 0.95배)
+  look: classic
+  robot_status: "false"
   cost_fn: euclidean                             # 1-1 켬: congestion
   # 혼잡도 사람 입력 (system.launch congestion_source): ground_truth(기본, 지금 시연) / cctv(천장 CCTV 인식).
   # cctv면 스택이 천장 CCTV 다섯 대를 녹화 카메라와 다른 모델(cctv_cameras)로 띄운다 (카메라마다 RTF가 더 떨어진다)
@@ -75,20 +97,42 @@ params:
   scene_script: ""
   scene_file: ""                                 # tools/harness/tasks/ 아래 장면 파일
   collect_priority: "200"
-  # Fleet 서버 설정 덮어쓰기 (system.launch fleet_params_file, #333). 비우면 fleet_manager.yaml 그대로 (aging 0.0).
-  # 장면 2 2막 켬: fleet_manager_restaurant.yaml (aging 1.667)
+  # Fleet 서버 설정 덮어쓰기 (system.launch fleet_params_file, #333). 비우면 fleet_manager.yaml 그대로 (aging 0.0, legacy 충전):
+  # 이 파일을 물려받는 혼잡도·우선순위 장면(1-1·1-2·2a·2b)의 조건을 바꾸지 않는다.
+  # 시연 설정(12/4 연우 결정) = 아래 네 값을 같이: 식당(aging 1.667) + 수시 충전(opportunity) + 대치 양보
+  #   fleet_params=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml
+  #   zone_client=true idle_return_s=10.0 standing_radius_m=0.5
+  # 시연 3·키오스크·스모크 시나리오(demo_s3·demo_s3_story·kiosk_*·demo_smoke)는 자기 파일에서 켠다
   fleet_params: ""
+  # 충전 장면(demo_s3)용. 비우면 launch에 넘기지 않는다 (= 지금까지의 시연 장면 그대로): 로봇 시작 배터리 파일(amr_bt config/),
+  # 자동 충전 켬(true), 최소 운영 대수, 필수 충전 기준 %
+  bt_params: ""
+  charging: ""
+  min_in_service: ""
+  charge_low_percent: ""
   # 좁은 통로 구역 허가: 지도에서 찾은 구역(amr_fleet_manager config/zones_restaurant.yaml)에 한 대씩 들어간다.
   # 기본 끔 - 켜면 통로 앞에서 기다려 1-1·1-2 수치가 달라진다 (포스터 수치는 끔으로 쟀다)
   permit_zones: "false"
-  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (#394)는 시연에서 끈다. 켜면 시작 작업을 마친 로봇이 북동쪽 대기 구역으로 가서
-  # 장면 배치가 달라진다 (1-1·1-2·2a·2b 수치는 이 둘 없이 쟀다). 4시간 운용(restaurant_soak)은 켠다
+  # 좌석 띠 속도 (amr_zone_client seat_speed.py): 앉은 손님 옆을 손발이 닿기 전에 설 속도로. 시연 이야기 판(demo_s3_story)만 켠다
+  seat_speed: "false"
+  # 구역 클라이언트: 서버 대치 양보(fleet_manager_restaurant_standoff.yaml)를 로봇이 실행한다. 기본 끔 (구역 허가
+  # permit_zones를 켜면 같이 켜진다). 켜고 구역 허가를 끄면 빈 구역 파일(구역 없음)을 준다 (restaurant_soak과 같은 방식, 12/4)
+  zone_client: "false"
+  # Fleet 서버 충전기·대기 위치 파일 (amr_fleet_manager config/). 비우면 Fleet 설정 파일 값 그대로. 시연 설정은 stations_restaurant.yaml
+  stations: ""
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (#394). 기본 끔: 켜면 시작 작업을 마친 로봇이 북동쪽 대기 구역으로 가서 장면 배치가
+  # 달라진다 (1-1·1-2·2a·2b·포스터 수치는 이 둘 없이 쟀다). 시연 설정은 10.0·0.5 (12/4 연우 결정, 4시간 운용과 같게): 끄면
+  # 배달을 마친 로봇이 테이블 앞에 남고 같은 테이블로 온 로봇이 밀어 넣는다 (11/30 소크 5시간 갇힘)
   idle_return_s: "0"
   standing_radius_m: "0"
   # 안 움직이는 로봇 판정(120 s 서 있으면 픽업 전 작업을 다른 로봇에게)도 시연에서 끈다: 1-2 켬은 로봇이 혼잡 구역 앞에서
   # 오래 서는 장면이 있어, 켜면 핵심 주문이 다른 로봇으로 넘어간다
   stall_s: "0"
   # 영상 편집 키트용 (meta.json params로 남는다. 비워 두면 키트가 순간 목록에서 고른다)
+  # 실시간 시연 (GPU 노트북, 12/06 연우 "정해진 시간에 몇 분만"): 모두 기본 끔. 켜는 곳은 demo_s3_live.yaml 한 곳
+  gui: "false"                                   # Gazebo 화면 창 (E-Stop 버튼 노드는 따라 켜지지 않게 false로 고정 - DDS 참가자 5개)
+  physics_step: ""                               # 물리 스텝 [s], 빈 값 = 월드 그대로 1 ms. 실시간은 0.002
+  rviz_config: ""                                # RViz 설정 파일 (빈 값 = RViz 안 띄움)
   video_hero: ""                                 # 주인공 로봇 (amr_01)
   video_task: ""                                 # 핵심 작업 id (장면 스크립트 없는 실험은 이 작업이 생긴 시각을 0초로 쓴다)
   video_metric: ""                               # 비교 지표 이름 (experiments/restaurant_demo/analyze.py)
@@ -103,28 +147,42 @@ processes:
       congestion_source:={congestion_source}
       cost_fn:={cost_fn} congestion_weight:={congestion_weight} congestion_filter:={congestion_filter} nav2_composition:=true
       $(test -n "{fleet_params}" && echo fleet_params_file:={fleet_params})
-      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true
+      $(test -n "{bt_params}" && echo bt_params_file:={bt_params}) $(test -n "{charging}" && echo charging:={charging})
+      $(test -n "{min_in_service}" && echo min_in_service:={min_in_service}) $(test -n "{charge_low_percent}" && echo charge_low_percent:={charge_low_percent})
+      enable_camera:={robot_camera} guest_keep_away_m:=1.2 guest_avoid_peers:=true guest_natural_facing:={guest_natural_facing} guest_robot_detour:={guest_robot_detour} guest_natural_walk:={guest_natural_walk} guest_seat_snap:={guest_seat_snap} guest_lively:={guest_lively} guest_look:={guest_look} realism:={realism} look:={look} robot_status:={robot_status}
       guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
-      zone_client:={permit_zones} zones_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml
-      zone_stop_margin_m:=1.0
+      zone_client:=$(test "{permit_zones}" = true -o "{zone_client}" = true && echo true || echo false) zones_file:=$(test "{permit_zones}" = true -o "{zone_client}" != true && echo $(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/zones_restaurant.yaml || echo /repo/experiments/restaurant_headon/zones_none.yaml)
+      $(test -n "{stations}" && echo stations_file:={stations})
+      zone_stop_margin_m:=1.0 seat_speed:={seat_speed}
       idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m} stall_s:={stall_s}
+      gui:={gui} estop_button:=false $(test -n "{physics_step}" && echo physics_step:={physics_step})
       assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
     ready_topic: /fleet/heartbeat
     ready_cmds:
-      - for i in $(seq -f %02g 1 {num_robots}); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done
+      # 이미 active로 확인한 로봇은 run_dir 표시 파일로 건너뛴다: 한 번 확인(5대 × 새 CLI)이 run_cli 30 s 안에 다 끝나야 해서,
+      # 부하 큰 기계(12/5 n2d kiosk_on)에선 응답 하나만 버려져도 매번 처음부터 실패해 로봇이 다 켜졌는데도 600 s 뒤 판을 버렸다 (5번 중 2번)
+      - for i in $(seq -f %02g 1 {num_robots}); do test -f {run_dir}/.ready_bt_$i && continue; timeout -k 5 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; touch {run_dir}/.ready_bt_$i; done
       # 지도 서버도 active인지 본다. lifecycle_manager_map의 configure 응답이 시간 초과되면 map_server가 활성화되지 않아
       # /map이 안 나오고, costmap이 "no map received"로 경로를 못 짜 5대 모두 0 m로 끝난다. bt_navigator는 그래도 active라
       # 위 확인만으로는 그대로 측정이 시작됐다 (11/14 demo_s11 meas_on seed 1). 여기서 걸리면 기동 실패로 다시 돈다
-      - timeout 20 ros2 lifecycle get /map_server | grep -q '^active'
+      - timeout -k 5 20 ros2 lifecycle get /map_server | grep -q '^active'
     ready_timeout_s: 600
     settle_s: 5
   - name: cameras
     enabled: "{record_video}"
     cmd: ros2 launch amr_gazebo demo_cameras.launch.py cameras:={cameras}
     ready_cmds:
-      - timeout 20 ros2 topic list | grep -q '^/demo_cam/'
+      - timeout -k 5 20 ros2 topic list | grep -q '^/demo_cam/'
     ready_timeout_s: 60
     settle_s: 5
+  - name: rviz
+    enabled: "{rviz_config}"                     # 빈 값이면 꺼짐 (runner._enabled)
+    cmd: rviz2 -d {rviz_config} --ros-args -p use_sim_time:=true
+    settle_s: 1
+  - name: demo_panel                             # RViz 로봇·손님 표시 + 오른쪽 토픽 창 (tools/demo/live_panel.py), RViz와 같이 켜짐
+    enabled: "{rviz_config}"
+    cmd: python3 /repo/tools/demo/live_panel.py
+    settle_s: 1
   - name: cpu_monitor
     cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 1.0
     settle_s: 1
@@ -134,7 +192,7 @@ processes:
     cmd: ros2 bag record -o {run_dir}/camera_bag -e '/demo_cam/.*|/amr_[0-9][0-9]/camera/color/image_raw'
     settle_s: 1
   - name: rosbag
-    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/perception/objects'
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '/fleet/task_status|/fleet/robot_states|/fleet/task_table|/fleet/handoff_done|/fleet/events|/fleet/task_assignments|/amr_[0-9][0-9]/stop_reason|/fleet/congestion|/demo/t0|/clock|/amr_[0-9][0-9]/plan|/amr_[0-9][0-9]/perception/objects'
     settle_s: 3
   # 손님·로봇 실제 위치 (영상 재생용, rosbag에는 손님 위치가 없다). 장면 0초 전부터 남기려고 scene보다 앞에 둔다
   - name: gt_poses

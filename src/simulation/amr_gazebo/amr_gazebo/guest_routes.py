@@ -29,6 +29,10 @@ AVOID_SPOT_M = 0.6
 # 돌았다 (몰림 손님 crowd_03: 6.1 m 길을 17.1 m로)
 AVOID_SPOT_COST = 3.0
 # 머무는 자리에서 비킬 수 있는 방향: 이만큼 [m] 비켜 선 길이 비어 있으면 (몸 반지름만큼 여유)
+# 로봇 정차 자리(stations_restaurant.yaml)에서 이만큼 [m] 안 칸은 큰 웃돈 — 손님 길이 로봇이 서는 자리를 가로지르지 않게
+# (12/5 총괄: 시연 3 기본 손님 길이 t04·t02·t01·t14 정차 자리 0.05~0.07 m를 지나 영상·교착). 설정 avoid_stations로 켠다
+KEEP_OFF_M = 0.6
+KEEP_OFF_COST = 30.0
 EVADE_STEP_M = 0.8
 EVADE_CLEARANCE_M = 0.25
 DIRS8 = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
@@ -96,12 +100,13 @@ class GridMap:
         return self.point(best[1])
 
     def plan(self, a: Point, b: Point, clearance: float = CLEARANCE_M,
-             avoid: Sequence[Point] = ()) -> List[Point]:
+             avoid: Sequence[Point] = (), keep_off: Sequence[Point] = (), keep_off_m: float = KEEP_OFF_M) -> List[Point]:
         """a → b 경유점 (a 빼고 b 포함). 둘 다 snap된 점이어야 한다.
         avoid: 다른 손님이 서 있는 자리. AVOID_SPOT_M 안을 되도록 지나지 않는다 (a·b 둘레 자리는 빼고 본다)."""
         if math.dist(a, b) < 1e-6:
             return [b]
         avoid = [p for p in avoid if math.dist(p, a) > AVOID_SPOT_M and math.dist(p, b) > AVOID_SPOT_M]
+        keep_off = [p for p in keep_off if math.dist(p, a) > keep_off_m and math.dist(p, b) > keep_off_m]
         start, goal = self.cell(a), self.cell(b)
         res = self.resolution
         open_: List[Tuple[float, float, Cell]] = [(0.0, 0.0, start)]
@@ -121,10 +126,12 @@ class GridMap:
                 if cl < clearance and n != goal:
                     continue
                 step = res * math.hypot(dx, dy) * (1.0 + PREFER_GAIN * max(0.0, PREFER_M - cl) / PREFER_M)
-                if avoid:
+                if avoid or keep_off:
                     q = self.point(n)
                     if any(math.dist(q, p) < AVOID_SPOT_M for p in avoid):
                         step *= AVOID_SPOT_COST
+                    if any(math.dist(q, p) < keep_off_m for p in keep_off):
+                        step *= KEEP_OFF_COST
                 ng = gc + step
                 if ng < g.get(n, math.inf):
                     g[n] = ng
@@ -137,7 +144,7 @@ class GridMap:
             cells.append(came[cells[-1]])
         pts = [a] + [self.point(c) for c in reversed(cells[:-1])]
         pts[-1] = b
-        return _shortcut(self, pts, clearance, avoid)[1:]
+        return _shortcut(self, pts, clearance, avoid, keep_off, keep_off_m)[1:]
 
     def evade_dirs(self, p: Point, step_m: float = EVADE_STEP_M,
                    clearance: float = EVADE_CLEARANCE_M) -> List[List[int]]:
@@ -151,15 +158,17 @@ class GridMap:
         return out
 
 
-def _shortcut(m: GridMap, pts: List[Point], clearance: float, avoid: Sequence[Point] = ()) -> List[Point]:
-    """앞에서부터 직선으로 갈 수 있는 가장 먼 점으로 건너뛴다. 원래 칸 경로보다 avoid 자리에 가까워지지 않게 한다."""
+def _shortcut(m: GridMap, pts: List[Point], clearance: float, avoid: Sequence[Point] = (),
+              keep_off: Sequence[Point] = (), keep_off_m: float = KEEP_OFF_M) -> List[Point]:
+    """앞에서부터 직선으로 갈 수 있는 가장 먼 점으로 건너뛴다. 원래 칸 경로보다 avoid·keep_off 자리에 가까워지지 않게 한다."""
     def ok(a, b, sub):
         if not m.segment_clear(a, b, clearance):
             return False
-        for p in avoid:
-            limit = min(AVOID_SPOT_M, min(math.dist(p, q) for q in sub))
-            if _seg_point_dist(a, b, p) < limit - 1e-9:
-                return False
+        for spots, r in ((avoid, AVOID_SPOT_M), (keep_off, keep_off_m)):
+            for p in spots:
+                limit = min(r, min(math.dist(p, q) for q in sub))
+                if _seg_point_dist(a, b, p) < limit - 1e-9:
+                    return False
         return True
 
     out = [pts[0]]
@@ -232,10 +241,28 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
 
     경로는 다른 손님이 머무는 자리(이 설정의 모든 머무는 자리 + other_spots)를 비켜 뽑는다.
     """
-    places = {name: grid.snap((float(p[0]), float(p[1]))) for name, p in spec['places'].items()}
+    # 자리 = [x, y] 또는 {at: [x, y], seat: [x, y]}. seat가 있으면 at(여유 칸으로 옮긴 다가갈 점)까지 걸어 seat(의자 위,
+    # 지도에서 칠한 칸이어도 그대로)에 앉는다. 앉은 단계는 seated(로봇이 와도 안 비킴). 12/3 v3 단계 0: 의자 칸이 칠해져
+    # 있어 손님이 의자선 밖 통로 쪽 0.335 m에 앉아 있었다 → 실제 앉은 사람보다 약 0.4 m 통로 안 (aisle_check)
+    places, seats = {}, {}
+    for name, p in spec['places'].items():
+        at = p['at'] if isinstance(p, dict) else p
+        places[name] = grid.snap((float(at[0]), float(at[1])))
+        if isinstance(p, dict) and p.get('seat') is not None:
+            seats[name] = (float(p['seat'][0]), float(p['seat'][1]))
     dwell = {places[n] for g in spec['guests'] for n in [g['start']] + [st['go'] for st in g['steps']]
              if n in places}
     spots = sorted(dwell) + [tuple(p) for p in other_spots]
+    # avoid_stations: {file: 저장소 루트 기준 정차 자리 yaml, radius_m} — 손님 길이 로봇 정차 자리를 비켜 간다 (켠 설정만)
+    keep_off, keep_off_m = [], KEEP_OFF_M
+    if spec.get('avoid_stations'):
+        av = spec['avoid_stations']
+        file = Path(av['file'])
+        if not file.is_absolute():
+            file = Path(__file__).resolve().parents[4] / file     # load_spec을 거치지 않은 설정: 원본 트리 기준
+        with open(file, encoding='utf-8') as f:
+            keep_off = [(float(v[0]), float(v[1])) for v in yaml.safe_load(f)['stations'].values()]
+        keep_off_m = float(av.get('radius_m', KEEP_OFF_M))
     defaults = spec.get('defaults') or {}
     out = []
     for g in spec['guests']:
@@ -249,20 +276,37 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
             raise ValueError(f'{g["id"]}: 마지막 자리 {names[-1]}와 loop_from {loop_from} 직전 자리 '
                              f'{names[loop_from]}가 달라 되풀이가 끊긴다')
         steps = []
-        here = places[g['start']]
+        here_name = g['start']
         for st in g['steps']:
-            there = places[st['go']]
-            path = grid.plan(here, there, avoid=spots)
-            steps.append({'name': st['go'],
-                          'path': [[round(x, 3), round(y, 3)] for x, y in path],
-                          'wait_s': [float(v) for v in st['wait_s']],
-                          'evade_dirs': grid.evade_dirs(there)})
-            here = there
-        x0, y0 = places[g['start']]
+            here, there = places[here_name], places[st['go']]
+            path = grid.plan(here, there, avoid=spots, keep_off=keep_off, keep_off_m=keep_off_m) \
+                if here != there else [there]
+            if here_name in seats:
+                path = [here] + path                       # 의자에서 일어나 다가갈 점부터
+            if here_name == st['go'] and st['go'] in seats and spec.get('stay_seated'):
+                # 처음부터 그 의자에 앉아 있다: 다가갈 점까지 나갔다 오지 않는다 (12/5 총괄 4). 설정 stay_seated로 켠다 —
+                # 기본·몰림·시연 손님 파일도 같은 모양이지만 팀 장면 손님이 바뀌므로 그 파일들은 두었다
+                path = []
+            step = {'name': st['go'], 'wait_s': [float(v) for v in st['wait_s']]}
+            if st['go'] in seats:
+                path = path + [seats[st['go']]]
+                step.update(evade_dirs=[], seated=True)
+            else:
+                step['evade_dirs'] = grid.evade_dirs(there)
+            step['path'] = [[round(x, 3), round(y, 3)] for x, y in _dedup(path)]
+            steps.append({k: step[k] for k in ('name', 'path', 'wait_s', 'evade_dirs', 'seated') if k in step})
+            here_name = st['go']
+        x0, y0 = seats.get(g['start'], places[g['start']])
+        # 의자에서 시작하는 손님은 식탁 쪽(다가갈 점 → 의자 방향)을 보고 놓는다. 앉아서 시작한 손님은 걷기 전까지 몸 방향의
+        # 기준이 스폰 방향이라(guest_facing base = 처음 받은 yaw) 늘 0(동쪽)이던 때 동쪽 의자 손님이 식탁을 등지고 앉았다 (12/5 연우)
+        yaw0 = 0.0
+        if g['start'] in seats:
+            at = spec['places'][g['start']]['at']
+            yaw0 = round(math.atan2(y0 - float(at[1]), x0 - float(at[0])), 4)
         ob = {'id': g['id'], 'type': 'customer', 'pattern': 'routine'}
         ob.update({k: v for k, v in defaults.items()})
         ob.update({k: v for k, v in g.items() if k not in ('id', 'start', 'steps', 'loop_from', 'note')})
-        ob['spawn'] = {'x': round(x0, 3), 'y': round(y0, 3), 'yaw': 0.0}
+        ob['spawn'] = {'x': round(x0, 3), 'y': round(y0, 3), 'yaw': yaw0}
         ob['steps'] = steps
         ob['loop_from'] = loop_from
         if 'note' in g:
@@ -271,11 +315,20 @@ def build_obstacles(spec: dict, grid: GridMap, other_spots: Sequence[Point] = ()
     return out
 
 
+def _dedup(path: Sequence[Point]) -> List[Point]:
+    """잇달아 같은 점 하나로."""
+    out: List[Point] = []
+    for p in path:
+        if not out or math.dist(out[-1], p) > 1e-9:
+            out.append(p)
+    return out
+
+
 def load_spec(path) -> dict:
     """일과 설정 파일. include(같은 폴더의 다른 일과 설정)가 있으면 그 places·guests를 앞에 잇고 defaults를 물려받는다.
 
     몰림 설정이 식당 기본 손님을 그대로 품을 때 쓴다 (기본 손님 + 몰림 손님을 한 파일로 띄워 모두 혼잡도에 센다).
-    자리·손님 이름이 겹치면 오류다.
+    자리·손님 이름이 겹치면 오류다. 단 replace: true인 손님은 include한 같은 id 손님을 그 자리에서 바꾼다.
     """
     path = Path(path)
     spec = yaml.safe_load(path.read_text(encoding='utf-8'))
@@ -286,13 +339,50 @@ def load_spec(path) -> dict:
         guests += base['guests']
         defaults.update(base.get('defaults') or {})
     _merge_new(places, spec.get('places') or {}, f'{path.name}: 자리')
-    guests += spec.get('guests') or []
+    for g in spec.get('guests') or []:
+        if g.get('replace'):
+            # replace: true — include한 같은 id 손님을 이 정의로 통째로 바꾼다 (순서 유지). 시연 3이 기본 손님 몇 명의
+            # 자리만 바꿀 때 (12/5: 걷는 손님이 배달 테이블 의자에 앉아 받는 손님·자리 지키기에 잡혔다)
+            g = {k: v for k, v in g.items() if k != 'replace'}
+            at = [i for i, b in enumerate(guests) if b['id'] == g['id']]
+            if not at:
+                raise ValueError(f'{path.name}: replace할 손님 {g["id"]}이 include에 없다')
+            guests[at[0]] = g
+        else:
+            guests.append(g)
     ids = [g['id'] for g in guests]
     twice = sorted({i for i in ids if ids.count(i) > 1})
     if twice:
         raise ValueError(f'{path.name}: 손님 id가 겹친다 {twice}')
     defaults.update(spec.get('defaults') or {})
-    return {'places': places, 'guests': guests, 'defaults': defaults}
+    # guest_overrides: {손님 id: {키: 값}} — include한 손님의 겉모습(look)·속도 등만 이 파일에서 바꾼다 (섞은 손님, 12/5).
+    # 길(steps)·자리는 바꿀 수 없다 (바꾸면 다른 손님이다)
+    over = spec.get('guest_overrides') or {}
+    unknown = sorted(set(over) - set(ids))
+    if unknown:
+        raise ValueError(f'{path.name}: guest_overrides에 없는 손님 {unknown}')
+    for g_i, g in enumerate(guests):
+        if g['id'] in over:
+            bad = sorted(set(over[g['id']]) & {'id', 'start', 'steps', 'loop_from'})
+            if bad:
+                raise ValueError(f'{path.name}: guest_overrides {g["id"]}에서 {bad}는 못 바꾼다')
+            guests[g_i] = {**g, **over[g['id']]}
+    out = {'places': places, 'guests': guests, 'defaults': defaults}
+    for k in ('avoid_stations', 'stay_seated'):
+        if spec.get(k):
+            out[k] = spec[k]                                  # 이 파일에서만 (include한 설정의 것은 물려받지 않는다)
+    if out.get('avoid_stations'):
+        # 저장소 루트 기준 경로를 이 설정 파일에서 위로 올라가며 찾아 절대 경로로 둔다
+        # (설치본에서 돌 때 모듈 위치 기준 parents[4]는 저장소 루트가 아니다 — 12/5 총괄, colcon 설치 시험에서 깨짐)
+        av = dict(out['avoid_stations'])
+        rel = Path(av['file'])
+        if not rel.is_absolute():
+            for up in [path.resolve().parent, *path.resolve().parents]:
+                if (up / rel).is_file():
+                    av['file'] = str(up / rel)
+                    break
+        out['avoid_stations'] = av
+    return out
 
 
 def _merge_new(into: dict, more: dict, what: str) -> None:

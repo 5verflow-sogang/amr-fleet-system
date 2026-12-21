@@ -62,12 +62,15 @@ docker compose exec fleet bash -c 'source /ros2_ws/install/setup.bash && ros2 to
 
 ```bash
 # Gazebo 식당 5대 + Nav2 + 천장 CCTV 다섯 대 인식 혼잡도 + 수시 충전 (컨테이너 안)
-ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
+ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true nav2_composition:=true \
     robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml \
     map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' \
-    dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_peak.yaml \
+    dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_routine_peak.yaml \
     congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
     fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml
+# 대치 양보까지(시연·운용 설정): fleet_params_file 끝에 ,fleet_manager_restaurant_standoff.yaml 을 붙이고
+#   zone_client:=true zones_file:=/repo/experiments/restaurant_headon/zones_none.yaml
+#   (zone_client = 관제 대치 해소 지시를 받아 0.6 m 비키는 노드. 끄면 관제가 비키라고 해도 안 비킨다)
 # 경로 시간 비용까지: 위에 cost_fn:=route_time, fleet_params_file 끝에 ,fleet_manager_route.yaml
 # 통행 영역 혼잡도: 위에 congestion_metric:=walkable
 
@@ -81,6 +84,7 @@ ros2 topic echo /fleet/cctv_status --once              # 카메라별 프레임 
 tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set load=rush --label o_rush
 ```
 
+- 대치 양보(`traffic.standoff`)는 식당 기본(`fleet_manager_restaurant.yaml`)에서 끔이고, `fleet_manager_restaurant_standoff.yaml`을 얹으면 켜진다 (시연 3·키오스크·4시간 운용 시나리오는 켬). 로봇 쪽 구역 클라이언트가 실행하므로 `zone_client:=true`와 구역 파일을 같이 붙인다: 구역 허가 없이 쓰려면 빈 구역 파일(`experiments/restaurant_headon/zones_none.yaml`), 좁은 통로 허가까지 쓰려면 `config/zones_restaurant.yaml`. 안 붙이면 서버 양보 지시를 아무도 따르지 않는다.
 - 천장 CCTV는 녹화 카메라(`demo_cameras`)와 다른 모델(`cctv_cameras`)로 스폰해 녹화 하네스와 같이 써도 겹치지 않는다. 카메라마다 RTF가 떨어진다.
 - 카메라·인식이 끊기면 혼잡도는 그 구역을 unknown(보수 값 0.7)으로 계속 낸다. `congestion_source:=ground_truth`(기본)로 돌리면 예전 시연과 같다.
 - 탑뷰 카메라로는 사람이 거의 안 잡힌다 (amr_cctv_perception README 측정).

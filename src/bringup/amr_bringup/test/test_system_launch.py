@@ -190,6 +190,24 @@ def test_fleet_params_file_reaches_fleet_manager():
         get_package_share_directory('amr_fleet_manager'), 'config', 'fleet_manager_restaurant.yaml')
 
 
+def test_restaurant_body_always_turns_fleet_exception_manager_on_last():
+    # v3 짝: 식당(body serving)은 탈출 노드 escape.yaml이 사다리 넘기기·직원 호출을 끈다 → 관제 예외 관리를 맨 뒤에 얹어
+    # 어느 설정(시연 fleet_manager.yaml 그대로 포함)을 써도 켠다. 물류센터(amr)는 그대로
+    import yaml as _yaml
+    module = load_module()
+    config = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
+    v3 = os.path.join(config, 'fleet_manager_v3_exceptions.yaml')
+    context = context_with_defaults(module, num_robots=1, body='serving')
+    assert include_args(context, module._system(context), 'cost_fn')['extra_params_file'] == v3
+    context = context_with_defaults(module, num_robots=1, body='serving', fleet_params_file='fleet_manager_restaurant.yaml')
+    assert include_args(context, module._system(context), 'cost_fn')['extra_params_file'] == ','.join(
+        (os.path.join(config, 'fleet_manager_restaurant.yaml'), v3))
+    with open(v3) as f:
+        assert _yaml.safe_load(f)['fleet_manager']['ros__parameters']['exception_manager']['enabled'] is True
+    context = context_with_defaults(module, num_robots=1, body='amr')
+    assert include_args(context, module._system(context), 'cost_fn')['extra_params_file'] == ''
+
+
 def test_congestion_node_uses_spawned_guests():
     # 혼잡도 노드는 실제로 스폰한 손님 파일과 지도 원점으로 센다 (식당 시연 "명령 한 줄")
     module = load_module()
@@ -297,3 +315,39 @@ def test_congestion_metric_reaches_congestion_node():
     assert include_args(context, module._system(context), 'site')['metric'] == 'walkable'
     context = context_with_defaults(module, num_robots=1, congestion='restaurant')
     assert include_args(context, module._system(context), 'site')['metric'] == 'count'
+def test_zone_stop_margin_and_estop_reach_robot_stack(monkeypatch):
+    # 12/3까지 system.launch가 zone_stop_margin_m을 선언·전달하지 않아 하네스가 1.0을 넘겨도 0.5로 돌았다 (설계 M).
+    # 로봇 스택 내용은 test_stack.py가 보므로 여기서는 system.launch가 Options에 넘기는 값만 본다
+    module = load_module()
+    seen = []
+    real = module.robot_stack
+
+    def capture(opt, *rest):
+        seen.append(opt)
+        return real(opt, *rest)
+
+    monkeypatch.setattr(module, 'robot_stack', capture)
+    module._system(context_with_defaults(module, num_robots=1, nav2=True, zone_client=True, safety=True,
+                                         zone_stop_margin_m=1.0))
+    assert seen[-1].zone_stop_margin_m == '1.0'
+    assert seen[-1].estop_button is False   # 화면 없는 실행(gui 기본 false)은 E-Stop 버튼을 끈다
+    module._system(context_with_defaults(module, num_robots=1, nav2=True, safety=True, estop_button='true'))
+    assert seen[-1].estop_button is True
+    module._system(context_with_defaults(module, num_robots=1, nav2=True, safety=True, gui='true'))
+    assert seen[-1].estop_button is True    # auto: 화면이 있으면 켠다
+
+
+def test_every_stack_option_is_a_launch_argument():
+    # Options(로봇 스택 인자) 필드마다 launch 인자가 선언되고 _system이 넘긴다. 병합에서 한 줄이 빠지면 기본값으로
+    # 조용히 돌기 때문에(zone_stop_margin_m, 12/2 병합 cd45905에서 빠짐) 이름으로 묶어 둔다
+    import dataclasses
+    import inspect
+
+    from amr_bringup.stack import Options
+
+    module = load_module()
+    declared = {a.name for a in module.generate_launch_description().get_launch_arguments()}
+    source = inspect.getsource(module._system)
+    for field in dataclasses.fields(Options):
+        assert field.name in declared, f'{field.name} launch 인자 선언 없음'
+        assert f'{field.name}=' in source, f'{field.name}을 Options에 넘기지 않음'

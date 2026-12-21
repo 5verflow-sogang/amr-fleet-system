@@ -1,0 +1,97 @@
+<?xml version="1.0"?>
+<!--
+  서빙 로봇 겉모습 look:=realistic (body:=serving). 시각 요소만 더한다: 충돌체·질량·바퀴·센서 자리·트레이 높이는 그대로다.
+  실제 서빙 로봇(~/Downloads/시연이야기_1205/로봇표시/실제사례_조사.md)처럼: 흰 둥근 몸과 검은 범퍼, 앞쪽 탑에 큰 앞 화면
+  (KettyBot처럼 쟁반은 탑 뒤에 매달림), 얼굴이 있는 머리. classic의 기둥·머리·파란 몸 상자는 그리지 않는다 (충돌체는 남음).
+
+  지켜야 하는 것 (계약 12/5):
+    - 지면 0.33~0.405 m에는 아무것도 없다 (LiDAR 0.38 m 스캔 평면, 다른 로봇 라이다가 보는 것도 그대로)
+    - 트레이 높이 0.55 / 0.80 / 1.05 m (serving.xacro), 카메라 자리 (extrinsics camera_serving, 머리 앞면 밖)
+    - 바닥 크기 0.565 x 0.537 m 안 (몸 둥근 모서리는 안쪽으로 깎는다, 범퍼만 3 mm 밖)
+
+    지면 1.29 ┬ 머리 (x 0.0~0.21, 앞면에 얼굴 화면, 카메라는 앞면 밖)
+         1.17 ├ 앞 탑 (x 0.115~0.205, 폭 0.46) ─ 앞 화면 0.62~1.02
+         0.405┘
+         0.33 ┬ 몸 (흰색, 모서리 반지름 0.08)
+         0.10 ├ 범퍼 (검정)
+         0.03 ┘
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="look_white" value="0.95 0.95 0.93 1"/>
+  <xacro:property name="look_dark" value="0.16 0.16 0.18 1"/>
+  <xacro:property name="look_screen" value="0.04 0.06 0.10 1"/>
+  <xacro:property name="look_corner" value="0.08"/>
+  <!-- 색은 visual마다 적는다: 이름만 적은 재질(<material name="x"/>)은 URDF → SDF 변환에서 검게 나온다 (12/5 확인) -->
+
+  <!-- 둥근 모서리 상자: 상자 둘 + 모서리 원통 넷 (base_link 기준 z 중심 zc, 높이 h) -->
+  <xacro:macro name="rounded_block" params="tag cx l w h r zc material rgba">
+    <visual name="${tag}_x">
+      <origin xyz="${cx} 0 ${zc}"/>
+      <geometry><box size="${l - 2 * r} ${w} ${h}"/></geometry>
+      <material name="${material}"><color rgba="${rgba}"/></material>
+    </visual>
+    <visual name="${tag}_y">
+      <origin xyz="${cx} 0 ${zc}"/>
+      <geometry><box size="${l} ${w - 2 * r} ${h}"/></geometry>
+      <material name="${material}"><color rgba="${rgba}"/></material>
+    </visual>
+    <xacro:macro name="corner" params="i sx sy">
+      <visual name="${tag}_c${i}">
+        <origin xyz="${cx + sx * (l / 2 - r)} ${sy * (w / 2 - r)} ${zc}"/>
+        <geometry><cylinder radius="${r}" length="${h}"/></geometry>
+        <material name="${material}"><color rgba="${rgba}"/></material>
+      </visual>
+    </xacro:macro>
+    <xacro:corner i="1" sx="1" sy="1"/>
+    <xacro:corner i="2" sx="1" sy="-1"/>
+    <xacro:corner i="3" sx="-1" sy="1"/>
+    <xacro:corner i="4" sx="-1" sy="-1"/>
+  </xacro:macro>
+
+  <!-- 시각 요소는 새 링크 없이 serving.xacro의 기존 링크(기둥·머리) 안에 넣는다: 링크를 더하면 고정 조인트로 합쳐질 때
+       질량·관성이 바뀐다. 아래 매크로의 (ox, oy, oz) = 그 링크 원점이 base_link에서 떨어진 만큼 (빼서 base_link 기준으로 둔다) -->
+
+  <!-- 몸 + 앞 탑 (기둥 링크 안) -->
+  <xacro:property name="look_tower_x0" value="0.115"/>
+  <xacro:property name="look_tower_x1" value="0.205"/>
+  <xacro:property name="look_tower_w" value="0.46"/>
+  <xacro:macro name="look_column_visuals" params="ox oz">
+    <!-- 몸: 흰 몸(지면 0.10~0.33) + 검은 범퍼(0.03~0.10, 3 mm 밖) -->
+    <xacro:rounded_block tag="look_body" cx="${-ox}" l="${base_length}" w="${base_width}" h="0.23" r="${look_corner}"
+                         zc="${0.215 - base_z - oz}" material="look_white" rgba="${look_white}"/>
+    <xacro:rounded_block tag="look_bumper" cx="${-ox}" l="${base_length + 0.006}" w="${base_width + 0.006}" h="0.07"
+                         r="${look_corner + 0.003}" zc="${0.065 - base_z - oz}" material="look_dark" rgba="${look_dark}"/>
+    <!-- 앞 탑: 기둥 자리에 폭 0.46 판 (지면 0.405~1.17). 쟁반 앞끝(0.185)이 탑에 꽂힌다. 앞면에 큰 화면 -->
+    <xacro:rounded_block tag="look_tower" cx="${(look_tower_x0 + look_tower_x1) / 2 - ox}" l="${look_tower_x1 - look_tower_x0}"
+                         w="${look_tower_w}" h="${1.17 - 0.405}" r="0.04" zc="${(1.17 + 0.405) / 2 - base_z - oz}"
+                         material="look_white" rgba="${look_white}"/>
+    <visual name="look_front_screen">
+      <origin xyz="${look_tower_x1 + 0.002 - ox} 0 ${0.82 - base_z - oz}"/>
+      <geometry><box size="0.004 0.38 0.40"/></geometry>
+      <material name="look_screen"><color rgba="${look_screen}"/></material>
+    </visual>
+  </xacro:macro>
+
+  <!-- 머리 (머리 링크 안): x 0.0~0.21, 지면 1.17~1.29. 앞면 얼굴 화면과 눈 둘. 카메라(x 0.225)는 앞면 밖이라 안 가린다 -->
+  <xacro:macro name="look_head_visuals" params="ox oz">
+    <xacro:rounded_block tag="look_head" cx="${0.105 - ox}" l="0.21" w="0.44" h="0.12" r="0.05" zc="${1.23 - base_z - oz}"
+                         material="look_white" rgba="${look_white}"/>
+    <visual name="look_face">
+      <origin xyz="${0.212 - ox} 0 ${1.23 - base_z - oz}"/>
+      <geometry><box size="0.004 0.30 0.09"/></geometry>
+      <material name="look_screen"><color rgba="${look_screen}"/></material>
+    </visual>
+    <visual name="look_eye_l">
+      <origin xyz="${0.215 - ox} 0.075 ${1.238 - base_z - oz}"/>
+      <geometry><box size="0.003 0.045 0.03"/></geometry>
+      <material name="look_eye"><color rgba="0.35 0.85 1.0 1"/></material>
+    </visual>
+    <visual name="look_eye_r">
+      <origin xyz="${0.215 - ox} -0.075 ${1.238 - base_z - oz}"/>
+      <geometry><box size="0.003 0.045 0.03"/></geometry>
+      <material name="look_eye"><color rgba="0.35 0.85 1.0 1"/></material>
+    </visual>
+  </xacro:macro>
+
+</robot>
