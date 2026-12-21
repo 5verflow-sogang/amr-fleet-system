@@ -19,6 +19,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CollisionRisk.msg"
   "msg/CollisionRiskArray.msg"
   "msg/SafetyStatus.msg"
+  "msg/StopReason.msg"
   # fleet: 서버 → 로봇
   "msg/Task.msg"
   "msg/TaskAssignment.msg"

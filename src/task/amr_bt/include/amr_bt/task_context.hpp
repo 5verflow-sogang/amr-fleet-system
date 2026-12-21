@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -69,6 +70,33 @@ struct TaskContext
   // 싣기·내리기 시간 [s]. 명세상 도킹 뒤 가상 적재·하역 이벤트라 시간만 흘린다
   double dwell_s = 2.0;
 
+  // ---- 사람과 주고받기 (handoff_confirm, 시연이야기_1205 계약_주고받기.md) ----
+  // 끄면(기본) 싣기·내리기는 dwell_s만 흘린다 (지금과 같다). 켜면 loading·unloading에서 사람이 끝냈다는 신호
+  // (/fleet/handoff_done, 이 로봇·이 작업·이 단계)를 기다리고, 받은 뒤 handoff_leave_s가 지나면 떠난다.
+  // handoff_timeout_s(0이면 끔)를 넘기면 직원 호출을 한 번 알리고(TaskStatus IN_PROGRESS + TASK_TIMEOUT) 계속 기다린다:
+  // 음식·그릇이 사람 손에 있는지 모르는 채 떠나지 않는다 (기다림은 실패가 아니다, 12/3 목표 문장). 직원이 끝내면
+  // 직원이 같은 신호(by staff)를 낸다
+  bool handoff_confirm = false;
+  double handoff_timeout_s = 60.0;
+  double handoff_leave_s = 2.0;
+  // 받은 신호: "<task_id>/<phase>" → 받은 시각. 같은 작업을 다시 받아도(실은 채 실패 뒤 다시) 남긴다 - 사람이 이미
+  // 끝낸 일을 또 기다리지 않게. 오래된 것은 note_handoff가 지운다
+  std::map<std::string, double> handoff_done;
+  static constexpr double kHandoffKeepS = 600.0;
+
+  static std::string handoff_key(const std::string & task_id, const std::string & phase)
+  {
+    return task_id + "/" + phase;
+  }
+
+  void note_handoff(const std::string & task_id, const std::string & phase, double t)
+  {
+    for (auto it = handoff_done.begin(); it != handoff_done.end(); ) {
+      it = (t - it->second > kHandoffKeepS) ? handoff_done.erase(it) : std::next(it);
+    }
+    handoff_done.emplace(handoff_key(task_id, phase), t);   // 두 번 눌러도 처음 시각
+  }
+
   // ---- MoveTo 규칙 (amr_bt.yaml) ----
   double nav_timeout_s = 300.0;   // 멈춘 시간을 뺀 이동 시간 상한 → NAV_TIMEOUT
   int nav_retries = 2;            // Nav2가 실패(abort)하면 다시 보내는 횟수
@@ -120,11 +148,13 @@ struct TaskContext
   // 트리의 NeedsPickup이 쓴다
   bool needs_pickup() const {return is_delivery() && !loaded;}
 
-  void assign(const amr_msgs::msg::Task & t)
+  // server_loaded: 서버 장부상 이 로봇이 이 작업의 짐을 이미 실었다 (TaskAssignment.loaded, 12/5). amr_bt가 다시 뜨면
+  // held_cargo가 사라지므로, 그 뒤 같은 작업을 다시 받아도 픽업(주방)에 또 가서 음식이 두 번 나가지 않게 서버 기억을 믿는다
+  void assign(const amr_msgs::msg::Task & t, bool server_loaded = false)
   {
     task = t;
     // 실은 채 실패했던 그 작업이면 실은 상태로 시작한다 (취소도 처음부터 거절한다, carrying)
-    loaded = !held_cargo.empty() && held_cargo == t.task_id && is_delivery();
+    loaded = is_delivery() && ((!held_cargo.empty() && held_cargo == t.task_id) || server_loaded);
     held_cargo.clear();
     task_since = now ? now() : 0.0;
     failure = amr_msgs::msg::ErrorInfo();

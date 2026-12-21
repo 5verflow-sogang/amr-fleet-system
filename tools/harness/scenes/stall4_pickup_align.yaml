@@ -1,0 +1,18 @@
+# (3) 매장 픽업 자리 앞 방향 맞추기 정지 — 회귀 확인 (고쳐짐)
+# 12/2 mppi (restaurant_soak_mppi-mppi_20261202-140730_00) amr_02: wait_2에서 stall_4(카페 카운터 앞, 북쪽을 봄)로 가
+# (4.70, 4.00)에 남동쪽(+137°)을 보고 도착한 뒤 제자리에서 돌다 몸 모서리가 카운터에 닿을 듯해 안전 노드가 "진행 경로에 장애물"
+# CRITICAL로 세웠다 (t 64 s부터 수십 초, 진행 실패·회전 복구 반복). 출발 = wait_2 (목표를 받은 t 58 s의 자리).
+# 다른 로봇(wait_3·wait_4에 서 있던 amr_03·04)은 주인공 뒤라 뺐다
+note: 'mppi amr_02 t=65 s: stall_4 0.2 m 옆에서 방향 맞추다 카운터 앞 정적 안전 정지 반복 (고쳐짐)'
+source: {run: restaurant_soak_mppi-mppi_20261202-140730_00, robot: amr_02, t_sim: 65.0}
+expect: pass
+time_limit_s: 60
+localization: amcl
+robots:
+  - pose: [8.0, 5.2, -1.5708]   # wait_2
+    goal: [4.5, 4.0, 1.5708]    # stall_4
+    note: 주인공 (원래 amr_02)
+judge:
+  # 약 4 m. 원래 실행은 6 s 만에 0.2 m 앞까지 왔다
+  arrive_s: 35
+  max_stuck_s: 15

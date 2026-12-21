@@ -80,6 +80,7 @@ def _spawn(context):
                 'max_linear_acceleration': LaunchConfiguration('max_linear_acceleration'),
                 'label_camera': label_camera,
                 'body': LaunchConfiguration('body'),
+                'look': LaunchConfiguration('look'),
                 'use_sim_time': use_sim_time,
             }.items(),
         ),
@@ -145,5 +146,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'body', default_value='amr',
             description='몸체 종류. amr(기본) 또는 serving(트레이 타워, 식당 월드에서 테이블 밑으로 못 들어간다)'),
+        DeclareLaunchArgument(
+            'look', default_value='classic',
+            description='겉모습(시각만): classic(지금 모양) 또는 realistic(serving을 실제 서빙 로봇처럼)'),
         OpaqueFunction(function=_spawn),
     ])

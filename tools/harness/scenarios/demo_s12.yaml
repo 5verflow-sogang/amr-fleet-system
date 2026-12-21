@@ -14,12 +14,14 @@
 #   5·4호 동쪽 배달 2건 → 0초에 1호에게 매장 5(stall_5) → 11번 테이블 배달과 /demo/t0. 연우 장면 스크립트가 오면 scene_script 한 줄만 바꾼다
 # 길이: 0초는 시작 약 10 s 뒤. 켬은 우회 경로 12.8 m를 손님 사이로 가고, 배식대 2번 자리 도착(docking → loading)까지 찍으려고
 #   시뮬레이션 180 s 녹화한다 (11/8 녹화는 120 s로는 도착 전에 끝났다)
+# [조건 주의] 혼잡도 보고서 수치는 예전 손님 모양(mesh)·예외 관리(exception manager) 없이 잰 것이다. #425·#426 뒤로는
+#   손님이 actor이고 식당이면 예외 관리가 항상 켜져(fleet_manager_v3_exceptions.yaml) 조건이 다르다 (12/21)
 name: demo_s12
 extends: demo_restaurant
 # docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
 packages: amr_bringup
 # 시뮬레이션 180 s: 11/8 2막 녹화가 RTF 약 0.05(240 s에 5334 s)였다 → 180 s면 약 3600 s + 기동
-timeout_s: 5400
+timeout_s: 7200
 params:
   robots: robots_restaurant_s12.yaml
   guests: dynamic_obstacles_restaurant_routine_peak.yaml   # 일과 손님 20명 (기본 10 + 몰림 10), 모두 혼잡도에 센다

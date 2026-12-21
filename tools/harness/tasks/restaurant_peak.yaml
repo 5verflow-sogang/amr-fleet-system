@@ -1,0 +1,16 @@
+# 식당 붐비는 시간 (12/3 "가장 다이나믹한 한 시나리오"): restaurant_soak과 같은 흐름을 20 s마다.
+# 간격: 12/3 integ1에서 배달 1건(배정 → 완료)이 시뮬레이션 평균 59 s, 대기 자리 복귀까지 약 100 s라 5대가 다 일하면
+# 약 20 s에 1건이 한계다. 20 s면 5대가 거의 쉬지 않고 움직이되 대기 작업이 끝없이 쌓이지는 않는다 (300 s에 15건)
+count: 200
+start_delay_s: 5.0
+arrival: fixed
+interval_s: 20.0
+flows:
+  - type: delivery
+    pickup: [stall_*]
+    dropoff: [t*, L0*, b0*, c0*]     # c*는 charger_*까지 잡아서 c0*
+    weight: 1.0
+items:
+  small: 1.0
+priority: [0, 0]
+deadline_s: 0.0

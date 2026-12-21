@@ -37,7 +37,7 @@ processes:
   - name: stack
     cmd: >-
       ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving num_robots:={num_robots}
-      nav2:=true seed:={seed} delay_ms:={delay_ms} loss_pct:={loss_pct} algorithm:={algorithm}
+      nav2:=true nav2_composition:=true seed:={seed} delay_ms:={delay_ms} loss_pct:={loss_pct} algorithm:={algorithm}
       robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
       map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
       dynamic_obstacles:={guests} dynamic_obstacles_file:=dynamic_obstacles_restaurant.yaml

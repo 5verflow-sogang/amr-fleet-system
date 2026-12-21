@@ -1,0 +1,38 @@
+# 식당 시연 3 + 현실 이야기 (12/5 총괄 통합). 시연 판에서 켜는 '이야기' 스위치는 모두 여기 한 곳에만 적는다.
+# demo_s3(충전 켬/끔 장면·배터리·카메라)는 그대로 물려받고, 아래만 더한다:
+#   - realism: 매장 직원 6 + 퇴식구 직원 · 테이블 키오스크 15 · 음식/빈 그릇 주고받기 (amr_gazebo realism_world, sim-realism)
+#   - bt_params에 amr_bt_handoff.yaml: 로봇이 싣기·내리기에서 사람 신호(/fleet/handoff_done)를 받고 2 s 뒤 떠난다 (table-kiosk)
+#   - guests: 시연 3 배달 테이블(t15·t02·t10·t01·t05)에 받을 손님이 앉은 파일 (sim-realism W2)
+#   - look·robot_status: 실제 서빙 로봇 겉모습 + 로봇 위 상태 표시 (robot-look, A안 바닥 빛)
+# 켬/끔(충전 정책)은 demo_s3와 같이 fleet_params 하나만 다르다:
+#   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml --label story_on
+#   tools/harness/docker_run.sh demo_s3_story -n 1 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_restaurant_standoff.yaml --label story_off
+# 관문(판마다, 하나라도 없으면 무효): amr_bt 'handoff_confirm' 켬 줄 ×5 · 손님 노드 '/fleet/handoff_done' 줄 · realism 항목 줄 ·
+#   stack.log '[robot_status_display]: amr_0N →' 5대(gz -v 2라 ignmsg 안 찍힘)·libamr_*.so 셋 · 받는손님_세기.py '받는 손님 없음' 0 · DDS 참가자 수 · 자동 충전 [opportunity|legacy] · 'guest_actor: seat_snap=on lively=on' · 기존 demo_s3 관문(jemalloc ×5, 굳음 감시 ×5, mp4, bag).
+# 길이: 사람 손(싣기 10~16 · 꺼내기 8~12 s)이 배달마다 약 20 s 더해져 몰림 끝이 늦어진다 → 첫 판으로 재고 정한다 (지금 값은 추정).
+name: demo_s3_story
+extends: demo_s3
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
+packages: amr_bringup
+timeout_s: 9000
+params:
+  # GCP 워크플로는 이 파일 자체의 params 이름만 받는다 (extends 값 안 봄) → --set fleet_params로 켬/끔을 바꾸려면 여기 있어야 한다
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml
+  # staffidle=tidy: 퇴식구 직원이 한가할 때 선반 정리 (12/5 23:2x 연우 A안, 비교 판 15f891a7 — 정리 장면 카메라에 찍힘·로봇 4.07 m 떠남·뜬 사람 0)
+  realism: handoff,staff,kiosk,staffidle=tidy
+  bt_params: amr_bt_battery_demo_s3.yaml,amr_bt_handoff.yaml
+  guests: dynamic_obstacles_restaurant_routine_demo3.yaml
+  look: realistic
+  robot_status: "true"
+  # 멈춘 로봇 앞 손님 돌아가기 (sim-guest-crowd). 켬/끔 비교 판 전이라 끔: --set guest_robot_detour=true 로 켠 판과 비교
+  guest_robot_detour: "false"
+  # 손님끼리 사람처럼 걷기 (auto = 이 판에선 켬). 끔 비교 판: --set guest_natural_walk=false
+  guest_natural_walk: auto
+  # 앉은 손님 의자 자리에 그리기 + 앉은 동작 섞기 (guest-mix, 연우 B안). 관문: stack.log 'guest_actor: seat_snap=on lively=on'
+  guest_seat_snap: "true"
+  guest_lively: "true"
+  # 좌석 띠 속도 (12/5 연우 "(가) 지도 띠로"): 앉은 손님은 정적 트랙이라 안전 노드 느림 원에서 빠진다 → 좌석 옆은 틈으로 정한 속도
+  seat_speed: "true"
+  duration_s: 480
+  # 탑뷰 망원 (12/5): 15 m·90° top은 가장자리 사람이 원근으로 누워 떠 보임 → 45 m·36.87° (amr_gazebo demo_cameras_restaurant.yaml)
+  cameras: top_tele

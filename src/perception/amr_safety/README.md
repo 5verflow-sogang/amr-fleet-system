@@ -32,6 +32,9 @@
 
 cmd_vel 체인: `cmd_vel_nav` (Nav2·`amr_control`) → `amr_zone_client` → `cmd_vel_zone_limited` → **`amr_safety`** → `cmd_vel`
 
+식당(`escape` 기본 `auto` = `profile:=restaurant`)은 안전 노드 바로 앞에 탈출 노드가 낀다:
+`cmd_vel_zone_limited` → `escape` → `cmd_vel_escape` → `safety` → `cmd_vel` (아래 "탈출" 절)
+
 ## 판정 규칙
 
 | 단계 | `speed_limit` | 조건 (하나라도) |
@@ -80,6 +83,78 @@ ros2 topic echo /amr_01/safety/status
 ```
 
 launch는 안전 노드와 함께 E-Stop 버튼 노드(`estop_button`)도 띄운다. RViz를 쓰지 않는 헤드리스 실험에서는 `estop_button:=false`로 끈다.
+
+## 탈출 노드 (`escape_node`, 식당) — 갇힘 풀기는 사다리 하나
+
+맡은 일 셋: 속도 명령 넘기기, 진행 감시 사다리(갇힘 풀기·지우기·관제로 넘기기), 정지 이유(stop_reason). 값은 `config/escape.yaml`.
+12/3 구조 정리로 예전 2 s 탈출 밀기(EscapeSupervisor: 진행 경로 정지 2 s → 짧은 움직임 → 같은 자리 실패 세기 → 포기)를 뺐다.
+사다리 풀기(3 s)·Nav2 BT 복구와 같은 "갇힘 풀기"를 겹쳐 해 서로 끼어들었다. 기능마다 주인 하나: 멈춤 판단 = MPPI(사람 층),
+비상 브레이크 = 안전 노드, 갇힘 풀기 = 사다리.
+
+```
+Nav2(controller → 평활기) → cmd_vel_nav → zone_client → cmd_vel_zone_limited
+   → escape (평소 그대로 넘김 / 사다리 풀기 중엔 풀기 명령) → cmd_vel_escape → safety (막을 수 있음) → cmd_vel → 바퀴
+```
+
+- 풀기 후보 8개(앞·뒤·좌우 회전·앞/뒤 + 회전, 0.05 m/s·0.3 rad/s, 1.5 s)는 원시 LiDAR 점으로 안전 노드와 같은 `path_hazard`
+  규칙에 거른다 ([`amr_safety/escape.py`](amr_safety/escape.py)). 그래서 고른 명령은 안전 노드가 막지 않는다
+- 한계: 긴 벽이 몸 옆 5 cm(옆 여유) 안이면 어떤 움직임도 통과하지 못한다 → 사다리가 지우기·넘기기로 올려 보낸다
+
+```bash
+ros2 launch amr_safety safety.launch.py profile:=restaurant               # 탈출 켬 (auto)
+ros2 launch amr_safety safety.launch.py profile:=restaurant escape:=false # 끔 (비교)
+ros2 topic echo /amr_01/escape/status
+```
+
+### 진행 감시 사다리 (탈출 노드 안, 식당)
+
+원인과 상관없이 "Nav2 목표가 남았는데 진행이 없음"을 단계적으로 푼다. 규칙·근거(integ3peak 5호·integ1 1호)는
+[`amr_safety/progress_ladder.py`](amr_safety/progress_ladder.py) 머리말, 값은 `config/escape.yaml`의 `ladder`.
+새 프로세스·DDS 참가자는 없다 (탈출 노드에 구독만 더한다): `navigate_to_pose/_action/status`, `plan`, `zone_client/state`,
+`/fleet/robot_states`.
+
+- 진행 = 남은 경로가 0.10 m 줄고 몸도 0.10 m 움직임, 또는 Nav2가 낸 제자리 회전 0.3 rad(목표당 2π까지)
+- 정상 대기는 시계를 멈춘다 (구역·로봇 대기는 30 s까지): 아래 정지 이유가 `WAIT_ZONE`·`WAIT_ROBOT`·`WAIT_GUEST`이거나
+  `ESTOP`·`SENSOR`·`LOCALIZATION`일 때. 정적 근접 경고는 대기가 아니다
+- 손님 대기(`WAIT_GUEST`)는 따로: 미는 움직임·돌아가기·목표 취소 없이 기다리기만 한다. 60 s(`ladder.guest_call_s`) 넘으면
+  `ladder staff_call`을 내고 정지 이유 설명 앞에 "직원 호출"을 붙인 채 계속 기다린다. 손님이 비키면(3 s 안 보임) 그대로 간다
+
+| 진행 없음 | 하는 일 |
+| --- | --- |
+| 3 s | 풀기 움직임: 탈출 후보·안전 규칙 그대로, 경로 0.3 m 앞 자세(목표 0.5 m 안이면 목표 자세)에 가까워지는 것. 안전 노드가 진행 경로를 막고 있으면 몸 여유 늘리기 기준. 4 s 상한, 2 s 쉬고 최대 3번 |
+| 8 s | 전역 costmap 지우기 → 1 s 재계획 (지역 costmap은 Nav2 BT 복구가 지운다 — 같은 일을 두 곳이 하지 않게) |
+| 45 s | Nav2 목표 취소, amr_bt 재시도(3 s 안에 다시 온 목표)도 취소해 모두 3번 → amr_bt FAILED → 관제가 다시 맡김 |
+
+식당 Nav2 progress checker는 55 s(amr_bringup `nav2_profile.RESTAURANT_PROGRESS_TIME_ALLOWANCE`)이고, 식당 BT
+(amr_bringup `behavior_trees/restaurant_navigate_to_pose.xml`)의 바깥 복구는 지역 costmap 지우기 + 1 s 대기뿐이라 Nav2 회전·후진
+복구가 사다리 풀기와 같은 시각에 끼어들지 않는다. `escape/status`에 `ladder stall`·`ladder unlock`·`ladder unlock_end`·
+`ladder clear_costmaps`·`ladder cancel_goal`·`ladder staff_call`·`ladder progress`·
+`ladder wait_cap`·`ladder handoff_done`이 나온다. 끄려면 `ladder.enabled:=false`.
+막힌 자리 표시·돌아가기(예전 20 s 단계)는 12/3 뺐다: 장면 stall1에서는 유일한 길을 닫았고, guest1에서는 떠난 손님 대신 12 m를
+돌아가다 테이블 사이에서 또 섰다. 정해진 길 + 기다림 + 직원 호출로 단순화했다.
+
+### 정지 이유 (탈출 노드 안, 식당)
+
+로봇마다 "지금 왜 서 있나"를 한 곳에서만 정해 `stop_reason`(`amr_msgs/msg/StopReason`, 바뀌면 바로 + 1 Hz, reliable·transient_local
+깊이 1)으로 낸다. 사다리(대기면 시계 멈춤)·장면 판정과 측정 요약의 갇힘 K1(`tools/harness/stop_reasons.py`)이 이 값을 쓴다.
+규칙·근거는 [`amr_safety/stop_reason.py`](amr_safety/stop_reason.py) 머리말, 값은 `config/escape.yaml`의 `stop_reason`.
+구독만 더한다 (새 프로세스·참가자 없음): `perception/obstacles`, `kidnap_recovery/state`, `docking/dock/_action/status`, `/map`.
+
+| 순서 | 이유 | 언제 |
+| --- | --- | --- |
+| 1 | `ESTOP`·`SENSOR` | 안전 노드 E-Stop·E-Stop 요청·관제 E-Stop 모드 / 센서 고장·안전 상태 끊김 |
+| 2 | `LOCALIZATION` | `kidnap_recovery/state`가 `tracking`이 아님 |
+| 3 | `WAIT_ZONE` | 구역 클라이언트 `waiting`·`backing`·`blocked`·`failed` (움직여도) |
+| 4 | `WAIT_ROBOT` | 경로 앞 2 m 안 구간에서 중심 0.7 m 안 다른 로봇 (`peer_id`) |
+| 5 | `WAIT_GUEST` | 경로 앞 2 m, 경로에서 몸 반폭 + 0.35 안 사람 트랙(서 있든 움직이든, `track_id`), 또는 안전 노드가 트랙 때문에 감속·정지 |
+| 6 | `SAFETY_STOP` | 사람·로봇 없이 안전 노드가 세움 (정적: 바깥 층 버그 신호) |
+| 7 | `RECOVERING` | 사다리 멈춤(3 s)·풀기·지우기 |
+| 8 | `BLOCKED` | 사다리가 목표를 취소함 (새 목표 또는 15 s까지) |
+| 9 | `DOCKING`·`MOVING`·`CHARGING`·`IDLE` | |
+
+4~6은 목표·도킹 중일 때만, 몸이 움직이면(0.05 m/s 또는 0.15 rad/s, 사다리 풀기 움직임은 빼고) 4~8 대신 `MOVING`.
+사람 트랙은 사람 층과 같게 고른다: 클래스 빈칸·`unknown`·`person`, 반경 0.45 m 이하, 다른 로봇 중심 0.4 m 밖, `person`이 아니면
+정적 지도 점유 칸 0.15 m 밖. 끄려면 `stop_reason.enabled:=false`.
 
 ## E-Stop 버튼 (RViz2)
 
@@ -252,4 +327,8 @@ colcon test --packages-select amr_perception_core amr_safety
 
 - `test_gate.py`, `test_safety_node.py`: 노드 없이 게이트·판정 입력·메시지 변환
 - `test_safety_profile.py`: 식당 설정이 있는 키만 바꾸는지, 정지 규칙을 건드리지 않는지, 합친 값이 `SafetyConfig` 검사를 통과하는지, `profile`에 따라 launch가 고르는 설정 파일
+- `test_escape.py`: 풀기 후보 판정·선택 (픽업 카운터 4 cm, 의자 모서리 2 cm, 좁은 통로 7 cm, 뒤가 막힌 경우, 옆 벽 3 cm 한계,
+  빔 잡음 σ 0.03)
+- `test_escape_launch.py` (`launch_testing`): 탈출 노드 + 안전 노드(식당 설정)를 띄워 카운터 4 cm 스캔·전진 명령 → 정지, 전진은
+  하나도 통과하지 않고 목표가 없으면 혼자 움직이지 않는지
 - `test_safety_launch.py` (I14, `launch_testing`): `safety_node`를 띄우고 가짜 입력으로 NORMAL → 진행 경로 장애물 CRITICAL → TTC WARNING(0.6 m/s, 곡률 유지) → 스캔 끊김 CRITICAL을 차례로 걸어 `safety/status`와 최종 `cmd_vel`을 본다

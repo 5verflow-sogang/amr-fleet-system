@@ -7,6 +7,7 @@
 
 #include "amr_msgs/msg/robot_state.hpp"
 #include "amr_nav2_plugins/fleet_peers.hpp"
+#include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/layer.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -42,10 +43,13 @@ private:
   double half_length_{0.3};
   double half_width_{0.2};
   double padding_{0.1};
+  // 지나가는(still 아닌) 로봇 칸에 줄 비용. 0이면 안 그림, 254면 서 있는 로봇과 같은 벽
+  unsigned char moving_cost_{nav2_costmap_2d::LETHAL_OBSTACLE};
   rclcpp::Subscription<amr_msgs::msg::RobotState>::SharedPtr sub_;
 
   // updateBounds가 계산해 updateCosts가 쓴다 (costmap 좌표계)
   std::vector<std::vector<Point2>> polygons_;
+  std::vector<unsigned char> polygon_costs_;
   std::vector<Point2> own_footprint_;
   // 지난 주기에 그린 영역. 이번 bounds에 넣어 지난 자리를 지운다
   bool has_last_bounds_{false};

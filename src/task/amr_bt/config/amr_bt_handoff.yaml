@@ -1,0 +1,9 @@
+# 사람과 주고받기 켬 (amr_bt.yaml 위에 얹는다, system.launch bt_params_file / 하네스 bt_params). 식당 시연 이야기 12/5:
+# 매장에서는 직원이 음식을 싣고, 테이블에서는 손님이 음식을 꺼내거나 빈 그릇을 올린 뒤 끝났다고 알린다(/fleet/handoff_done).
+# 로봇은 그 신호를 받고 2 s 뒤 떠난다. 60 s 안에 안 오면 직원 호출 한 번, 계속 기다린다.
+# 신호를 내는 쪽(월드 직원·손님, 키오스크 화면, 시험용 kiosk_scene handoff)이 없는 판에서 켜면 로봇이 매장에서 영영 기다린다.
+/**:
+  ros__parameters:
+    handoff_confirm: true
+    handoff_timeout_s: 60.0
+    handoff_leave_s: 2.0

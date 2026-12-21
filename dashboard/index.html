@@ -58,6 +58,12 @@
   /* 지도를 왼쪽에 크게(1 m = 32 px), 로봇은 맨 아래 한 줄. 오른쪽은 관제 판단·작업 순서·호출 */
   .main { display: grid; grid-template-columns: 778px 1fr; grid-template-rows: 1fr 60px; gap: 8px 10px; padding: 10px 16px; height: calc(720px - 44px - 66px); }
   #p-map { grid-row: 1; grid-column: 1; padding: 4px; position: relative; }
+  /* 직원 호출 카드 (/fleet/events staff_call): 지도 왼쪽 아래 빈 바닥(셋째 테이블 줄과 입구 글자 사이, 퇴식구 정차 자리 왼쪽)에 한 장, 더 있으면 "외 N건" */
+  .calls { position: absolute; left: 30px; bottom: 40px; z-index: 2; width: 240px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+  .callcard { background: var(--hot-soft); border: 1px solid var(--hot); border-radius: 9px; padding: 3px 10px; font-size: 13px; line-height: 1.45; color: var(--ink); }
+  .callcard .h { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; color: var(--hot); font-weight: 700; }
+  .callcard .do { font-weight: 700; }
+  .callcard .more { color: var(--quiet); font-weight: 400; font-size: 12px; margin-left: 6px; }
   .mapchip { position: absolute; top: 20px; right: 24px; z-index: 2; font-size: 12.5px; font-weight: 600; color: var(--quiet); background: rgba(15, 20, 27, .85); border: 1px solid var(--line); padding: 3px 10px; border-radius: 999px; }
   .col { grid-row: 1; grid-column: 2; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .panel { background: var(--panel); border: 1px solid var(--edge); border-radius: 12px; padding: 10px 12px; min-height: 0; box-shadow: var(--shadow); }
@@ -220,7 +226,7 @@
 </header>
 <div class="summary" id="summary"></div>
 <div class="main">
-  <section class="panel" id="p-map"><small id="mhint" class="mapchip"></small><svg id="map" width="768" height="512" viewBox="0 0 672 448" role="img" aria-label="식당 지도"></svg></section>
+  <section class="panel" id="p-map"><small id="mhint" class="mapchip"></small><div id="calls" class="calls"></div><svg id="map" width="768" height="512" viewBox="0 0 672 448" role="img" aria-label="식당 지도"></svg></section>
   <div class="col">
     <section class="panel decide" id="p-decide"></section>
     <section class="panel" id="p-queue"><h2><svg class="i"><use href="#i-list"/></svg>작업 순서 <small id="qhint"></small></h2><div id="qbody"></div></section>
@@ -304,6 +310,7 @@ const clockText = t => {
 const robots = {};       // id → { msg, seenWall, modeSince, stop, stops, heading, xy }
 const safety = {};       // id → { level, reason, at }
 let records = [];        // FleetTaskTable.records
+const calls = [];        // 직원 호출 카드 { robot, task, detail, reason, at, place, todo } (/fleet/events)
 const tasks = {};        // task_id → { firstSeen, assignee, assignedAt, steps, phase, failed, freshAt, orderJudged, raised }
 let zones = [];
 const plans = {};        // id → { pts, goalKey, taskId }
@@ -447,9 +454,64 @@ function handle(topic, msg) {
   else if (topic === '/fleet/task_status') onTaskStatus(msg);
   else if (topic === '/fleet/congestion') zones = msg.zones || [];
   else if (topic === '/fleet/assignment_decisions') onDecision(msg);
+  else if (topic === '/fleet/events') onEvent(typeof msg.data === 'string' ? msg.data : '');
   else if (topic === '/clock') { const first = simNow === null; simNow = secOf(msg.clock); if (first) onFirstClock(); }
   else if ((m = /^\/(amr_\d+)\/safety\/status$/.exec(topic))) onSafety(m[1], msg);
   else if ((m = /^\/(amr_\d+)\/plan$/.exec(topic))) onPlan(m[1], msg);
+}
+
+// ---- 직원 호출 카드 (장면표 K5: 호출 이유·자리·할 일) ----
+// 관제 예외 관리가 낸 staff_call 한 건 = 카드 한 장. 원천은 /fleet/events 하나(새 토픽 없음), 자리는 작업의 매장·테이블
+// 또는 로봇에서 가장 가까운 정차 자리. 그 로봇의 사건이 끝나면(episode_end·hold_cleared), 작업이 끝나거나, 주고받기 호출이면
+// 그 단계를 벗어나면 내린다
+const CALL_TODO = {
+  handoff_timeout_loading: t => (t === TYPE.COLLECT ? '그릇을 올리고 보내기를 눌러 주세요' : '음식을 올리고 출발을 눌러 주세요'),
+  handoff_timeout_unloading: t => (t === TYPE.COLLECT ? '그릇을 내려 주세요' : '음식을 꺼내 손님께 드려 주세요'),
+  timeout: () => '길 안내 부탁', battery_low: () => '충전소로 옮겨 주세요',
+  robot_fault: () => '로봇을 점검해 주세요', repeated_failure: () => '작업을 확인해 주세요',
+};
+function nearestPlace(xy) {
+  let best = null, bd = Infinity;
+  for (const [id, [x, y]] of Object.entries(S)) { const d = Math.hypot(x - xy[0], y - xy[1]); if (d < bd) { bd = d; best = id; } }
+  return best && bd <= 2.5 ? `${NAME(best)} 앞` : '통로';
+}
+function callPlace(e) {
+  const task = recordOf(e.task_id)?.task, phase = (/^handoff_timeout_(\w+)$/.exec(e.detail) || [])[1];
+  if (task && phase === 'loading') return NAME(task.pickup_station_id);
+  if (task && phase === 'unloading') return NAME(task.dropoff_station_id);
+  const xy = robots[e.robot]?.xy;
+  return xy ? nearestPlace(xy) : '';
+}
+function onEvent(text) {
+  let e;
+  try { e = JSON.parse(text); } catch (err) { return; }
+  if (!e || !e.robot) return;
+  if (e.event === 'staff_call') {
+    const type = recordOf(e.task_id)?.task.task_type;
+    const todo = (CALL_TODO[e.detail] || (() => '현장에서 확인해 주세요'))(type);
+    const i = calls.findIndex(c => c.robot === e.robot);
+    const card = { robot: e.robot, task: e.task_id || '', detail: e.detail || '', at: now(), place: callPlace(e), todo,
+      waited: e.numbers?.blocked_s ?? e.numbers?.elapsed_s ?? null };
+    if (i >= 0) calls[i] = card; else calls.push(card);
+  } else if (e.event === 'episode_end' || e.event === 'hold_cleared') {
+    for (let i = calls.length - 1; i >= 0; i--) if (calls[i].robot === e.robot) calls.splice(i, 1);
+  }
+}
+function pruneCalls() {
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const c = calls[i], info = c.task ? tasks[c.task] : null, phase = (/^handoff_timeout_(\w+)$/.exec(c.detail) || [])[1];
+    const over = c.task && (doneIds.has(c.task) || info?.failed);
+    const moved = phase && info?.phase && info.phase !== phase;   // 주고받기 호출: 사람이 끝내 단계가 넘어감
+    if (over || moved) calls.splice(i, 1);
+  }
+}
+function drawCalls() {
+  pruneCalls();
+  const c = calls[0];
+  const html = c ? `<div class="callcard"><div class="h"><span>직원 호출 · ${botName(c.robot)}${c.place ? ` · ${esc(c.place)}` : ''}</span>
+    <span class="num">${mmss(now() - c.at + (c.waited ?? 0))}</span></div><div class="do">${esc(c.todo)}${calls.length > 1
+    ? `<span class="more">외 ${calls.length - 1}건</span>` : ''}</div></div>` : '';
+  if ($('calls').innerHTML !== html) $('calls').innerHTML = html;
 }
 
 // ---- 로봇 상태 (명세 3-6) ----
@@ -1002,6 +1064,7 @@ const SUBS = [
   ['/fleet/task_status', 'amr_msgs/msg/TaskStatus', 0, 50],
   ['/fleet/congestion', 'amr_msgs/msg/ZoneCongestionArray', 500, 1],
   ['/fleet/assignment_decisions', 'amr_msgs/msg/AssignmentDecision', 0, 10],
+  ['/fleet/events', 'std_msgs/msg/String', 0, 20],
   ['/clock', 'rosgraph_msgs/msg/Clock', 500, 1],
   ...ROBOT_IDS.flatMap(id => [[`/${id}/safety/status`, 'amr_msgs/msg/SafetyStatus', 200, 1], [`/${id}/plan`, 'nav_msgs/msg/Path', 1000, 1]]),
 ];
@@ -1065,7 +1128,7 @@ function drawHints() {
 function render(q = queueOf()) {
   countFrom ??= now();
   drawHeader(); drawSummary(q.waiting); drawHints(); drawTables(); drawZones(); drawPaths(); drawRobots();
-  drawRobotCards(); drawDecision(); drawQueue(q); drawCall(); drawPop();
+  drawRobotCards(); drawDecision(); drawQueue(q); drawCall(); drawCalls(); drawPop();
 }
 
 // 시험용 주입 경로: rosbridge 없이 메시지를 넣고 보낸 작업을 본다 (test/)
@@ -1074,7 +1137,7 @@ const dashTest = window.dashTest = {
   tick, sent: [],
   setConnected(v) { connected = v; render(); },
   setCountFrom(t) { countFrom = t; render(); },   // 세기 시작한 시각을 장면 시각에 맞춘다 (캡처)
-  state: () => ({ decision, stopTotal, done: doneIds.size, hall: hallCount(), selected, queue: queueOf().waiting.map(r => r.task.task_id) }),
+  state: () => ({ calls: calls.map(c => ({ ...c })), decision, stopTotal, done: doneIds.size, hall: hallCount(), selected, queue: queueOf().waiting.map(r => r.task.task_id) }),
 };
 
 render();

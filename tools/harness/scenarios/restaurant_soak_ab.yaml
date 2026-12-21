@@ -1,0 +1,135 @@
+# 연속 4시간 운용 (명세서 10장, test-plan I15). 식당 월드 + 서빙 로봇 5대 + 전체 스택(위치추정·Nav2·추적·안전) + 일과 손님 +
+# 자동 충전 + 작업 4시간. 카메라는 뺀다 (RTF). 중단 없이 도는지와 메모리·지연 추이를 본다.
+#   label=soak  params="slot=s1"                              # 시뮬레이션 4시간 (s1: n2-32 일반 VM)
+#   label=soak_smoke  params="duration_s=600 slot=c1"          # 10분 스모크
+# 판정: 기동 뒤 끝까지 outcome completed, 요약 sys.mem_mb_rss.growth(프로세스 RSS 합, 앞뒤 10 % 평균 차. sys.mem_mb는
+#   파일 캐시 포함이라 참고)·mem_procs.csv(프로세스별 처음·마지막 RSS),
+#   fleet.tasks_completed 시간대별 추이(task_outcomes.csv), fleet.response_ms, 충전 교대(robot_states.csv mode)
+# 배터리는 압축하지 않은 실제 소모율(amr_bt 기본: 이동 1 m당 0.05 %, 정지 0.002 %/s)이라 계속 움직이면 1~2시간에
+# 한 번 충전한다. 시작 배터리는 100·85·70·55·40 %로 흩어 첫 충전이 겹치지 않게 한다(amr_bt_battery_soak.yaml).
+# 충전기·대기 자리는 식당 정차 자리 파일(stations_file)에서 고른다 (#336)
+name: restaurant_soak_ab
+# A/B·운용 판정용 (12/3): restaurant_soak와 같고 bag에 amcl_pose·odom만 더한다 (저장소 밖 기록 ab_eval.py)
+packages: amr_bringup
+num_robots: 5
+use_sim_time: true
+seed_base: 1
+# 시뮬레이션 14400 s를 RTF 0.154까지 견딘다 (26시간). 64800(RTF 0.222)은 MPPI 소크 실측 RTF 0.21과 붙어 있어, 넘기면 후처리를
+# 건너뛰어 판 전체가 무효였다 (12/5 #412 리뷰). dev fleet-test.yml s1 한도(작업 29시간·VM 30시간)를 올린 뒤에만 4시간 판을 넣는다:
+# 그 전엔 작업 한도 1180분·VM 20시간이 먼저 끊어 결과가 안 남는다. 작업 한도와의 3시간은 빌드·기동 재시도(최대 3번)·후처리 몫
+timeout_s: 93600
+params:
+  num_robots: 5
+  spawn_interval_s: 25
+  delay_ms: 100
+  loss_pct: 0
+  duration_s: 14400
+  guests: dynamic_obstacles_restaurant_routine.yaml
+  guests_on: "true"
+  # 손님 몸 방향·겉모습 (12/5 연우 결정 사람 변경 반영): 시연(demo_restaurant)과 같게. gpu_lidar가 메시를 보므로 운용도 같은 손님으로 잰다
+  guest_natural_facing: "true"
+  guest_look: actor
+  # 안 비키는 손님 섞기 (12/3 v3 목표 문장: 직원 호출 수를 잰다). 비우면 손님 파일 그대로(모두 3 s 기다리다 비킴).
+  # 예: params="guest_yield=routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
+  #   announce = 로봇 알림을 3 m 안에서 들어야 비킴, never:150 = 로봇 앞에서 150 s 버팀 (60 s 직원 호출 뒤 직원이 와 안내한 셈)
+  # 12/5 기본 = 12/3 목표 문장 섞기 (B-v3 맥 운용판 900 s에서 돎): 알림 들어야 비킴 3명, 150 s 버팀 2명, 나머지 5명 3 s 뒤 비킴.
+  # 값에 '='가 있어 GCP 워크플로 params로는 못 넘긴다(값 정규식) → 기본값으로 둔다. 끄려면 로컬에서 --set guest_yield=
+  guest_yield: "routine_02=announce,routine_05=announce,routine_08=announce,routine_04=never:150,routine_09=never:150"
+  # amcl이 전체 스택. ground_truth는 위치추정을 빼고 재는 비교용
+  localization: amcl
+  tracking: "true"
+  safety: "true"
+  charging: "true"
+  charge_low_percent: "30.0"
+  # 충전 정책 (12/4 설계 저장소 밖 기록 충전정책_식당_1204.md): 놀 때 충전기에서 채우는 수시 충전(opportunity)
+  # 프로필을 얹는다. 그 전 판들은 이 줄이 없어 기본값 legacy(30 % 밑 놀 때만)로 돌았다 — 고른 게 아니라 물려받은 값.
+  # legacy 기준선은 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_restaurant_standoff.yaml --set min_in_service=3 (빈 값은 launch가 거절)
+  # 식당 시연 설정(우선순위 aging·대치 양보)을 먼저, 그 위에 수시 충전 — 측정 조건 = 시연·운용 조건
+  # long_run: 끝난 작업은 작업표에 10분만 (#411). bag에서 뺀 것과 별개로 관제·중계 부하가 판 길이만큼 커지지 않게
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml,fleet_manager_long_run.yaml
+  # 프로필 값(fleet_manager_foodcourt.yaml 2, 수요 추정 + 예비 1대가 올림)과 같게 적는다. 비우면 "min_in_service:="가 되어
+  # ros2 launch가 기동을 거절한다(12/4 bv3_long 첫 시도 malformed launch argument). legacy 판은 3
+  min_in_service: "2"
+  # 로봇별 시작 배터리 (amr_bt config 파일). 충전 흐름 확인은 amr_bt_battery_charge_check.yaml (12/3)
+  bt_params: amr_bt_battery_soak.yaml
+  # 배달 뒤 복귀·서 있는 로봇의 정차 자리 (Fleet 서버 기본값 그대로, 끄려면 0). 11/30 실행은 이 둘이 없어, 배달 뒤 테이블 앞에
+  # 선 로봇을 같은 테이블로 온 로봇이 밀어 넣어 5시간 넘게 못 나왔다 (완료 94 / 주행 실패 183)
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"
+  # 구역 클라이언트 켬 (12/2). 서버의 대치 양보(traffic.standoff, #352)는 구역 클라이언트가 받아 움직이는데 꺼져 있어서,
+  # 12/2 스모크에서 서버가 "대치 해소"를 8번 냈지만 비킨 로봇이 없었다.
+  zone_client: "true"
+  # 구역 파일은 빈 것(구역 없음): 대치 양보만 켜고 구역 허가는 켜지 않는다 (restaurant_headon의 standoff 실행과 같은 방식).
+  # 구역 허가는 11/29 restaurant_permit_tp에서 처리량이 절반이었고(5대 완료 끔 12·12·15건, 켬 4·7·7건) 그 뒤 다시 재지
+  # 않았다. 둘을 같이 켜면 소크에서 무엇 때문에 달라졌는지 가를 수 없다 (#397 리뷰).
+  # 구역 허가까지 켜려면 식당 구역 파일(amr_fleet_manager config/zones_restaurant.yaml의 설치 경로)을 준다
+  zones_file: /repo/experiments/restaurant_headon/zones_none.yaml
+processes:
+  - name: stack
+    cmd: >-
+      ros2 launch amr_bringup system.launch.py num_robots:={num_robots} nav2:=true localization:={localization}
+      tracking:={tracking} safety:={safety} world:=restaurant.sdf body:=serving seed:={seed}
+      delay_ms:={delay_ms} loss_pct:={loss_pct}
+      zone_client:={zone_client} zones_file:={zones_file} zone_stop_margin_m:=1.0
+      robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml
+      map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:="[0.0, 0.0, 0.0]"
+      dynamic_obstacles:={guests_on} dynamic_obstacles_file:={guests} nav2_composition:=true
+      guest_keep_away_m:=1.2 guest_avoid_peers:=true $(test -n "{guest_yield}" && echo guest_yield:="{guest_yield}") guest_natural_facing:={guest_natural_facing} guest_look:={guest_look}
+      guest_map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml
+      stations_file:=stations_restaurant.yaml bt_params_file:={bt_params}
+      charging:={charging} charge_low_percent:={charge_low_percent} min_in_service:={min_in_service}
+      fleet_params_file:={fleet_params}
+      idle_return_s:={idle_return_s} standing_radius_m:={standing_radius_m}
+      assignments_csv:={run_dir}/assignments.csv epoch_file:={run_dir}/epoch spawn_interval_s:={spawn_interval_s}
+    ready_topic: /fleet/heartbeat
+    ready_cmds:
+      # 이미 active로 확인한 로봇은 run_dir 표시 파일로 건너뛰고(부하 큰 기계에서 응답 하나만 버려져도 매번 처음부터 실패해 600 s 뒤
+      # 판을 버리던 것), timeout -k 5로 TERM을 무시하는 ros2 CLI를 KILL한다 (시연 갈래 90f3d42b·2caef55f와 같은 고침, 12/5)
+      - for i in $(seq -f %02g 1 {num_robots}); do test -f {run_dir}/.ready_bt_$i && continue; timeout -k 5 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; touch {run_dir}/.ready_bt_$i; done
+      - timeout -k 5 20 ros2 lifecycle get /map_server | grep -q '^active'
+      # AMCL이 로봇마다 active인가 (localization=amcl일 때만). 안 켜진 채 시작하면 13시간을 돌리고도 위치·지표가 통째로 빠진다
+      # (#409 리뷰). bt 확인과 같이 확인한 로봇은 건너뛴다
+      - test "{localization}" != amcl || for i in $(seq -f %02g 1 {num_robots}); do test -f {run_dir}/.ready_amcl_$i && continue; timeout -k 5 20 ros2 lifecycle get /amr_$i/amcl | grep -q '^active' || exit 1; touch {run_dir}/.ready_amcl_$i; done
+      # jemalloc이 nav2_container 프로세스에 실제로 실렸나 (12/4: 설정했는데 프로세스엔 안 실려 두 판이 무효). launch 로그 줄은 의도일 뿐이라
+      # /proc/PID/maps를 본다. 로봇 수만큼 아니면 기동 실패로 다시 돈다 (판정 관문: {run_dir}/jemalloc_check.txt)
+      - n=0; for p in $(pgrep -f '__node:=nav2_container'); do grep -q libjemalloc /proc/$p/maps 2>/dev/null && n=$((n+1)); done; echo "nav2_container jemalloc 실림 $n/{num_robots}" | tee {run_dir}/jemalloc_check.txt; test $n -ge {num_robots}
+    ready_timeout_s: 600
+    settle_s: 5
+  - name: gt_poses
+    # 로봇·손님 실제 위치 10 Hz (위에서 본 운용 영상·로봇-손님 간격용, demo_restaurant와 같은 도구)
+    cmd: python3 /repo/tools/harness/record_gt_poses.py --out {run_dir}/gt_poses.jsonl --rate 10
+    settle_s: 1
+  - name: cpu_monitor
+    cmd: python3 /repo/tools/harness/cpu_monitor.py --out {run_dir}/cpu.csv --interval 5.0
+    settle_s: 1
+  - name: rosbag
+    # Fleet 토픽 + 로봇마다 주행 원인을 가를 토픽(scan·local costmap·전역 경로·최종 cmd_vel·안전 상태).
+    # 막힌 로봇을 재현 없이 bag으로 진단하려고 넣는다. 로봇 1대 실측 약 80 KB/s(scan 56, 경로 18, costmap 5) - 5대·4시간 약 6 GB.
+    # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
+    # 작업표(/fleet/task_table 원본 + 로봇별 중계본 5개)도 뺀다: 장부 전체를 매 주기 다시 보내 작업 수만큼 커져 dev 4시간 #570에서
+    # bag 18.6 GB 중 17.3 GB였고 후처리가 메모리 부족으로 죽었다 (12/5 4시간 새 눈 검토 C-7). 판정은 task_status·assignments·stack.log로
+    # 하고, fleet_metrics는 관측 시작을 heartbeat로 잰다. 중계본만 빼면 원본이 남아 fleet_latency의 task_table이 모두 '못 받음'이 된다
+    cmd: >-
+      ros2 bag record -o {run_dir}/rosbag
+      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason|amcl_pose|odom))$'
+      -x '^(/amr_[0-9][0-9])?/fleet/task_table$'
+    settle_s: 3
+  - name: task_generator
+    cmd: >-
+      ros2 launch amr_fleet_manager task_generator.launch.py seed:={seed} schedule_out:={run_dir}/tasks.json use_sim_time:=true
+      map_origin_in_world:="[0.0, 0.0, 0.0]"
+      stations_file:=$(ros2 pkg prefix amr_fleet_manager)/share/amr_fleet_manager/config/stations_restaurant.yaml
+      scenario_file:=/repo/tools/harness/tasks/restaurant_soak.yaml
+driver:
+  mode: wait
+  use_sim_time: true
+  duration_s: "{duration_s}"
+postprocess:
+  - name: fleet_metrics
+    # odom(50 Hz × 5대)을 10 Hz로만 읽는다: 4시간이면 약 360만 건이 메모리에 올라 후처리가 죽을 수 있다 (12/5 총괄 새 눈 검토 3번).
+    # odom은 시뮬 시각 짝·응답 시간에만 쓰고, 운용 판은 응답 시간 KPI를 안 잰다
+    cmd: ros2 run amr_fleet_manager fleet_metrics {run_dir}/rosbag --out {run_dir} --delay-ms {delay_ms} --num-robots {num_robots} --odom-hz 10
+cleanup:
+  - pkill -9 -f "[i]gn gazebo" || true
+  - pkill -9 -f "[p]arameter_bridge" || true
+  - pkill -9 -f "[c]pu_monitor.py" || true

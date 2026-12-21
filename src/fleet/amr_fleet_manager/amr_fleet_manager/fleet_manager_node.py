@@ -11,6 +11,7 @@ charging.policy=opportunity(수시 충전, 푸드코트 프로필)면 일반 업
 from __future__ import annotations
 
 import fnmatch
+import json
 import math
 import os
 import time
@@ -21,23 +22,35 @@ from ament_index_python.packages import PackageNotFoundError, get_package_share_
 from builtin_interfaces.msg import Time
 from amr_fleet_core.assignment import RobotInfo, TaskInfo, has_pickup
 from amr_fleet_core.assignment.route import RoutePlanner
+from amr_fleet_core.assignment.types import MODE_ERROR
 from amr_fleet_core.charging import ChargeConfig, Station
 from amr_fleet_core.energy import EnergyModel
 from amr_fleet_core.deadlock import BACK, StandoffConfig, StandoffDetector
 from amr_fleet_core.traffic import Decision, ZoneManager
 from amr_fleet_core.walkable import OccupancyMap
-from amr_msgs.msg import (ErrorInfo, FleetHeartbeat, FleetTaskTable, RobotFleetMode, RobotState, Task,
+from amr_msgs.msg import (ErrorInfo, FleetHeartbeat, FleetTaskTable, RobotFleetMode, RobotState, StopReason, Task,
                           TaskAssignment, TaskAssignmentAck, TaskRecord, TaskStatus, ZoneCongestionArray, ZoneGrant,
                           ZoneRequest)
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 
-from .dispatcher import (ROUTE_WARN_INTERVAL_S, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher, DispatcherConfig,
-                         Outgoing, RouteEvent)
+from .callback_guard import guarded
+from .dispatcher import (ROUTE_WARN_INTERVAL_S, STALL_PHASES, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher,
+                         DispatcherConfig, Outgoing, RouteEvent, TaskEntry)
+from .exception_manager import (CALL, HOLD, REQUEUE, RESEND, STAFF_CALL, Action, ExceptionConfig, ExceptionManager,
+                                RobotSnapshot)
 from .records import AssignmentLog, load_zones, next_epoch
 from .task_gen import Pose2D, load_stations, world_to_map, yaw_to_quaternion
+
+# 로봇 BT의 기다림 시간 초과 (구역 허가 pause_timeout 60 s, 이동 nav_timeout 300 s): 막힌 게 아니라 아직 기다리는 중이라
+# 짐 실은 작업 실패 중 다시 내도 소용없는 것: 없음 (12/4). 전에는 위치 잃음·후진 안전 한도를 붙잡아 직원 확인(staff_ack)을
+# 기다렸는데, 둘 다 로봇 쪽에서 스스로 풀리고(구역 failed 60 s 자동 풀림 U12, 위치 복구가 다시 수렴하면 tracking) staff_ack를
+# 내는 코드가 없어 영원히 붙잡혔다. 이제 모두 간격을 두고 다시 내고, 로봇이 MODE_ERROR인 동안은 dispatcher가 기다린다.
+# 못 풀리면 에피소드 60 s 직원 호출이 한 번 나간다
+NO_RETRY_CODES: tuple = ()
 
 
 def stamp_to_sec(stamp) -> float:
@@ -115,6 +128,7 @@ def format_charge_event(e: ChargeEvent) -> str:
         'exited': f'출차 확인: {who}가 {e.station} 반경을 벗어남 → 충전기 놓음',
         'unreachable': f'필수 충전 보류: {who} → {e.station} - {e.detail}',
         'reclassified': f'기회 → 필수 충전으로 바꿈 (배터리 기준 밑): {who} {e.station}',
+        'adopted': f'충전 장부 다시 만듦 [{reason}]: {who} {e.station} ({e.task_id}) - {e.detail}',
         'shortage': f'운영 부족: {who + " - " if who else ""}{e.detail}',
         'clamp': f'최소 운영 대수 조정: {e.detail}',
     }
@@ -129,6 +143,24 @@ def format_route_event(e: RouteEvent) -> str:
     if e.kind == 'fallback':
         return f'경로 계산 한도 초과 → 직선 시간으로 대신: {e.detail}'
     return f'{e.kind}: {e.task_id} {e.detail}'
+
+
+# 정지 이유 중 "기다림" (손님·다른 로봇·구역 허가·양보 후진). 막힘·복구(RECOVERING·BLOCKED)·안전 정지는 아니다
+WAIT_REASONS = (StopReason.WAIT_GUEST, StopReason.WAIT_ROBOT, StopReason.WAIT_ZONE)
+
+
+def is_wait_reason(reason: str) -> bool:
+    return reason in WAIT_REASONS
+
+
+def stop_wait_counts(reason: str, age_s: float, waited_s: float, stale_s: float, wait_cap_s: float) -> bool:
+    """안 움직이는 로봇 판정에서 뺄 대기인가: 대기 이유이고, 값이 새롭고(age < stale), 대기가 아직 상한 안."""
+    return is_wait_reason(reason) and age_s <= stale_s and (wait_cap_s <= 0 or waited_s < wait_cap_s)
+
+
+# 대치 해소 로그의 고른 까닭 (amr_fleet_core standoff.py YieldOrder.reason)
+STANDOFF_REASON = {'facing': '마주 섬', 'facing_group': '묶음 안 마주 섬', 'waiting': '허가 대기',
+                   'idle': 'IDLE 막음', 'busy': '작업 중 우선순위'}
 
 
 class FleetManager(Node):
@@ -170,6 +202,9 @@ class FleetManager(Node):
                                    '(수요 기반 충전 대수와 고정 피크 상한이 겹치지 않게)')
             peaks = ()
         self._t0 = self._now_sec()
+        # 관제 예외 관리 (exception_manager.py): 막힌 뒤 행동을 에피소드 시계 하나로. 끄면(기본) 예전 그대로
+        # (stall_s·failed_retries·retry_loaded_on_same_robot). 켜면 그 셋은 예외 관리 밑으로 들어간다 (README '예외 관리')
+        exc_enabled = self.declare_parameter('exception_manager.enabled', False).value
         self._dispatcher = Dispatcher(DispatcherConfig(
             algorithm=self.declare_parameter('assignment.algorithm', 'nearest').value,
             min_battery_percent=self.declare_parameter('assignment.min_battery_percent', 20.0).value,
@@ -178,6 +213,7 @@ class FleetManager(Node):
             max_resends=self.declare_parameter('resend.max_resends', 5).value,
             failed_retries=self.declare_parameter('assignment.failed_retries', 1).value,
             reclaim_timeout_s=self.declare_parameter('assignment.reclaim_timeout_s', 5.0).value,
+            orphan_timeout_s=self.declare_parameter('assignment.orphan_timeout_s', 15.0).value,
             station_clearance_m=self.declare_parameter('assignment.station_clearance_m', 1.0).value,
             retry_loaded_on_same_robot=self.declare_parameter('assignment.retry_loaded_on_same_robot', True).value,
             standing_radius_m=self.declare_parameter('assignment.standing_radius_m', 0.5).value,
@@ -213,6 +249,8 @@ class FleetManager(Node):
                 idle_horizon_s=self.declare_parameter('charging.idle_horizon_s', 300.0).value,
                 recall_min_percent=self.declare_parameter('charging.recall_min_percent', 35.0).value,
                 busy_target_percent=self.declare_parameter('charging.busy_target_percent', 0.0).value,
+                exit_timeout_s=self.declare_parameter('charging.exit_timeout_s', 30.0).value,
+                recall_low_margin_percent=self.declare_parameter('charging.recall_low_margin_percent', 10.0).value,
             ),
             chargers=tuple(Station(name, pose[:2]) for name, pose in chargers.items()),
             wait_stations=tuple(Station(name, pose[:2]) for name, pose in waits.items()),
@@ -232,6 +270,15 @@ class FleetManager(Node):
             interrupt_reserve_percent=self.declare_parameter('interrupt.reserve_percent', 2.0).value,
             route_service_s=self.declare_parameter('assignment.route.service_s', 0.0).value,
             route_budget_s=self.declare_parameter('assignment.route.budget_s', 0.2).value,
+            exception_manager=exc_enabled,
+            unloaded_backoff_after=self.declare_parameter('assignment.unloaded_backoff_after', 3).value,
+            unloaded_backoff_first_s=self.declare_parameter('assignment.unloaded_backoff_first_s', 60.0).value,
+            unloaded_backoff_max_s=self.declare_parameter('assignment.unloaded_backoff_max_s', 300.0).value,
+            loaded_error_give_up_s=self.declare_parameter('assignment.loaded_error_give_up_s', 0.0).value,
+            loaded_blocked_give_up_s=self.declare_parameter('assignment.loaded_blocked_give_up_s', 0.0).value,
+            lost_call_delay_s=self.declare_parameter('assignment.lost_call_delay_s', 30.0).value,
+            orphan_loaded_max=self.declare_parameter('assignment.orphan_loaded_max', 2).value,
+            lost_cargo_clear_s=self.declare_parameter('assignment.lost_cargo_clear_s', 300.0).value,
         ))
         # 경로 시간 비용 (cost_fn route_time, 명세 C.2): 정적 지도를 읽어 경로 계획기를 넣는다
         if self._dispatcher.config.cost_fn == 'route_time':
@@ -273,6 +320,27 @@ class FleetManager(Node):
                 self.get_logger().warn(
                     f'assignment.battery_weight {self._dispatcher.config.battery_weight:g}: route_time 비용은 초 [s]인데 '
                     '배터리 항은 m 단위로 더한다. 단위가 달라 같이 켜지 않는다')
+        self._exceptions = None
+        if exc_enabled:
+            self._exceptions = ExceptionManager(ExceptionConfig(
+                enabled=True,
+                still_m=self.declare_parameter('exception_manager.still_m', 0.5).value,
+                still_s=self.declare_parameter('exception_manager.still_s', 3.0).value,
+                release_m=self.declare_parameter('exception_manager.release_m', 1.0).value,
+                decide_s=self.declare_parameter('exception_manager.decide_s', 20.0).value,
+                call_s=self.declare_parameter('exception_manager.call_s', 60.0).value,
+                low_battery_percent=self.declare_parameter('exception_manager.low_battery_percent', 15.0).value,
+                retry_first_s=self.declare_parameter('exception_manager.retry_first_s', 10.0).value,
+                retry_max_s=self.declare_parameter('exception_manager.retry_max_s', 60.0).value,
+                done_grace_s=self.declare_parameter('exception_manager.done_grace_s', 5.0).value,
+                fault_call_s=self.declare_parameter('exception_manager.fault_call_s', 75.0).value,
+                fault_window_s=self.declare_parameter('exception_manager.fault_window_s', 300.0).value))
+            low = self._exceptions.config.low_battery_percent
+            charge_low = self._dispatcher.config.charge.low_percent
+            if self._dispatcher.config.charging_enabled and low > 0 and low >= charge_low:
+                # 자동 충전 기준 이상이면 충전하러 가는 정상 로봇이 잠깐 설 때마다 직원을 부른다 (12/3 B-v3 어려운 판 5호 2번)
+                raise ValueError(f'exception_manager.low_battery_percent({low:g})는 charging.low_percent({charge_low:g})보다 '
+                                 '작아야 한다: 그 사이는 로봇이 스스로 충전하러 가는 정상 구간')
         self._charge_waiting: list[str] = []
         self._stuck: set[str] = set()
         self._stalled_loaded: set[str] = set()
@@ -281,6 +349,14 @@ class FleetManager(Node):
         self._demand_logged = None
         # 로봇별 마지막 TaskStatus.phase (대치 판정: 도킹·적재 중인 로봇은 멈춰 있는 게 정상이라 뺀다)
         self._phase: dict[str, str] = {}
+        self._phase_at: dict[str, float] = {}     # 로봇 → 지금 단계에 들어간 시각 (사람 신호 기다린 시간)
+        # 로봇 정지 이유 (/<로봇>/stop_reason, 탈출 노드가 바뀌면 + 1 Hz, transient_local). 로봇 → (이유, 받은 시각, 그 대기 시작)
+        # 대기(WAIT_*)인 동안은 안 움직이는 로봇 판정(stall_s)에서 뺀다. 오래된 값(stale_s)·너무 긴 대기(wait_cap_s)는 안 뺀다:
+        # 비키지 않는 손님 앞에서 끝없이 기다리는 로봇은 결국 서버가 넘긴다 (설계 U13 '같은 이유 120 s')
+        self._stop_reason_stale_s = self.declare_parameter('stop_reason.stale_s', 3.0).value
+        self._stop_reason_wait_cap_s = self.declare_parameter('stop_reason.wait_cap_s', 120.0).value
+        self._stop_reasons: dict[str, tuple[str, float, float]] = {}
+        self._stop_reason_subs: dict[str, object] = {}
         heartbeat_period_s = self.declare_parameter('heartbeat_period_s', 0.2).value
         task_table_period_s = self.declare_parameter('task_table_period_s', 1.0).value
         # 끝난 작업을 작업표에 싣는 시간 [s] (실제 시간, dispatcher.table_tasks). 0이면 모두 싣는다
@@ -288,18 +364,31 @@ class FleetManager(Node):
         tick_s = self.declare_parameter('tick_s', 0.05).value
         self._epoch = next_epoch(self.declare_parameter('epoch_file', '').value)
         self._zones = ZoneManager(
-            load_zones(self.declare_parameter('traffic.zones_file', '').value),
+            # 구역 모양은 world 좌표라 스테이션과 같은 map 원점으로 옮긴다 (한 방향 구역의 입구를 RobotState로 본다)
+            load_zones(self.declare_parameter('traffic.zones_file', '').value, origin),
             lease_s=self.declare_parameter('traffic.lease_s', 5.0).value,
             release_timeout_s=self.declare_parameter('traffic.release_timeout_s', 30.0).value,
             deadlock_strategy=self.declare_parameter('traffic.deadlock_strategy', 'revoke').value)
         # 구역 밖 대치 (amr_fleet_core deadlock/standoff.py). 위치는 RobotState(2 Hz), 시계는 노드 시계
         self._standoff = None
         if self.declare_parameter('traffic.standoff.enabled', True).value:
-            self._standoff = StandoffDetector(StandoffConfig(
+            standoff_config = StandoffConfig(
                 radius_m=self.declare_parameter('traffic.standoff.radius_m', 1.2).value,
                 still_s=self.declare_parameter('traffic.standoff.still_s', 10.0).value,
                 still_m=self.declare_parameter('traffic.standoff.still_m', 0.2).value,
-                cooldown_s=self.declare_parameter('traffic.standoff.cooldown_s', 20.0).value))
+                cooldown_s=self.declare_parameter('traffic.standoff.cooldown_s', 20.0).value,
+                # 마주 선 작업 중 두 대만 이만큼 서도 대치 (standoff.py 모듈 설명). 0이면 still_s와 같다(예전)
+                facing_still_s=self.declare_parameter('traffic.standoff.facing_still_s', 0.0).value or None)
+            self._standoff = StandoffDetector(standoff_config)
+        # 켜졌는지 판 관문이 센다 (12/4 시연 판은 꺼진 채 돌았는데 로그로 못 잡았다). 글자를 바꾸면 story_gate.py도 고친다
+        if self._standoff is not None:
+            c = standoff_config
+            self.get_logger().info(
+                f'대치 양보 켬: still_s {c.still_s:.1f}, '
+                f'facing_still_s {(c.facing_still_s if c.facing_still_s is not None else c.still_s):.1f}, '
+                f'cooldown_s {c.cooldown_s:.1f}')
+        else:
+            self.get_logger().info('대치 양보 끔')
         csv_path = self.declare_parameter('assignments_csv', '').value
         self._log = AssignmentLog(csv_path) if csv_path else None
 
@@ -334,6 +423,21 @@ class FleetManager(Node):
         if self._standoff is not None:
             # still_s(20 s)를 노드 시계로 재므로 타이머도 노드 시계 (use_sim_time이면 시뮬레이션 시간)
             self.create_timer(1.0, self._check_standoffs)
+        if self._exceptions is not None:
+            # 예외 관리 판단 하나하나를 JSON 한 줄로 (새 메시지 형식·새 프로세스 없이). 시계는 노드 시계
+            self._events_pub = self.create_publisher(String, '/fleet/events', qos)
+            self.create_timer(1.0, self._check_exceptions)
+            # 직원 확인 (data = 로봇 이름): 붙잡아 둔 실은 작업을 새 번호로 한 번 다시 낸다
+            self.create_subscription(String, '/fleet/staff_ack', self._on_staff_ack, 10)
+            # 사람 신호를 기다리다 직원을 부른 로봇을 직원이 확인하면 = 직원이 와서 싣기·내리기를 끝냈다 (amr_bt handoff_confirm)
+            self._handoff_pub = self.create_publisher(String, '/fleet/handoff_done', qos)
+            c = self._exceptions.config
+            self.get_logger().info(
+                f'예외 관리 켬: {c.still_m:g} m 안 {c.still_s:g} s → 막힘, {c.decide_s:g} s 판단(빈 로봇 넘기기·짐 실은 로봇 '
+                f'기다림), {c.call_s:g} s 또는 배터리 {c.low_battery_percent:g} % 이하 직원 호출, {c.release_m:g} m 나아가면 끝. '
+                'stall_s·실패 재시도(같은 로봇 같은 목표)는 쓰지 않는다. '
+                f'짐 포기 한도: 고장 모드 합 {self._dispatcher.config.loaded_error_give_up_s:g} s, '
+                f'묶여 기다림 합 {self._dispatcher.config.loaded_blocked_give_up_s:g} s (0 = 끔)')
         if self._dispatcher.opportunity:
             # 수시 충전: 이벤트(작업·상태)가 없어도 min_idle_s·cooldown이 지나면 다시 본다 (노드 시계)
             self.create_timer(self._dispatcher.config.charge.plan_period_s, self._assign)
@@ -388,6 +492,27 @@ class FleetManager(Node):
             return
         self._assign()
 
+    def _watch_stop_reason(self, robot_id: str) -> None:
+        """처음 보는 로봇이면 그 로봇의 정지 이유를 구독한다 (구독은 DDS 참가자를 늘리지 않는다)."""
+        if not robot_id or robot_id in self._stop_reason_subs:
+            return
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._stop_reason_subs[robot_id] = self.create_subscription(
+            StopReason, f'/{robot_id}/stop_reason', lambda m, rid=robot_id: self._on_stop_reason(rid, m), qos)
+
+    def _on_stop_reason(self, robot_id: str, msg: StopReason) -> None:
+        now = self._now_sec()
+        old = self._stop_reasons.get(robot_id)
+        # 같은 대기가 이어지면 시작 시각을 그대로 둔다 (WAIT_GUEST → WAIT_ZONE처럼 바뀌어도 대기는 이어진 것으로 본다)
+        waiting = is_wait_reason(msg.reason)
+        since = old[2] if old is not None and waiting and is_wait_reason(old[0]) else now
+        self._stop_reasons[robot_id] = (msg.reason, now, since)
+
+    def _stop_waiting(self, robot_id: str, now: float) -> bool:
+        entry = self._stop_reasons.get(robot_id)
+        return entry is not None and stop_wait_counts(
+            entry[0], now - entry[1], now - entry[2], self._stop_reason_stale_s, self._stop_reason_wait_cap_s)
+
     def _on_robot_state(self, msg: RobotState):
         info = RobotInfo(
             robot_id=msg.robot_id,
@@ -395,22 +520,37 @@ class FleetManager(Node):
             battery_percent=msg.battery_percent,
             mode=msg.mode,
         )
+        self._watch_stop_reason(msg.robot_id)
+        if self._stop_waiting(msg.robot_id, self._now_sec()):
+            self._dispatcher.stop_waiting.add(msg.robot_id)
+        else:
+            self._dispatcher.stop_waiting.discard(msg.robot_id)
         # 구역 허가 대기열에 선 로봇은 멈춰 있는 게 정상이다 (안 움직이는 로봇 판정 stall_s에서 뺀다)
         if any(msg.robot_id in self._zones.queue(z) for z in self._zones.zone_ids):
             self._dispatcher.zone_waiting.add(msg.robot_id)
         else:
             self._dispatcher.zone_waiting.discard(msg.robot_id)
         self._dispatcher.update_robot(info, msg.current_task_id, self._now_sec())
+        # 한 방향 구역: 들어가기 전까지 입구를 위치로 다시 본다 (amr_fleet_core traffic/zones.py observe)
+        self._publish_grants(self._zones.observe(msg.robot_id, *info.xy, self._now_sec()))
         if self._standoff is not None:
             busy = msg.mode == RobotState.MODE_BUSY
-            # 묶음에 넣는 로봇: 대기 중이거나 이동 단계(move_*)인 로봇. 도킹·적재·충전 중, 오류·E-Stop, 구역 대기열에
-            # 선 로봇은 멈춰 있는 게 정상이다 (비킬 쪽 장애물로는 본다)
+            # 묶음에 넣는 로봇: 대기 중이거나 이동 단계(move_*)인 로봇. 도킹·적재·충전 중, 오류·E-Stop은 멈춰 있는 게
+            # 정상이다 (비킬 쪽 장애물로는 본다). 구역 대기열에 선 로봇은 자기가 기다리는 점유 로봇과만 묶는다:
+            # 그 점유 로봇이 나올 길을 막고 서 있으면 허가 기다림과 몸 막힘이 원을 이룬다 (standoff.py 모듈 설명)
             moving = not busy or self._phase.get(msg.robot_id, '').startswith('move_')
+            waiting_for = tuple(sorted({h for z in self._zones.zone_ids if msg.robot_id in self._zones.queue(z)
+                                        for h in self._zones.holders(z)}))
             queued = any(msg.robot_id in self._zones.queue(z) for z in self._zones.zone_ids)
             self._standoff.update(
                 msg.robot_id, self._now_sec(), msg.pose.position.x, msg.pose.position.y, yaw_of(msg.pose.orientation),
                 busy=busy,
-                active=msg.mode in (RobotState.MODE_IDLE, RobotState.MODE_BUSY) and moving and not queued)
+                # 대기열에 섰는데 기다릴 점유 로봇이 없으면(방향이 바뀌기를 기다림) 예전처럼 뺀다
+                active=msg.mode in (RobotState.MODE_IDLE, RobotState.MODE_BUSY) and moving
+                and (not queued or bool(waiting_for)),
+                waiting_for=waiting_for,
+                # 멈춤은 이 목표(작업·단계)를 받은 때부터 잰다: 대기 자리에서 막 일을 받은 로봇은 막힌 게 아니다 (12/3)
+                goal=(msg.current_task_id, self._phase.get(msg.robot_id, '')))
         self._assign()
 
     def _on_ack(self, msg: TaskAssignmentAck):
@@ -424,9 +564,12 @@ class FleetManager(Node):
 
     def _on_status(self, msg: TaskStatus):
         if msg.state == TaskStatus.STATE_IN_PROGRESS:
+            if self._phase.get(msg.robot_id) != msg.phase:
+                self._phase_at[msg.robot_id] = self._now_sec()
             self._phase[msg.robot_id] = msg.phase
         else:
             self._phase.pop(msg.robot_id, None)
+            self._phase_at.pop(msg.robot_id, None)
         task = self._dispatcher.tasks.get(msg.task_id)
         before = task.assignee if task is not None else ''
         # 수락 시각. 비어 있으면 보고 시각으로 본다 (TaskStatus.msg)
@@ -434,6 +577,15 @@ class FleetManager(Node):
         interrupting = msg.task_id in self._dispatcher.interrupting()
         if not self._dispatcher.on_status(msg.task_id, msg.robot_id, msg.state, msg.error.code,
                                           start, self._now_sec(), phase=msg.phase):
+            return
+        if (msg.state == TaskStatus.STATE_IN_PROGRESS and msg.error.code == ErrorInfo.TASK_TIMEOUT
+                and msg.phase in ('loading', 'unloading')):
+            # 로봇이 사람 신호(싣기·내리기 끝)를 오래 못 받음 (amr_bt handoff_confirm): 직원 호출 한 번, 로봇은 계속 기다린다
+            self.get_logger().warn(f'{msg.robot_id} {msg.task_id} {msg.phase}: 사람 신호 없음 ({msg.error.message})')
+            if self._exceptions is not None:
+                self._run_exceptions(self._exceptions.on_handoff_timeout(
+                    self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, msg.phase,
+                    self._now_sec() - self._phase_at.get(msg.robot_id, self._now_sec())))
             return
         if interrupting and msg.state == TaskStatus.STATE_FAILED and msg.error.code == ErrorInfo.ASSIGN_CANCELED:
             self.get_logger().warn(
@@ -446,6 +598,15 @@ class FleetManager(Node):
             # 먼저 수락한 쪽이 주인 (architecture.md 5-2절)
             self.get_logger().warn(
                 f'{msg.task_id}: {task.assignee}가 먼저 맡아 장부를 넘김 (원래 {before or "없음"})')
+        elif (msg.state == TaskStatus.STATE_FAILED and self._exceptions is not None
+              and msg.error.code not in (ErrorInfo.ASSIGN_CANCELED, ErrorInfo.ASSIGN_TASK_TAKEN)
+              and not task.for_robot):
+            # 모든 실패는 예외 관리 한 곳으로 (dispatcher._fail_to_manager가 장부를 이미 바꿨다)
+            self.get_logger().warn(
+                f'{msg.robot_id}가 {msg.task_id} 실패 보고 (code={msg.error.code} {msg.error.message}) → 예외 관리')
+            self._run_exceptions(self._exceptions.on_failure(
+                self._now_sec(), self._snapshot(msg.robot_id), msg.task_id, loaded=task.held,
+                retry=msg.error.code not in NO_RETRY_CODES))
         elif msg.state == TaskStatus.STATE_FAILED:
             if task.state == TaskStatus.STATE_PENDING:
                 self.get_logger().warn(
@@ -455,6 +616,9 @@ class FleetManager(Node):
                 self.get_logger().info(f'{msg.robot_id}가 {msg.task_id} 취소 완료 보고, 다시 할당하지 않음')
             else:
                 self.get_logger().warn(f'{msg.task_id} 실패로 남김 (재할당 {task.failures}회 뒤)')
+        if self._exceptions is not None and (msg.state == TaskStatus.STATE_COMPLETED
+                                             or task.state == TaskStatus.STATE_FAILED):
+            self._exceptions.task_done(msg.task_id)         # 작업이 끝났다: 작업 장부(막힌 시간·호출)를 지운다
         if handed_over or msg.state in (TaskStatus.STATE_COMPLETED, TaskStatus.STATE_FAILED):
             self._assign()
 
@@ -480,7 +644,10 @@ class FleetManager(Node):
         else:
             # ZoneRequest에는 우선순위가 없어 그 로봇이 맡은 작업의 priority를 쓴다 (교차로 우선순위)
             priority = self._dispatcher.robot_priority(msg.robot_id)
-            self._publish_grants(self._zones.request(msg.robot_id, msg.zone_id, msg.request_id, now, priority))
+            # 위치도 ZoneRequest에 없어 마지막 RobotState를 쓴다 (한 방향 구역의 입구)
+            robot = self._dispatcher.robots.get(msg.robot_id)
+            pose = robot.info.xy if robot is not None else None
+            self._publish_grants(self._zones.request(msg.robot_id, msg.zone_id, msg.request_id, now, priority, pose))
 
     # ---- 발행 ----
 
@@ -505,7 +672,121 @@ class FleetManager(Node):
             self._grant_pub.publish(msg)
             self.get_logger().warn(
                 f'대치 해소: {list(order.group)}가 멈춰 있음 → {order.robot_id}가 '
-                f'{"뒤로" if order.direction == BACK else "앞으로"} 비켜 {order.yield_to}에게 양보')
+                f'{"뒤로" if order.direction == BACK else "앞으로"} 비켜 {order.yield_to}에게 양보 '
+                f'(고른 까닭 {STANDOFF_REASON.get(order.reason, order.reason)})')
+
+    def _snapshot(self, robot_id: str) -> RobotSnapshot:
+        """예외 관리에 넣을 로봇 한 대의 모습 (장부·정지 이유·구역 대기열)."""
+        robot = self._dispatcher.robots[robot_id]
+        task: TaskEntry | None = self._dispatcher.tasks.get(robot.task_id) if robot.task_id else None
+        held = task is None and self._dispatcher.held_task(robot_id, waiting=True)
+        if held:
+            task = held
+        entry = self._stop_reasons.get(robot_id)
+        now = self._now_sec()
+        reason = entry[0] if entry is not None and now - entry[1] <= self._stop_reason_stale_s else ''
+        return RobotSnapshot(
+            robot_id=robot_id, xy=robot.info.xy,
+            task_id=task.info.task_id if task is not None else '',
+            moving_phase=task is not None and not held and task.phase in STALL_PHASES,
+            loaded=task is not None and (task.loaded or task.phase not in self._dispatcher.config.interruptible_phases),
+            server_task=task is not None and bool(task.for_robot),
+            held=bool(held),
+            battery_percent=robot.info.battery_percent,
+            stop_reason=reason,
+            zone_waiting=robot_id in self._dispatcher.zone_waiting,
+            fault=robot.info.mode == MODE_ERROR)
+
+    def _call_lost_cargo(self):
+        """잃은 짐(묶어 둔 로봇이 끝내 안 돌아옴·고장에서 못 돌아옴·프로그램이 되풀이해 죽음): 직원을 불러 그 음식·그릇을
+        치우게 한다. 배송은 이미 큐로(새로 조리), 빈 그릇 회수는 닫혔다 (dispatcher._give_up_cargo)."""
+        # 목록을 한 번에 꺼내므로 항목마다 감싼다: 한 항목의 예외로 남은 잃은 짐의 직원 호출이 사라지지 않게 (12/5 새 눈 검토 7번)
+        for task_id, robot_id, reason in self._dispatcher.take_lost_cargo(self._now_sec()):
+            self._guard(self._call_one_lost_cargo)(task_id, robot_id, reason)
+
+    def _call_one_lost_cargo(self, task_id: str, robot_id: str, reason: str):
+        self.get_logger().error(f'{robot_id}의 짐 실은 {task_id}를 잃음({reason}): 직원 호출, 배송이면 다른 로봇이 새로 만든 음식을 나른다')
+        if self._exceptions is not None and robot_id in self._dispatcher.robots:
+            self._run_exceptions(self._exceptions.on_lost_cargo(
+                self._now_sec(), self._snapshot(robot_id), task_id, reason))
+
+    def _on_staff_ack(self, msg: String):
+        robot_id = msg.data.strip()
+        if robot_id in self._dispatcher.tasks:
+            # 작업 번호로 온 직원 확인: 막은 것을 치웠다 → 간격을 둔 주문을 바로 맡긴다
+            if self._dispatcher.clear_backoff(robot_id):
+                self.get_logger().info(f'직원 확인: {robot_id} 간격 풀고 다시 배정')
+                self._assign()
+            return
+        if robot_id not in self._dispatcher.robots:
+            self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
+            return
+        cleared = self._dispatcher.clear_backoff_of_robot(robot_id)
+        if cleared:
+            self.get_logger().info(f'직원 확인: {robot_id}가 실패한 주문 {cleared}의 간격을 풀고 다시 배정')
+        if self._dispatcher.clear_cargo_of_robot(robot_id):
+            self.get_logger().info(f'직원 확인: {robot_id}의 잃은 짐을 치움 → 다시 일반 작업')
+            cleared = cleared or [robot_id]
+        if cleared:
+            self._assign()
+        self._adopt_hold(robot_id)
+        self._release_handoff(robot_id)
+        self._run_exceptions(self._exceptions.staff_ack(self._now_sec(), self._snapshot(robot_id)))
+
+    def _release_handoff(self, robot_id: str):
+        """싣기·내리기에서 사람 신호를 못 받아 직원을 부른 로봇을 직원이 확인했다: 직원이 끝낸 것으로 신호를 낸다.
+        월드 직원이 없는 매장·퇴식구에서도 로봇이 영영 서 있지 않게 (부르지 않은 단계는 건드리지 않는다)."""
+        task_id = self._dispatcher.robots[robot_id].task_id
+        phase = self._phase.get(robot_id, '')
+        if not task_id or phase not in ('loading', 'unloading') or not self._exceptions.handoff_called(task_id, phase):
+            return
+        task = self._dispatcher.tasks.get(task_id)
+        payload = getattr(task, 'payload', None)
+        station = getattr(payload, 'pickup_station_id' if phase == 'loading' else 'dropoff_station_id', '') or ''
+        self._handoff_pub.publish(String(data=json.dumps(
+            {'robot_id': robot_id, 'task_id': task_id, 'phase': phase, 'by': 'staff', 'station': station})))
+        self.get_logger().info(f'직원 확인: {robot_id} {task_id} {phase}를 직원이 끝냄 → /fleet/handoff_done')
+
+    def _check_exceptions(self):
+        now = self._now_sec()
+        alive = [rid for rid, r in self._dispatcher.robots.items()
+                 if now - r.last_seen <= self._dispatcher.config.robot_timeout_s]
+        # 로봇 하나씩 감싼다: 한 로봇의 상태 조합이 매번 예외를 내도 나머지 로봇의 직원 호출·붙잡기 풀기는 돈다 (12/5 새 눈 검토 7번,
+        # update()는 로봇마다 따로 판단하므로 하나씩 불러도 결과가 같다)
+        for rid in alive:
+            self._guard(self._check_exceptions_of)(now, rid)
+
+    def _check_exceptions_of(self, now: float, rid: str):
+        self._adopt_hold(rid)
+        self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid)]))
+
+    def _adopt_hold(self, robot_id: str):
+        """장부만 붙잡고 예외 관리에 기록이 없는 실은 작업(실패 보고 없이 넘겨받은 작업 등)을 맞춘다: 간격을 두고 다시 낸다."""
+        held = self._dispatcher.held_task(robot_id)
+        if held is not None and not self._exceptions.has_hold(robot_id):
+            self._run_exceptions(self._exceptions.on_failure(
+                self._now_sec(), self._snapshot(robot_id), held.info.task_id, loaded=True))
+
+    def _run_exceptions(self, actions: list[Action]):
+        """예외 관리 행동 실행: 넘기기(취소 → 큐), 직원 호출(KPI), 붙잡은 작업 풀기. 모두 /fleet/events에 남긴다."""
+        for a in actions:
+            self._events_pub.publish(String(data=a.to_json()))
+            line = (f'예외 관리 [{a.event}/{a.action}] {a.robot_id} {a.task_id} 이유={a.reason or "-"} '
+                    f'{a.detail} (에피소드 {a.numbers["elapsed_s"]:.0f} s, {a.numbers["moved_m"]:.2f} m)')
+            if a.event == STAFF_CALL and a.action == CALL:
+                self.get_logger().error(f'{line} - 직원 호출 {self._exceptions.staff_calls}건째')
+            elif a.action in (REQUEUE, HOLD):
+                self.get_logger().warn(line)
+            else:
+                self.get_logger().info(line)
+            if a.event == 'decide' and a.action == REQUEUE:
+                command = self._dispatcher.request_requeue(a.robot_id, self._now_sec())
+                if command is not None:
+                    self._send_cancel(command, requeue=True)
+            elif a.action == RESEND and self._dispatcher.release_hold(a.robot_id):
+                # 다시 내기 간격이 됨(retry)·직원 확인·로봇이 1 m 넘게 옮겨짐: 실은 작업을 같은 로봇에게 새 명령 번호로
+                self.get_logger().info(f'{a.robot_id}: 붙잡아 둔 실은 작업을 다시 낸다 ({a.detail})')
+                self._assign()
 
     def _publish_grants(self, decisions: list[Decision]):
         for d in decisions:
@@ -563,7 +844,7 @@ class FleetManager(Node):
             self.get_logger().info(f'{kind}: {order.robot_id} → {order.station} ({order.task_id})')
 
     def _send_cancel(self, command: Outgoing, interrupt: bool = False, recall: bool = False,
-                     stalled: bool = False):
+                     stalled: bool = False, requeue: bool = False):
         """작업 취소 (TaskAssignment ACTION_CANCEL, 재전송은 같은 번호).
 
         피크 중 충전 목표에 닿은 충전 작업(legacy), 수시 충전의 회수, 배터리 부족 인터럽트(3단계)로 놓게 할
@@ -581,6 +862,9 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'배터리 부족 인터럽트: {command.robot_id} {robot.info.battery_percent:.1f} % < 필요 '
                 f'{need:.1f} %, 픽업 전 {command.task_id} 취소')
+        elif command.first and requeue:
+            self.get_logger().warn(
+                f'예외 관리 넘기기: {command.robot_id}의 픽업 전 {command.task_id} 취소 → 큐로 되돌리고 대기 자리로 보낸다')
         elif command.first and stalled:
             self.get_logger().warn(
                 f'안 움직이는 로봇: {command.robot_id}가 {self._dispatcher.config.stall_s:.0f} s 넘게 '
@@ -603,7 +887,7 @@ class FleetManager(Node):
                     continue
                 self._event_logged[key] = now
             line = format_charge_event(e)
-            if e.kind in ('cancel_timeout', 'unreachable', 'shortage', 'cancel_inferred'):
+            if e.kind in ('cancel_timeout', 'unreachable', 'shortage', 'cancel_inferred', 'adopted'):
                 self.get_logger().warn(line)
             else:
                 self.get_logger().info(line)
@@ -677,6 +961,15 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'{robot_id}의 RobotState가 {self._dispatcher.config.reclaim_timeout_s:g}초 끊김, '
                 f'작업 회수해 다시 할당: {task_id}')
+        orphans = self._dispatcher.reclaim_orphans(now)
+        for task_id, robot_id in orphans:
+            self.get_logger().warn(
+                f'{robot_id}가 {self._dispatcher.config.orphan_timeout_s:g}초 동안 작업 없음을 보고 (로봇 프로그램 재시작?), '
+                f'작업 회수해 다시 할당: {task_id}')
+        self._call_lost_cargo()
+        if self._dispatcher.backoff_due(now):
+            self.get_logger().info('간격을 둔 주문을 다시 맡길 수 있다 → 배정')
+            self._assign()
         commands, given_up = self._dispatcher.due_resends(now)
         for task_id in given_up:
             self.get_logger().warn(f'Ack 재전송 한도 초과, 작업을 큐로 되돌림: {task_id}')
@@ -685,7 +978,8 @@ class FleetManager(Node):
         for assignment_id in list(self._sent):
             if assignment_id not in pending:
                 del self._sent[assignment_id]
-        if given_up or reclaimed:
+        if given_up or reclaimed or orphans:
+            # 주인 잃은 작업도 바로 다시 맡긴다 (짐 실은 것은 같은 로봇에게 '이미 실음'으로)
             self._assign()
 
     def _send(self, commands: list[Outgoing]):
@@ -698,6 +992,8 @@ class FleetManager(Node):
                 msg.robot_id = command.robot_id
                 msg.action = TaskAssignment.ACTION_ASSIGN
                 msg.task = self._dispatcher.tasks[command.task_id].payload
+                # 서버 장부상 이 로봇이 이미 실은 배송 (BT 재시작 뒤 다시 내기): 로봇이 픽업을 건너뛴다
+                msg.loaded = self._dispatcher.assignment_loaded(command.task_id, command.robot_id)
                 self._sent[command.assignment_id] = msg
                 self.get_logger().info(
                     f'할당 {command.assignment_id}: {command.task_id} → {command.robot_id}')
@@ -725,6 +1021,18 @@ class FleetManager(Node):
             for t in self._dispatcher.table_tasks(time.monotonic(), self._table_finished_keep_s)
         ]
         self._table_pub.publish(msg)
+
+    # 모든 타이머·구독 콜백을 감싼다: 콜백 하나의 예외로 관제가 죽어 남은 판 내내 배정 0이 되지 않게 (callback_guard 설명).
+    # Node.__init__ 안(시뮬 시계 /clock 구독)에서도 불리므로 장부는 처음 쓸 때 만든다
+    def create_timer(self, timer_period_sec, callback, *args, **kwargs):
+        return super().create_timer(timer_period_sec, self._guard(callback), *args, **kwargs)
+
+    def create_subscription(self, msg_type, topic, callback, *args, **kwargs):
+        return super().create_subscription(msg_type, topic, self._guard(callback), *args, **kwargs)
+
+    def _guard(self, callback):
+        counts = self.__dict__.setdefault('_callback_errors', {})
+        return guarded(callback, lambda text: self.get_logger().error(text), counts)
 
     def destroy_node(self):
         if self._log is not None:
