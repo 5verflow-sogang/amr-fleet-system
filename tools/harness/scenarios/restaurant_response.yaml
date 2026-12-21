@@ -1,0 +1,14 @@
+# 식당 응답 시간 (원 명세 "평균 응답 200 ms, 50회 이상", 지연 100 ms, 5대). restaurant_soak과 같은 스택·손님·작업 일정을
+# 30분(시뮬레이션)만 돌리고, 로봇 odom(50 Hz)을 같이 녹화해 명령 → 첫 움직임을 잰다. 판정은 시뮬레이션 시간(#274).
+# 4시간 운용에 odom을 넣지 않는 까닭: 5대 × 50 Hz × 4시간 = 약 1,100만 건을 지표 계산이 메모리에 올린다.
+# 명령 수: 배달 45 s마다 1건(30분 40건) + 배달 뒤 대기 자리 복귀. 50회에 못 미치면 요약이 판정을 보류하니 -n 2로 돌린다
+#
+#   tools/harness/gcp_run.sh restaurant_response -n 1 --label resp --slot a
+name: restaurant_response
+extends: restaurant_soak
+# docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
+packages: amr_bringup
+timeout_s: 10800
+params:
+  duration_s: 1800
+  bag_regex: "/fleet/.*|/amr_[0-9][0-9]/fleet/.*|^/clock$|^/amr_[0-9][0-9]/odom$"
