@@ -112,6 +112,7 @@ dot -Tpng frames_*.gv -o tf_tree.png
 | 추적 | `TrackedObstacle`, `TrackedObstacleArray` | 시간에 걸쳐 따라가는 장애물 (ID, 속도, 크기) | 연우, 이진 | — |
 | 추적 | `CollisionRisk`, `CollisionRiskArray` | 장애물과 이 로봇의 충돌 위험 (TTC) | 연우 | 이진 |
 | 안전 | `SafetyStatus` | 감속·정지 여부와 원인 | 연우, 이진, 지수 | — |
+| 안전 | `StopReason` | 로봇이 지금 서 있는 이유 하나 (`reason` 13종: 대기·복구·막힘·이동 등). 작성자는 `amr_safety` escape 노드뿐 | 연우, 하연, 지수, 민지 | 이진 |
 | Fleet 서버 → 로봇 | `Task`, `TaskAssignment`, `FleetHeartbeat`, `ZoneGrant`, `FleetTaskTable`, `TaskRecord` | 작업 할당, 서버 생존 신호, 구역 허가, 전체 작업 현황 | 지수, 이진 | 민지 |
 | Fleet 로봇 → 서버 | `TaskAssignmentAck`, `TaskStatus`, `RobotState`, `ZoneRequest` | 할당 확인, 작업 진행 보고, 로봇 상태, 구역 진입 요청 | 지수 | 민지 |
 | Fleet 분산 | `TaskAuction`, `TaskBid`, `RobotFleetMode` | 서버 장애 시 로봇끼리 경매, 하이브리드 로봇별 모드 | 이진 | 민지 |
@@ -463,6 +464,7 @@ CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 6
 | Publish | `safety/status` | `amr_msgs/msg/SafetyStatus` | 바뀌면 즉시, 그 외 10 Hz |
 | Publish | `safety/markers` | `visualization_msgs/msg/MarkerArray` | 차체·0.3 m 경계(단계 색)·1.5 m 경계·상태 글자 (RViz 확인용) |
 | Service | `safety/estop` | `std_srvs/srv/SetBool` | `true` 걸기, `false` 해제 요청 (해제 뒤 0.5 s 지나 단계 재판정) |
+| Publish | `stop_reason` | `amr_msgs/msg/StopReason` | escape 노드(`escape:=true`, 식당 기본). 바뀌면 즉시 + 1 Hz, reliable·transient_local 깊이 1. 구독: `amr_fleet_manager`, `amr_gazebo` 상태 표시, 하네스 기록 |
 
 같은 패키지의 `estop_button` 노드는 RViz2 E-Stop 버튼이다. interactive marker 서버 `estop_button`(`estop_button/update` 등)을 열고, 클릭하면 `safety/status`의 ESTOP 여부에 따라 `safety/estop`에 `true`/`false`를 보낸다.
 
@@ -472,6 +474,7 @@ CCTV 프로필은 `congestion_filter:=speed`를 권한다 (unknown 0.7 → 약 6
 | --- | --- | --- | --- |
 | Subscribe | `/fleet/task_requests` | `amr_msgs/msg/Task` | 새 작업 |
 | Subscribe | `/fleet/robot_states` | `amr_msgs/msg/RobotState` | 할당 후보 판단, Ack 유실 확인 (`current_task_id`) |
+| Subscribe | `/<로봇>/stop_reason` | `amr_msgs/msg/StopReason` | 대기(`WAIT_*`) 동안은 `stall_s`에서 빼고, 예외 관리의 막힘 판단에 쓴다 |
 | Subscribe | `/fleet/task_assignment_acks` | `amr_msgs/msg/TaskAssignmentAck` | 재전송 중지, 거부 시 재할당 |
 | Subscribe | `/fleet/task_status` | `amr_msgs/msg/TaskStatus` | 작업 상태, 완료·실패 시 다음 할당 |
 | Subscribe | `/fleet/zone_requests` | `amr_msgs/msg/ZoneRequest` | 구역 진입 요청·연장·반납 |
