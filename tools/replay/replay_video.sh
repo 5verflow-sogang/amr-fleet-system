@@ -9,7 +9,7 @@
 # 시각은 판의 시뮬레이션 시각 [s] (gt_poses의 t). 촬영 앞은 카메라 없이 빨리 돌려 그릇·상태를 판 처음부터 쌓는다 (--from으로 줄임).
 # 작업공간: Docker 볼륨 ${REPLAY_WS:-replay_ws}에 amr_msgs·amr_description·amr_gazebo를 이 저장소로 빌드해 둔다:
 #   tools/replay/replay_video.sh --build
-# Gazebo를 쓰므로 맥 Gazebo 줄(~/Downloads/주행설계_1202/gazebo.lock)을 잡고 돌린다.
+# Gazebo를 쓰므로 다른 Gazebo 실행과 겹치지 않게 돌린다.
 set -eo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 WS=${REPLAY_WS:-replay_ws}

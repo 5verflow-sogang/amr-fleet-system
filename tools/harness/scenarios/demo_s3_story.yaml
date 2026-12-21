@@ -1,4 +1,4 @@
-# 식당 시연 3 + 현실 이야기 (12/5 총괄 통합). 시연 판에서 켜는 '이야기' 스위치는 모두 여기 한 곳에만 적는다 (CLAUDE.local 2-1).
+# 식당 시연 3 + 현실 이야기 (12/5 총괄 통합). 시연 판에서 켜는 '이야기' 스위치는 모두 여기 한 곳에만 적는다.
 # demo_s3(충전 켬/끔 장면·배터리·카메라)는 그대로 물려받고, 아래만 더한다:
 #   - realism: 매장 직원 6 + 퇴식구 직원 · 테이블 키오스크 15 · 음식/빈 그릇 주고받기 (amr_gazebo realism_world, sim-realism)
 #   - bt_params에 amr_bt_handoff.yaml: 로봇이 싣기·내리기에서 사람 신호(/fleet/handoff_done)를 받고 2 s 뒤 떠난다 (table-kiosk)

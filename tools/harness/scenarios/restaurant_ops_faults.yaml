@@ -1,4 +1,4 @@
-# 운용 고장 넣기 1시간 판 (12/5 식당 운용 설계 B단계, ~/Downloads/주행설계_1202/식당운용_설계_1205.md).
+# 운용 고장 넣기 1시간 판 (12/5 식당 운용 설계 B단계, 저장소 밖 기록 식당운용_설계_1205.md).
 # restaurant_soak_ab(시연 설정 운용 판)와 같고, 1시간 동안 복구 길을 일부러 한 번씩 밟는다 (tools/harness/ops_faults.py):
 #   600 s 못 가는 주문 · 900 s 짐 실은 로봇 Nav2 굳힘(SIGSTOP) · 1800 s 짐 실은 로봇 Nav2 죽임 · 2700 s 짐 실은 로봇 amr_bt 죽임.
 # 통과: 사람 손 없이 모두 회복 — 굳은·죽은 로봇이 다시 일을 받음, 음식 두 번(같은 task_id에 loading 두 번) 0, 사라진 주문 0,
@@ -9,7 +9,7 @@
 #   회복 구간이 겹쳐 고장마다 따로 판정할 수 없다. s1은 4시간 판과 같은 기계라 RTF도 그대로 이어 볼 수 있다.
 # 이 판을 통과한 뒤 4시간 판(restaurant_soak_ab) 한 번.
 name: restaurant_ops_faults
-# A/B·운용 판정용 (12/3): restaurant_soak와 같고 bag에 amcl_pose·odom만 더한다 (~/Downloads/주행설계_1202/스크립트/ab_eval.py)
+# A/B·운용 판정용 (12/3): restaurant_soak와 같고 bag에 amcl_pose·odom만 더한다 (저장소 밖 기록 ab_eval.py)
 packages: amr_bringup
 num_robots: 5
 use_sim_time: true
@@ -42,7 +42,7 @@ params:
   safety: "true"
   charging: "true"
   charge_low_percent: "30.0"
-  # 충전 정책 (12/4 설계 ~/Downloads/주행설계_1202/충전정책_식당_1204.md): 놀 때 충전기에서 채우는 수시 충전(opportunity)
+  # 충전 정책 (12/4 설계 저장소 밖 기록 충전정책_식당_1204.md): 놀 때 충전기에서 채우는 수시 충전(opportunity)
   # 프로필을 얹는다. 그 전 판들은 이 줄이 없어 기본값 legacy(30 % 밑 놀 때만)로 돌았다 — 고른 게 아니라 물려받은 값.
   # legacy 기준선은 --set fleet_params=fleet_manager_restaurant.yaml,fleet_manager_restaurant_standoff.yaml --set min_in_service=3 (빈 값은 launch가 거절)
   # 식당 시연 설정(우선순위 aging·대치 양보)을 먼저, 그 위에 수시 충전 — 측정 조건 = 시연·운용 조건
