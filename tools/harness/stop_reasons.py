@@ -48,12 +48,14 @@ def reason_times(events, end_t, start_t=None):
 
 def longest(events, reasons, end_t, start_t=None):
     """reasons 중 하나에 잇달아 머문 가장 긴 구간 (시간, 시작) 또는 (0.0, None). RECOVERING → BLOCKED처럼 갇힘 안에서
-    바뀌어도 이어진 것으로 본다."""
+    바뀌어도 이어진 것으로 본다. 구간 [start_t, end_t] 안만 센다 (end_t 뒤에 시작한 머묾은 세지 않고, 걸친 머묾은 end_t에서 끊는다)."""
     pts = changes(events)
     best, best_t, run_t = 0.0, None, None
     for t, reason in pts + [(end_t, None)]:
+        if end_t is not None and t is not None and t > end_t:
+            t = end_t
         if reason in reasons:
-            if run_t is None:
+            if run_t is None and (end_t is None or t < end_t):
                 run_t = t if start_t is None else max(t, start_t)
             continue
         if run_t is not None:
@@ -71,7 +73,8 @@ def k1(events, end_t, start_t=None):
         return None
     totals = reason_times(events, end_t, start_t)
     pts = changes(events)
-    handoffs = sum(1 for t, reason in pts if reason == 'BLOCKED' and (start_t is None or t >= start_t))
+    handoffs = sum(1 for t, reason in pts if reason == 'BLOCKED' and (start_t is None or t >= start_t)
+                   and (end_t is None or t <= end_t))
     run, run_t = longest(events, STUCK_REASONS, end_t, start_t)
     return {
         'stuck_s': round(sum(totals.get(r, 0.0) for r in STUCK_REASONS), 1),
