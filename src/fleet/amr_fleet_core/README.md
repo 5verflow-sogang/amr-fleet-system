@@ -65,7 +65,8 @@ per_m = move_per_m + idle_per_s / speed_mps        # 이동 소모 + 가는 동�
 - `DemandEstimator`: λ = 최근 `demand_window_s` 동안 처음 들어온 일반 작업 수 / 창, T̄ = 완료 작업 수행 시간(배정 → 완료) 최근 20건 평균 (없으면 `service_time_default_s`). 시각이 거꾸로 가면 비운다
 - `required_robots`: `clamp(max(min_in_service, 진행 + 대기, ceil(λ·T̄/target_utilization) + reserve_robots), 0, 운영 가능)`
 - `predicted_idle_s`: λ = 0이면 `idle_horizon_s`, 아니면 `min(idle_horizon_s, (여유 대수 + 1) / λ)`
-- `recall_key`: 회수 순서 (대기 작업을 맡을 수 있는 로봇 → 예약 < 이동 < 도킹 < 충전 → 배터리 높은 순 → id)
+- `recall_key`: 회수 순서 (대기 작업을 맡을 수 있는 로봇 → 배터리 `low_percent + recall_low_margin_percent` 밑은 뒤 →
+  예약 < 이동 < 도킹 < 충전 → 배터리 높은 순 → id)
 - `energy.opportunity_gain`: 순이득 = min(쓸 수 있는 유휴 × 충전 속도, 목표 − 도착 배터리) − (이동 + 출차 + 도킹 대기 소모)
 - `ChargeConfig` 검사는 opportunity일 때만 더한다 (`low < opportunity_start ≤ 100`, 시간·계수 범위, `peaks`와 같이 못 씀)
 
@@ -267,6 +268,25 @@ zm.wait_for() -> dict[str, dict[str, str]]                        # wait-for 그
 - `now`는 로봇이 `lease_expiry`와 비교하는 시계와 같아야 한다. `amr_fleet_manager`는 노드 시계(`use_sim_time`이면 시뮬레이션 시간)를 넘긴다. 실제 시간으로 재면 시뮬레이터가 느릴 때 서버가 로봇보다 먼저 허가를 풀어 두 대가 동시에 들어갈 수 있다.
 - 대기 순서(교차로 우선순위): 로봇이 맡은 작업의 `priority` 높은 순 → 대기열에 처음 들어온 시각 → `robot_id`. `ZoneRequest`에는 우선순위가 없어 `amr_fleet_manager`가 작업 장부에서 찾아 넘긴다 (작업이 없으면 0).
 
+#### 한 방향 구역 (`ZoneSpec(one_way=True, rects=...)`, 12/2 식당)
+
+한 대 폭 통로(0.94 m ≤ 폭 < 1.47 m: 한 대 = MPPI 키운 몸 0.737 + 5° 비틀림 0.05 + 따라가기 ±0.05 + costmap 한 칸 0.05,
+두 대 = 2 × 0.737)는 마주 오는 두 대는 못 지나가지만 따라가는 두 대는 지나간다. 정원 1로 막으면 같은 방향 로봇도 한 대씩 기다린다.
+식당 구역 파일은 `permit_zones` 생성기가 통로 구간마다 하나씩 만든다 (교차점은 구역 밖, 12/3).
+
+| 상황 | 답 |
+| --- | --- |
+| 비었거나 점유 로봇이 모두 같은 입구, 정원 안, 다른 입구 대기 없음 | `GRANTED` |
+| 다른 입구 로봇이 점유 중 / 다른 입구 로봇이 대기 중(굶김 방지) | `QUEUED` |
+| 구역이 빔 | 줄 맨 앞 로봇과 같은 입구 대기 로봇을 정원까지 한꺼번에 `GRANTED` (방향이 묶음으로 번갈아 바뀐다) |
+| 입구를 모름 (요청에 위치 없음) | 혼자만 들어간다 |
+| 들어가기 전 위치로 본 입구가 바뀌어 점유와 안 맞음 (`observe`) | 그 로봇에 `REVOKED` (`REASON_OCCUPIED`, 밖이라 반납 후 다시 줄) |
+
+- 입구(`entry_of`): 사각형마다 긴 방향 양 끝 중 다른 사각형에서 0.3 m 넘게 떨어진 끝이 열린 끝이다. 로봇이 바깥쪽에 서 있는
+  열린 끝 중 가장 가까운 것. `ZoneRequest`에 위치가 없어 `amr_fleet_manager`가 마지막 `RobotState`를 넘긴다.
+- `observe(robot_id, x, y, now)`는 `RobotState`마다 부른다. 구역 안에 들어온 뒤로는 입구를 고정한다.
+- 구역 파일: `one_way: true`, `capacity`(같은 입구 정원), `area_world`/`areas_world`. 식당은 `permit_zones` 생성기가 만든다.
+
 ### 교착 탐지 (`deadlock/`)
 
 구역 점유·대기로 wait-for 그래프를 만든다. 간선 A → B는 "A가 기다리는 구역을 B가 점유 중"이다. 순환이 있으면 교착이다 (예: 좁은 통로 양 끝에서 마주 본 두 대가 각자 한 구역을 점유하고 상대 구역을 기다림).
@@ -313,8 +333,10 @@ Nav2 복구(회전·잠깐 후진)는 두 로봇이 똑같이 해서 풀리지 �
    진행 방향 앞이면 뒤로, 뒤면 앞으로 비킨다. 그쪽 `clear_m`(1.3 m) 안, 옆 `corridor_m`(0.6 m) 안에 다른 로봇(묶음 밖 포함)이
    있으면 반대쪽, 둘 다 막혔으면 다음 로봇. 모두 막혔으면 이번엔 지시하지 않는다. 로봇 LiDAR는 다른 로봇을 못 보므로
    (스캔면이 차체 위) 로봇은 서버가, 랙·벽은 구역 클라이언트가 스캔으로 거른다.
-   서버는 도킹·적재·충전 중(`TaskStatus.phase`가 `move_*`가 아닌 작업 중 로봇), 오류·E-Stop, 구역 대기열에 선 로봇을
+   서버는 도킹·적재·충전 중(`TaskStatus.phase`가 `move_*`가 아닌 작업 중 로봇), 오류·E-Stop 로봇을
    묶음에서 뺀다(`amr_fleet_manager`) - 멈춰 있는 게 정상이고, 비키면 도킹·적재가 깨진다.
+   구역 대기열에 선 로봇은 자기가 기다리는 점유 로봇(`waiting_for`)과만 묶고, 묶이면 먼저 비킨다: 점유 로봇이 나올 길을
+   대기 로봇이 몸으로 막으면 허가 기다림과 몸 막힘이 원을 이루는데 쥔 구역이 한쪽뿐이라 wait-for 그래프에 안 잡힌다 (12/2).
 4. 서버가 `ZoneGrant`(`zone_id` `standoff:back`·`standoff:forward`, `GRANT_REVOKED`, `REASON_DEADLOCK_RESOLUTION`)를
    보낸다. 구역 클라이언트가 0.6 m 비키고 8 s 서 있는 동안 BT는 Nav2 목표를 취소해 두고, 끝나면 다시 보낸다.
 5. 지시한 묶음은 `cooldown_s`(20 s) 동안 다시 보지 않는다. 그 뒤에도 그대로면 다시 지시한다.

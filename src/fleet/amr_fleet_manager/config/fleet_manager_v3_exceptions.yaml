@@ -1,0 +1,8 @@
+# v3 짝 (12/3): 식당(body:=serving → 안전 profile restaurant)이면 탈출 노드가 amr_safety config/escape.yaml을 읽고, 거기서
+# 사다리 지우기·넘기기·직원 호출이 꺼져 있다 (그 자리 풀기만 로봇). 막힌 뒤 행동은 관제 예외 관리 하나가 맡으므로
+# system.launch가 식당이면 이 파일을 fleet_params_file 맨 뒤에 얹어 늘 켠다 (어느 설정을 쓰든 둘 다 꺼진 조합이 없게).
+# 하나를 바꾸면 다른 하나도 같이 바꾼다 (amr_safety test_stop_reason.test_time_chain_invariant).
+fleet_manager:
+  ros__parameters:
+    exception_manager:
+      enabled: true

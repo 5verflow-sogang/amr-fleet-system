@@ -8,7 +8,8 @@ import pytest
 import yaml
 
 from amr_bringup.robots import (
-    cmd_vel_chain, encoder_seed, load_robots, obstacle_clearance, world_to_map, world_to_map_tf_args)
+    cmd_vel_chain, encoder_seed, load_robots, obstacle_clearance, smoother_topics, world_to_map,
+    world_to_map_tf_args)
 
 ROBOTS = str(Path(__file__).resolve().parents[1] / 'config' / 'robots.yaml')
 # 같은 저장소의 amr_gazebo 동적 장애물 설정 (src/bringup/amr_bringup/test → src/simulation/amr_gazebo)
@@ -232,6 +233,18 @@ def test_cmd_vel_chain_has_single_final_publisher():
             if safety:
                 outputs.append('cmd_vel')
             assert outputs.count('cmd_vel') == 1, (zone_client, safety, outputs)
+
+
+def test_smoother_sits_between_controller_and_chain_start():
+    # 식당: controller_server → 평활기 → nav_out. 평활기 출력이 사슬 시작이라 그 뒤(구역 클라이언트·안전 노드)는 그대로고,
+    # 컨트롤러 출력 토픽은 사슬의 어느 토픽과도 겹치지 않는다 (겹치면 평활기를 건너뛰는 발행자가 생긴다)
+    for zone_client in (False, True):
+        for safety in (False, True):
+            chain = cmd_vel_chain(zone_client, safety)
+            topics = smoother_topics(chain['nav_out'])
+            assert topics['smoother_out'] == chain['nav_out']
+            assert topics['smoother_in'] == topics['controller_out']
+            assert topics['controller_out'] not in set(chain.values()) | {'cmd_vel'}
 
 
 def test_world_to_map_tf_args():

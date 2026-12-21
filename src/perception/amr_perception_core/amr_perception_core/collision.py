@@ -3,6 +3,7 @@
 - footprint_clearance: 로봇 차체(사각형)와 점들 사이 최소 거리
 - footprint_time_to_collision: 차체(사각형)와 장애물 원이 닿기까지 남은 시간 (amr_tracking collision_risks)
 - path_hazard: 명령 속도로 움직일 때 차체가 지나갈 자리의 장애물 (amr_safety 긴급정지)
+- front_band, band_horizon: 속도별 앞 정지 띠와 내다보는 시간 (path_hazard stopping_band 입력)
 - time_to_collision: 두 원의 TTC 닫힌 식 (원 모델이 필요한 곳용)
 
 원(외접원 0.36 m)으로 본 TTC는 옆쪽이 실제보다 0.16 m 커서, 0.6 m 좁은 통로(옆 여유 0.1 m)에서 벽과
@@ -84,14 +85,48 @@ def footprint_time_to_collision(relative_position: Sequence[float],
     return float(times[k - 1] + dt * before / (before - after))
 
 
+def front_band(linear_x: float, reaction_time: float, decel: float, stop_margin: float,
+               minimum: float) -> float:
+    """속도별 앞 정지 띠 [m] d(v) = |v|·t + v²/(2a) + s, 최소 minimum.
+
+    t = 반응 + 명령 지연, a = 감속, s = 선 뒤 남길 안전선. 이 거리 안의 점은 지금 멈추기 시작해도 s보다 가까이 간다.
+    서빙 로봇 공통 값(t 0.3 s = 반응 0.2 + 명령 지연 0.1, a 1.0 m/s², s 0.05 m)이면
+    0.8 m/s → 0.61 m, 0.3 m/s → 0.185 m, 0.05 m/s → 0.066 m. 후진도 |v|로 같은 공식이다.
+    고정 0.3 m 띠는 픽업 자리(카운터가 몸 앞 0.25 m)에서 0.05 m/s 방향 맞추기 전진까지 막아 진행 실패(10 s)×4 + 복구
+    회전 뒤에야 도착했고(12/2 MPPI 측정, 정적 장애물 정지 817 s / 910 s), 4시간 운용에서 후진 복구를 3,416번 거부했다(11/30).
+    """
+    if not (math.isfinite(linear_x) and reaction_time >= 0.0 and decel > 0.0
+            and stop_margin >= 0.0 and minimum >= 0.0):
+        raise ValueError(f'띠 입력이 잘못됐다: v={linear_x}, t={reaction_time}, a={decel}, '
+                         f's={stop_margin}, minimum={minimum}')
+    speed = abs(linear_x)
+    return max(minimum, speed * reaction_time + speed * speed / (2.0 * decel) + stop_margin)
+
+
+def band_horizon(linear_x: float, reaction_time: float, decel: float, minimum: float) -> float:
+    """속도별 띠와 짝인 내다보는 시간 [s] = t + |v|/(2a), 최소 minimum (제자리 회전·저속).
+
+    등속으로 이 시간 동안 가는 거리가 d(v) − s라, 옆 스침(side_margin = s) 판정이 닿는 앞 끝이 d(v)와 같아진다.
+    고정 띠의 시간(반응 + |v|/a)을 그대로 쓰면 옆 판정이 0.8 m/s에서 0.85 m 앞까지 막아 띠(0.61 m)보다 길어진다.
+    """
+    if not (math.isfinite(linear_x) and reaction_time >= 0.0 and decel > 0.0 and minimum >= 0.0):
+        raise ValueError(f'시간 입력이 잘못됐다: v={linear_x}, t={reaction_time}, a={decel}, '
+                         f'minimum={minimum}')
+    return max(minimum, reaction_time + abs(linear_x) / (2.0 * decel))
+
+
 def path_hazard(points: np.ndarray, linear_x: float, angular_z: float, length: float,
                 width: float, front_margin: float, side_margin: float, horizon: float,
-                dt: float = 0.05) -> Optional[float]:
+                dt: float = 0.05, stopping_band: bool = False) -> Optional[float]:
     """명령 (선속도, 각속도)로 horizon [s] 동안 움직일 때 차체 앞길에 걸리는 점이 있는지.
 
     points: 몸체 좌표(base_footprint) 점 (N, 2). 로봇 경로는 등속 원호(차동 구동)로 본다.
     점은 다음일 때 위험이다 (그 시점에 지금보다 가까워지는 점만. 멀어지는 명령은 막지 않는다):
-    - 진행 방향 차체 앞(후진이면 뒤) front_margin 띠 안에 들어온다 (원 명세 긴급정지 거리 0.3 m)
+    - 진행 방향 차체 앞(후진이면 뒤) 띠 안에 들어온다
+      - stopping_band=False: 시각마다 같은 front_margin 띠 (원 명세 긴급정지 거리 0.3 m, 물류센터)
+      - stopping_band=True: front_margin은 지금 자리에서 잰 정지 거리(front_band d(v))다. τ 뒤 차체 앞에는
+        남은 max(front_margin − |v|τ, 0)만 본다. 같은 띠를 매 시각 다시 붙이면 가는 거리만큼 두 번 세어
+        직진 앞 끝이 d(v) + |v|·horizon이 된다. 이렇게 하면 직진에서는 '지금 앞 d(v) 안에 있는 점'과 같다
     - 차체에서 side_margin 안으로 들어온다 (옆·모서리 스침, 제자리 회전)
     옆으로 나란히 지나가는 벽은 가까워지지 않으므로 위험이 아니다 (0.6 m 좁은 통로 통과).
     반환: 위험한 점들 중 지금 차체에서 가장 가까운 거리 [m], 없으면 None.
@@ -116,9 +151,13 @@ def path_hazard(points: np.ndarray, linear_x: float, angular_z: float, length: f
     now = footprint_clearance(pts, length, width)
     closer = clearance < now[None, :] - 1e-3
     zone = clearance <= side_margin
+    if stopping_band:
+        reach = np.maximum(front_margin - abs(linear_x) * times, 0.0)[:, None]
+    else:
+        reach = front_margin
     if linear_x > 1e-3:
-        zone |= (qx > hx) & (qx <= hx + front_margin) & (np.abs(qy) <= hy)
+        zone |= (qx > hx) & (qx <= hx + reach) & (np.abs(qy) <= hy)
     elif linear_x < -1e-3:
-        zone |= (qx < -hx) & (qx >= -hx - front_margin) & (np.abs(qy) <= hy)
+        zone |= (qx < -hx) & (qx >= -hx - reach) & (np.abs(qy) <= hy)
     hazard = np.any(closer & zone, axis=0)
     return float(np.min(now[hazard])) if np.any(hazard) else None
