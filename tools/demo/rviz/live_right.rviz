@@ -1,0 +1,163 @@
+# 실시간 시연 RViz 1안 (12/06 연우): 지도 + 지나갈 길 + /demo/markers(로봇·손님, live_panel.py) + 오른쪽 /demo/ticker 창. 1920×1080 화면 기준
+Panels: []
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Alpha: 1
+      Class: rviz_default_plugins/Map
+      Color Scheme: map
+      Draw Behind: true
+      Enabled: true
+      Name: Map
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /map
+      Use Timestamp: false
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 110; 140; 170
+      Enabled: true
+      Line Style: Billboards
+      Line Width: 0.045
+      Name: Path amr_01
+      Offset: {X: 0, Y: 0, Z: 0.02}
+      Pose Style: None
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /amr_01/plan
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 110; 140; 170
+      Enabled: true
+      Line Style: Billboards
+      Line Width: 0.045
+      Name: Path amr_02
+      Offset: {X: 0, Y: 0, Z: 0.02}
+      Pose Style: None
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /amr_02/plan
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 110; 140; 170
+      Enabled: true
+      Line Style: Billboards
+      Line Width: 0.045
+      Name: Path amr_03
+      Offset: {X: 0, Y: 0, Z: 0.02}
+      Pose Style: None
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /amr_03/plan
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 110; 140; 170
+      Enabled: true
+      Line Style: Billboards
+      Line Width: 0.045
+      Name: Path amr_04
+      Offset: {X: 0, Y: 0, Z: 0.02}
+      Pose Style: None
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /amr_04/plan
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 110; 140; 170
+      Enabled: true
+      Line Style: Billboards
+      Line Width: 0.045
+      Name: Path amr_05
+      Offset: {X: 0, Y: 0, Z: 0.02}
+      Pose Style: None
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /amr_05/plan
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Robots and guests
+      Namespaces: ~
+      Topic:
+        Depth: 20
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /demo/markers
+      Value: true
+    - Class: rviz_2d_overlay_plugins/TextOverlay
+      Enabled: true
+      Name: Ticker
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /demo/ticker
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 30; 32; 36
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Angle: 0
+      Class: rviz_default_plugins/TopDownOrtho
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.06
+        Stereo Focal Distance: 1
+        Swap Stereo Eyes: false
+        Value: false
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.01
+      Scale: 48
+      Target Frame: <Fixed Frame>
+      X: 5.6
+      Y: 0
+    Saved: ~
+Window Geometry:
+  Displays:
+    collapsed: true
+  Height: 1080
+  Hide Left Dock: true
+  Hide Right Dock: true
+  Width: 1920
+  X: 0
+  Y: 0

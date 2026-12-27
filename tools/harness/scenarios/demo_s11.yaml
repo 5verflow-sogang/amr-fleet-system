@@ -16,7 +16,7 @@ extends: demo_restaurant
 # docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)
 packages: amr_bringup
 # 300 s를 RTF 0.087로 돌리면 실제 약 3450 s + 기동이라 demo_restaurant의 3600 s에 걸린다 (#355 켬 timeout 3802 s)
-timeout_s: 5400
+timeout_s: 7200
 params:
   robots: robots_restaurant_s11.yaml
   guests: dynamic_obstacles_restaurant_routine_peak.yaml   # 일과 손님 20명 (기본 10 + 몰림 10), 모두 혼잡도에 센다

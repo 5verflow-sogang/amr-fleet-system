@@ -1,0 +1,23 @@
+# (12/5 총괄 ⑧ 구조 비교 거리) 한 대 폭 남북 통로(x 7.95, 폭 0.97 m) 양 끝 밖에서 짐 실은 두 대가 서로 반대 끝으로 간다.
+# aisle1_headon_task는 두 로봇이 통로 안에서 시작해 구역 허가가 맡을 틈이 없다 → 이 짝은 둘 다 구역 밖(남쪽 y -3.55, 북쪽 y 4.3)에서
+# 시작한다. 묻는 것: 구역 허가 켬: lane_ns_06·07(x 7.7~8.2, one_way 정원 2)이 반대 입구로 온 로봇을 구역 밖에서 기다리게 하나.
+# 짝 aisle3_headon_permit / aisle3_headon_free는 zones 한 줄만 다르다. 지금 시연(demo_s3_story)은 permit_zones 끔.
+note: '한 대 폭 통로 양 끝에서 마주 들어가기 — 구역 허가 permit'
+source: {run: aisle1_headon_task 변형 (12/5 총괄 검토 ⑧), robot: amr_01, t_sim: 0.0}
+expect: pass
+time_limit_s: 150
+localization: amcl
+zones: zones_restaurant.yaml
+robots:
+  - pose: [7.95, -3.55, 1.5708]
+    task: {pickup: [7.95, -3.55, 1.5708], dropoff: [7.95, 4.3, 1.5708]}
+    note: 북행 (통로 남쪽 밖)
+  - pose: [7.95, 4.3, -1.5708]
+    task: {pickup: [7.95, 4.3, -1.5708], dropoff: [7.95, -3.55, -1.5708]}
+    note: 남행 (통로 북쪽 밖)
+judge:
+  # 약 8 m씩 + 싣기·내리기. 한 대가 기다렸다 가도 90 s
+  arrive_s: 90
+  # 구역 대기·대치 해소 모두 못 움직인 구간이 15~25 s 안팎
+  max_stuck_s: 30
+  min_robot_gap_m: 0.05

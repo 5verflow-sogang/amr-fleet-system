@@ -1,0 +1,24 @@
+# (12/5 총괄 검토 ⑥) 배달 끝 IDLE 창: 배달을 끝낸 로봇은 관제 배달 뒤 복귀(idle_return_s 10 s) 전까지 IDLE로 서 있다가 BUSY로 떠난다.
+# 상태 기준 벽(12/5)이 IDLE을 곧바로 벽으로 그리면 그 10 s 사이 지나가는 로봇 경로가 벽→먼 길→비용 200→원래 길로 뒤집힌다 →
+# IDLE은 15 s 넘게 제자리일 때만 벽. 이 장면은 그 창에 다른 로봇이 곁을 지나게 한다 (pick2와 같은 가로 통로).
+#   amr_01: 매장 2에서 싣고 가로 통로 (0.35, -0.1)에 내려놓음 → IDLE 10 s → 대기 자리로 복귀
+#   amr_02: t15 곁에서 매장 1로 (복귀 작업, 싣기 없음). goal_at_s 12로 amr_01이 IDLE인 무렵 가로 통로를 지난다
+# 돌리는 법: --set "launch_extra=idle_return_s:=10.0" (장면 기본은 복귀 끔 idle_return_s 0 — 시연은 10 s)
+# 첫 판에서 amr_01 내려놓은 시각·amr_02 통과 시각을 보고 goal_at_s를 맞춘다 (초안).
+note: '배달 끝 IDLE 창(복귀 10 s 전)에 곁을 지나가기'
+source: {run: pick2_depart_meet 변형 (12/5 총괄 검토 ⑥), robot: amr_02, t_sim: 0.0}
+expect: pass
+time_limit_s: 100
+localization: amcl
+robots:
+  - pose: [-1.24, 3.85, 1.5708]
+    task: {pickup: [-1.24, 3.85, 1.5708], dropoff: [0.35, -0.1, -1.5708]}
+    goal_at_s: 1.0
+    note: 내려놓고 IDLE 창 → 복귀
+  - pose: [3.29, -2.95, -1.5708]
+    task: {type: return, pickup: [3.29, -2.95, -1.5708], dropoff: [-4.5, 4.0, 1.5708]}
+    goal_at_s: 12.0
+    note: IDLE 창 무렵 가로 통로를 서쪽으로
+judge:
+  arrive_s: 60
+  min_robot_gap_m: 0.05

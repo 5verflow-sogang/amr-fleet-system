@@ -20,8 +20,14 @@ def test_every_scenario_loads_and_renders(name):
     s = run.load_scenario(name)
     params = apply_param_sets(s, {**(s.get('params') or {}), 'run_dir': '/tmp/r', 'seed': 1, 'repeat': 0, 'label': ''})
     # 명령 안의 {이름}이 모두 params로 채워져야 한다 (오타면 KeyError)
-    render(s['processes'], params)
+    procs = render(s['processes'], params)
     render(s['driver'], params)
+    # 기본값으로 "이름:="(빈 값)이 나오면 ros2 launch가 기동을 거절한다 (12/4 bv3_long 첫 시도 min_in_service:=)
+    import re
+    for p in procs:
+        cmd = p.get('cmd') or ''
+        empty = re.findall(r'(?:^|\s)([A-Za-z_][\w.]*):=(?=\s|$)', cmd)
+        assert not empty, f"{name}/{p['name']}: 빈 launch 인자 {empty}"
 
 
 @pytest.mark.parametrize('name, origin', [('loc_kpi_b0025', '[-0.0562, 1.5317, 0.00009]'),
@@ -287,7 +293,8 @@ def test_scene11_runs_its_scene_script_and_on_off_is_cost_fn_only():
 def test_other_demo_scenes_keep_the_task_generator(name):
     procs = _demo_procs(name)
     assert 'task_generator' in procs and 'scene' not in procs
-    assert not any(arg.startswith('fleet_params_file:=') for arg in _stack_launch_args(procs))
+    # 시연 설정 (12/4 연우 결정): 식당 aging + 수시 충전 + 대치 양보. demo_restaurant 기본은 끔이라 이 파일이 켠다
+    assert 'fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml' in _stack_launch_args(procs)
 
 
 def test_restaurant_soak_records_location_error_per_robot():
@@ -307,3 +314,97 @@ def test_restaurant_soak_records_location_error_per_robot():
     # 보간 간격이 정답 간격보다 넓어야 짝이 지어진다
     assert float(s['params']['loc_max_gap_s']) > float(s['params']['loc_gt_interval_s'])
     assert s['params']['localization'] == 'amcl'
+
+
+def test_restaurant_soak_mppi_records_mppi_measurement_topics():
+    # MPPI 측정(12/2): restaurant_soak과 같은 스택을 짧게(300 s) 돌리고, bag 정규식이 평활 전·후 명령·정답 위치·
+    # /fleet/robot_states를 잡는지 정규식을 직접 맞춰 본다 (ros2 bag record -e는 토픽 이름 전체에 regex search)
+    import re
+    import shlex
+    s = run.load_scenario('restaurant_soak_mppi')
+    params = apply_param_sets(s, {**s['params'], 'run_dir': '/tmp/r', 'seed': 1, 'repeat': 0, 'label': ''})
+    procs = {p['name']: p for p in render(s['processes'], params)}
+    assert int(s['params']['num_robots']) == 5 and int(s['params']['duration_s']) == 300
+    stack = procs['stack']['cmd']
+    for arg in ('num_robots:=5', 'localization:=amcl', 'body:=serving', 'world:=restaurant.sdf', 'nav2:=true'):
+        assert arg in stack, arg
+    # 기동 확인에 평활기(식당 MPPI 사슬)가 들어 있다
+    assert any('velocity_smoother' in c for c in s['processes'][0]['ready_cmds'])
+    argv = shlex.split(procs['rosbag']['cmd'])
+    pattern = re.compile(argv[argv.index('-e') + 1])
+    wanted = ['/fleet/robot_states', '/clock'] + [
+        f'/amr_{i:02d}/{t}' for i in range(1, 6)
+        for t in ('cmd_vel_controller', 'cmd_vel_nav', 'cmd_vel', 'ground_truth/odom', 'local_costmap/costmap',
+                  'plan', 'scan', 'safety/status')]
+    for topic in wanted:
+        assert pattern.search(topic), topic
+    for topic in ('/amr_01/odom', '/amr_01/camera/image_raw', '/amr_01/cmd_vel_zone_limited',
+                  '/amr_01/local_costmap/costmap_updates', '/dynamic_obstacles/g1/ground_truth/odom'):
+        assert not pattern.search(topic), topic
+
+
+def test_demo_setting_switches_are_on_only_in_demo_and_kiosk_scenes():
+    # 시연 설정(대치 양보 + 구역 클라이언트 + 배달 뒤 복귀·정차 자리 + 식당 스테이션)은 시연 3·키오스크·스모크만 켠다.
+    # demo_restaurant 기본과 그것을 물려받는 혼잡도·우선순위 장면(1-1·1-2·2a·2b)은 끔: 기존 측정 조건 그대로
+    for name in ('demo_s3', 'demo_s3_story', 'demo_s3_live', 'demo_smoke', 'kiosk_smoke', 'kiosk_handoff'):
+        args = _stack_launch_args(_demo_procs(name))
+        for want in ('zone_client:=true', 'zones_file:=/repo/experiments/restaurant_headon/zones_none.yaml',
+                     'idle_return_s:=10.0', 'standing_radius_m:=0.5', 'stations_file:=stations_restaurant.yaml'):
+            assert want in args, (name, want)
+        assert any(a.startswith('fleet_params_file:=') and a.endswith('fleet_manager_restaurant_standoff.yaml')
+                   for a in args), name
+    for name in ('demo_restaurant', 'demo_s11', 'demo_s12', 'demo_s2a', 'demo_s2b'):
+        args = _stack_launch_args(_demo_procs(name))
+        for want in ('zone_client:=false', 'idle_return_s:=0', 'standing_radius_m:=0'):
+            assert want in args, (name, want)
+        assert not any('standoff' in a or a.startswith('stations_file:=') for a in args), name
+    # 구역 허가를 켜면 구역 클라이언트도 켜지고 식당 구역 파일을 쓴다
+    args = _stack_launch_args(_demo_procs('demo_restaurant', permit_zones='true'))
+    assert 'zone_client:=true' in args and any(a.endswith('zones_restaurant.yaml') for a in args)
+
+
+def test_scene3_story_on_off_is_fleet_params_only_and_story_switches_reach_stack():
+    # GCP 워크플로는 장면 파일 자체 params만 받는다: 켬/끔을 바꾸는 fleet_params가 여기 있어야 한다 (12/5 새 눈)
+    assert {'fleet_params', 'realism', 'bt_params', 'guests', 'look', 'robot_status', 'duration_s'} <= _own_params('demo_s3_story')
+    on = _demo_procs('demo_s3_story', fleet_params='fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml')
+    off = _demo_procs('demo_s3_story', fleet_params='fleet_manager_restaurant.yaml,fleet_manager_restaurant_standoff.yaml')
+    args = _stack_launch_args(on)
+    for want in ('realism:=handoff,staff,kiosk,staffidle=tidy', 'look:=realistic', 'robot_status:=true',
+                 'bt_params_file:=amr_bt_battery_demo_s3.yaml,amr_bt_handoff.yaml',
+                 'fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml'):
+        assert want in args, want
+    assert any('dynamic_obstacles_restaurant_routine_demo3.yaml' in a for a in args)
+    off_args = _stack_launch_args(off)
+    assert [a for a in args if not a.startswith('fleet_params_file:=')] == \
+        [a for a in off_args if not a.startswith('fleet_params_file:=')]
+    assert 'fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_restaurant_standoff.yaml' in off_args
+
+
+def test_seated_guest_look_switches_are_off_except_scene3_story():
+    # 앉은 손님 의자 자리 그리기(라이다 정강이 점 최대 약 11 cm 옮김)·lively는 기본 끔, 시연 3 이야기 판에서만 켠다
+    # (12/5 총괄 안전 새 눈: handoff 판이면 저절로 켜지던 것 → 시연 스위치는 시나리오 한 곳)
+    on = _stack_launch_args(_demo_procs('demo_s3_story'))
+    assert 'guest_seat_snap:=true' in on and 'guest_lively:=true' in on
+    for name in ('demo_restaurant', 'demo_s3'):
+        args = _stack_launch_args(_demo_procs(name))
+        assert 'guest_seat_snap:=false' in args and 'guest_lively:=false' in args, name
+
+
+def test_live_demo_only_flips_the_live_switches():
+    """실시간 시연(demo_s3_live)은 이야기 판에 실시간 스위치만 켠다 — 나머지 장면·설정은 같아야 한다 (12/06)."""
+    story, live = _demo_procs('demo_s3_story'), _demo_procs('demo_s3_live')
+    s_cmd, l_cmd = story['stack']['cmd'], live['stack']['cmd']
+    assert 'gui:=false estop_button:=false $(test -n "" && echo physics_step:=)' in s_cmd   # 빈 값 = launch에 안 넘김
+    assert 'gui:=true estop_button:=false $(test -n "0.002" && echo physics_step:=0.002)' in l_cmd
+    assert l_cmd.replace('gui:=true', 'gui:=false').replace('"0.002" && echo physics_step:=0.002', '"" && echo physics_step:=') == s_cmd
+    assert 'cameras' in story and 'cameras' not in live and 'camera_bag' not in live
+    # RViz 1안(12/06 연우)과 그 화면 노드는 실시간 판에서만 같이 켜진다
+    assert 'rviz' not in story and 'demo_panel' not in story
+    assert live['rviz']['cmd'].startswith('rviz2 -d /repo/tools/demo/rviz/live_right.rviz ')
+    assert live['demo_panel']['cmd'] == 'python3 /repo/tools/demo/live_panel.py'
+    assert (Path(run.HERE).parents[1] / 'tools/demo/rviz/live_right.rviz').is_file()
+    off = _demo_procs('demo_s3_live', rviz_config='')
+    assert 'rviz' not in off and 'demo_panel' not in off
+    assert set(story) - {'cameras', 'camera_bag'} == set(live) - {'rviz', 'demo_panel'}
+    # docker_run.sh는 extends를 안 따라가고 이 파일의 packages: 줄만 읽는다
+    assert 'packages: amr_bringup' in (Path(run.HERE) / 'scenarios/demo_s3_live.yaml').read_text()

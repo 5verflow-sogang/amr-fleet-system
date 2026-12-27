@@ -1,0 +1,26 @@
+# (12/5 총괄 검토 ⑥) 매장 앞 3대: 1대는 싣는 중(BUSY, 직원 신호를 기다리며 서 있음), 1대는 주차(IDLE), 1대가 그 뒤를 지나간다.
+# 전역 fleet_peer_layer 상태 기준 벽(12/5): 싣는 중 BUSY는 비용 200, 30 s 넘게 제자리면 벽(대비) / 주차 IDLE은 15 s 뒤 벽.
+# 지나가는 로봇(amr_03)은 goal_at_s 20으로 늦춰, 싣는 로봇이 벽으로 바뀌는 약 30 s 무렵에 매장 앞을 지나게 했다 —
+# 비용 200 → 벽으로 바뀌는 순간 지나가는 로봇 경로가 뒤집혀 U턴하나를 본다.
+# 돌리는 법: --set "launch_extra=bt_params_file:=amr_bt_battery_soak.yaml,amr_bt_handoff.yaml"
+#   (handoff_confirm 켬, 직원 신호가 없어 amr_01은 끝까지 싣기에서 기다린다 = 시연에서 직원을 기다리는 로봇. 60 s에 직원 호출 1)
+# 도착은 기록만 (amr_01은 일부러 못 끝낸다). 판정은 depart.py(amr_03 경로 뒤집힘·추가 회전)와 간격.
+note: '매장 앞 싣는 중 BUSY + 주차 IDLE 뒤를 지나가기 (벽 바뀌는 30 s 무렵)'
+source: {run: pick1_depart_cross 변형 (12/5 총괄 검토 ⑥), robot: amr_03, t_sim: 0.0}
+expect: pass
+time_limit_s: 100
+localization: amcl
+robots:
+  - pose: [1.55, 3.8, 1.5708]
+    task: {pickup: [1.55, 3.8, 1.5708], dropoff: t15}
+    note: 매장 3에서 싣는 중 (handoff 신호 없음 → BUSY로 계속 서 있음)
+  - pose: [4.57, 3.79, 1.5708]
+    note: 매장 4 앞 주차 (IDLE)
+  - pose: [10.2, 5.2, -1.5708]
+    task: {type: return, pickup: [10.2, 5.2, -1.5708], dropoff: [-1.5, 4.0, 1.5708]}
+    goal_at_s: 20.0
+    note: wait_4에서 매장 2 쪽으로 (복귀 작업 = 싣기 없이 BUSY로 간다)
+judge:
+  must_arrive: false
+  arrive_s: 60
+  min_robot_gap_m: 0.05

@@ -1,0 +1,26 @@
+# (12/3 v3 3단계) guest1_stay_task와 같은 자리인데, 손님이 로봇 알림을 듣고서야 비킨다 (알림에만 비키는 손님).
+# 짐 실은 로봇(t06에서 싣고 t09로)이 1·2행 사이 동서 통로 가운데 (-2.7, 0.2)에 선 손님 앞에서 기다리면, 손님 대기 2 s 뒤
+# 로봇이 "비켜 주세요" 알림(amr_safety announce)을 낸다. 손님은 3 m 안에서 알림을 한 번 들으면 1.5 s 뒤 x -1.2 틈으로
+# 남쪽 통로(y -2.8)로 걸어 비킨다 (guest1_block40과 같은 길). 알림이 안 나오면 손님은 끝까지 서 있다 (= guest1_stay_task).
+# 묻는 것: 알림 → 비킴 → 지나감이 사람 손 없이 이어지나 (직원 호출 0 · 관제 넘기기 0 · 알림 1번 이상 · 손님 간격).
+# 이 장면은 배선과 흐름을 본다. 알림이 실제로 손님을 비키게 하는 효과는 시뮬이 정한 것이라 여기서 재지 않는다 (운용 판에서
+# 안 비키는 손님과 섞어 직원 호출 수로 본다).
+note: 'v3 3단계 확인: 알림에만 비키는 손님 — 알림 → 비킴 → 지나감'
+source: {run: design_1203_v3, robot: amr_01, t_sim: 0.0}
+expect: pass
+time_limit_s: 120
+localization: amcl
+robots:
+  - pose: [-8.0, 0.2, -1.5708]
+    task: {pickup: t06, dropoff: t09}
+    note: t06(-8.8, -0.1)에서 싣고 동쪽 t09(0.35, -0.1)로 (약 9 m)
+guests:
+  - pose: [-2.7, 0.2]
+    mode: fixed
+    leave: {on_announce: 1, hear_m: 3.0, after_s: 1.5, to: [[-1.2, 0.2], [-1.2, -2.8]], speed: 0.6}
+judge:
+  # 싣기 + 9 m 약 30 s, 손님 앞 대기 = 알림 2 s + 반응 1.5 s + 비키기 약 5 s
+  arrive_s: 70
+  staff_calls: 0
+  max_fleet_requeues: 0
+  min_announces: 1

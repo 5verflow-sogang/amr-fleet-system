@@ -13,3 +13,9 @@ params:
   safety: "true"
   # 워크플로는 이 파일 params만 받는다 (extends의 값은 안 본다). 녹화: localization=ground_truth
   localization: "true"
+  fleet_params: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml,fleet_manager_restaurant_standoff.yaml
+  # 시연 설정 (demo_restaurant 머리말): 대치 양보를 실행할 구역 클라이언트, 배달 뒤 복귀·정차 자리
+  zone_client: "true"
+  stations: stations_restaurant.yaml
+  idle_return_s: "10.0"
+  standing_radius_m: "0.5"

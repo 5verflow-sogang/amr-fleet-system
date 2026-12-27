@@ -1,0 +1,20 @@
+# (12/5 속도) 시연 3 몰림의 첫 두 배달을 그대로: 대기 자리의 두 대가 매장에서 싣고 먼 테이블로 간다.
+# 묻는 것: 한 주문(배정 → 싣기 → 테이블 내리기)에 몇 초 걸리나, 달리는 동안 실제 속도가 최고 속도(nav2_profile RESTAURANT_MAX_V)에
+# 얼마나 닿나. 12/4 GCP 시연 3 켬 판: 주문 10건 실효 0.31 m/s, 달리는 동안 평균 0.42·중앙 0.50, 0.7을 넘은 적 없음.
+# 손님은 없다 (사람 곁 동작은 guest2_pass_opposite·seated1_aisle이 본다). 두 대가 매장 앞 길을 같이 쓰므로 로봇끼리 간격은 본다.
+note: '속도: 시연 3 몰림 첫 두 배달 (stall_3 → t15, stall_1 → t02)'
+source: {run: demo_s3-s3_on_20261204-184633_00, robot: amr_03, t_sim: 130.0}
+expect: pass
+time_limit_s: 150
+localization: amcl
+robots:
+  - pose: [9.1, 5.2, -1.5708]
+    task: {pickup: stall_3, dropoff: t15}
+    note: 판의 amr_03 (wait_3) — 매장 3에서 싣고 남쪽 끝 t15로 (약 17 m)
+  - pose: [10.2, 5.2, -1.5708]
+    task: {pickup: stall_1, dropoff: t02}
+    note: 판의 amr_04 (wait_4) — 서쪽 매장 1에서 싣고 t02로 (약 17 m)
+judge:
+  # 작업 보낸 뒤 완료까지 (싣기·내리기 2 s씩 포함). 판 켬은 같은 두 배달이 약 50 s(0.31 m/s × 17 m 안팎)
+  arrive_s: 90
+  min_robot_gap_m: 0.05
