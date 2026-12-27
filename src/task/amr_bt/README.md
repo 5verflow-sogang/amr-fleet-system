@@ -135,7 +135,7 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 - `handoff_timeout_s`(60 s, 0 = 끔)를 넘기면 직원 호출을 한 번 알리고(`IN_PROGRESS` + `TASK_TIMEOUT` 진행 보고, 관제 예외 관리가 `staff_call`로 남김) **떠나지 않고** 계속 기다린다. 직원이 끝내면 직원이 같은 신호(`by: staff`)를 낸다
 - 싣기부터는 짐을 실은 것으로 보아 서버 취소를 거절하는 규칙(`carrying`)은 그대로다. 작업 전체 상한(`task_timeout_s`)은 기다림에도 걸린다
 - 실은 채 실패한 작업을 다시 받으면(#396) 픽업을 건너뛰고 내리기에서 기다린다. 이미 받은 신호는 600 s 남긴다
-- 계약: `~/Downloads/시연이야기_1205/계약_주고받기.md` (식당 시연). 신호를 내는 쪽 = 월드 직원·손님(시뮬레이션), 테이블 키오스크 화면
+- 계약: `저장소 밖 기록 계약_주고받기.md` (식당 시연). 신호를 내는 쪽 = 월드 직원·손님(시뮬레이션), 테이블 키오스크 화면
 
 ### 노드 추가로 확장하기 (명세 KPI "BT 확장 시 기존 코드 수정 3개 파일 이내")
 
@@ -185,6 +185,7 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 | `handoff_leave_s` | `2.0` | 신호를 받은 뒤 떠나기까지 [s] |
 | `nav_timeout_s` | `300.0` | 멈춘 시간을 뺀 이동 시간 상한 [s] |
 | `nav_retries` | `2` | Nav2 실패 때 다시 보내는 횟수 |
+| `nav_kill_on_hang_n` | `0` (`amr_bt.yaml` 2) | Nav2 응답 없음이 이만큼 잇따르면 자기 `nav2_container`를 SIGKILL (0 = 끔). 다시 띄우는 것은 `nav2.launch.py`의 `nav2_respawn`(기본 true)이라, respawn을 끄면 이 값도 0으로 둔다 |
 | `pause_timeout_s` | `60.0` | 구역(`waiting`·`blocked`·`backing`)으로 한 번 멈춘 채 기다리는 상한 [s] |
 | `resume_hold_s` | `0.3` | 진행 상태가 이만큼 이어져야 다시 보낸다 [s] |
 | `task_timeout_s` | `1800.0` | 작업 하나의 전체 시간 상한 [s] (0이면 끔). 넘으면 그 자리에서 FAILED(`TASK_TIMEOUT` 501) |

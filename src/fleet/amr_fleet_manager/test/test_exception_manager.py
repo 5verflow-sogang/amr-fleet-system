@@ -353,11 +353,14 @@ def test_loaded_failure_is_not_counted_toward_quarantine_so_the_hold_survives():
     assert d.assign(3.0)[0] == []
 
 
-def test_held_task_goes_to_the_queue_if_its_robot_dies():
+def test_held_task_stays_bound_while_silent_then_goes_to_the_queue():
+    # 12/5 묶어 두기 하나로: 소식이 끊겨도 reclaim_timeout_s + lost_call_delay_s(30 s)까지는 그 로봇에 묶어 둔다
     d = Dispatcher(DispatcherConfig(exception_manager=True, reclaim_timeout_s=5.0))
     _loaded_failure(d)
     d.update_robot(robot('amr_02', (0.5, 0.0)), '', 20.0)
-    assert [(c.robot_id, c.task_id) for c in d.assign(20.0)[0]] == [('amr_02', 't1')]
+    assert d.assign(20.0)[0] == []
+    d.update_robot(robot('amr_02', (0.5, 0.0)), '', 40.0)
+    assert [(c.robot_id, c.task_id) for c in d.assign(40.0)[0]] == [('amr_02', 't1')]
     assert d.tasks['t1'].held is False
 
 
@@ -652,13 +655,14 @@ def test_another_robot_that_keeps_failing_the_task_can_call_staff_again():
 
 def test_unloaded_order_is_never_dropped_and_its_third_failure_calls_staff_once():
     # 12/4 §8: 짐 안 실은 주문이 두 번 실패하면 FAILED로 사라졌다 (손님이 주문한 음식이 안 감, 사람이 다시 넣어야 함).
-    # 주문은 큐로 계속 돌고, 로봇이 바뀌어도 이어 센 3번째 실패에 직원을 한 번 부른다
+    # 주문은 큐로 계속 돌고, 로봇이 바뀌어도 이어 센 3번째 실패에 직원을 한 번 부른다.
+    # 12/5: 3번째 실패부터는 간격(60 s)을 두고 다시 맡긴다 (unloaded_backoff_*, test_ops_recovery) - 4번째 로봇은 그 뒤에
     d = Dispatcher(DispatcherConfig(exception_manager=True, wait_stations=WAITS, failed_retries=1))
     m = ExceptionManager(ON)
     d.add_task(task('t1', (5.0, 0.0)))
     calls = []
     for i, rid in enumerate(['amr_01', 'amr_02', 'amr_03', 'amr_04']):
-        t = 10.0 * i
+        t = 10.0 * i if i < 3 else 90.0
         d.update_robot(robot(rid, (4.0, 0.0)), '', t)
         [c] = [c for c in d.assign(t)[0] if c.task_id == 't1']
         assert c.robot_id == rid

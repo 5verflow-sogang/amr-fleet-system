@@ -4,7 +4,7 @@
 # 꼬리가 로봇 앞 0.15 m 안에 들어오면 MPPI 모든 궤적이 충돌 → "Optimizer fail" → follow_path abort → BT 지우기 + 1 s 대기 →
 # 약 2 s 서 있다 다시 간다 (판에서 abort 7번, 손님 지금 몸까지는 0.4 m 넘게 남음).
 # 묻는 것: 지나가는 손님 옆에서 컨트롤러 실패(abort) 없이 가나. 손님 간격 ≥ 0.10 m는 그대로 지키나.
-# 판정 밖 기록(~/Downloads/주행설계_1202/스크립트/follow_path_abort_judge.py): Optimizer fail·follow_path abort 수, 0.1 m/s 밑으로 선 횟수, 안전 정지 시간.
+# 판정 밖 기록(저장소 밖 follow_path_abort_judge.py): Optimizer fail·follow_path abort 수, 0.1 m/s 밑으로 선 횟수, 안전 정지 시간.
 note: '12/4 운용 판 3564 s: 0.8 m 옆 줄로 마주 지나가는 손님 — 예측 꼬리 멈칫'
 source: {run: restaurant_soak_ab-bv3_3600_20261204-083008_00, robot: amr_03, t_sim: 3564.0}
 expect: pass

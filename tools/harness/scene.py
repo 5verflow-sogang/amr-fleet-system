@@ -417,7 +417,7 @@ def judge(scene: dict, drive: dict, metrics: dict | None, escapes=None) -> dict:
                 check(f'{rid} 넘기기', k['handoffs'], j['max_handoffs'], k['handoffs'] <= j['max_handoffs'])
             else:     # 정지 이유 기록이 없는 옛 실행
                 check(f'{rid} 갇힘(못 움직인 최장)', info['stuck_s'], j['max_stuck_s'],
-                      info['stuck_s'] is not None and info['stuck_s'] < j['max_stuck_s'])
+                      info['stuck_s'] is not None and info['stuck_s'] <= j['max_stuck_s'])
         pg = person_gap(gt, guests) if guests else None
         info['person_gap'] = pg
         if pg is not None:

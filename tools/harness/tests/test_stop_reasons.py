@@ -38,6 +38,15 @@ def test_k1_counts_stuck_not_waiting():
     assert sr.k1([], 100.0) is None                 # 옛 bag (정지 이유 없음)
 
 
+def test_k1_ignores_records_after_the_window_end():
+    # 12/21 #426 리뷰: 도착(end_t 20) 뒤의 BLOCKED가 넘기기 1회·최장 갇힘 20 s로 잡혔다
+    ev = [(0, 'MOVING'), (5, 'RECOVERING'), (8, 'MOVING'), (20, 'IDLE'), (30, 'BLOCKED'), (50, 'IDLE')]
+    k = sr.k1(ev, end_t=20, start_t=0)
+    assert (k['stuck_s'], k['handoffs'], k['stuck_longest_s'], k['stuck_from_t']) == (3.0, 0, 3.0, 5.0)
+    k = sr.k1([(0, 'MOVING'), (15, 'BLOCKED'), (40, 'IDLE')], end_t=20, start_t=0)    # 걸친 머묾은 end_t에서 끊는다
+    assert (k['stuck_s'], k['handoffs'], k['stuck_longest_s'], k['stuck_from_t']) == (5.0, 1, 5.0, 15.0)
+
+
 def test_k1_unsorted_events_and_open_end():
     k = sr.k1([(5.0, 'RECOVERING'), (0.0, 'MOVING')], end_t=12.0)
     assert k['stuck_s'] == 7.0 and k['handoffs'] == 0

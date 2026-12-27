@@ -37,6 +37,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
+from .callback_guard import guarded
 from .dispatcher import (ROUTE_WARN_INTERVAL_S, STALL_PHASES, TYPE_CHARGE, ChargeEvent, ChargeTask, Dispatcher,
                          DispatcherConfig, Outgoing, RouteEvent, TaskEntry)
 from .exception_manager import (CALL, HOLD, REQUEUE, RESEND, STAFF_CALL, Action, ExceptionConfig, ExceptionManager,
@@ -270,6 +271,14 @@ class FleetManager(Node):
             route_service_s=self.declare_parameter('assignment.route.service_s', 0.0).value,
             route_budget_s=self.declare_parameter('assignment.route.budget_s', 0.2).value,
             exception_manager=exc_enabled,
+            unloaded_backoff_after=self.declare_parameter('assignment.unloaded_backoff_after', 3).value,
+            unloaded_backoff_first_s=self.declare_parameter('assignment.unloaded_backoff_first_s', 60.0).value,
+            unloaded_backoff_max_s=self.declare_parameter('assignment.unloaded_backoff_max_s', 300.0).value,
+            loaded_error_give_up_s=self.declare_parameter('assignment.loaded_error_give_up_s', 0.0).value,
+            loaded_blocked_give_up_s=self.declare_parameter('assignment.loaded_blocked_give_up_s', 0.0).value,
+            lost_call_delay_s=self.declare_parameter('assignment.lost_call_delay_s', 30.0).value,
+            orphan_loaded_max=self.declare_parameter('assignment.orphan_loaded_max', 2).value,
+            lost_cargo_clear_s=self.declare_parameter('assignment.lost_cargo_clear_s', 300.0).value,
         ))
         # 경로 시간 비용 (cost_fn route_time, 명세 C.2): 정적 지도를 읽어 경로 계획기를 넣는다
         if self._dispatcher.config.cost_fn == 'route_time':
@@ -426,7 +435,9 @@ class FleetManager(Node):
             self.get_logger().info(
                 f'예외 관리 켬: {c.still_m:g} m 안 {c.still_s:g} s → 막힘, {c.decide_s:g} s 판단(빈 로봇 넘기기·짐 실은 로봇 '
                 f'기다림), {c.call_s:g} s 또는 배터리 {c.low_battery_percent:g} % 이하 직원 호출, {c.release_m:g} m 나아가면 끝. '
-                'stall_s·실패 재시도(같은 로봇 같은 목표)는 쓰지 않는다')
+                'stall_s·실패 재시도(같은 로봇 같은 목표)는 쓰지 않는다. '
+                f'짐 포기 한도: 고장 모드 합 {self._dispatcher.config.loaded_error_give_up_s:g} s, '
+                f'묶여 기다림 합 {self._dispatcher.config.loaded_blocked_give_up_s:g} s (0 = 끔)')
         if self._dispatcher.opportunity:
             # 수시 충전: 이벤트(작업·상태)가 없어도 min_idle_s·cooldown이 지나면 다시 본다 (노드 시계)
             self.create_timer(self._dispatcher.config.charge.plan_period_s, self._assign)
@@ -686,11 +697,38 @@ class FleetManager(Node):
             zone_waiting=robot_id in self._dispatcher.zone_waiting,
             fault=robot.info.mode == MODE_ERROR)
 
+    def _call_lost_cargo(self):
+        """잃은 짐(묶어 둔 로봇이 끝내 안 돌아옴·고장에서 못 돌아옴·프로그램이 되풀이해 죽음): 직원을 불러 그 음식·그릇을
+        치우게 한다. 배송은 이미 큐로(새로 조리), 빈 그릇 회수는 닫혔다 (dispatcher._give_up_cargo)."""
+        # 목록을 한 번에 꺼내므로 항목마다 감싼다: 한 항목의 예외로 남은 잃은 짐의 직원 호출이 사라지지 않게 (12/5 새 눈 검토 7번)
+        for task_id, robot_id, reason in self._dispatcher.take_lost_cargo(self._now_sec()):
+            self._guard(self._call_one_lost_cargo)(task_id, robot_id, reason)
+
+    def _call_one_lost_cargo(self, task_id: str, robot_id: str, reason: str):
+        self.get_logger().error(f'{robot_id}의 짐 실은 {task_id}를 잃음({reason}): 직원 호출, 배송이면 다른 로봇이 새로 만든 음식을 나른다')
+        if self._exceptions is not None and robot_id in self._dispatcher.robots:
+            self._run_exceptions(self._exceptions.on_lost_cargo(
+                self._now_sec(), self._snapshot(robot_id), task_id, reason))
+
     def _on_staff_ack(self, msg: String):
         robot_id = msg.data.strip()
+        if robot_id in self._dispatcher.tasks:
+            # 작업 번호로 온 직원 확인: 막은 것을 치웠다 → 간격을 둔 주문을 바로 맡긴다
+            if self._dispatcher.clear_backoff(robot_id):
+                self.get_logger().info(f'직원 확인: {robot_id} 간격 풀고 다시 배정')
+                self._assign()
+            return
         if robot_id not in self._dispatcher.robots:
             self.get_logger().warn(f'직원 확인: 모르는 로봇 "{robot_id}"')
             return
+        cleared = self._dispatcher.clear_backoff_of_robot(robot_id)
+        if cleared:
+            self.get_logger().info(f'직원 확인: {robot_id}가 실패한 주문 {cleared}의 간격을 풀고 다시 배정')
+        if self._dispatcher.clear_cargo_of_robot(robot_id):
+            self.get_logger().info(f'직원 확인: {robot_id}의 잃은 짐을 치움 → 다시 일반 작업')
+            cleared = cleared or [robot_id]
+        if cleared:
+            self._assign()
         self._adopt_hold(robot_id)
         self._release_handoff(robot_id)
         self._run_exceptions(self._exceptions.staff_ack(self._now_sec(), self._snapshot(robot_id)))
@@ -713,9 +751,14 @@ class FleetManager(Node):
         now = self._now_sec()
         alive = [rid for rid, r in self._dispatcher.robots.items()
                  if now - r.last_seen <= self._dispatcher.config.robot_timeout_s]
+        # 로봇 하나씩 감싼다: 한 로봇의 상태 조합이 매번 예외를 내도 나머지 로봇의 직원 호출·붙잡기 풀기는 돈다 (12/5 새 눈 검토 7번,
+        # update()는 로봇마다 따로 판단하므로 하나씩 불러도 결과가 같다)
         for rid in alive:
-            self._adopt_hold(rid)
-        self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid) for rid in alive]))
+            self._guard(self._check_exceptions_of)(now, rid)
+
+    def _check_exceptions_of(self, now: float, rid: str):
+        self._adopt_hold(rid)
+        self._run_exceptions(self._exceptions.update(now, [self._snapshot(rid)]))
 
     def _adopt_hold(self, robot_id: str):
         """장부만 붙잡고 예외 관리에 기록이 없는 실은 작업(실패 보고 없이 넘겨받은 작업 등)을 맞춘다: 간격을 두고 다시 낸다."""
@@ -918,10 +961,15 @@ class FleetManager(Node):
             self.get_logger().warn(
                 f'{robot_id}의 RobotState가 {self._dispatcher.config.reclaim_timeout_s:g}초 끊김, '
                 f'작업 회수해 다시 할당: {task_id}')
-        for task_id, robot_id in self._dispatcher.reclaim_orphans(now):
+        orphans = self._dispatcher.reclaim_orphans(now)
+        for task_id, robot_id in orphans:
             self.get_logger().warn(
                 f'{robot_id}가 {self._dispatcher.config.orphan_timeout_s:g}초 동안 작업 없음을 보고 (로봇 프로그램 재시작?), '
                 f'작업 회수해 다시 할당: {task_id}')
+        self._call_lost_cargo()
+        if self._dispatcher.backoff_due(now):
+            self.get_logger().info('간격을 둔 주문을 다시 맡길 수 있다 → 배정')
+            self._assign()
         commands, given_up = self._dispatcher.due_resends(now)
         for task_id in given_up:
             self.get_logger().warn(f'Ack 재전송 한도 초과, 작업을 큐로 되돌림: {task_id}')
@@ -930,7 +978,8 @@ class FleetManager(Node):
         for assignment_id in list(self._sent):
             if assignment_id not in pending:
                 del self._sent[assignment_id]
-        if given_up or reclaimed:
+        if given_up or reclaimed or orphans:
+            # 주인 잃은 작업도 바로 다시 맡긴다 (짐 실은 것은 같은 로봇에게 '이미 실음'으로)
             self._assign()
 
     def _send(self, commands: list[Outgoing]):
@@ -943,6 +992,8 @@ class FleetManager(Node):
                 msg.robot_id = command.robot_id
                 msg.action = TaskAssignment.ACTION_ASSIGN
                 msg.task = self._dispatcher.tasks[command.task_id].payload
+                # 서버 장부상 이 로봇이 이미 실은 배송 (BT 재시작 뒤 다시 내기): 로봇이 픽업을 건너뛴다
+                msg.loaded = self._dispatcher.assignment_loaded(command.task_id, command.robot_id)
                 self._sent[command.assignment_id] = msg
                 self.get_logger().info(
                     f'할당 {command.assignment_id}: {command.task_id} → {command.robot_id}')
@@ -970,6 +1021,18 @@ class FleetManager(Node):
             for t in self._dispatcher.table_tasks(time.monotonic(), self._table_finished_keep_s)
         ]
         self._table_pub.publish(msg)
+
+    # 모든 타이머·구독 콜백을 감싼다: 콜백 하나의 예외로 관제가 죽어 남은 판 내내 배정 0이 되지 않게 (callback_guard 설명).
+    # Node.__init__ 안(시뮬 시계 /clock 구독)에서도 불리므로 장부는 처음 쓸 때 만든다
+    def create_timer(self, timer_period_sec, callback, *args, **kwargs):
+        return super().create_timer(timer_period_sec, self._guard(callback), *args, **kwargs)
+
+    def create_subscription(self, msg_type, topic, callback, *args, **kwargs):
+        return super().create_subscription(msg_type, topic, self._guard(callback), *args, **kwargs)
+
+    def _guard(self, callback):
+        counts = self.__dict__.setdefault('_callback_errors', {})
+        return guarded(callback, lambda text: self.get_logger().error(text), counts)
 
     def destroy_node(self):
         if self._log is not None:

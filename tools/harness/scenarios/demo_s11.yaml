@@ -11,6 +11,8 @@
 # 영상 편집: tools/demo/compose.py가 두 실행(끔·켬)의 영상·rosbag으로 강조 표시(로봇 동그라미·주문·배정·혼잡 구역)를
 #   입힌 비교 영상을 만든다 (컷시트 tools/demo/cuts/s11.yaml)
 # 로봇 시점: 끔은 1호, 켬은 3호가 주인공 → params에 robot_camera=amr_01 또는 amr_03 (RTF가 더 떨어진다)
+# [조건 주의] 혼잡도 보고서 수치는 예전 손님 모양(mesh)·예외 관리(exception manager) 없이 잰 것이다. #425·#426 뒤로는
+#   손님이 actor이고 식당이면 예외 관리가 항상 켜져(fleet_manager_v3_exceptions.yaml) 조건이 다르다 (12/21)
 name: demo_s11
 extends: demo_restaurant
 # docker_run.sh는 이 파일의 packages: 줄만 읽는다 (extends를 따라가지 않는다)

@@ -1,7 +1,7 @@
 # 로봇 위 상태 표시 (robot_status:=true, src/robot_status_system.cpp). 글자판 텍스처는 scripts/make_status_textures.py가
 # 이 파일로 미리 그린다 (models/robot_status/materials/textures). 시스템은 상태가 바뀔 때 판을 바꿔 끼우고 색을 바꾼다.
 #
-# 근거 (~/Downloads/시연이야기_1205/로봇표시/실제사례_조사.md, 12/5):
+# 근거 (저장소 밖 기록 실제사례_조사.md, 12/5):
 #   - 실제 서빙 로봇은 도착하면 그 쟁반에 불이 켜지고 음성이 나온다 (BellaBot·Servi Plus·KT·Keenon 공통) → tray_blink
 #   - 상태는 몸 아래 LED 색으로 보인다 (Servi Plus 8가지, 딜리 "녹색 = 주행"). 위에서 찍은 영상에서 읽히는 것도 색뿐이라
 #     색은 4가지 뜻만 쓴다: 초록 = 가는 중, 파랑 = 도착해서 사람 손 기다림, 노랑 = 사람 앞 기다림, 빨강 = 직원이 와야 함.

@@ -4,7 +4,7 @@
 # "지금 자리부터 충돌" → MPPI 실패 → follow_path abort → 로봇이 서고, 따라오던 손님이 로봇 뒤에 막힌다 (판에서 abort 6~7번,
 # 손님 지금 몸까지는 0.5 m 넘게 남음). 뒤에서 오는 손님 앞에서 서는 것은 손님을 막는 가장 나쁜 행동이다.
 # 묻는 것: 뒤따르는 손님이 있어도 컨트롤러 실패 없이 제 속도로 가나. 앉은 손님 옆(seated1_aisle과 같은 자리)·손님 간격 ≥ 0.10 m.
-# 판정 밖 기록(~/Downloads/주행설계_1202/스크립트/follow_path_abort_judge.py): Optimizer fail·follow_path abort 수, 0.1 m/s 밑으로 선 횟수, 안전 정지 시간.
+# 판정 밖 기록(저장소 밖 follow_path_abort_judge.py): Optimizer fail·follow_path abort 수, 0.1 m/s 밑으로 선 횟수, 안전 정지 시간.
 note: '12/4 운용 판 3317 s: 로봇 뒤를 따라 걷는 손님 — 예측 꼬리가 로봇 뒤를 막음'
 source: {run: restaurant_soak_ab-bv3_3600_20261204-083008_00, robot: amr_05, t_sim: 3317.0}
 expect: pass

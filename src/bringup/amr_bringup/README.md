@@ -25,8 +25,9 @@ ros2 launch amr_bringup system.launch.py nav2:=true zone_client:=true tracking:=
 # 기능 끔: 1-1 cost_fn:=euclidean(기본), 1-2 congestion_filter:=none(기본).
 # body:=serving이면 Nav2(footprint, 순항 0.8 m/s)·안전 노드(amr_safety safety_restaurant.yaml)·인식(amr_detection detection_restaurant.yaml, COCO 사람만)이 식당 값을 쓴다
 # enable_camera:=amr_01이면 1호만 카메라를 켠다(로봇 시점). 구역 클라이언트는 켜지 않는다(물류센터 구역이 홀과 겹친다)
+# 식당 로봇 4대 이상은 nav2_composition:=true가 필요하다 (없으면 기동을 거절한다: DDS 참가자 한도)
 # 작업 생성기에는 stations_file:=.../stations_restaurant.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' (실수로 쓴다. [0, 0, 0]이면 작업 생성기가 시작하자마자 죽는다)
-ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true tracking:=true safety:=true \
+ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true nav2_composition:=true tracking:=true safety:=true \
   robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant_s11.yaml \
   map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' \
   dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_routine_peak.yaml guest_keep_away_m:=1.2 guest_avoid_peers:=true \

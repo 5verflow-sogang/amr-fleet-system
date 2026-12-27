@@ -632,6 +632,41 @@ TEST_F(TaskCycleTest, RetryOfLoadedDeliverySkipsPickup)
   EXPECT_FALSE(ctx->carrying());
 }
 
+// amr_bt가 다시 떠서 로봇 쪽 기억(held_cargo)이 없어도 서버가 '이미 실음'(TaskAssignment.loaded)이라 하면 픽업을 건너뛴다
+// (12/5: 재시작한 BT가 실은 짐을 두고 주방에 또 가서 음식이 두 번 나가는 것을 막는다)
+TEST_F(TaskCycleTest, ServerLoadedSkipsPickupAfterRestart)
+{
+  ASSERT_TRUE(ctx->held_cargo.empty());
+  ctx->assign(make_task("task_s", Task::TYPE_DELIVERY, "stall_1", "t05"), true);
+  EXPECT_TRUE(ctx->carrying());         // 처음부터 실은 상태: 서버 취소를 거절한다
+  run(120.0);
+  const std::vector<std::string> expected = {P + "move_to_dropoff", P + "docking", P + "unloading", DONE};
+  EXPECT_EQ(phases(), expected);
+  EXPECT_EQ(nav.starts, 1);
+  EXPECT_EQ(dock.starts, 1);
+  // 빈 그릇 회수도 같다
+  events.clear();
+  ctx->assign(make_task("collect_s", Task::TYPE_COLLECT, "t05", "return_1"), true);
+  EXPECT_TRUE(ctx->carrying());
+  run(120.0);
+  EXPECT_EQ(phases(), expected);
+}
+
+// 싣고 가는 흐름이 없는 작업(충전·복귀)은 서버가 loaded를 켜도 실은 것으로 치지 않는다. 안 켜면 지금과 같다
+TEST_F(TaskCycleTest, ServerLoadedIgnoredForNonDeliveryAndOffByDefault)
+{
+  ctx->assign(make_task("return_s", Task::TYPE_RETURN, "", "wait_1"), true);
+  EXPECT_FALSE(ctx->carrying());
+  EXPECT_FALSE(ctx->loaded);
+  ctx->clear();
+  ctx->assign(make_task("charge_s", Task::TYPE_CHARGE, "", "charger_c1"), true);
+  EXPECT_FALSE(ctx->carrying());
+  ctx->clear();
+  ctx->assign(make_task("task_n", Task::TYPE_DELIVERY, "stall_1", "t05"), false);
+  EXPECT_FALSE(ctx->carrying());
+  EXPECT_TRUE(ctx->needs_pickup());
+}
+
 // 싣기 전에 실패한 작업, 다른 작업은 픽업부터 한다
 TEST_F(TaskCycleTest, RetrySkipsPickupOnlyForTheSameLoadedTask)
 {

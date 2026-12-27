@@ -153,7 +153,7 @@ class TestBtActions(unittest.TestCase):
         return condition()
 
     def assign(self, task_id, task_type, pickup='', dropoff='', pickup_xy=(0.0, 0.0),
-               dropoff_xy=(0.0, 0.0)):
+               dropoff_xy=(0.0, 0.0), loaded=False):
         task = Task()
         task.task_id = task_id
         task.task_type = task_type
@@ -169,6 +169,7 @@ class TestBtActions(unittest.TestCase):
         msg.robot_id = ROBOT
         msg.action = TaskAssignment.ACTION_ASSIGN
         msg.task = task
+        msg.loaded = loaded
         # 노드가 구독을 붙일 때까지 기다린다
         self.assertTrue(self.wait_until(lambda: self.assign_pub.get_subscription_count() > 0, 20.0))
         # 구독이 보여도 노드 쪽 연결(discovery)이 덜 끝나면 첫 메시지가 버려진다 (volatile).
@@ -201,6 +202,18 @@ class TestBtActions(unittest.TestCase):
         with self.servers.lock:
             self.assertEqual(self.servers.nav_goals, [(1.0, 2.0), (3.0, 4.0)])
             self.assertEqual(self.servers.dock_goals, ['dock_1', 'rack_a1'])
+
+    # 서버가 '이미 실음'(TaskAssignment.loaded)이라 하면 픽업(이동·도킹·싣기) 없이 목적지부터 (12/5: amr_bt가 다시 떠
+    # 로봇 쪽 기억이 없어도 음식이 두 번 나가지 않게)
+    def test_1b_server_loaded_skips_pickup(self):
+        with self.servers.lock:
+            nav_before = list(self.servers.nav_goals)
+        self.assign('t1b', Task.TYPE_DELIVERY, 'dock_1', 'rack_a1', (1.0, 2.0), (3.0, 4.0), loaded=True)
+        last = self.final('t1b', 30.0)
+        self.assertEqual(last.state, TaskStatus.STATE_COMPLETED)
+        self.assertEqual(self.phases('t1b'), ['move_to_dropoff', 'docking', 'unloading'])
+        with self.servers.lock:
+            self.assertEqual(self.servers.nav_goals[len(nav_before):], [(3.0, 4.0)])
 
     def test_2_dock_fails_three_times(self):
         self.assign('t2', Task.TYPE_DELIVERY, BAD_STATION, 'rack_a1', (1.0, 0.0), (2.0, 0.0))
