@@ -45,6 +45,7 @@
 | `INSIDE` | `GRANT_REVOKED` 응답(교착 해소) | `BACKING` | — |
 | `BACKING` | 구역 밖 + `backing_margin_m` 이상 후진 | `IDLE` | `TYPE_RELEASE` |
 | `BACKING` | `backing_max_distance_m`·`backing_timeout_s` 중 하나라도 초과 | `FAILED` | (없음 — 반납하지 않는다) |
+| `FAILED` | `failed_release_s`(60 s) 지남 (12/3) | `IDLE` | `TYPE_RELEASE` |
 
 표에 없는 조합(예: `APPROACHING`에서 유효한 허가 없이 경계를 넘었거나, 구역 밖에서 lease가 지난
 경우, 경로에서 빠졌지만 아직 grace 안인 경우)은 상태를 그대로 유지하면서 같은 `request_id`로 계속 요청하고 정지 상한을 다시 건다 — 아래
@@ -151,7 +152,10 @@ failed > backing > blocked > waiting > inside > approaching > idle
 (경과 시간, 기본 45 s)를 넘으면 그 순간 속도를 0으로 묶고 ERROR 로그를 한 번 남긴 뒤 `FAILED`로
 바뀐다(`zone_client/state`에 `failed`로 드러난다, #137 지수 리뷰). 그 뒤로는 반납·재시도 없이 그대로
 멈춰 선다(위 재전송은 계속한다) — 계속 후진하다 더 큰 사고로 이어지는 것보다, 서버가 자리를 계속
-쥐고 있더라도 멈춰서 수동 확인을 받는 쪽이 안전하다. 두 기본값은 `zones.yaml`에서 가장 긴 구역
+쥐고 있더라도 멈춰 서는 쪽이 안전하다. **12/3부터 `failed_release_s`(60 s) 뒤 스스로 반납하고 `IDLE`로 돌아간다**
+(최종설계 U12). 전에는 사람이 확인할 때까지 `failed`라 BT가 MODE_ERROR로 무기한 할당에서 빠졌다. 실패는 BT가
+`FAILED`가 되는 순간 작업 실패 `TRAFFIC_BACKING_FAILED`로 관제에 보고한다. 풀린 다음 틱부터는 보통 규칙이라 구역 안·바로
+앞이면 새 `request_id`로 다시 요청하고 허가 전엔 상한 0이다(허가 없이 움직이지 않는다). 0이면 옛 동작. 두 기본값은 `zones.yaml`에서 가장 긴 구역
 (`narrow_02`, 길이 5.0 m)을 기준으로 뒀다(#137 하연 두 번째 리뷰) — 거리는 그 길이를 다 빠져나오고
 `backing_margin_m`(0.3 m)까지 나갈 여유를 더한 6.0 m, 시간은 그 길이를 `backing_speed_mps`
 (0.15 m/s)로 다 빠져나오는 데 걸리는 시간(5.0 / 0.15 ≈ 33.3 s)에 여유를 더한 45 s다. 위 재전송
@@ -180,6 +184,16 @@ failed > backing > blocked > waiting > inside > approaching > idle
 `cmd_vel_nav`를 무시하고 직접 속도(서 있는 동안은 0)를 내며, 상태는 `backing`이다. `yield_timeout_s`(10 s) 안에 다 못
 가면 그 자리에서 서 있기로 넘어간다(FAILED로 가지 않는다). 구역 BACKING·FAILED 중이거나 이미 양보 중이면 무시한다.
 
+**한 대 폭 구역 안에서 받으면 구역 입구까지** (12/3, `yield_exit_zone`): 0.6 m 대신 그 구역을 빠져나가 `backing_margin_m`(0.3 m)
+더 간 곳까지 같은 속도로 물러난다. 통로 안에서 0.6 m만 물러나면 비킬 옆이 없어 상대가 지나갈 틈이 안 생긴다. 한도는 구역
+후진과 같은 `backing_max_distance_m`·`backing_timeout_s`(넘으면 서 있기, FAILED 아님). 허가를 쥐고 있었으면 구역을 빠져나가는
+순간 보통 규칙대로 반납한다. 끝났을 때 아직 구역 안이면(막혀서 멈춤) 허가를 다시 요청하며 `waiting`이다.
+
+비키는 방향 확인은 LiDAR 스캔(`scan_topic`)으로만 한다: 차체 끝에서 `yield_distance_m + yield_check_margin_m`, 옆으로
+반폭 + `yield_check_margin_m` 안에 점이 있으면 움직이지 않는다(`geometry.scan_blocks_direction`). 차체는
+`body_half_length_m`·`body_half_width_m` — 식당 서빙 로봇(0.565 x 0.537 m)은 launch `profile:=restaurant`이
+`zone_client_restaurant.yaml`을 얹는다. 물류 값(반폭 0.2)으로 두면 뒤 확인 폭이 7 cm 좁아 긴 후진에서 옆 뒤 모서리가 못 본다.
+
 ## 파라미터
 
 `config/zone_client.yaml`. 값과 근거는 파일 안 주석에 있다.
@@ -207,6 +221,10 @@ failed > backing > blocked > waiting > inside > approaching > idle
 | `backing_speed_mps` | `0.15` | `BACKING` 후진 속도 (10/11 결정) |
 | `backing_margin_m` | `0.3` | 구역 경계를 벗어난 뒤 이만큼 더 나가면 정지·반납 |
 | `backing_max_distance_m` | `6.0` | `BACKING` 안전장치: 총 후진 거리 한도(fail-closed). 가장 긴 구역(`narrow_02`, 5.0 m) + `backing_margin_m` 여유 (#137 하연 두 번째 리뷰) |
+| `failed_release_s` | `60.0` | `FAILED`를 이만큼 뒤 스스로 반납·`IDLE` (12/3). 0이면 안 푼다 |
+| `yield_exit_zone` | `true` | 대치 양보를 구역 안에서 받으면 구역 입구 + `backing_margin_m`까지 (12/3). false면 어디서나 `yield_distance_m` |
+| `body_half_length_m`·`body_half_width_m` | `0.3`·`0.2` (식당 `0.2825`·`0.2685`) | 대치 양보 뒤 확인 차체. launch `profile:=restaurant`이 `zone_client_restaurant.yaml`을 얹는다 (`test_profiles`가 amr_bringup `nav2_profile`과 비교) |
+| `lidar_x_m`·`yield_check_margin_m` | `0.15`·`0.1` | LiDAR 위치(차체 중심 앞, `amr_description` extrinsics)·확인 여유 |
 | `backing_timeout_s` | `45.0` | `BACKING` 안전장치: 경과 시간 한도(fail-closed). 가장 긴 구역을 `backing_speed_mps`로 빠져나오는 시간(≈33.3 s) + 여유 (#137 하연 두 번째 리뷰). `BACKING` 중 재전송 덕분에 서버 `release_timeout_s`보다 작아야 할 필요는 없다 |
 | `lookahead_m` | `0.0` (= `trigger_distance_m + 2.0`) | 아직 안 건드린 구역을 로봇 앞 이 거리까지만 찾는다. `0.0`이면 `trigger_distance_m`에 여유를 더해 자동으로 정한다. `APPROACHING`·`BLOCKED`의 "경로에 있음/없음"(`drop_grace_s` 카운트 시작·취소) 판정도 이 거리까지만 본다 — `INSIDE`만 끝까지 본다(10/18 하연 제안) |
 | `zone_requests_topic` | `/fleet/zone_requests` | 로봇 → 서버 토픽. 다른 파라미터처럼 `declare_parameter`로 선언돼 있지만, 장애 주입기가 중계하지 않는 절대 토픽이라 네임스페이스와 상관없이 항상 같은 기본값을 쓴다(`fleet_manager_node.py`) — 보통 바꿀 일이 없다 |

@@ -1,0 +1,87 @@
+# 탈출 노드 (escape_node, safety.launch.py escape:=true, 식당 기본). 근거는 amr_safety/escape.py 머리말.
+# 몸 크기·앞 띠·옆 여유 같은 진행 경로 판정 값은 여기 적지 않는다: safety.launch.py가 안전 노드와 같은 파일
+# (safety.yaml + safety_restaurant.yaml)에서 읽어 넘긴다 (기준 하나, escape.RULE_KEYS).
+/**/escape:
+  ros__parameters:
+    escape:
+      cmd_vel_in_topic: cmd_vel_zone_limited   # launch가 안전 노드 입력 자리로 바꿔 준다
+      cmd_vel_out_topic: cmd_vel_escape        # 안전 노드 입력
+      rate: 20.0                # Hz. 풀기 명령 주기 (안전 노드 cmd_timeout 0.5 s보다 훨씬 짧게)
+      status_timeout: 0.5       # s. safety/status(10 Hz)가 이만큼 안 오면 풀지 않는다
+      # 갇힘 풀기는 사다리 하나 (12/3 구조 정리: 2 s 탈출 밀기·같은 자리 실패 세기·포기 뺌). 아래는 사다리 풀기 후보 값
+      linear: 0.05              # m/s. 1.5 s에 7.5 cm, 앞 띠 d(0.05) = 0.066 m
+      angular: 0.3              # rad/s. 1.5 s에 26°, 몸 모서리 약 0.12 m
+      step_s: 1.5               # s. 후보 하나를 내는 시간 (끝나면 다시 고른다)
+      attempt_s: 4.0            # s. 한 번 풀기 상한
+      reverse_penalty: 0.01     # m. 거의 같으면 후진보다 앞·회전
+    # 진행 감시 사다리 (amr_safety/progress_ladder.py 머리말에 근거). 작은 진행(남은 경로 0.10 m 줄고 몸 0.10 m 움직임, 또는 Nav2
+    # 제자리 회전 0.3 rad)이 없는 시간에 풀기, 제대로 된 진행(10 s에 0.5 m + 자리에서 1 m)이 없는 시간에 지우기·넘기기.
+    # 막힌 자리 표시·돌아가기는 12/3 뺐다 (stall1: 유일한 길을 닫음, guest1: 떠난 손님 대신 12 m 돌아감).
+    # 정지 이유(아래 stop_reason)가 대기(WAIT_ZONE·WAIT_ROBOT·WAIT_GUEST)이거나 ESTOP·SENSOR·LOCALIZATION이면 30 s까지 뺀다.
+    # 시간 사슬 불변식 (test_stop_reason): 풀기 3 < 지우기 8 < 대기 상한 30 < 넘기기 45
+    # < Nav2 진행 검사 55 (amr_bringup nav2_profile) < 관제 갇힘 60
+    ladder:
+      enabled: true
+      unlock_s: 3.0             # 풀기 움직임 (탈출 후보·안전 규칙 그대로, 경로 방향·목표 자세로. 안전 정지 중이면 여유 늘리기)
+      clear_s: 0.0              # 끔 (v3: 막힌 뒤 행동은 관제 예외 관리). 켜면 전역 costmap 지우기
+      handoff_s: 0.0            # 끔 (v3: 20 s 판단·넘기기는 관제 예외 관리). 켜면 Nav2 목표 취소 → 작업 실패
+      progress_distance: 0.10   # m
+      progress_move: 0.10       # m
+      progress_turn: 0.3        # rad
+      route_jump: 0.5           # m. 경로가 이만큼 길어지면 새 길 기준
+      wait_hold_s: 1.0
+      wait_cap_s: 30.0          # 손님 아닌 대기만 (손님 대기는 아래 guest_*)
+      # 손님 대기 (12/3 단순화): 비집거나 밀거나 돌아가지 않고 기다림 → 60 s에 직원 호출(목표는 그대로, 계속 기다림)
+      guest_call_s: 0.0          # 끔 (v3: 60 s 직원 호출은 관제 예외 관리 하나)
+      guest_no_unlock_s: 10.0   # 손님 대기 뒤 풀기 금지 = min(이 값, 대기 길이)
+      guest_gap_s: 3.0          # 손님 대기가 이만큼 끊겨야 끝 (트랙 깜빡임에 시계를 다시 세지 않게)
+      settle_s: 2.0             # 풀기 뒤 MPPI에 돌려주는 시간
+      max_unlocks: 3
+      handoff_retry_s: 3.0
+      handoff_cancels: 3        # amr_bt nav_retries 2 + 1
+      # 단계 시계 (지우기·넘기기)는 작은 진행이 아니라 진행 속도로 처음으로 돌린다 (12/3 장면 stall1: 0.2~0.6 m씩 가다 서기)
+      progress_hold_s: 1.5      # 작은 진행 뒤 단계 시계를 멈추는 시간 (0.10 m / 1.5 s = 0.067 m/s 넘게 가면 안 센다)
+      rate_window_s: 10.0       # 진행 속도 창
+      rate_distance: 0.5        # m. 창 안에 남은 거리가 이만큼 줄고 (평균 0.05 m/s)
+      spot_radius: 1.0          # m. 단계 시계를 잡은 자리에서 이만큼 벗어나야 처음으로 (같은 자리 맴돌기는 진행 아님)
+      # 풀기 움직임
+      unlock_clearance_floor: 0.10   # m. 몸 여유를 이 아래로 줄이는 후보는 안 고른다 (e 0.05 + s 0.05). 이미 아래면 지금보다 안 줄이는 것
+      unlock_min_gain: 0.02     # m. 자세 오차(위치 + 외접 반지름 × 방향 차)가 이만큼은 줄어야
+      unlock_lookahead: 0.3     # m. 경로 이만큼 앞 자세로 (MPPI PathAlign·PathAngle이 따르는 자세)
+      near_goal: 0.5            # m. 남은 경로가 이 안이고 목표 방향을 알면 목표 자세로 (MPPI near_goal_distance)
+      unlock_yaw_ok: 0.26       # rad. 경로 방향 15° 안이면 풀기 끝 (5호 costmap에서 키운 몸이 LETHAL 없이 돌 수 있던 각)
+      unlock_xy_ok: 0.20        # m. 목표 자세면 위치도 이 안
+      # 입력 신선도·주기 (코드 기본값과 같다)
+      plan_timeout: 3.0         # s. 경로가 이만큼 안 오면 진행·대기 판정에 안 씀 (1 Hz 재계획 BT 세 번)
+      unlock_plan_timeout: 15.0 # s. 풀기 움직임이 따를 경로는 더 오래 (Nav2 복구 중에는 재계획이 멈춘다)
+      zone_state_timeout: 3.0   # s. zone_client/state는 바뀔 때·1 Hz
+      peer_timeout: 2.0         # s. fleet_peer_layer timeout과 같다
+    # 정지 이유 판정 (amr_safety/stop_reason.py 머리말). 이 노드가 로봇마다 유일한 작성자 → stop_reason (amr_msgs/StopReason)
+    # 몸 크기는 여기 적지 않는다: 안전 노드와 같은 robot_length·robot_width (식당 0.565 × 0.537 = amr_bringup nav2_profile 식당 몸,
+    # test_stop_reason이 값 일치를 본다)
+    announce:
+      # 손님 알림 (v3 3단계, amr_safety.announce): 정지 이유 WAIT_GUEST가 first_s 이어지면 + repeat_s마다 "비켜 주세요"
+      # (std_msgs/String JSON, 말풍선·소리·장면 손님 leave.on_announce). 대기가 gap_s 넘게 끊겨야 새 대기
+      enabled: true
+      topic: announce
+      first_s: 2.0              # 손님 대기가 이만큼 이어져야 첫 알림 (지나가는 손님엔 안 냄)
+      repeat_s: 8.0             # 두 번째 알림까지. 그 뒤 두 배씩 늘려
+      repeat_max_s: 60.0        # 이 간격까지 (안 비키는 손님 앞에서 끝없이 되풀이하지 않게)
+      gap_s: 3.0                # 사다리 guest_gap_s와 같은 뜻
+    stop_reason:
+      enabled: true
+      publish_period: 1.0       # s. 바뀌면 바로, 아니면 이 주기로
+      peer_ahead: 2.0           # m. 경로 앞 이 안 구간에서
+      peer_radius: 0.7          # m. 다른 로봇 중심이 이 안이면 WAIT_ROBOT (몸 반폭 0.27 × 2 + 여유, 관제 대치 양보 몫)
+      guest_ahead: 2.0          # m. 경로 앞 이 안 구간에서
+      guest_margin: 0.45        # m. 띠 반폭 = 몸 반폭 + 이 값 = 사람 층이 로봇을 막는 거리 (벽 0.35 + MPPI 키운 몸 여유 e+s 0.10)
+      max_guest_radius: 0.40    # m. 이보다 큰 트랙은 사람 아님 (사람 층·추적 PERSON_TRACK_MAX_RADIUS와 같다)
+      peer_exclusion: 0.4       # m. 다른 로봇 중심 이 안 트랙은 그 로봇 몸 (사람 층과 같다)
+      static_match: 0.15        # m. person 아닌 트랙이 정적 지도 점유 칸 이 안이면 가구 (사람 층과 같다)
+      moving_speed: 0.05        # m/s. 몸이 이보다 빠르면 MOVING (사다리·탈출 움직임은 빼고)
+      moving_turn: 0.15         # rad/s
+      blocked_hold_s: 15.0      # s. 넘기기 뒤 새 목표가 안 와도 이만큼 BLOCKED (관제가 다시 맡기는 시간)
+      tracks_timeout: 1.0       # s. perception/obstacles (10 Hz)
+      localization_timeout: 5.0 # s. kidnap_recovery/state (amr_bt kidnap_state_stale_s와 같다)
+      robot_state_timeout: 3.0  # s. /fleet/robot_states 내 상태 (1~5 Hz)
+      map_topic: /map           # 가구 거르기용 정적 지도 (map_server는 네임스페이스 없이 뜬다). 빈 문자열이면 안 거른다

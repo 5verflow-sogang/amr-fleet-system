@@ -8,6 +8,7 @@ from amr_zone_client.geometry import (
     combine_caps, distance, distance_to_rect, point_in_rect, ramp_cap_down, ramp_speed,
     remaining_distance_to_rect,
     speed_cap_for_stop,
+    scan_blocks_direction,
 )
 
 RECT = (5.0, 6.0, -1.0, 1.0)
@@ -161,3 +162,25 @@ def test_distance_to_rect():
     assert distance_to_rect((2.0, 0.0), rect) == pytest.approx(3.0)   # 옆
     assert distance_to_rect((2.0, 5.0), rect) == pytest.approx(5.0)   # 모서리 (3, 4)
     assert distance_to_rect((5.5, 3.0), rect) == pytest.approx(2.0)   # 위
+
+
+def _scan_with_point(x_base, y_base, lidar_x=0.15, n=360):
+    """차체 좌표 점 하나를 담은 360개 스캔 (LiDAR 좌표로 바꿔 가장 가까운 각에 넣는다)."""
+    x, y = x_base - lidar_x, y_base
+    inc = 2 * math.pi / n
+    ranges = [float('inf')] * n
+    ranges[round((math.atan2(y, x) + math.pi) / inc) % n] = math.hypot(x, y)
+    return ranges, -math.pi, inc
+
+
+@pytest.mark.parametrize('half_width, blocked', [(0.2, False), (0.2685, True)])
+def test_scan_blocks_direction_uses_body_width(half_width, blocked):
+    # 뒤 0.6 m, 옆 0.33 m 점(의자 다리): 물류 반폭 0.2 + 0.1이면 못 보고, 식당 반폭 0.2685 + 0.1이면 막힘
+    ranges, amin, inc = _scan_with_point(-0.6, 0.33)
+    assert scan_blocks_direction(ranges, amin, inc, 0.05, 12.0, -1.0, 0.2825, half_width, 0.15, 0.7, 0.1) is blocked
+
+
+def test_scan_blocks_direction_only_checks_moving_side():
+    ranges, amin, inc = _scan_with_point(0.6, 0.0)
+    assert scan_blocks_direction(ranges, amin, inc, 0.05, 12.0, 1.0, 0.2825, 0.2685, 0.15, 0.7, 0.1)
+    assert not scan_blocks_direction(ranges, amin, inc, 0.05, 12.0, -1.0, 0.2825, 0.2685, 0.15, 0.7, 0.1)

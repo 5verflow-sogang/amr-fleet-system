@@ -70,6 +70,26 @@ def test_zone_client_uses_server_zones():
     assert zone['zones_frame'] == 'world'
 
 
+def test_fleet_peer_mode_defaults_to_wall_and_passed_to_nav2():
+    items = robot_stack(Options(nav2=True), 0, 'amr_01', POSE, MAP_POSE)
+    assert args(items, 'nav2.launch.py')['fleet_peer_mode'] == 'wall'
+    items = robot_stack(Options(nav2=True, fleet_peer_mode='state'), 0, 'amr_01', POSE, MAP_POSE)
+    assert args(items, 'nav2.launch.py')['fleet_peer_mode'] == 'state'
+
+
+def test_seat_speed_is_off_by_default_and_passed_to_zone_client():
+    items = robot_stack(Options(nav2=True, zone_client=True), 0, 'amr_02', POSE, MAP_POSE)
+    assert args(items, 'zone_client.launch.py')['seat_speed'] == 'false'
+    items = robot_stack(Options(nav2=True, zone_client=True, seat_speed=True), 0, 'amr_02', POSE, MAP_POSE)
+    assert args(items, 'zone_client.launch.py')['seat_speed'] == 'true'
+
+
+@pytest.mark.parametrize('opt', [dict(zone_client=False), dict(zone_client=True, congestion_filter='speed')])
+def test_seat_speed_rejects_missing_zone_client_or_speed_filter(opt):
+    with pytest.raises(RuntimeError):
+        Options(nav2=True, seat_speed=True, **opt).validate()
+
+
 def test_zone_client_stop_margin_is_overridable_for_the_restaurant():
     items = robot_stack(Options(nav2=True, zone_client=True, zone_stop_margin_m='1.0'), 0, 'amr_02', POSE, MAP_POSE)
     assert args(items, 'zone_client.launch.py')['stop_margin_m'] == '1.0'
@@ -94,6 +114,14 @@ def test_body_picks_spawn_body_and_nav2_profile():
     items = stack(nav2=True, body='serving')
     assert (args(items, 'spawn_robot.launch.py')['body'], args(items, 'nav2.launch.py')['nav2_profile']) \
         == ('serving', 'restaurant')
+
+
+def test_look_goes_to_spawn():
+    # 겉모습은 시각만 (amr_description look:=). 기본은 지금 모양
+    assert args(stack(), 'spawn_robot.launch.py')['look'] == 'classic'
+    assert args(stack(body='serving', look='realistic'), 'spawn_robot.launch.py')['look'] == 'realistic'
+    with pytest.raises(RuntimeError):
+        stack(look='pretty')
 
 
 @pytest.mark.parametrize('body, profile', [('amr', 'warehouse'), ('serving', 'restaurant')])
@@ -144,6 +172,12 @@ def test_loc_map_off_values(tmp_path, value):
 def test_body_picks_amcl_profile(body, profile):
     # 식당(serving)은 AMCL에 빔 건너뛰기 덧씌움(amcl_restaurant.yaml)을 얹는다. 물류센터는 amcl.yaml 그대로
     assert args(stack(body=body), 'localization.launch.py')['profile'] == profile
+
+
+@pytest.mark.parametrize('body, on', [('amr', 'false'), ('serving', 'true')])
+def test_kidnap_recovery_only_for_restaurant(body, on):
+    # 위치추정 건강 감시는 식당(serving)만 켠다. 물류센터는 그대로
+    assert args(stack(body=body), 'localization.launch.py')['kidnap_recovery'] == on
 
 
 def test_loc_map_explicit_path_is_used_as_is():
@@ -256,3 +290,28 @@ def test_keepout_uses_per_robot_info_topic():
 def test_nav2_composition_reaches_nav2():
     assert args(stack(nav2=True), 'nav2.launch.py')['use_composition'] == 'false'
     assert args(stack(nav2=True, nav2_composition=True), 'nav2.launch.py')['use_composition'] == 'true'
+
+
+def test_estop_button_reaches_safety_launch():
+    on = args(stack(nav2=True, safety=True), 'safety.launch.py')
+    off = args(stack(nav2=True, safety=True, estop_button=False), 'safety.launch.py')
+    assert on['estop_button'] == 'true' and off['estop_button'] == 'false'
+
+
+def test_restaurant_four_robots_need_composition():
+    names = [f'amr_0{i}' for i in range(1, 6)]
+    with pytest.raises(RuntimeError, match='nav2_composition'):
+        Options(nav2=True, body='serving').validate(names)
+    Options(nav2=True, body='serving', nav2_composition=True).validate(names)
+    Options(nav2=True, body='serving').validate(names[:3])   # 3대까지는 디버그로 띄울 수 있다
+    Options(nav2=True, body='amr').validate(names)           # 물류센터는 그대로
+
+
+def test_restaurant_body_reaches_zone_client_and_tracking():
+    # 양보 후진 뒤 확인 몸·추적 TTC 몸이 식당 몸을 쓴다 (전에는 둘 다 물류 0.6 x 0.4)
+    items = stack(nav2=True, zone_client=True, tracking=True, safety=True, body='serving')
+    assert args(items, 'zone_client.launch.py')['profile'] == 'restaurant'
+    assert args(items, 'tracking.launch.py')['profile'] == 'restaurant'
+    items = stack(nav2=True, zone_client=True, tracking=True)
+    assert args(items, 'zone_client.launch.py')['profile'] == 'warehouse'
+    assert args(items, 'tracking.launch.py')['profile'] == 'warehouse'

@@ -1,0 +1,25 @@
+# 충전 흐름 확인용 시작 배터리 (12/3 B-v3: 900 s 운용판에서 충전이 한 번도 끝까지 안 돌았다).
+# restaurant_soak_ab의 bt_params로 준다: params="bt_params=amr_bt_battery_charge_check.yaml"
+# 충전 기준 30 % 바로 위로 흩어 시작 몇 분 안에 넷이 충전 차례를 맞는다 (최소 운영 3대·충전기 3개라 한 번에 둘까지).
+# 충전 0.5 %/s라 30 → 100 %가 약 140 s: 도킹 → 충전 → 빠져나오기 → 다시 일하기가 900 s 안에 여러 번 돈다.
+# 3호는 90 %로 두어 운영 대수를 지킨다.
+/amr_01/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 33.0
+/amr_02/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 36.0
+/amr_03/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 90.0
+/amr_04/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 39.0
+/amr_05/amr_bt:
+  ros__parameters:
+    battery:
+      initial_percent: 31.0

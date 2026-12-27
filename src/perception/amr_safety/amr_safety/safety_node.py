@@ -6,7 +6,8 @@
 
 판정 규칙은 amr_perception_core.safety.SafetyMonitor (단계표와 근거는 그 모듈 설명).
 - 긴급정지는 LiDAR 원본 점으로, 지금 명령대로 움직일 때 차체가 지나갈 자리를 본다 (collision.path_hazard).
-  진행 방향 앞 critical_distance 띠·옆 side_margin. 멀어지는 명령은 막지 않는다
+  진행 방향 앞 띠·옆 side_margin. 멀어지는 명령은 막지 않는다. 앞 띠는 front_band_enabled면 명령 속도의
+  정지 거리 d(v)(내다보는 시간도 짝인 band_horizon), 아니면 critical_distance 고정 (SafetyConfig.front_margin)
 - TTC는 amr_tracking의 collision_risks, "움직이는 장애물 근접"은 perception/obstacles로 본다
 - 판정은 명령·스캔이 올 때마다, 그리고 rate [Hz] 타이머로 한다 (센서가 끊겨도 판정이 돈다).
   명령이 cmd_timeout 동안 없으면 정지 명령(0)으로 보고 판정한다
@@ -36,7 +37,7 @@ from visualization_msgs.msg import MarkerArray
 
 from amr_msgs.msg import CollisionRiskArray, SafetyStatus, TrackedObstacleArray
 from amr_perception_core.clustering import transform_points_2d
-from amr_perception_core.collision import footprint_clearance, path_hazard
+from amr_perception_core.collision import band_horizon, footprint_clearance, path_hazard
 from amr_perception_core.safety import (
     LEVEL_NAMES,
     ObstacleInfo,
@@ -103,6 +104,12 @@ class SafetyNode(Node):
         p = self.declare_parameter
         self.config = SafetyConfig(
             critical_distance=p('critical_distance', 0.3).value,
+            front_band_enabled=p('front_band_enabled', False).value,
+            front_band_reaction_time=p('front_band_reaction_time', 0.3).value,
+            front_band_decel=p('front_band_decel', 1.0).value,
+            front_band_stop_margin=p('front_band_stop_margin', 0.05).value,
+            front_band_minimum=p('front_band_minimum', 0.05).value,
+            front_band_hysteresis=p('front_band_hysteresis', 0.03).value,
             ttc_critical=p('ttc_critical', 1.0).value,
             ttc_warning=p('ttc_warning', 2.0).value,
             dynamic_warning_distance=p('dynamic_warning_distance', 1.5).value,
@@ -118,6 +125,7 @@ class SafetyNode(Node):
             scan_timeout_s=p('scan_timeout', 0.5).value,
             tracks_timeout_s=p('tracks_timeout', 1.0).value,
             odom_timeout_s=p('odom_timeout', 1.0).value,
+            tracks_fault_speed_limit=p('tracks_fault_speed_limit', 0.0).value,
         )
         self.monitor = SafetyMonitor(self.config)
         self.length = p('robot_length', 0.6).value
@@ -166,8 +174,12 @@ class SafetyNode(Node):
         self.create_subscription(Twist, cmd_in, self.on_cmd, 10)
         self.create_service(SetBool, 'safety/estop', self.on_estop)
         self.create_timer(1.0 / rate, self.evaluate)
+        c = self.config
+        band = (f'속도별 띠 t {c.front_band_reaction_time} s·a {c.front_band_decel} m/s²·'
+                f's {c.front_band_stop_margin} m' if c.front_band_enabled
+                else f'{c.critical_distance} m')
         self.get_logger().info(
-            f'safety: {cmd_in} → {cmd_out}, 긴급정지 {self.config.critical_distance} m, '
+            f'safety: {cmd_in} → {cmd_out}, 긴급정지 {band}, '
             f'TTC {self.config.ttc_critical}/{self.config.ttc_warning} s, 차체 '
             f'{self.length}×{self.width} m ({self.base_frame})')
 
@@ -246,10 +258,16 @@ class SafetyNode(Node):
         if self.scan_points is not None:
             scan_clearance = min_clearance(self.scan_points, self.length, self.width)
             vx, wz = self.current_command(now)
+            c = self.config
+            if c.front_band_enabled:
+                horizon = band_horizon(vx, c.front_band_reaction_time, c.front_band_decel,
+                                       self.path_horizon_min)
+            else:
+                horizon = path_horizon(vx, self.reaction_time, self.decel, self.path_horizon_min)
             path_clearance = path_hazard(
                 self.scan_points, vx, wz, self.length, self.width,
-                self.config.critical_distance, self.side_margin,
-                path_horizon(vx, self.reaction_time, self.decel, self.path_horizon_min))
+                c.front_margin(vx, self.monitor.path_stopped), self.side_margin, horizon,
+                stopping_band=c.front_band_enabled)
         state = self.monitor.update(
             now, scan_clearance, infos, self._age(self.t_scan, now), tracks_age,
             self._age(self.t_odom, now), path_clearance)
@@ -305,15 +323,36 @@ class SafetyNode(Node):
         self.cmd_pub.publish(msg)
 
 
+# 같은 프로세스에서 탈출 노드도 돌린다 (safety.launch.py escape). 프로세스 = DDS 참가자 하나:
+# 12/3 integ2에서 탈출 노드를 따로 띄우자(5대 → 참가자 +5) 작업 생성기가 관제 서버를 끝내 못 찾아 일이 0건이었다.
+# docker 안 Fast DDS(Humble)는 참가자 97개면 새 참가자가 서로 찾고 112개면 못 찾았다 (같은 실험 두 번).
+WITH_ESCAPE_ARG = '--with-escape'
+
+
 def main(args=None):
+    import sys
+
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.utilities import remove_ros_args
+
+    argv = sys.argv if args is None else args
+    with_escape = WITH_ESCAPE_ARG in remove_ros_args(argv)
     rclpy.init(args=args)
     node = SafetyNode()
+    nodes = [node]
+    if with_escape:
+        from .escape_node import EscapeNode
+        nodes.append(EscapeNode())
+    executor = SingleThreadedExecutor()
+    for n in nodes:
+        executor.add_node(n)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         if rclpy.ok():
             node.publish_cmd(0.0, 0.0)     # 안전 노드가 내려가면 로봇도 선다
-        node.destroy_node()
+        for n in reversed(nodes):
+            n.destroy_node()

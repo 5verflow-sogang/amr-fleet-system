@@ -5,14 +5,17 @@
   <link name="${prefix}base_footprint"/>
 
   <link name="${prefix}base_link">
-    <visual>
-      <geometry>
-        <box size="${base_length} ${base_width} ${base_height}"/>
-      </geometry>
-      <material name="amr_body">
-        <color rgba="0.15 0.35 0.75 1"/>
-      </material>
-    </visual>
+    <!-- look:=realistic이면 둥근 몸 모양을 serving_look.xacro가 그린다 -->
+    <xacro:unless value="${realistic_look}">
+      <visual>
+        <geometry>
+          <box size="${base_length} ${base_width} ${base_height}"/>
+        </geometry>
+        <material name="amr_body">
+          <color rgba="0.15 0.35 0.75 1"/>
+        </material>
+      </visual>
+    </xacro:unless>
     <collision>
       <geometry>
         <box size="${base_length} ${base_width} ${base_height}"/>

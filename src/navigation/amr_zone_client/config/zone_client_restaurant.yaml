@@ -1,0 +1,7 @@
+# 식당 서빙 로봇 (amr_bringup body:=serving → zone_client.launch profile:=restaurant). zone_client.yaml 뒤에 얹는다.
+# 대치 양보 뒤 확인 차체 = 서빙 로봇 0.565 x 0.537 m (amr_bringup nav2_profile RESTAURANT_HALF_LENGTH·HALF_WIDTH와 같게,
+# test_restaurant_profile이 본다). 물류 값(반폭 0.2)이면 뒤 확인 폭이 7 cm 좁아, 구역 입구까지 긴 후진에서 옆 뒤 모서리가 못 본다
+/**/zone_client:
+  ros__parameters:
+    body_half_length_m: 0.2825
+    body_half_width_m: 0.2685

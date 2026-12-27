@@ -31,3 +31,8 @@ uint8 action
 
 # ASSIGN이면 작업 전체, CANCEL이면 task_id만 채운다
 Task task
+
+# ASSIGN이고 배송(DELIVERY·COLLECT)일 때: 서버 장부에 이 작업의 짐을 이 로봇이 이미 실었다고 되어 있다 (12/5).
+# 로봇은 픽업을 건너뛰고 목적지부터 간다. 로봇 쪽 기억(held_cargo)은 amr_bt가 다시 뜨면 사라지므로, 서버가 알려 준다.
+# 서버는 같은 로봇에게 다시 낼 때만 켠다 (다른 로봇에게 넘길 때는 끈다: 그 로봇은 실은 짐이 없다). 기본 false
+bool loaded

@@ -33,10 +33,16 @@
   <xacro:property name="tray_thickness" value="0.02"/>
 
   <link name="${prefix}tower_column_link">
-    <visual>
-      <geometry><cylinder radius="${column_radius}" length="${column_top - column_bottom}"/></geometry>
-      <material name="serving_white"><color rgba="0.93 0.93 0.9 1"/></material>
-    </visual>
+    <!-- look:=realistic이면 기둥 대신 앞 탑(serving_look.xacro)이 보인다. 충돌체는 그대로 -->
+    <xacro:unless value="${realistic_look}">
+      <visual>
+        <geometry><cylinder radius="${column_radius}" length="${column_top - column_bottom}"/></geometry>
+        <material name="serving_white"><color rgba="0.93 0.93 0.9 1"/></material>
+      </visual>
+    </xacro:unless>
+    <xacro:if value="${realistic_look}">
+      <xacro:look_column_visuals ox="${tower_x}" oz="${(column_top + column_bottom) / 2}"/>
+    </xacro:if>
     <collision>
       <geometry><cylinder radius="${column_radius}" length="${column_top - column_bottom}"/></geometry>
     </collision>
@@ -52,7 +58,10 @@
     <link name="${prefix}tray_${index}_link">
       <visual>
         <geometry><box size="${tray_length} ${tray_width} ${tray_thickness}"/></geometry>
-        <material name="serving_tray"><color rgba="0.25 0.25 0.27 1"/></material>
+        <!-- realistic: 실제 서빙 로봇의 검은 미끄럼 방지 쟁반 -->
+        <material name="serving_tray${'_dark' if realistic_look else ''}">
+          <color rgba="${'0.12 0.12 0.13 1' if realistic_look else '0.25 0.25 0.27 1'}"/>
+        </material>
       </visual>
       <collision>
         <geometry><box size="${tray_length} ${tray_width} ${tray_thickness}"/></geometry>
@@ -71,10 +80,15 @@
 
   <!-- 머리: 카메라가 앞면에 붙는다 -->
   <link name="${prefix}tower_head_link">
-    <visual>
-      <geometry><box size="0.14 0.4 0.12"/></geometry>
-      <material name="serving_white"/>
-    </visual>
+    <xacro:unless value="${realistic_look}">
+      <visual>
+        <geometry><box size="0.14 0.4 0.12"/></geometry>
+        <material name="serving_white"/>
+      </visual>
+    </xacro:unless>
+    <xacro:if value="${realistic_look}">
+      <xacro:look_head_visuals ox="${tower_x}" oz="${column_top + 0.06}"/>
+    </xacro:if>
     <collision>
       <geometry><box size="0.14 0.4 0.12"/></geometry>
     </collision>

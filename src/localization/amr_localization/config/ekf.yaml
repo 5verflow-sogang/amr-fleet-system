@@ -68,6 +68,14 @@
       sensor_timeout: 0.1
       two_d_mode: true
       publish_tf: true          # map → odom (D4). AMCL은 tf_broadcast: false
+      # map → odom TF 시각을 필터 시각보다 이만큼 앞으로 찍는다 (AMCL transform_tolerance와 같은 쓰임).
+      # 식당 FollowPath(nav2_rotation_shim_controller 1.1.20, rotate_to_goal_heading)는 매 제어 주기 경로 끝 자세를
+      # "지금" 시각으로 찍어 map → odom 변환을 timeout 0.1 s로 기다린다. 0이면 다음 EKF 발행(1/frequency = 20 ms 시뮬)까지
+      # 매번 기다려, 12/3 integ1·integ3peak 측정에서 제어 주기가 EKF 주기의 벽시계 길이(20 ms / RTF ≈ 80 ms)에 묶였다
+      # (구간별 RTF 0.14~0.34에서 주기 중앙값 = 20 ms / RTF, shim 없던 12/2는 50 ms 그대로 - 주기 놓침 17,488·30,855번).
+      # map → odom은 AMCL 보정으로만 천천히 바뀌어 0.1 s 앞당겨도 위치가 거의 같다. ekf_local(odom → base_footprint)은
+      # 로봇 움직임 그 자체라 앞당기면 v × 시간만큼 어긋나므로(scan을 찍힌 시각 자세로 옮기는 costmap·추적) 0 그대로 둔다
+      transform_time_offset: 0.1
       print_diagnostics: true
       # 공정 노이즈 Q (15×15 대각). robot_localization 기본값과 같다. ×0.1은 NEES가 기대값에 가깝지만
       # 하네스 10회 비교에서 직진 오차가 커서 기본값을 쓴다 (localization.md 2-2절)

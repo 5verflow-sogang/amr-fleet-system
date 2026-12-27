@@ -18,13 +18,14 @@ import math
 import numpy as np
 import pytest
 
+from amr_perception_core.body import PERSON_TRACK_MAX_RADIUS, RESTAURANT_ROBOT_LENGTH, RESTAURANT_ROBOT_WIDTH
 from amr_perception_core.collision import footprint_clearance, footprint_time_to_collision, path_hazard
 from amr_perception_core.kalman import KalmanConfig
 from amr_perception_core.safety import (LEVEL_CRITICAL, LEVEL_WARNING, ObstacleInfo, SafetyConfig,
                                         SafetyMonitor)
 from amr_perception_core.tracker import MultiTargetTracker, TrackerConfig
 
-LENGTH, WIDTH = 0.565, 0.537          # 서빙 로봇 (safety_restaurant.yaml)
+LENGTH, WIDTH = RESTAURANT_ROBOT_LENGTH, RESTAURANT_ROBOT_WIDTH     # 서빙 로봇
 PERSON_RADIUS = 0.2                   # 몸 (접촉 판정)
 TRACK_RADIUS = 0.25                   # 트랙 반경 (tracking.yaml min_radius_values person)
 REACTION, DECEL, ACCEL = 0.2, 1.0, 1.0
@@ -35,13 +36,13 @@ TRACKING = dict(
     kalman=KalmanConfig(accel_noise_std=1.0, measurement_noise_std=0.05, initial_velocity_std=1.5),
     gate_mahalanobis_sq=13.82, confirm_hits=3, max_coast_time=2.0, dynamic_speed_threshold=0.25,
     dynamic_confirm_frames=5, dynamic_evidence_frames=3, radius_smoothing=0.3, maneuver_max_speed=1.5,
-    maneuver_margin=0.15, maneuver_max_age=0.5, maneuver_max_radius=0.4)
+    maneuver_margin=0.15, maneuver_max_age=0.5, maneuver_max_radius=PERSON_TRACK_MAX_RADIUS)
 TRACKING_361 = dict(dynamic_min_displacement=0.3, dynamic_evidence_window=10, dynamic_release_frames=30,
                     dynamic_pause_frames=100, dynamic_release_speed=0.1, dynamic_release_max_displacement=0.5)
 SAFETY = dict(critical_distance=0.3, ttc_critical=1.0, ttc_warning=2.0, dynamic_warning_distance=1.0,
               warning_speed_limit=0.6, dynamic_slow_distance=0.4, dynamic_slow_speed_limit=0.3,
               dynamic_slow_skip_receding_behind=True, dynamic_slow_unconfirmed_speed=0.5,
-              dynamic_slow_unconfirmed_max_radius=0.35, dynamic_slow_unconfirmed_max_speed=1.8,
+              dynamic_slow_unconfirmed_max_radius=PERSON_TRACK_MAX_RADIUS, dynamic_slow_unconfirmed_max_speed=1.8,
               release_hold_s=0.5)
 
 

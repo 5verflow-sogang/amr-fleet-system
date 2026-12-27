@@ -13,7 +13,9 @@ planner_server는 global_costmap만, controller_server는 local_costmap만 읽�
 전역 planner: 기본은 GridBased(NavFn). planner:=astar면 우리 A*(nav2_params.yaml planner_server.AStar)를 GridBased 이름에
 얹는다 - 비교용 (amr_bringup.planner, docs/algorithms/navigation.md 3절).
 
-nav2_profile:=restaurant면 footprint를 서빙 로봇 크기(#299)로, congestion_filter:=keepout|speed면 전역
+nav2_profile:=restaurant면 footprint를 서빙 로봇 크기(#299)로, 로컬 플래너를 MPPI로 바꾸고 controller_server와
+cmd_vel_nav 사이에 nav2_velocity_smoother를 넣는다(controller → cmd_vel_controller → 평활기 → cmd_vel_nav, 복구 행동은
+cmd_vel_nav로 바로). 또 congestion_filter:=keepout|speed면 전역
 costmap에 민지 혼잡도 노드(#296)용 KeepoutFilter/SpeedFilter를 붙인다 (amr_bringup.nav2_profile). 둘 다
 기본(warehouse·none)은 바뀌는 게 없어 지금 물류센터 동작 그대로다 - nav2_params.yaml을 복사하지 않고
 controller_server override와 같은 방식(바뀌는 키만 임시 yaml에 더해 얹는다)으로 적용한다.
@@ -36,9 +38,12 @@ import os
 import tempfile
 
 import yaml
-from amr_bringup.nav2_profile import CONGESTION_FILTERS, PROFILES, build_overrides
+from amr_bringup.nav2_profile import (
+    CONGESTION_FILTERS, FLEET_PEER_MODES, PROFILES, RESTAURANT_BT_XML, build_overrides, uses_velocity_smoother)
 from amr_bringup.planner import PLANNERS, planner_overrides
+from amr_bringup.robots import smoother_topics
 from ament_index_python.packages import get_package_share_directory
+import launch.logging
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -51,6 +56,27 @@ LIFECYCLE_NODES = ['planner_server', 'controller_server', 'behavior_server', 'bt
 # lifecycle_manager가 관리 노드의 생존 신호(bond)를 기다리는 시간. 기본 4 s면 5대가 함께 뜰 때 CPU가 밀려
 # 살아 있는 노드를 죽었다고 보고 꺼 버린다 (11/6: 식당·fleet_stack 실패 19건 중 17건이 이 기동 실패, 16코어에서도)
 BOND_TIMEOUT_S = 30.0
+
+
+# nav2 컨테이너 메모리 할당기 (12/4 B-v3 소크). glibc malloc으로는 MPPI가 제어 주기마다 만드는 큰 임시 배열 때문에
+# 메모리가 조각나 15분에 로봇당 +291~1359 MB(경로 받음 1번당 0.24~1.0 MB) 늘었고, 같은 판을 jemalloc으로 돌리면
+# +56~82 MB였다(점수판 12/4). 4시간 운용에서 수 GB가 되지 않게 이미지에 깔린 jemalloc을 이 프로세스에만 미리 싣는다.
+# 없으면(이미지를 다시 안 만든 곳) 그대로 glibc로 뜬다
+# BT 노드가 서버(계획·따라가기 action, costmap 지우기 service)의 응답을 기다리는 시간 [ms] (Humble 기본 20 ms).
+# 5대 통합 실행(RTF 0.2, 제어 주기 놓침)에서 20 ms 안에 수락이 안 와 BT가 실패로 치고, 3번이면 목표 abort(code 201)였다:
+# 12/4 bv3_soak_je 수락 타임아웃 31·service 타임아웃 20·Goal failed 9 — 4호 복귀가 wait_3 0.55 m 앞에서 NO_PATH로 실패해 300 s 격리.
+# 경로·장애물 때문이 아니라 응답이 늦은 것뿐이다. 1.1.20은 수락을 틱마다 확인하므로 길게 둬도 BT 틱을 막지 않는다
+BT_SERVER_TIMEOUT_MS = 1000
+JEMALLOC_PATHS = ('/usr/lib/aarch64-linux-gnu/libjemalloc.so.2', '/usr/lib/x86_64-linux-gnu/libjemalloc.so.2')
+
+
+def allocator_env(paths=JEMALLOC_PATHS, exists=os.path.exists):
+    """nav2 컨테이너에 줄 환경 변수: 처음 있는 jemalloc을 LD_PRELOAD 앞에 붙인다 (없으면 빈 dict)."""
+    lib = next((p for p in paths if exists(p)), None)
+    if lib is None:
+        return {}
+    pre = os.environ.get('LD_PRELOAD', '')
+    return {'LD_PRELOAD': f'{lib}:{pre}' if pre else lib}
 
 
 def _nav2(context):
@@ -75,7 +101,7 @@ def _nav2(context):
     overrides = {ns: build_overrides(
         nav2_params, arg('nav2_profile'), arg('congestion_filter'), odom_topic,
         speed_limit_topic=f'/{ns}/speed_limit', keepout_info_topic=arg('keepout_info_topic'),
-        planner=arg('planner'))}
+        planner=arg('planner'), fleet_peer_mode=arg('fleet_peer_mode'))}
     # local_costmap 기준 프레임. 따로 뜰 때는 controller_params 재작성과 같은 값이고, 컴포지션(한 프로세스에 지도 기준
     # 파일 하나)일 때는 이것만 local_costmap을 <ns>/odom으로 맞춘다
     overrides[ns]['local_costmap']['local_costmap']['ros__parameters']['global_frame'] = odom_frame
@@ -95,23 +121,28 @@ def _nav2(context):
                         'map_topic': '/map', 'topic': scan_topic},
         convert_types=True)
 
-    # 컨트롤러와 복구 행동(spin/backup)이 낸 속도는 모두 cmd_vel_nav로 모은다
+    # 컨트롤러와 복구 행동(spin/backup)이 낸 속도는 모두 cmd_vel_nav로 모은다.
+    # 평활기가 있으면(식당) 컨트롤러만 평활기를 거친다 - 복구 행동은 자체 속도 프로필이 있어 바로 낸다
     cmd_vel_remap = [('cmd_vel', cmd_vel_topic)]
+    smoother = uses_velocity_smoother(arg('nav2_profile'))
+    topics = smoother_topics(cmd_vel_topic)
+    controller_remap = [('cmd_vel', topics['controller_out'])] if smoother else cmd_vel_remap
+    lifecycle_nodes = LIFECYCLE_NODES + (['velocity_smoother'] if smoother else [])
 
-    # restaurant일 때만 기본 BT(아래 bt_navigator dict)를 1초 재계획 BT로 덮어쓴다. FindPackageShare는
+    # restaurant일 때만 기본 BT(아래 bt_navigator dict)를 식당 BT(1초 재계획, 바깥 복구는 지역 지우기 + 1 s 대기 -
+    # 회전·후진은 진행 감시 사다리 몫, behavior_trees/restaurant_navigate_to_pose.xml 머리말)로 덮어쓴다. FindPackageShare는
     # 생성만 해서는 아무 것도 안 찾는다(실제 launch의 evaluate() 때만 찾는다)
     restaurant_bt_override = []
     if arg('nav2_profile') == 'restaurant':
         restaurant_bt_override.append({'default_nav_to_pose_bt_xml': PathJoinSubstitution([
-            FindPackageShare('nav2_bt_navigator'), 'behavior_trees',
-            'navigate_to_pose_w_replanning_and_recovery.xml'])})
+            FindPackageShare('amr_bringup'), 'behavior_trees', RESTAURANT_BT_XML])})
 
     # (패키지, 실행 파일, 컴포넌트 플러그인, 노드 이름, 파라미터, 리맵)
     servers = [
         ('nav2_planner', 'planner_server', 'nav2_planner::PlannerServer', 'planner_server',
          [planner_params, use_sim_time, {'GridBased.use_astar': True}, planner_params_extra, overrides_file.name], []),
         ('nav2_controller', 'controller_server', 'nav2_controller::ControllerServer', 'controller_server',
-         [controller_params, use_sim_time, overrides_file.name], cmd_vel_remap),
+         [controller_params, use_sim_time, overrides_file.name], controller_remap),
         ('nav2_behaviors', 'behavior_server', 'behavior_server::BehaviorServer', 'behavior_server',
          [{'robot_base_frame': base_footprint, 'global_frame': odom_frame, **use_sim_time}], cmd_vel_remap),
         # bt_loop_duration 50ms(20Hz) - 기본 10ms(100Hz)는 5대 통합 실행에서 "tick rate 100
@@ -121,28 +152,41 @@ def _nav2(context):
         # (정면 접근 복귀 5초, #292)
         ('nav2_bt_navigator', 'bt_navigator', 'nav2_bt_navigator::BtNavigator', 'bt_navigator',
          [{'global_frame': 'map', 'robot_base_frame': base_footprint,
-           'odom_topic': odom_topic, 'bt_loop_duration': 50, **use_sim_time,
+           'odom_topic': odom_topic, 'bt_loop_duration': 50, 'default_server_timeout': BT_SERVER_TIMEOUT_MS,
+           **use_sim_time,
            'default_nav_to_pose_bt_xml': PathJoinSubstitution([
                FindPackageShare('nav2_bt_navigator'), 'behavior_trees',
                'navigate_w_recovery_and_replanning_only_if_path_becomes_invalid.xml'])},
           *restaurant_bt_override], []),
         ('nav2_lifecycle_manager', 'lifecycle_manager', 'nav2_lifecycle_manager::LifecycleManager',
          'lifecycle_manager_navigation',
-         [{'autostart': True, 'node_names': LIFECYCLE_NODES, 'bond_timeout': BOND_TIMEOUT_S, **use_sim_time}], []),
+         [{'autostart': True, 'node_names': lifecycle_nodes, 'bond_timeout': BOND_TIMEOUT_S, **use_sim_time}], []),
     ]
+
+    if smoother:
+        # controller_server 바로 뒤 (lifecycle_manager는 맨 끝에 둔다). 파라미터는 nav2_params.yaml velocity_smoother +
+        # 프로필 오버레이(속도 한계·odom_topic)
+        servers.insert(2, (
+            'nav2_velocity_smoother', 'velocity_smoother', 'nav2_velocity_smoother::VelocitySmoother',
+            'velocity_smoother', [controller_params, use_sim_time, overrides_file.name],
+            [('cmd_vel', topics['smoother_in']), ('cmd_vel_smoothed', topics['smoother_out'])]))
 
     if arg('use_composition').lower() != 'true':
         return [Node(package=pkg, executable=exe, name=name, namespace=ns, parameters=params,
                      remappings=remaps, output='screen')
                 for pkg, exe, _, name, params, remaps in servers]
 
-    # 컴포지션: 5개를 프로세스 하나로 (DDS 참가자 5 → 1). 식당 시연 5대에 추적을 켜면 프로세스가 120개를 넘어
+    # 컴포지션: 5개(식당은 평활기까지 6개)를 프로세스 하나로 (DDS 참가자 5 → 1). 식당 시연 5대에 추적을 켜면 프로세스가 120개를 넘어
     # 뒤늦게 뜬 노드가 다른 노드를 못 찾았다 (11/6 demo_smoke track: 녹화 하네스가 /clock을 못 받음).
     # costmap 노드는 컴포넌트 파라미터가 아니라 프로세스 --params-file을 읽으므로 컨테이너에 파일을 준다
     # (nav2_bringup과 같은 방식). 파일이 하나라 지도 기준(planner_params)으로 주고 local_costmap은 overrides가 맞춘다
+    env = allocator_env()
+    # 소크 숫자를 비교하려면 어느 할당기로 떴는지 남아야 한다 (이미지에 lib가 없으면 조용히 glibc라서)
+    launch.logging.get_logger('nav2.launch').info(
+        f'{ns} nav2_container 메모리 할당기: ' + (env['LD_PRELOAD'].split(':')[0] if env else 'glibc (jemalloc 없음)'))
     return [ComposableNodeContainer(
         name='nav2_container', namespace=ns, package='rclcpp_components',
-        executable='component_container_isolated', output='screen',
+        executable='component_container_isolated', output='screen', additional_env=env,
         parameters=[planner_params, use_sim_time, overrides_file.name],
         composable_node_descriptions=[
             ComposableNode(package=pkg, plugin=plugin, name=name, namespace=ns, remappings=remaps,
@@ -175,6 +219,9 @@ def generate_launch_description():
             'keepout_info_topic', default_value='',
             description='keepout 필터 정보 토픽. 비우면 공용 /fleet/congestion_keepout_info. 혼잡도 노드에 robots를 주면 '
                         '/<로봇>/congestion_keepout_info (그 로봇이 있는 구역·목적지 구역을 푼 마스크)'),
+        DeclareLaunchArgument(
+            'fleet_peer_mode', default_value='wall', choices=list(FLEET_PEER_MODES),
+            description='식당 전역 costmap 다른 로봇: wall(기본, 모두 곧바로 벽) · state(머무는 상태만 벽·작업 중 로봇 비용 200, 켬/끔 비교용)'),
         DeclareLaunchArgument(
             'use_composition', default_value='false',
             description='Nav2 서버 5개를 컨테이너 프로세스 하나로 (DDS 참가자를 줄인다, 식당 시연 녹화)'),

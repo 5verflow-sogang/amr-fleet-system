@@ -26,6 +26,8 @@
     잃은 뒤 max_recovery_s가 지나면 시도 중이어도 FAILED. 마커가 시도 끝 무렵에 오면 그 시도가 marker_settle_s만큼
       늘어 상한이 약 84초(3 × 28초)에서 113.5초까지 늘어나서다. BT 복구 대기 상한 120초(#166) 안에 끝나게 둔다
 
+회전 중 보류(max_turn_rate > 0): TRACKING에서 빠르게 도는 동안의 표본은 감지에 세지 않는다. 진짜로 잃은 위치는 회전이
+  끝나도 낮게 남으므로 감지만 회전 시간만큼 늦는다.
 수렴: 멈춘 상태(SETTLING)에서 일치율 ≥ ok_ratio이고 AMCL 위치 표준편차 ≤ ok_std_m가 ok_checks번 연속.
 회전 중에는 판정하지 않는다 (스캔·자세 시각 차이로 일치율이 흔들린다).
 기준값 근거 (localization.md 4-6절, 10/14 튜닝 seed 1001~1010): 멈춘 상태에서 GT로 맞게 복구한 8회의 일치율은
@@ -71,6 +73,10 @@ class RecoveryConfig:
     marker_nomotion_max: int = 12
     # 잃은 뒤 이 시간이 지나면 FAILED (0이면 끔). 감지 1.5초를 더해도 BT 대기 상한 120초(#166)에 18초 여유
     max_recovery_s: float = 100.0
+    # TRACKING에서 이보다 빨리 도는 동안(|각속도| rad/s)은 감지 표본을 건너뛴다 (낮은 일치율 연속 횟수를 늘리지도
+    # 0으로 되돌리지도 않는다). 0이면 끔(물류센터 그대로). 제자리 회전 중엔 EKF 방향이 0.05~0.11 rad 늦고 노드가 짝짓는
+    # 스캔·자세 시각도 최대 0.1 s 어긋나 맞는 자세에서도 일치율이 0.42까지 떨어진다 (식당 bag, 12/2 kidnap_recovery_restaurant.yaml)
+    max_turn_rate: float = 0.0
 
 
 @dataclass
@@ -125,11 +131,16 @@ class KidnapRecovery:
         self.events.append(Event(now, 'local_reinit' if local else 'reinit', f'{self.attempts}번째'))
         return [STOP, LOCAL_REINIT if local else REINIT, NOMOTION]
 
-    def step(self, now: float, ratio: float, std_m: float) -> list[str]:
-        """일치율(ratio)과 AMCL 위치 표준편차(std_m, x·y 중 큰 값)로 한 번 판단하고 동작 목록을 돌려준다."""
+    def step(self, now: float, ratio: float, std_m: float, turn_rate: float = 0.0) -> list[str]:
+        """일치율(ratio)과 AMCL 위치 표준편차(std_m, x·y 중 큰 값)로 한 번 판단하고 동작 목록을 돌려준다.
+
+        turn_rate: 로봇 각속도 [rad/s] (odometry/filtered). TRACKING에서 max_turn_rate보다 크면 이 표본은 건너뛴다
+        """
         c = self.config
         self._ratio = ratio
         if self.state == TRACKING:
+            if c.max_turn_rate > 0 and abs(turn_rate) > c.max_turn_rate:
+                return []
             self._low = self._low + 1 if (not math.isnan(ratio) and ratio < c.lost_ratio) else 0
             if self._low >= c.lost_checks:
                 self._low, self.attempts, self._markers, self.lost_at = 0, 0, 0, now

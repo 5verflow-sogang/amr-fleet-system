@@ -2,7 +2,7 @@
 
 from .zones import (GRANT_GRANTED, GRANT_QUEUED, GRANT_REJECTED, GRANT_REVOKED, REASON_DEADLOCK_RESOLUTION,
                     REASON_NONE, REASON_OCCUPIED, REASON_PRIORITY_YIELD, STRATEGIES, STRATEGY_AVOID,
-                    STRATEGY_REVOKE, Decision, ZoneManager, ZoneSpec)
+                    STRATEGY_REVOKE, Decision, ZoneManager, ZoneSpec, entry_of, inside_rects, openings)
 
 __all__ = [
     'Decision',
@@ -19,4 +19,7 @@ __all__ = [
     'STRATEGY_REVOKE',
     'ZoneManager',
     'ZoneSpec',
+    'entry_of',
+    'inside_rects',
+    'openings',
 ]

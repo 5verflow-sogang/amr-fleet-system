@@ -190,6 +190,27 @@ def test_tracks_or_odom_timeout_slows(which):
         LEVEL_WARNING, REASON_SENSOR_FAULT, pytest.approx(0.6))
 
 
+def test_tracks_timeout_uses_tracks_fault_speed_limit():
+    # 사람 추적이 끊기면 사람이 어디 있는지 모른다 → 사람 옆 상한(근접 저속)까지 (12/3 v3 안전 검토: 0.6이면 구멍)
+    monitor = SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.3))
+    state = _update(monitor, tracks_age=1.5)
+    assert (state.level, state.reason, state.speed_limit) == (
+        LEVEL_WARNING, REASON_SENSOR_FAULT, pytest.approx(0.3))
+    never = _update(SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.3)), tracks_age=None)
+    assert never.speed_limit == pytest.approx(0.3)
+
+
+def test_tracks_fault_limit_does_not_touch_odom_fault():
+    state = _update(SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.3)), odom_age=1.5)
+    assert state.speed_limit == pytest.approx(0.6)
+
+
+def test_tracks_fault_limit_zero_keeps_warning_limit():
+    # 0 = 끔 (물류센터 기본, 옛 동작)
+    state = _update(SafetyMonitor(SafetyConfig(tracks_fault_speed_limit=0.0)), tracks_age=1.5)
+    assert state.speed_limit == pytest.approx(0.6)
+
+
 def test_sensor_fault_noted_in_detail_when_other_reason_wins():
     state = _update(SafetyMonitor(), scan=0.2, path=0.2, odom_age=2.0)
     assert state.reason == REASON_OBSTACLE_PROXIMITY
@@ -274,7 +295,9 @@ def test_min_distance_uses_tracks_and_scan():
                                     dict(ttc_critical=4.0), dict(release_hold_s=-1.0),
                                     dict(dynamic_slow_distance=-0.1), dict(dynamic_slow_distance=2.0),
                                     dict(dynamic_slow_speed_limit=0.0),
-                                    dict(dynamic_slow_speed_limit=0.7), dict(moving_min_speed=-0.1)])
+                                    dict(dynamic_slow_speed_limit=0.7), dict(moving_min_speed=-0.1),
+                                    dict(tracks_fault_speed_limit=-0.1),
+                                    dict(tracks_fault_speed_limit=0.7)])
 def test_config_rejects_bad_values(kwargs):
     with pytest.raises(ValueError):
         SafetyConfig(**kwargs)
@@ -310,3 +333,41 @@ def test_close_slow_kept_for_stopped_dynamic_track():
 
 def test_moving_min_speed_off_by_default():
     assert _update(SafetyMonitor(), obstacles=[_dyn(0.8, 0.2, 0.0)]).level == LEVEL_CRITICAL
+
+
+# --- 속도별 앞 띠 (front_band_enabled) ---
+
+def test_front_margin_fixed_by_default():
+    # 물류센터 기본: 속도와 상관없이 critical_distance 0.3 m, 정지 중 여유도 없다
+    config = SafetyConfig()
+    assert not config.front_band_enabled
+    for v in (0.0, 0.05, 0.8, -0.3):
+        assert config.front_margin(v) == 0.3
+        assert config.front_margin(v, path_stopped=True) == 0.3
+
+
+@pytest.mark.parametrize('v, band', [(0.8, 0.61), (0.3, 0.185), (0.05, 0.06625), (0.0, 0.05),
+                                     (-0.3, 0.185)])
+def test_front_margin_speed_band(v, band):
+    config = SafetyConfig(front_band_enabled=True)
+    assert config.front_margin(v) == pytest.approx(band)
+    assert config.front_margin(v, path_stopped=True) == pytest.approx(band + 0.03)
+
+
+def test_path_stopped_tracks_path_stop_only():
+    monitor = SafetyMonitor()
+    assert not monitor.path_stopped
+    _update(monitor, now=0.0, scan=0.2, path=0.2)
+    assert monitor.path_stopped
+    _update(monitor, now=0.1, scan=0.2, path=None)          # 멀어지는 명령이면 바로 풀린다
+    assert not monitor.path_stopped
+    _update(monitor, now=0.2, obstacles=[_obs(ttc=0.5)])     # TTC 정지는 띠 여유와 상관없다
+    assert not monitor.path_stopped
+
+
+@pytest.mark.parametrize('kwargs', [dict(front_band_decel=0.0), dict(front_band_reaction_time=-0.1),
+                                    dict(front_band_stop_margin=math.nan),
+                                    dict(front_band_minimum=-0.01), dict(front_band_hysteresis=-0.01)])
+def test_front_band_config_rejects_bad_values(kwargs):
+    with pytest.raises(ValueError):
+        SafetyConfig(**kwargs)

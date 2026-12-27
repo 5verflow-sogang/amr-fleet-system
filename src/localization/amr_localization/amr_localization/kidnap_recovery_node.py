@@ -4,13 +4,15 @@
 
 감지: EKF 전역 자세(odometry/filtered)에서 스캔 끝점을 지도에 찍어 점유 셀에 붙는 비율(일치율)을 잰다.
       일치율이 lost_ratio 아래로 lost_checks번 연속 떨어지면 위치를 잃은 것으로 본다.
+      지도는 map_topic(기본 /map). AMCL이 위치추정 지도(/map_loc)를 쓰면 같은 지도를 본다 (식당, localization.launch.py).
+      max_turn_rate > 0이면 그보다 빨리 도는 동안의 표본은 건너뛴다 (회전 중 EKF 방향 지연으로 일치율이 낮게 나온다)
 복구: 1차 국소 재초기화(마지막으로 확실했던 자세 주변, initialpose) → 2차부터 AMCL 전역 재초기화.
       각 시도마다 움직이지 않고 갱신 요청 → (허용 시) 제자리 회전 → 수렴 확인.
       복구 중 마커판 자세(aruco_pose, amr_docking aruco_localizer)가 들어오면 그 자세·공분산으로 initialpose를 내고
       멈춰서 판정한다. 영상 시각 뒤 움직인 만큼은 odom TF로 더한다 (회전 중에 본 판). AMCL도 initialpose stamp로
       보정하지만 "지금" odom TF를 조회해서, TF가 조금만 늦어도 실패하고 보정 없이 넣는다
 
-구독: /map, scan, odometry/filtered, amcl_pose, aruco_pose (marker_topic, 비우면 끔)
+구독: map_topic(/map), scan, odometry/filtered, amcl_pose, aruco_pose (marker_topic, 비우면 끔)
 호출: reinitialize_global_localization, request_nomotion_update (AMCL, std_srvs/Empty),
       amcl/set_parameters (재초기화 직전 max_particles를 boost_particles로, 복구 뒤 normal_particles로)
 발행: cmd_vel_recovery (탐색 중에만), initialpose (국소 재초기화),
@@ -57,6 +59,10 @@ class KidnapRecoveryNode(Node):
         self.base_frame = d('base_frame', 'base_footprint').value
         self.odom_frame = d('odom_frame', 'odom').value
         self.events_file = d('events_file', '').value
+        # 일치율을 잴 지도. AMCL과 같은 지도여야 한다: 식당 경로 지도(/map)는 테이블 상판까지 통째로 칠해 LiDAR 단면과 달라
+        # 맞는 자세에서도 다리 사이로 지나간 빔이 '안 맞음'으로 세인다. 위치추정 지도(/map_loc)가 어긋남을 더 잘 가른다
+        # (0.5 m 어긋남 300 s 안 감지 19/20 vs 17/20, kidnap_recovery_restaurant.yaml)
+        self.map_topic = d('map_topic', '/map').value
         cfg = RecoveryConfig(
             lost_ratio=d('lost_ratio', 0.5).value, lost_checks=d('lost_checks', 3).value,
             ok_ratio=d('ok_ratio', 0.9).value, ok_std_m=d('ok_std_m', 0.3).value, ok_checks=d('ok_checks', 3).value,
@@ -65,7 +71,7 @@ class KidnapRecoveryNode(Node):
             local_first=d('local_first', True).value, nomotion_max=d('nomotion_max', 4).value,
             confirm_s=d('confirm_s', 3.0).value, marker_settle_s=d('marker_settle_s', 10.0).value,
             marker_max=d('marker_max', 3).value, marker_nomotion_max=d('marker_nomotion_max', 12).value,
-            max_recovery_s=d('max_recovery_s', 100.0).value)
+            max_recovery_s=d('max_recovery_s', 100.0).value, max_turn_rate=d('max_turn_rate', 0.0).value)
         # 재초기화 때만 파티클을 늘린다. AMCL은 재초기화 순간 max_particles개를 뿌리고 KLD로 곧 줄이므로 평소 정확도에는
         # 영향이 없다. 설정 전체를 10,000으로 두면 직진 RMSE가 2.02 → 2.38 cm로 나빠졌다 (localization.md 4-5절).
         # 0이면 끈다. 되돌린 뒤에는 필터가 다시 초기화될 수 있어 복구된 자세를 작은 공분산으로 다시 넣는다
@@ -99,6 +105,7 @@ class KidnapRecoveryNode(Node):
         self.grid = None
         self.scan = None
         self.pose = None
+        self.turn_rate = 0.0
         self.amcl_std = math.inf
         self.sensor_offset = None
         self.ratio = float('nan')
@@ -107,7 +114,7 @@ class KidnapRecoveryNode(Node):
 
         map_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
+        self.create_subscription(OccupancyGrid, self.map_topic, self._on_map, map_qos)
         self.create_subscription(LaserScan, 'scan', self._on_scan, qos_profile_sensor_data)
         self.create_subscription(Odometry, 'odometry/filtered', self._on_pose, 10)
         self.create_subscription(PoseWithCovarianceStamped, 'amcl_pose', self._on_amcl, 10)
@@ -129,7 +136,7 @@ class KidnapRecoveryNode(Node):
         info = msg.info
         self.grid = grid_from_occupancy(msg.data, info.width, info.height, info.resolution,
                                         info.origin.position.x, info.origin.position.y)
-        self.get_logger().info(f'지도 {info.width}x{info.height} @ {info.resolution} m 거리장 준비')
+        self.get_logger().info(f'지도 {self.map_topic} {info.width}x{info.height} @ {info.resolution} m 거리장 준비')
 
     def _on_scan(self, msg: LaserScan):
         self.scan = msg
@@ -147,6 +154,8 @@ class KidnapRecoveryNode(Node):
         p = msg.pose.pose
         self.pose = (p.position.x, p.position.y,
                      yaw_from_quaternion(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w))
+        # robot_localization은 twist를 로봇 기준(child_frame_id)으로 낸다
+        self.turn_rate = msg.twist.twist.angular.z
 
     def _on_amcl(self, msg: PoseWithCovarianceStamped):
         c = msg.pose.covariance
@@ -169,7 +178,7 @@ class KidnapRecoveryNode(Node):
             self._refine_left -= 1
             self.nomotion.call_async(Empty.Request())
         n_events = len(self.machine.events)
-        self._apply(self.machine.step(self._now(), self.ratio, self.amcl_std))
+        self._apply(self.machine.step(self._now(), self.ratio, self.amcl_std, self.turn_rate))
         self._log_new_events(n_events)
         if self.machine.state != TRACKING:
             self._refine_left = 0

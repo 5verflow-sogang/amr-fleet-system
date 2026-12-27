@@ -6,3 +6,19 @@
     </description>
   </class>
 </library>
+<library path="lane_cost_layer">
+  <class type="amr_nav2_plugins::LaneCostLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      식당 "다닐 길 지도" 전역 costmap 층. 길 파일에서 만든 비용 마스크(길 위 0, 길 밖 중간, 한 대 폭 미만 아주 비쌈,
+      lethal 없음)를 읽어 max로 얹는다. planner_server 안 플러그인이라 새 프로세스가 없다 (KeepoutFilter 대신).
+    </description>
+  </class>
+</library>
+<library path="people_layer">
+  <class type="amr_nav2_plugins::PeopleLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      perception/obstacles 트랙 중 사람을 몸 + 개인 공간(LETHAL)과 바깥 비용 경사로 그리는 costmap 레이어.
+      움직이는 사람은 속도 방향으로 앞까지 늘리고, 다른 로봇 자리·정적 지도 위·유령·오래된 트랙은 뺀다 (식당).
+    </description>
+  </class>
+</library>

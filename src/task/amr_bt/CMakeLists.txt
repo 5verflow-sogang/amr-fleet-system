@@ -60,6 +60,8 @@ if(BUILD_TESTING)
   # 가짜 Nav2·Dock 액션 서버로 실제 노드 한 사이클 (launch_testing)
   find_package(launch_testing_ament_cmake REQUIRED)
   add_launch_test(test/test_bt_actions.launch.py TIMEOUT 120)
+  # 사람과 주고받기 (handoff_confirm): 실제 launch 파일 + 쉼표 설정 목록, 자리채움 이동
+  add_launch_test(test/test_handoff.launch.py TIMEOUT 90)
 endif()
 
 ament_package()

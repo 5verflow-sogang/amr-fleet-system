@@ -20,11 +20,21 @@
 교착 해소 (REVOKED)
 - APPROACHING이면 들어가지 않고 반납, retry_period_s 뒤 재시도(BLOCKED). 응답 전에 이미 경계를 넘었으면 BACKING.
 - INSIDE면 BACKING: cmd_vel_nav를 무시하고 backing_speed_mps로 후진, 경계 밖 backing_margin_m에서 서서 반납.
-  안전 노드 상한(크기 기준)을 따른다. backing_max_distance_m·backing_timeout_s를 넘으면 FAILED(멈춰서 수동 확인 대기).
+  안전 노드 상한(크기 기준)을 따른다. backing_max_distance_m·backing_timeout_s를 넘으면 FAILED(멈춤).
+- FAILED는 failed_release_s(60 s) 뒤 스스로 풀린다: 반납하고 IDLE로 (12/3 최종설계 U12). 전에는 사람이 확인할 때까지
+  zone_client/state가 failed라 BT가 MODE_ERROR로 무기한 할당에서 빠졌다. 실패는 BT가 작업 실패
+  TRAFFIC_BACKING_FAILED로 관제에 보고한다(정지 이유 BLOCKED 자리). 풀린 뒤 구역 안이면 허가 없이 못 움직인다
+  (remaining 0 → 상한 0)라 다시 허가를 받아야 나온다.
 - 복구가 끝날 때까지 다른 구역의 대기 요청은 반납하고 새 요청도 안 보낸다.
 
-대치 양보 (zone_id 'standoff:back'·'standoff:forward'의 REVOKED): 구역과 무관하게 그 방향으로 yield_distance_m 움직이고
+대치 양보 (zone_id 'standoff:back'·'standoff:forward'의 REVOKED): 그 방향으로 yield_distance_m(0.6 m) 움직이고
 yield_hold_s 서 있는다. 막히면(yield_blocked·시간 초과) 그 자리에서 서 있기로. 구역 BACKING·FAILED 중엔 무시한다.
+- 지시를 받은 첫 틱에 한 대 폭 구역(좁은 통로) 안이면(yield_exit_zone) 0.6 m가 아니라 그 구역을 빠져나가
+  backing_margin_m(0.3 m) 더 간 곳까지 간다 (12/3 최종설계 U12). 통로 안에서 0.6 m만 물러나면 상대가 지나갈
+  틈이 안 생긴다 - 한 대 폭이라 비킬 옆이 없고 상대도 통로를 빠져나가야 하기 때문이다. 직선 통로라 제자리 방향
+  그대로 물러나면 자기가 온 길을 거슬러 입구로 나간다. 속도는 backing_speed_mps(0.15), 한도는 구역 후진과 같은
+  backing_max_distance_m·backing_timeout_s (넘으면 그 자리에서 서 있기로, FAILED는 아님). 뒤는 LiDAR로만 보므로
+  노드의 yield_blocked 확인과 안전 노드 상한은 그대로 걸린다.
 
 속도 상한 = min(구역 상한, SafetyStatus.speed_limit). speed_limit이 낮아질 때는 decel_mps2로 따라간다 (ramp_cap_down).
 
@@ -65,7 +75,7 @@ class Phase(Enum):
     INSIDE = 'inside'              # 구역 안, 반납 전
     BLOCKED = 'blocked'            # REJECTED·REVOKED(밖). 재시도만
     BACKING = 'backing'            # REVOKED(안). 후진해 나가는 중
-    FAILED = 'failed'              # 후진 안전 한도 초과. 멈춰서 수동 확인 대기
+    FAILED = 'failed'              # 후진 안전 한도 초과. 멈춤, failed_release_s 뒤 반납하고 IDLE
 
 
 @dataclass(frozen=True)
@@ -103,6 +113,7 @@ class _ZoneState:
     backing_exit_xy: Optional[Point] = None
     backing_speed_effective: float = 0.0
     backing_last_t: Optional[float] = None
+    failed_since: Optional[float] = None       # FAILED가 된 시각 (failed_release_s)
 
 
 @dataclass
@@ -115,6 +126,10 @@ class _Yield:
     stopped_at: Optional[float] = None     # 다 움직였거나 시간 초과로 서기 시작한 시각
     speed_effective: float = 0.0
     last_t: Optional[float] = None
+    # 지시를 받을 때 안에 있던 구역의 사각형들 (yield_exit_zone). None이면 yield_distance_m만 움직인다
+    exit_areas: Optional[Tuple[Rect, ...]] = None
+    exit_zone_id: Optional[str] = None
+    exit_xy: Optional[Point] = None        # 구역 밖으로 나온 지점 (여기서 backing_margin_m 더 간다)
 
 
 # lookahead_m을 안 주면 trigger_distance_m + 이 여유까지만 경로를 본다
@@ -142,6 +157,10 @@ class ZoneClientConfig:
     yield_distance_m: float = 0.6          # 차체 길이만큼 비켜 상대가 지나갈 틈을 낸다
     yield_hold_s: float = 8.0
     yield_timeout_s: float = 10.0          # 이 안에 다 못 가면 그 자리에서 서 있기로
+    # 대치 양보를 받을 때 구역 안이면 구역 입구까지 물러난다 (모듈 설명). False면 어디서나 yield_distance_m
+    yield_exit_zone: bool = True
+    # FAILED를 이만큼 뒤 스스로 풀어 반납한다 (모듈 설명). 0이면 안 푼다(사람이 확인)
+    failed_release_s: float = 60.0
 
 
 class ZoneClientCore:
@@ -266,15 +285,30 @@ class ZoneClientCore:
                       blocked: bool) -> Optional[float]:
         """대치 양보 한 틱. 낼 선속도(뒤면 음수), 끝났으면 None."""
         y = self._yield
+        cfg = self._config
         if y.start_xy is None:
             y.start_xy, y.since, y.last_t = robot_xy, now, now
+            if cfg.yield_exit_zone:
+                y.exit_zone_id = self._zone_at(robot_xy)
+                if y.exit_zone_id is not None:
+                    y.exit_areas = self._zones[y.exit_zone_id].areas
         moved = distance(robot_xy, y.start_xy)
-        cfg = self._config
-        if y.stopped_at is None and (blocked or moved >= cfg.yield_distance_m or now - y.since > cfg.yield_timeout_s):
+        if y.exit_areas is not None:
+            # 구역 입구까지: 밖으로 나온 지점에서 backing_margin_m 더 (_update_backing과 같은 방식)
+            if y.exit_xy is None and not point_in_rects(robot_xy, y.exit_areas):
+                y.exit_xy = robot_xy
+            left = None if y.exit_xy is None else cfg.backing_margin_m - distance(robot_xy, y.exit_xy)
+            done = left is not None and left <= 0.0
+            too_far = moved > cfg.backing_max_distance_m or now - y.since > cfg.backing_timeout_s
+        else:
+            left = cfg.yield_distance_m - moved
+            done = left <= 0.0
+            too_far = now - y.since > cfg.yield_timeout_s
+        if y.stopped_at is None and (blocked or done or too_far):
             y.stopped_at = now
         if y.stopped_at is None:
-            target = min(cfg.backing_speed_mps,
-                         speed_cap_for_stop(cfg.yield_distance_m - moved, 0.0, cfg.decel_mps2))
+            target = cfg.backing_speed_mps if left is None else min(
+                cfg.backing_speed_mps, speed_cap_for_stop(left, 0.0, cfg.decel_mps2))
         else:
             target = 0.0
         if safety_cap is not None:
@@ -285,6 +319,13 @@ class ZoneClientCore:
             self._yield = None
             return None
         return y.direction * y.speed_effective
+
+    def _zone_at(self, robot_xy: Point) -> Optional[str]:
+        """robot_xy가 들어 있는 구역 id (없으면 None). 여러 개면 목록 앞쪽."""
+        for zone_id, spec in self._zones.items():
+            if point_in_rects(robot_xy, spec.areas):
+                return zone_id
+        return None
 
     def _has_valid_grant(self, state: _ZoneState, now: float) -> bool:
         return (state.grant == GRANT_GRANTED and state.lease_expiry is not None
@@ -384,6 +425,15 @@ class ZoneClientCore:
             return self._update_backing(zone_id, state, now, inside, robot_xy, safety_cap)
 
         elif state.phase is Phase.FAILED:
+            if state.failed_since is None:
+                state.failed_since = now
+            release_s = self._config.failed_release_s
+            if release_s > 0.0 and now - state.failed_since >= release_s:
+                # 스스로 풀기: 반납하고 IDLE. 다음 틱부터 보통 규칙(구역 안이면 다시 요청, 허가 전엔 상한 0)
+                outgoing = [OutgoingRequest(zone_id, state.request_id, TYPE_RELEASE)]
+                self._state[zone_id] = _ZoneState()
+                return outgoing, None, None, [
+                    f'구역 {zone_id} 후진 실패 뒤 {now - state.failed_since:.0f} s - 자동 해제(반납), 다시 요청부터']
             return self._resend_access(zone_id, state, now), None, 0.0, []
 
         speed_cap = None
@@ -405,9 +455,12 @@ class ZoneClientCore:
         if total_backed > self._config.backing_max_distance_m or elapsed > self._config.backing_timeout_s:
             # fail-closed: 반납·재시도 없이 멈춘다. 다음 틱부터 FAILED 분기라 메시지는 한 번만
             state.phase = Phase.FAILED
+            state.failed_since = now
+            release = (f'{self._config.failed_release_s:g} s 뒤 자동 해제' if self._config.failed_release_s > 0.0
+                       else '수동 확인 필요')
             return self._resend_access(zone_id, state, now), None, 0.0, [
                 f'구역 {zone_id} 후진 안전 한도 초과(이동 {total_backed:.2f} m, 경과 {elapsed:.1f} s) '
-                '- 정지 (fail-closed, 수동 확인 필요)']
+                f'- 정지 (fail-closed, {release})']
 
         if not inside and state.backing_exit_xy is None:
             state.backing_exit_xy = robot_xy
@@ -438,8 +491,11 @@ class ZoneClientCore:
             return None
         direction = -1.0 if zone_id == STANDOFF_ZONE_BACK else 1.0
         self._yield = _Yield(direction=direction, yield_to=holder_robot_id)
+        zone = (self._zone_at(self._last_robot_xy)
+                if self._config.yield_exit_zone and self._last_robot_xy is not None else None)
+        how = f'구역 {zone} 입구까지' if zone is not None else f'{self._config.yield_distance_m} m'
         return (f'대치 양보: {holder_robot_id or "-"}에게 {"뒤로" if direction < 0 else "앞으로"} '
-                f'{self._config.yield_distance_m} m 비키고 {self._config.yield_hold_s} s 대기')
+                f'{how} 비키고 {self._config.yield_hold_s} s 대기')
 
     def on_grant(self, now: float, robot_id: str, zone_id: str, request_id: int, grant: int,
                  lease_expiry: Optional[float], reason: int, holder_robot_id: str) -> Optional[str]:

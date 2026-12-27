@@ -6,20 +6,20 @@
     ros2 launch amr_bringup system.launch.py delay_ms:=200.0 loss_pct:=5.0 seed:=3 dynamic_obstacles:=true
     ros2 launch amr_bringup system.launch.py nav2:=true zone_client:=true                         # 2단계
     ros2 launch amr_bringup system.launch.py nav2:=true zone_client:=true tracking:=true safety:=true  # 3단계
-    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
+    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true nav2_composition:=true \
         robots_file:=$(ros2 pkg prefix amr_bringup)/share/amr_bringup/config/robots_restaurant.yaml \
         map:=$(ros2 pkg prefix amr_mapping)/share/amr_mapping/maps/restaurant_gt.yaml map_origin_in_world:='[0.0, 0.0, 0.0]' \
         dynamic_obstacles:=true dynamic_obstacles_file:=dynamic_obstacles_restaurant_routine_peak.yaml \
         guest_keep_away_m:=1.2 guest_avoid_peers:=true \
         congestion:=restaurant cost_fn:=congestion congestion_filter:=keepout \
         enable_camera:=amr_01                                               # 식당 5대 (혼잡도 켬, 1호만 카메라)
-    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
+    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true nav2_composition:=true ... \
         congestion:=restaurant congestion_source:=cctv congestion_filter:=speed \
         fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml   # 푸드코트: CCTV 혼잡도 + 수시 충전
-    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true ... \
+    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true nav2_composition:=true ... \
         congestion:=restaurant congestion_metric:=walkable cost_fn:=route_time \
         fleet_params_file:=fleet_manager_restaurant.yaml,fleet_manager_route.yaml     # 통행 영역 혼잡도 + 경로 시간 비용
-    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true \
+    ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving nav2:=true nav2_composition:=true \
         localization:=ground_truth                                         # 식당 시연 녹화 전용 - KPI에는 안 씀
 
 기본은 1단계라 BT의 이동이 가짜(stub)여서 로봇이 움직이지 않는다. nav2 등은 꺼 둔 채로 시작해, 패키지가 준비되는 대로 인자로 켠다 (README "단계").
@@ -67,7 +67,11 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from amr_bringup.robots import load_robots, world_to_map, world_to_map_tf_args
-from amr_bringup.stack import LOCALIZATION_CHOICES, Options, robot_stack
+from amr_bringup.stack import LOCALIZATION_CHOICES, NAV2_PROFILE, Options, robot_stack
+from amr_gazebo import realism_world
+
+# 식당이면 관제 예외 관리를 늘 켠다: 탈출 노드 escape.yaml이 사다리 넘기기·직원 호출을 꺼 두어 (v3) 둘은 짝이다
+V3_EXCEPTIONS_FLEET_PARAMS = 'fleet_manager_v3_exceptions.yaml'
 
 
 def _launch(package, launch_file, **arguments):
@@ -102,7 +106,10 @@ def _system(context):
         congestion_filter=arg('congestion_filter'), nav2_composition=flag('nav2_composition'),
         payload_mass=arg('payload_mass'), seed=seed, map=arg('map'), loc_map=arg('loc_map'), map_origin_in_world=arg('map_origin_in_world'),
         use_imu=arg('use_imu'),
-        zones_file=arg('zones_file'), body=arg('body'), bt_params_file=arg('bt_params_file'))
+        zones_file=arg('zones_file'), body=arg('body'), look=arg('look'), bt_params_file=arg('bt_params_file'),
+        zone_stop_margin_m=arg('zone_stop_margin_m'), seat_speed=flag('seat_speed'),
+        fleet_peer_mode=arg('fleet_peer_mode'),
+        estop_button=(flag('gui') if arg('estop_button').lower() == 'auto' else flag('estop_button')))
     opt.validate([r.name for r in robots])
 
     # 상대 이름이면 amr_gazebo config/ 아래 파일 (식당 기본: dynamic_obstacles_restaurant_routine.yaml)
@@ -112,7 +119,17 @@ def _system(context):
 
     obstacles = gazebo_config(arg('dynamic_obstacles_file'))
 
-    actions = [_launch('amr_gazebo', 'world.launch.py', gui=arg('gui'), world=arg('world'))]
+    # realism handoff·kiosk: 정차 자리 파일 (Fleet과 같은 파일). 손님 노드(사람 동작·handoff_done)와 월드(그릇·키오스크)가 같이 쓴다
+    realism_stations = ''
+    if {'handoff', 'kiosk'} & set(realism_world.parse(arg('realism'))):
+        name = arg('stations_file') or 'stations_restaurant.yaml'
+        realism_stations = name if os.path.isabs(name) else \
+            os.path.join(get_package_share_directory('amr_fleet_manager'), 'config', name)
+    handoff_stations = realism_stations if realism_world.parse(arg('realism')).get('handoff') else ''
+
+    actions = [_launch('amr_gazebo', 'world.launch.py', gui=arg('gui'), world=arg('world'),
+                       physics_step=arg('physics_step'), realism=arg('realism'), realism_robots=','.join(r.name for r in robots),
+                       realism_stations=realism_stations)]
     if opt.localization != 'off':
         # world → map 정적 TF. 지도 원점(map_origin_in_world)을 여기 한 곳에서만 발행하고, world 좌표 설정
         # (zones.yaml 등)을 쓰는 노드는 이 TF로 바꾼다. 원점 값을 노드마다 복사하지 않기 위해서다
@@ -122,7 +139,12 @@ def _system(context):
     if flag('dynamic_obstacles'):
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
                                config=obstacles, keep_away_m=arg('guest_keep_away_m'), keep_away_robots=robot_names,
-                               avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map')))
+                               avoid_peers=arg('guest_avoid_peers'), free_map=arg('guest_map'),
+                               yield_overrides=arg('guest_yield'), natural_facing=arg('guest_natural_facing'),
+                               robot_detour=arg('guest_robot_detour'), natural_walk=arg('guest_natural_walk'),
+                               seat_snap=arg('guest_seat_snap'), lively=arg('guest_lively'),
+                               guest_look=arg('guest_look'), handoff_stations_file=handoff_stations,
+                               handoff_robots=robot_names))
     if arg('staff_file') not in ('', 'none'):
         # 직원은 손님 파일과 따로 띄워 혼잡도 노드가 세지 않게 한다. 이동 노드·브리지 이름이 겹치지 않게 name을 바꾼다
         actions.append(_launch('amr_gazebo', 'dynamic_obstacles.launch.py', seed=seed, use_sim_time='true',
@@ -157,6 +179,10 @@ def _system(context):
         # 한꺼번에 스폰하면 Gazebo가 수십 초 동안 크게 느려진다(명세서 11-3절 측정). 로봇마다 시차를 둔다
         actions.append(TimerAction(period=i * interval, actions=[GroupAction(stack)]))
 
+    if flag('robot_status'):
+        # 로봇 위 상태 표시: Gazebo 시스템 하나가 모든 로봇을 맡는다 (amr_gazebo robot_status_system.cpp, 노드 하나)
+        actions.append(TimerAction(period=interval, actions=[_launch('amr_gazebo', 'robot_status.launch.py')]))
+
     if flag('docking'):
         # 스테이션 28곳의 ArUco 마커판. 월드가 뜬 뒤 한 번만 스폰한다
         actions.append(TimerAction(period=interval, actions=[_launch('amr_docking', 'aruco_markers.launch.py')]))
@@ -165,8 +191,10 @@ def _system(context):
         # 시연별 서버 설정 덮어쓰기 (예: fleet_manager_restaurant.yaml의 aging_rate). 쉼표로 여러 개면 차례로 얹는다
         # (푸드코트 수시 충전: fleet_manager_restaurant.yaml,fleet_manager_foodcourt.yaml). 상대 이름이면 amr_fleet_manager config/
         fleet_config = os.path.join(get_package_share_directory('amr_fleet_manager'), 'config')
-        fleet_params = ','.join(f if os.path.isabs(f) else os.path.join(fleet_config, f)
-                                for f in (v.strip() for v in arg('fleet_params_file').split(',')) if f)
+        fleet_files = [v.strip() for v in arg('fleet_params_file').split(',') if v.strip()]
+        if NAV2_PROFILE.get(arg('body')) == 'restaurant':
+            fleet_files.append(V3_EXCEPTIONS_FLEET_PARAMS)      # 맨 뒤: 다른 설정이 끄지 못하게
+        fleet_params = ','.join(f if os.path.isabs(f) else os.path.join(fleet_config, f) for f in fleet_files)
         actions.append(_launch(
             'amr_fleet_manager', 'fleet_manager.launch.py',
             algorithm=arg('algorithm'), assignments_csv=arg('assignments_csv'), epoch_file=arg('epoch_file'),
@@ -217,6 +245,11 @@ def generate_launch_description():
         ('num_robots', '5', '로봇 수. robots_file 앞에서부터 쓴다'),
         ('robots_file', os.path.join(share, 'config', 'robots.yaml'), '로봇 이름과 스폰 자세 (world)'),
         ('gui', 'false', 'Gazebo 화면. 러너·CI에서는 false'),
+        ('physics_step', '', '물리 스텝 [s] (빈 값 = 월드 그대로 1 ms). 실시간 시연 전용 0.002 (amr_gazebo world.launch)'),
+        ('estop_button', 'auto', 'RViz E-Stop 버튼 노드 (true/false/auto). auto면 gui를 따른다 - 화면 없는 실행은 끈다 (DDS 참가자 5개)'),
+        ('zone_stop_margin_m', '0.5', '허가 없이 서는 자리: 구역 경계 이만큼 앞 [m]. 식당 하네스는 1.0'),
+        ('seat_speed', 'false', '식당 좌석 띠 속도 (zone_client가 Nav2 speed_limit으로). 시연 판만 켠다, congestion_filter:=speed와 같이 못 켬'),
+        ('fleet_peer_mode', 'wall', '식당 전역 costmap 다른 로봇: wall(모두 곧바로 벽, 기본) / state(머무는 상태만 벽 - 12/5 U턴 고침 후보, 켬/끔 비교용)'),
         ('enable_camera', 'false',
          'RGBD 카메라: true / false / 켤 로봇 이름 목록(amr_01,amr_03). CPU로 5대를 그리면 RTF 0.37 (명세서 11-3절)'),
         ('dynamic_obstacles', 'false', '동적 장애물 5개'),
@@ -226,14 +259,38 @@ def generate_launch_description():
          '손님·직원이 로봇 중심 이 반경 [m] 안에서 로봇 쪽으로 걷지 않고 선다 (식당 시연 1.2). 0이면 끔(물류센터 회피 시험 조건)'),
         ('guest_avoid_peers', 'false',
          '손님·직원끼리 서로 본다: 앞에 다른 손님이 있으면 서고, 다른 손님 자리로 비키지 않는다 (식당 시연 true). false면 서로 겹쳐 지나간다'),
+        ('guest_natural_facing', 'false',
+         '손님 몸 방향을 사람처럼: 걸을 때 빨리 돌고, 서 있으면 로봇·옆 손님·카운터를 본다 (궤적은 그대로). 기본 false: gpu_lidar는 메시 겉모습을 보므로 몸을 돌리면 라이다 모양이 바뀐다 → 관문 판 뒤에 켠다'),
+        ('guest_natural_walk', 'auto',
+         '손님끼리 사람처럼 걷기 (amr_gazebo dynamic_obstacles natural_walk). auto = realism handoff 판에서만 켬(지금), '
+         'true/false = 강제 — 같은 SHA 켬/끔 비교 판용'),
+        ('guest_seat_snap', 'false',
+         '손님 actor: 앉은 손님을 가까운 의자 자리에 그린다 (amr_gazebo dynamic_obstacles seat_snap). 라이다 정강이 점이 최대 약 11 cm '
+         '옮겨지므로 기본 끔, 시연 시나리오(demo_s3_story)에서만 켠다'),
+        ('guest_lively', 'false',
+         '손님 actor: 앉은 손님마다 박자·위상을 다르게, 먹기·대화·쉬기를 섞는다 (amr_gazebo dynamic_obstacles lively). 기본 끔'),
+        ('guest_robot_detour', 'false',
+         '손님이 물러난 뒤 멈춘 로봇이 3 s 넘게 길을 막으면 로봇 옆을 0.8 m 넘게 띄워 돌아간다 (amr_gazebo obstacle_motion). '
+         '기본 false = 로봇이 떠날 때까지 기다림(예전). 로봇 주변 사람 배치가 바뀌므로 켬/끔 비교 판 뒤에 켠다'),
+        ('realism', 'off',
+         '시연 월드 사람·물건 층 (amr_gazebo world.launch.py, 쉼표): handoff(음식·빈 그릇 주고받기 — 그릇은 Gazebo 플러그인, 손님·handoff_done은 '
+         '손님 노드)·staff(매장 직원 6 + 퇴식구 직원)·kiosk(테이블 주문 태블릿)·follow=<로봇>(따라가는 카메라). off면 원래 월드. '
+         '항목별 라이다·CCTV·RTF 영향은 amr_gazebo/realism_world.py 머리말'),
+        ('guest_look', 'mesh',
+         '손님 겉모습: mesh(예전 서 있는 메시) / actor(걷기·서기·앉기 하는 사람 8가지, 움직임은 같다)'),
         ('guest_map', '',
          '손님·직원이 움직이는 로봇에 길을 비킬 때 비킬 쪽이 비었는지 볼 지도 yaml (map = world인 지도만, 식당 restaurant_gt). '
          '막혔으면 비키지 않고 선다. 비우면 안 본다'),
+        ('guest_yield', '',
+         '손님 몇 명을 안 비키는 손님으로: id=patience|announce|never[:stubborn_s], 쉼표로 구분. announce는 로봇 알림을 '
+         '들어야 비킨다. 운용 판에서 v3 직원 호출 수를 잴 때 (12/3). 비우면 손님 파일 그대로'),
         ('staff_file', '', '혼잡도에 세지 않는 사람의 동적 장애물 yaml (같은 형식). 비우거나 none이면 띄우지 않는다. '
          '식당 직원: dynamic_obstacles_restaurant_staff.yaml'),
         ('spawn_interval_s', '3.0', '로봇 스폰 시차 (실제 시간, s)'),
         ('payload_mass', '0.0', '모든 로봇의 적재물 질량 [kg] (연구 2 Gazebo 평가)'),
         ('body', 'amr', '몸체: amr(물류 0.6 x 0.4 m) 또는 serving(식당 0.565 x 0.537 m). 스폰 몸체와 Nav2 footprint(nav2_profile)가 같이 바뀐다'),
+        ('look', 'classic', '로봇 겉모습(시각만): classic(지금 모양) 또는 realistic(serving을 실제 서빙 로봇처럼). 충돌체·센서는 같다'),
+        ('robot_status', 'false', '로봇 위 상태 표시 (머리 위 화면·몸 LED·쟁반 불, 관제 토픽에서). 시연 영상용, 기본 끔'),
         ('seed', '0', '실행 seed. 엔코더 노이즈·동적 장애물·손실 난수에 쓴다. 하네스는 1부터 준다'),
         # 위치추정 (localization은 choices가 있어 아래에서 따로 선언한다)
         ('map', default_map, '지도 yaml'),

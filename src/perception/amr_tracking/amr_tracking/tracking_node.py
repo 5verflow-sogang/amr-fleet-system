@@ -67,6 +67,11 @@ from amr_perception_core.association import (
     published_radius,
     TrackSnapshot,
 )
+from amr_perception_core.body import (
+    PERSON_TRACK_MAX_RADIUS,
+    WAREHOUSE_ROBOT_LENGTH,
+    WAREHOUSE_ROBOT_WIDTH,
+)
 from amr_perception_core.clustering import (
     ClusteringConfig,
     detect_obstacles,
@@ -162,7 +167,7 @@ class TrackingNode(Node):
             maneuver_max_speed=p('maneuver_max_speed', 1.5).value,
             maneuver_margin=p('maneuver_margin', 0.15).value,
             maneuver_max_age=p('maneuver_max_age', 0.5).value,
-            maneuver_max_radius=p('maneuver_max_radius', 0.4).value,
+            maneuver_max_radius=p('maneuver_max_radius', PERSON_TRACK_MAX_RADIUS).value,
             maneuver_defer_age=p('maneuver_defer_age', 0.25).value,
             dynamic_min_displacement=p('dynamic_min_displacement', 0.3).value,
             dynamic_evidence_window=p('dynamic_evidence_window', 10).value,
@@ -191,11 +196,11 @@ class TrackingNode(Node):
         self._pending_scan = None
         self.publish_markers = p('publish_markers', True).value
         self.stats_period = p('stats_period', 5.0).value
-        # 충돌 위험(TTC). 비우면 <ns>/base_footprint. 차체는 명세 0.6 × 0.4 m
+        # 충돌 위험(TTC). 비우면 <ns>/base_footprint. 차체 기본은 물류센터 0.6 × 0.4 m, 식당은 tracking_restaurant.yaml
         base_frame = p('base_frame', '').value
         self.base_frame = base_frame or (f'{ns}/base_footprint' if ns else 'base_footprint')
-        self.robot_length = p('robot_length', 0.6).value
-        self.robot_width = p('robot_width', 0.4).value
+        self.robot_length = p('robot_length', WAREHOUSE_ROBOT_LENGTH).value
+        self.robot_width = p('robot_width', WAREHOUSE_ROBOT_WIDTH).value
         self.ttc_horizon = p('ttc_horizon', 5.0).value
         self.odom_timeout = p('odom_timeout', 0.5).value
         # R2 정적 지도 대조

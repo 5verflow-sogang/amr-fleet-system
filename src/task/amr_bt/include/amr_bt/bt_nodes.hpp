@@ -171,7 +171,9 @@ private:
 };
 
 // seconds(비우면 ctx.dwell_s) 동안 RUNNING 뒤 SUCCESS. 작업이 없어지면 FAILURE.
-// 싣기·내리기는 명세상 도킹 뒤 가상 적재·하역 이벤트라 시간만 흘린다
+// 싣기·내리기는 명세상 도킹 뒤 가상 적재·하역 이벤트라 시간만 흘린다.
+// ctx.handoff_confirm이 켜져 있고 seconds가 비었고 단계가 loading·unloading이면 시간 대신 사람 신호를 기다린다
+// (TaskContext 주고받기 설명)
 class Dwell : public BT::StatefulActionNode
 {
 public:
@@ -188,6 +190,10 @@ public:
 private:
   std::shared_ptr<TaskContext> ctx_;
   double until_ = 0.0;
+  bool confirm_ = false;        // 이번 머묾이 사람 신호를 기다리나
+  std::string key_;             // 기다리는 신호 (handoff_key)
+  double started_ = 0.0;
+  bool called_ = false;         // 이번 머묾에서 직원 호출을 알렸나
 };
 
 // 충전소에 도킹한 뒤 배터리가 charge_target까지 찰 때까지 RUNNING (ctx.charging을 켠다).

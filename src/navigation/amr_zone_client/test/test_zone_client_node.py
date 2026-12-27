@@ -221,3 +221,45 @@ def test_stop_published_once_when_speed_cap_drops_to_zero_without_new_cmd_vel():
     finally:
         rclpy.shutdown()
 
+
+
+_SEAT_FILE = __import__('os').path.join(
+    __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))),
+    'config', 'seat_areas_restaurant.yaml')
+
+
+def test_seat_speed_off_by_default_has_no_speed_limit_publisher():
+    rclpy.init()
+    try:
+        node = ZoneClientNode()
+        try:
+            assert node._speed_limit_pub is None
+            node._last_pose_xy = (-7.275, 1.7)
+            node._last_pose_t = node.get_clock().now().nanoseconds * 1e-9
+            node._update()     # 끔이면 아무것도 안 낸다 (예외 없음)
+            assert node._seat_limit is None
+        finally:
+            node.destroy_node()
+    finally:
+        rclpy.shutdown()
+
+
+def test_seat_speed_publishes_limit_in_aisle_and_clears_outside():
+    """식당 좌석 파일 + 서빙 로봇 반폭: 남북 통로 가운데는 0.4, 카운터 앞 복도로 나오면 0(제한 없음)."""
+    rclpy.init(args=['--ros-args', '-p', f'seat_areas_file:={_SEAT_FILE}', '-p', 'body_half_width_m:=0.2685'])
+    try:
+        node = ZoneClientNode()
+        sent = []
+        try:
+            node._speed_limit_pub.publish = sent.append
+            for xy in ((-7.275, 1.7), (-7.275, 1.7), (-7.275, 3.8)):
+                node._last_pose_xy = xy
+                node._last_pose_t = node.get_clock().now().nanoseconds * 1e-9
+                node._update()
+            # 같은 값은 1 s 안에 다시 안 낸다 → 0.4 한 번, 나갈 때 0 한 번
+            assert [round(m.speed_limit, 2) for m in sent] == [0.4, 0.0]
+            assert all(not m.percentage for m in sent)
+        finally:
+            node.destroy_node()
+    finally:
+        rclpy.shutdown()

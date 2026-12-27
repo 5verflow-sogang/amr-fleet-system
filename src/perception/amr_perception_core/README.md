@@ -28,6 +28,7 @@ ROS 토픽을 직접 다루지 않는다. 공개 함수·클래스 목록을 여
 
 | 모듈 | 이름 | 설명 |
 | --- | --- | --- |
+| `body` | `RESTAURANT_ROBOT_LENGTH`·`WIDTH`, `WAREHOUSE_ROBOT_LENGTH`·`WIDTH`, `PERSON_TRACK_MAX_RADIUS` | 로봇 몸(식당 원본은 `amr_bringup` `nav2_profile.py`, 테스트로 묶음)과 사람 트랙 반경 상한 0.4 m |
 | `collision` | `footprint_clearance(points, length, width)` | 차체 사각형에서 점들까지 거리 |
 | `collision` | `footprint_time_to_collision(rel_pos, rel_vel, radius, length, width, horizon, dt)` | 장애물 원이 차체 사각형에 닿기까지 TTC. 겹쳐 있으면 다가올 때만 0, 닿지 않으면 inf |
 | `collision` | `path_hazard(points, v, w, length, width, front_margin, side_margin, horizon)` | 명령대로 움직일 때 진행 경로에 걸리는 점 (긴급정지) |

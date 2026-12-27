@@ -149,9 +149,13 @@ ros2 run amr_localization kidnap_recovery --ros-args -r __ns:=/amr_01 -p use_sim
 | `marker_max_age_s`, `marker_max_std_m` | 1.0, 1.5 | 이보다 오래된 영상·큰 σ의 마커 자세는 버린다 |
 | `refine_nomotion` | 0 | 복구 자세를 다시 넣은 뒤 제자리 갱신을 더 부르는 횟수. 효과가 작아 기본은 끔, 하네스 `kidnap` `aruco=true`에서만 4 |
 | `marker_min_std_m`, `marker_min_std_yaw` | 0.1, 0.05 | AMCL에 넣는 σ 하한 |
+| `map_topic` | `/map` | 일치율을 잴 지도. launch가 위치추정 지도(`loc_map`)를 쓰면 `/map_loc`으로 넘긴다 (AMCL과 같은 지도) |
+| `max_turn_rate` | 0 (끔) | 감지 중 이보다 빨리 돌면(rad/s) 그 표본은 건너뛴다. 회전 중엔 EKF 방향 지연으로 맞는 자세도 일치율이 낮다 |
 | `events_file` | `''` | 감지·재초기화·복구 시각 CSV |
 
 - 탐색(회전·전진) 중에만 `cmd_vel_recovery`(`cmd_vel_topic` 파라미터)를 낸다. twist_mux에서 내비(`cmd_vel_nav`)보다 우선하게 넣고, 그 뒤로 구역 허가(`amr_zone_client`)·안전(`amr_safety`)을 거쳐 최종 `cmd_vel`이 된다(#79 이진). 복구 중 내비 목표 중지는 BT가 한다(지수와 합의 예정).
+  - 12/2 현재 시스템 스택(`amr_bringup`)에는 twist_mux가 없어 `cmd_vel_recovery`를 받는 곳이 없다. 회전 탐색이 실제로 도는 건 하네스 `kidnap` 시나리오(`cmd_vel_topic:=/amr_01/cmd_vel`)뿐이다.
+- 식당(`body:=serving`)은 `amr_bringup`이 이 노드를 켠다(위치추정 건강 감시). `profile:=restaurant`면 `config/kidnap_recovery_restaurant.yaml`을 얹는다: 위치추정 지도(`/map_loc`)로 재고, 일치율 0.45 아래 3번 연속(회전 0.5 rad/s 넘는 동안은 건너뜀)이면 잃음, 회전 없이 BT 정지 → 국소 재초기화 → 전역 재초기화, 약 30 s 뒤에도 못 잡으면 `failed`. 근거(식당 bag 3개, 잘못 켜짐 0번)는 그 파일 머리말.
 - 상태는 `kidnap_recovery/state`(std_msgs/String, `tracking`·`settling`·`rotating`·`failed` 단어만), 일치율은 `kidnap_recovery/match_ratio`(std_msgs/Float32)로 낸다. `failed`에서도 위치가 다시 잡히면 `tracking`으로 돌아온다.
 
 ## 파라미터

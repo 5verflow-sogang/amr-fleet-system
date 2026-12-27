@@ -1,10 +1,14 @@
+import json
 import math
+import os
 
 import numpy as np
 import pytest
 
 from amr_perception_core.collision import (
+    band_horizon,
     circumscribed_radius,
+    front_band,
     footprint_clearance,
     footprint_time_to_collision,
     path_hazard,
@@ -145,3 +149,100 @@ def test_path_hazard_turning_into_wall():
 def test_path_hazard_ignores_nan_and_empty():
     assert _hazard(np.empty((0, 2)), 0.5, 0.0) is None
     assert _hazard([[math.nan, 0.0]], 0.5, 0.0) is None
+
+
+# --- 속도별 앞 띠 (식당, 서빙 로봇 공통 약속) ---
+
+SERVING_LENGTH, SERVING_WIDTH = 0.565, 0.537
+SERVING_HX = SERVING_LENGTH / 2
+BAND = dict(reaction_time=0.3, decel=1.0, stop_margin=0.05, minimum=0.05)
+VECTORS = os.path.join(os.path.dirname(__file__), 'data', 'path_hazard_band_vectors.json')
+
+
+@pytest.mark.parametrize('v, band', [(0.8, 0.61), (0.3, 0.185), (0.05, 0.06625), (0.0, 0.05),
+                                     (-0.3, 0.185), (-0.8, 0.61)])
+def test_front_band_table(v, band):
+    # d(v) = |v|·0.3 + v²/2 + 0.05 (후진도 |v|)
+    assert front_band(v, **BAND) == pytest.approx(band)
+
+
+def test_front_band_minimum_and_bad_input():
+    assert front_band(0.0, 0.3, 1.0, 0.0, 0.05) == pytest.approx(0.05)
+    with pytest.raises(ValueError):
+        front_band(math.nan, **BAND)
+    with pytest.raises(ValueError):
+        front_band(0.5, 0.3, 0.0, 0.05, 0.05)
+
+
+def test_band_horizon_matches_band_reach():
+    # 등속으로 horizon 동안 간 거리 + 옆 여유 s = d(v) (최소 시간이 걸리지 않는 속도에서)
+    for v in (0.6, 0.8):
+        h = band_horizon(v, 0.3, 1.0, 0.5)
+        assert v * h + 0.05 == pytest.approx(front_band(v, **BAND))
+    assert band_horizon(0.0, 0.3, 1.0, 0.5) == 0.5
+
+
+def _band_hazard(points, v, w=0.0, extra=0.0):
+    margin = front_band(v, **BAND) + extra
+    return path_hazard(np.asarray(points, float), v, w, SERVING_LENGTH, SERVING_WIDTH, margin, 0.05,
+                       band_horizon(v, 0.3, 1.0, 0.5), stopping_band=True)
+
+
+def test_band_pickup_creep_toward_counter_is_not_hazard():
+    # 12/2 MPPI 측정: 픽업 자리에서 카운터가 몸 앞 0.25 m, 방향 맞추기 0.05 m/s 전진이 고정 0.3 m 띠에 막혔다
+    counter = [[SERVING_HX + 0.25, y] for y in np.linspace(-0.6, 0.6, 25)]
+    assert _band_hazard(counter, 0.05) is None
+    fixed = path_hazard(np.asarray(counter), 0.05, 0.0, SERVING_LENGTH, SERVING_WIDTH, 0.3, 0.05, 0.5)
+    assert fixed == pytest.approx(0.25)                          # 고정 띠는 막는다 (측정과 같다)
+
+
+def test_band_fast_forward_stops_before_fixed_band():
+    assert _band_hazard([[SERVING_HX + 0.5, 0.0]], 0.8) == pytest.approx(0.5)
+    assert _band_hazard([[SERVING_HX + 0.65, 0.0]], 0.8) is None
+
+
+def test_band_reverse_uses_same_formula():
+    assert _band_hazard([[-SERVING_HX - 0.15, 0.0]], -0.3) == pytest.approx(0.15)
+    assert _band_hazard([[-SERVING_HX - 0.25, 0.0]], -0.3) is None
+    assert _band_hazard([[-SERVING_HX - 0.25, 0.0]], -0.05) is None
+    # 앞 카운터에 붙어 있어도 후진은 막지 않는다
+    assert _band_hazard([[SERVING_HX + 0.02, 0.0]], -0.3) is None
+
+
+def test_band_does_not_count_travel_twice():
+    # 띠를 매 시각 다시 붙이면 앞 끝이 d(v) + v·horizon (0.6 m/s: 0.41 + 0.36)까지 늘어난다
+    assert _band_hazard([[SERVING_HX + 0.5, 0.0]], 0.6) is None
+    assert path_hazard(np.asarray([[SERVING_HX + 0.5, 0.0]]), 0.6, 0.0, SERVING_LENGTH,
+                       SERVING_WIDTH, 0.41, 0.05, 0.6) is not None
+
+
+def test_band_hysteresis_extra_margin():
+    counter = [[SERVING_HX + 0.08, y] for y in np.linspace(-0.6, 0.6, 25)]
+    assert _band_hazard(counter, 0.05) is None
+    assert _band_hazard(counter, 0.05, extra=0.03) == pytest.approx(0.08)
+
+
+def _nan(value):
+    return math.nan if value is None else value
+
+
+def test_band_vectors_file():
+    # C++ MPPI critic으로 옮길 때 쓰는 시험 벡터 (data/make_path_hazard_band_vectors.py로 만든다)
+    with open(VECTORS) as f:
+        vectors = json.load(f)['vectors']
+    assert len(vectors) >= 20
+    assert {'measured', 'boundary', 'rotation', 'reverse', 'side'} <= {v['kind'] for v in vectors}
+    assert {True, False} == {v['expected']['hazard'] for v in vectors}
+    for vec in vectors:
+        i, e = vec['input'], vec['expected']
+        points = np.array([[_nan(c) for c in p] for p in i['points']], float)
+        margin = front_band(i['linear_x'], i['reaction_time'], i['decel'], i['stop_margin'],
+                            i['minimum']) + i['extra_margin']
+        horizon = band_horizon(i['linear_x'], i['reaction_time'], i['decel'], i['horizon_min'])
+        assert margin == pytest.approx(e['front_margin'], abs=1e-12), vec['name']
+        assert horizon == pytest.approx(e['horizon'], abs=1e-12), vec['name']
+        result = path_hazard(points, i['linear_x'], i['angular_z'], i['length'], i['width'], margin,
+                             i['side_margin'], horizon, i['dt'], stopping_band=True)
+        assert (result is not None) == e['hazard'], vec['name']
+        if e['hazard']:
+            assert result == pytest.approx(e['clearance'], abs=1e-9), vec['name']

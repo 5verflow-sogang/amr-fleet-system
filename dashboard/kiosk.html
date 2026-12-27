@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>테이블 주문</title>
+<!--
+  테이블 키오스크 (손님 화면). 테이블마다 태블릿 한 대: kiosk.html?table=t05
+  주문(매장 고르기) · 빈 그릇 회수 · 직원 호출 · 내 주문 진행. 요청은 table_kiosk 노드(amr_fleet_manager)가 관제 작업으로 바꾼다.
+  보냄 /kiosk/requests (std_msgs/String JSON), 받음 /kiosk/status (std_msgs/String JSON). rosbridge 주소는 대시보드와 같다.
+  주소 옵션: table(기본 t05), ws(off면 연결 안 함, 시험). 시험: window.kioskTest.feed(status) · .sent
+-->
+<style>
+:root { --bg:#f6f3ee; --card:#fff; --ink:#1f2328; --sub:#6b6f76; --line:#e4dfd6; --brand:#d9480f; --brand-soft:#fff0e6;
+  --ok:#2b8a3e; --ok-soft:#e9f7ec; --warn:#c92a2a; --warn-soft:#fdecec; --step:#d0cbc2; }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+  font-family:"Pretendard","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif; -webkit-tap-highlight-color:transparent; }
+button { font:inherit; color:inherit; cursor:pointer; border:0; background:none; }
+.app { display:flex; flex-direction:column; height:100%; max-width:1280px; margin:0 auto; }
+header { display:flex; align-items:center; justify-content:space-between; padding:18px 24px 8px; }
+header h1 { margin:0; font-size:28px; letter-spacing:-0.5px; }
+header .conn { font-size:15px; color:var(--sub); }
+header .conn.bad { color:var(--warn); font-weight:700; }
+main { flex:1; display:grid; grid-template-columns:1.25fr 1fr; gap:20px; padding:8px 24px; min-height:0; }
+section { background:var(--card); border-radius:20px; padding:20px; display:flex; flex-direction:column; min-height:0;
+  box-shadow:0 1px 2px rgba(0,0,0,.05); }
+h2 { margin:0 0 14px; font-size:21px; display:flex; justify-content:space-between; align-items:baseline; }
+h2 small { font-size:15px; color:var(--sub); font-weight:500; }
+.menu { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
+.stall { border:2px solid var(--line); border-radius:16px; padding:18px 10px; text-align:center; min-height:104px;
+  display:flex; flex-direction:column; justify-content:center; gap:6px; transition:border-color .12s, background .12s; }
+.stall b { font-size:24px; }
+.stall span { font-size:14px; color:var(--sub); }
+.stall.on { border-color:var(--brand); background:var(--brand-soft); }
+.stall.on span { color:var(--brand); font-weight:700; }
+.order-btn { margin-top:auto; padding:20px; border-radius:16px; background:var(--brand); color:#fff; font-size:22px; font-weight:700; }
+.order-btn:disabled { background:var(--step); color:#fff; cursor:default; }
+.cart { margin:14px 0 12px; font-size:16px; color:var(--sub); min-height:24px; }
+.orders { overflow:auto; display:flex; flex-direction:column; gap:12px; }
+.empty { color:var(--sub); font-size:17px; padding:24px 0; text-align:center; }
+.order { border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+.order .top { display:flex; justify-content:space-between; font-size:14px; color:var(--sub); margin-bottom:8px; }
+.item { padding:6px 0; }
+.item + .item { border-top:1px dashed var(--line); }
+.item .row { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+.item .name { font-size:19px; font-weight:700; }
+.item .msg { font-size:16px; }
+.item .msg.done { color:var(--ok); font-weight:700; }
+.item .msg.hot { color:var(--brand); font-weight:700; }
+.item .msg.bad { color:var(--warn); font-weight:700; }
+.steps { display:grid; grid-template-columns:repeat(6, 1fr); gap:4px; margin-top:8px; }
+.steps i { height:6px; border-radius:3px; background:var(--step); }
+.steps i.on { background:var(--brand); }
+.steps.done i { background:var(--ok); }
+.banner { margin:0 24px; border-radius:16px; padding:16px 20px; font-size:22px; font-weight:700; text-align:center;
+  background:var(--brand); color:#fff; }
+.banner[hidden] { display:none; }
+.banner { display:flex; align-items:center; justify-content:center; gap:16px; flex-wrap:wrap; }
+.banner button { background:#fff; color:var(--brand); border-radius:12px; padding:12px 22px; font-size:22px; font-weight:800; }
+.banner button:disabled { opacity:.6; cursor:default; }
+footer { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:12px 24px 22px; }
+footer button { background:var(--card); border:2px solid var(--line); border-radius:16px; padding:18px; font-size:20px; font-weight:700; }
+footer button.on { border-color:var(--ok); background:var(--ok-soft); color:var(--ok); }
+footer button:disabled { color:var(--sub); cursor:default; }
+.toast { position:fixed; left:50%; bottom:110px; transform:translateX(-50%); background:rgba(31,35,40,.92); color:#fff;
+  border-radius:14px; padding:14px 22px; font-size:18px; max-width:90%; text-align:center; }
+.toast.bad { background:var(--warn); }
+.toast[hidden] { display:none; }
+@media (max-width:760px) {
+  /* 폰(QR 주문처럼)은 한 줄로 쌓고 페이지 전체가 내려간다 */
+  .app { height:auto; min-height:100%; }
+  main { flex:none; grid-template-columns:1fr; padding:8px 16px; }
+  section { min-height:auto; }
+  .order-btn { margin-top:4px; }
+  header, footer { padding-left:16px; padding-right:16px; }
+  .banner { margin:0 16px; }
+  .menu { grid-template-columns:repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header><h1 id="title"></h1><div class="conn" id="conn"></div></header>
+  <div class="banner" id="banner" hidden></div>
+  <main>
+    <section>
+      <h2>메뉴 <small>매장을 고르면 로봇이 자리로 가져다 드려요</small></h2>
+      <div class="menu" id="menu"></div>
+      <div class="cart" id="cart"></div>
+      <button class="order-btn" id="order" disabled>주문하기</button>
+    </section>
+    <section>
+      <h2>내 주문 <small id="count"></small></h2>
+      <div class="orders" id="orders"></div>
+    </section>
+  </main>
+  <footer>
+    <button id="collect">빈 그릇 치워 주세요</button>
+    <button id="staff">직원 호출</button>
+  </footer>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script>
+'use strict';
+const query = new URLSearchParams(location.search);
+const TABLE = query.get('table') || 't05';
+const WS = query.get('ws') || `ws://${location.hostname || 'localhost'}:${location.port === '8081' ? 9091 : 9090}`;
+// 매장 (amr_fleet_manager/config/kiosk_restaurant.yaml stalls와 같은 차례·이름)
+const STALLS = [['stall_6', '중식'], ['stall_5', '일식'], ['stall_1', '한식'], ['stall_2', '분식'], ['stall_3', '양식'], ['stall_4', '카페']];
+const MAX_STALLS = 3;
+const STALE_MS = 3500;     // 상태가 이만큼 안 오면 노드가 없는 것으로 본다 (마지막 상태는 rosbridge에 남아 있어 '주문 가능'으로 속는다)
+const REPLY_MS = 5000;     // 주문 결과가 이만큼 안 오면 실패로 알린다
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const tableName = id => {
+  if (/^t\d\d$/.test(id)) return `${Number(id.slice(1))}번 테이블`;
+  if (/^L\d\d$/.test(id)) return `6인석 L${Number(id.slice(1))}`;
+  if (/^b\d\d$/.test(id)) return `부스 B${Number(id.slice(1))}`;
+  if (/^c\d\d$/.test(id)) return `2인석 C${Number(id.slice(1))}`;
+  return id;
+};
+const robotName = id => (/^amr_\d+$/.test(id || '') ? `${Number(id.slice(4))}호` : '');
+// 손님 말 (kiosk.py STAGES). 회수는 손님 쪽 일이 '그릇 올리기'에서 끝난다
+const STEP = { cooking: 0, received: 1, assigned: 2, loading: 3, coming: 4, arrived: 5, done: 6 };
+const say = (kind, it) => {
+  const r = robotName(it.robot);
+  // 손님이 '받았어요'·'보내기'를 누른 뒤: 로봇은 손을 뗄 시간(2 s) 뒤 떠난다
+  if (it.handoff === 'sent') return [kind === 'collect' ? '그릇을 실었어요 · 로봇이 곧 떠나요' : '맛있게 드세요 · 로봇이 곧 떠나요', 'done'];
+  if (kind === 'collect') return ({
+    received: ['로봇을 기다려요', ''], assigned: [`${r} 로봇이 그릇을 가지러 와요`, ''],
+    loading: ['로봇이 왔어요 · 빈 그릇을 올려 주세요', 'hot'], coming: ['그릇을 가져갔어요', 'done'],
+    arrived: ['그릇을 가져갔어요', 'done'], done: ['정리 끝', 'done'], failed: ['직원이 직접 치워 드릴게요', 'bad'],
+  })[it.stage];
+  return ({
+    cooking: [`매장에서 조리 중${cookLeft(it)}`, ''],
+    received: ['조리 완료 · 로봇 배정 대기', ''], assigned: [`${r} 로봇이 매장으로 가요`, ''],
+    loading: ['매장에서 음식을 싣고 있어요', ''], coming: [`${r} 로봇이 오고 있어요`, 'hot'],
+    arrived: ['도착했어요 · 음식을 꺼내 주세요', 'hot'], done: ['전달 완료', 'done'],
+    failed: ['문제가 생겨 직원이 가져다 드릴게요', 'bad'],
+  })[it.stage];
+};
+// 조리가 끝나기까지 남은 시간 (노드 시계 기준: 상태의 stamp와 품목의 ready_at)
+const cookLeft = it => {
+  const left = Math.ceil((it.ready_at ?? 0) - (status?.stamp ?? 0));
+  return left > 0 ? ` · 약 ${left}초` : '';
+};
+const RESULT = {
+  accepted: { order: r => `주문했어요 · ${r.stalls.map(s => STALLS.find(x => x[0] === s)?.[1] ?? s).join(', ')}`,
+    collect: () => '빈 그릇 회수를 불렀어요', staff: () => '직원을 불렀어요', handoff: () => '로봇에 알렸어요' },
+  duplicate: { order: () => '이미 받은 주문이에요', collect: () => '회수 로봇이 이미 오고 있어요', staff: () => '직원이 곧 와요',
+    handoff: () => '이미 알렸어요' },
+  server_unavailable: '지금 주문을 받을 수 없어요 · 잠시 뒤 다시 눌러 주세요',
+  invalid: '요청을 보낼 수 없어요 · 직원을 불러 주세요',
+};
+
+let sock = null, connected = false, status = null, statusAt = 0, picked = [], toast = null;
+let waitingOrder = null;         // { rid, at } 주문 결과를 기다리는 중 (장바구니는 accepted 뒤에 비운다)
+const mine = new Set();          // 이 화면이 보낸 request_id (결과 알림)
+const shown = new Set();
+const handoffSent = new Map();   // '받았어요'·'보내기'를 누른 품목 → 누른 시각 (결과가 오기 전 두 번 누름 막기, REPLY_MS 뒤 다시 누를 수 있다)
+const sent = [];
+
+function publish(req) {
+  const msg = { data: JSON.stringify(req) };
+  sent.push(req);
+  if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ op: 'publish', topic: '/kiosk/requests', msg }));
+}
+function request(kind, extra = {}) {
+  if (!connected) { showToast('연결이 끊겼어요 · 직원을 불러 주세요', true); return false; }
+  const rid = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
+  mine.add(rid);
+  publish({ request_id: rid, table: TABLE, kind, ...extra });
+  return rid;
+}
+function showToast(text, bad = false) { toast = { text, bad, until: Date.now() + 3500 }; render(); }
+
+function onStatus(s) {
+  status = s;
+  statusAt = Date.now();
+  for (const r of s.results || []) {
+    if (!mine.has(r.request_id) || shown.has(r.request_id)) continue;
+    shown.add(r.request_id);
+    if (waitingOrder?.rid === r.request_id) {
+      if (r.code === 'accepted' || r.code === 'duplicate') picked = [];
+      waitingOrder = null;
+    }
+    const t = RESULT[r.code];
+    showToast(typeof t === 'string' ? t : (t?.[r.kind]?.(r) ?? r.code), r.code !== 'accepted' && r.code !== 'duplicate');
+  }
+  render();
+}
+
+function render() {
+  $('title').textContent = tableName(TABLE);
+  if (waitingOrder && Date.now() - waitingOrder.at > REPLY_MS) {
+    waitingOrder = null;
+    toast = { text: '주문이 전달되지 않았어요 · 다시 눌러 주세요', bad: true, until: Date.now() + 5000 };
+  }
+  const fresh = Date.now() - statusAt < STALE_MS;
+  const serverOk = connected && fresh && status?.server === true;
+  $('conn').textContent = !connected ? '연결 끊김 · 다시 연결 중' : serverOk ? '주문 가능' : '주문 준비 중';
+  $('conn').className = 'conn' + (serverOk ? '' : ' bad');
+  $('menu').innerHTML = STALLS.map(([id, name]) => {
+    const on = picked.includes(id);
+    return `<button class="stall${on ? ' on' : ''}" data-stall="${id}"><b>${name}</b><span>${on ? '선택됨' : '고르기'}</span></button>`;
+  }).join('');
+  $('cart').textContent = picked.length
+    ? `${picked.map(id => STALLS.find(s => s[0] === id)[1]).join(' + ')} · 매장마다 로봇이 따로 와요`
+    : `최대 ${MAX_STALLS}곳까지 고를 수 있어요`;
+  $('order').disabled = !picked.length || !serverOk || !!waitingOrder;
+  $('order').textContent = waitingOrder ? '주문 보내는 중…' : '주문하기';
+
+  const mineT = status?.tables?.[TABLE] || { orders: [], staff_call: null };
+  const orders = [...mineT.orders].reverse();
+  const live = orders.filter(o => o.items.some(i => i.stage !== 'done' && i.stage !== 'failed'));
+  $('count').textContent = live.length ? `진행 ${live.length}건` : '';
+  $('orders').innerHTML = orders.length ? orders.map(o => {
+    const items = o.items.map(it => {
+      const [text, cls] = say(o.kind, it) || [it.stage, ''];
+      const n = STEP[it.stage] ?? 0;
+      const bars = [1, 2, 3, 4, 5, 6].map(k => `<i class="${n >= k ? 'on' : ''}"></i>`).join('');
+      return `<div class="item"><div class="row"><span class="name">${o.kind === 'collect' ? '빈 그릇 회수' : esc(it.name)}</span>
+        <span class="msg ${cls}">${esc(text)}</span></div>${it.stage === 'failed' ? '' : `<div class="steps${it.stage === 'done' ? ' done' : ''}">${bars}</div>`}</div>`;
+    }).join('');
+    return `<div class="order"><div class="top"><span>${o.kind === 'collect' ? '회수' : '주문'} ${esc(String(o.order_id).slice(0, 4).toUpperCase())}</span></div>${items}</div>`;
+  }).join('') : '<div class="empty">아직 주문이 없어요</div>';
+
+  // 손님이 지금 해야 할 일 하나 (도착한 음식 꺼내기, 회수 로봇에 그릇 올리기). 끝나면 버튼으로 로봇에 알린다
+  // (키오스크가 /fleet/handoff_done을 내고, 로봇은 handoff_confirm이 켜져 있으면 그 신호를 받고 떠난다)
+  const act = orders.flatMap(o => o.items.map(it => [o, it])).find(([o, it]) =>
+    it.handoff === 'waiting' || (it.handoff == null && ((o.kind === 'order' && it.stage === 'arrived') || (o.kind === 'collect' && it.stage === 'loading'))));
+  $('banner').hidden = !act;
+  if (act) {
+    const [o, it] = act;
+    const text = o.kind === 'collect'
+      ? `${robotName(it.robot)} 로봇이 왔어요 · 빈 그릇을 올려 주세요` : `${it.name} 음식이 도착했어요 · 로봇에서 꺼내 주세요`;
+    const pending = Date.now() - (handoffSent.get(it.task_id) ?? 0) < REPLY_MS;
+    const html = `<span>${esc(text)}</span>` + (it.handoff === 'waiting'
+      ? `<button data-handoff="${esc(it.task_id)}"${pending ? ' disabled' : ''}>${o.kind === 'collect' ? '다 올렸어요 · 보내기' : '다 꺼냈어요 · 받았어요'}</button>` : '');
+    // 1 s마다 오는 상태로 같은 버튼을 다시 만들면 누르는 사이에 버튼이 바뀌어 누름이 사라진다 - 바뀔 때만 다시 그린다
+    if ($('banner').innerHTML !== html) $('banner').innerHTML = html;
+  }
+
+  const collecting = orders.some(o => o.kind === 'collect' && o.items.some(i => !['done', 'failed', 'coming', 'arrived'].includes(i.stage)));
+  $('collect').className = collecting ? 'on' : '';
+  $('collect').textContent = collecting ? '회수 로봇이 오고 있어요' : '빈 그릇 치워 주세요';
+  $('collect').disabled = !serverOk;
+  $('staff').className = mineT.staff_call ? 'on' : '';
+  $('staff').textContent = mineT.staff_call ? '직원을 불렀어요' : '직원 호출';
+  $('staff').disabled = !connected || !fresh;
+
+  if (toast && Date.now() > toast.until) toast = null;
+  $('toast').hidden = !toast;
+  if (toast) { $('toast').textContent = toast.text; $('toast').className = 'toast' + (toast.bad ? ' bad' : ''); }
+}
+
+$('menu').addEventListener('click', e => {
+  const b = e.target.closest('[data-stall]');
+  if (!b) return;
+  const id = b.dataset.stall;
+  if (picked.includes(id)) picked = picked.filter(x => x !== id);
+  else if (picked.length < MAX_STALLS) picked.push(id);
+  else showToast(`매장은 ${MAX_STALLS}곳까지 고를 수 있어요`);
+  render();
+});
+$('order').addEventListener('click', () => {
+  if (!picked.length) return;
+  if (waitingOrder) return;
+  const rid = request('order', { stalls: picked });
+  if (rid) { waitingOrder = { rid, at: Date.now() }; render(); }
+});
+$('collect').addEventListener('click', () => request('collect'));
+$('banner').addEventListener('click', e => {
+  const b = e.target.closest('[data-handoff]');
+  if (!b || Date.now() - (handoffSent.get(b.dataset.handoff) ?? 0) < REPLY_MS) return;
+  if (request('handoff', { task_id: b.dataset.handoff })) { handoffSent.set(b.dataset.handoff, Date.now()); render(); }
+});
+$('staff').addEventListener('click', () => request('staff'));
+
+function connect() {
+  if (WS === 'off') return;
+  try { sock = new WebSocket(WS); } catch (err) { setTimeout(connect, 3000); return; }
+  sock.onopen = () => {
+    connected = true;
+    sock.send(JSON.stringify({ op: 'advertise', topic: '/kiosk/requests', type: 'std_msgs/msg/String' }));
+    sock.send(JSON.stringify({ op: 'subscribe', topic: '/kiosk/status', type: 'std_msgs/msg/String', queue_length: 1 }));
+    render();
+  };
+  sock.onclose = () => { connected = false; sock = null; render(); setTimeout(connect, 3000); };
+  sock.onerror = () => sock?.close();
+  sock.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.op === 'publish' && m.topic === '/kiosk/status') { try { onStatus(JSON.parse(m.msg.data)); } catch (err) { /* 깨진 상태는 버린다 */ } }
+  };
+}
+
+window.kioskTest = { feed: s => onStatus(s), sent, connect: () => { connected = true; render(); }, mine,
+  pick: ids => { picked = [...ids]; render(); }, state: () => ({ picked: [...picked], waiting: !!waitingOrder }) };
+setInterval(render, 1000);
+render();
+connect();
+</script>
+</body>
+</html>

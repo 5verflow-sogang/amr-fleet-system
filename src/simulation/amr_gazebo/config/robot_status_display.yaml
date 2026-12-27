@@ -1,0 +1,80 @@
+# 로봇 위 상태 표시 (robot_status:=true, src/robot_status_system.cpp). 글자판 텍스처는 scripts/make_status_textures.py가
+# 이 파일로 미리 그린다 (models/robot_status/materials/textures). 시스템은 상태가 바뀔 때 판을 바꿔 끼우고 색을 바꾼다.
+#
+# 근거 (~/Downloads/시연이야기_1205/로봇표시/실제사례_조사.md, 12/5):
+#   - 실제 서빙 로봇은 도착하면 그 쟁반에 불이 켜지고 음성이 나온다 (BellaBot·Servi Plus·KT·Keenon 공통) → tray_blink
+#   - 상태는 몸 아래 LED 색으로 보인다 (Servi Plus 8가지, 딜리 "녹색 = 주행"). 위에서 찍은 영상에서 읽히는 것도 색뿐이라
+#     색은 4가지 뜻만 쓴다: 초록 = 가는 중, 파랑 = 도착해서 사람 손 기다림, 노랑 = 사람 앞 기다림, 빨강 = 직원이 와야 함.
+#     (흰색 = 할 일 없음, 청록 = 충전)
+#   - 화면 글은 실제 멘트 말투(LG "잠시만 양보해주세요", 딜리 "지나갈게요")를 따라 짧게, 손님에게 하는 말로.
+#   - 실제 화면은 앞을 본다. 시뮬은 위에서 찍으므로 머리 위에 판을 눕힌다 (촬영용 양보, 시안에 적음).
+
+# 색 (r, g, b), 0~1. 몸 LED 띠·화면 테두리·바닥 번짐이 이 색이 된다
+colors:
+  idle:    [0.92, 0.92, 0.92]
+  go:      [0.10, 0.80, 0.25]
+  arrive:  [0.15, 0.45, 1.00]
+  wait:    [1.00, 0.80, 0.05]
+  help:    [1.00, 0.12, 0.10]
+  charge:  [0.00, 0.80, 0.85]
+
+# 상태: 화면 글(줄바꿈 \n), 색 이름, 쟁반 깜빡임, 아래 칸(dest: 목적지, battery: 배터리 %, none)
+states:
+  idle:          {text: "대기 중",              color: idle,   tray_blink: false, sub: none}
+  go_pickup:     {text: "음식 받으러\n가요",      color: go,     tray_blink: false, sub: dest}
+  load_food:     {text: "음식을\n올려 주세요",    color: arrive, tray_blink: true,  sub: dest}
+  deliver:       {text: "배달 중",              color: go,     tray_blink: false, sub: dest}
+  unload_food:   {text: "음식을\n꺼내 주세요",    color: arrive, tray_blink: true,  sub: dest}
+  go_collect:    {text: "빈 그릇\n가지러 가요",   color: go,     tray_blink: false, sub: dest}
+  load_dishes:   {text: "빈 그릇을\n올려 주세요", color: arrive, tray_blink: true,  sub: dest}
+  go_return:     {text: "그릇 싣고\n가는 중",     color: go,     tray_blink: false, sub: dest}
+  unload_dishes: {text: "그릇을\n내려 주세요",    color: arrive, tray_blink: true,  sub: dest}
+  go_charge:     {text: "충전하러\n가요",         color: go,     tray_blink: false, sub: battery}
+  docking:       {text: "충전기\n연결 중",        color: charge, tray_blink: false, sub: battery}
+  charging:      {text: "충전 중",              color: charge, tray_blink: false, sub: battery}
+  go_wait:       {text: "대기 자리로\n가요",      color: go,     tray_blink: false, sub: none}
+  yield:         {text: "잠시만\n기다릴게요",     color: wait,   tray_blink: false, sub: none}
+  staff_call:    {text: "직원을\n불렀어요",       color: help,   tray_blink: false, sub: none}
+  stuck:         {text: "도움이\n필요해요",       color: help,   tray_blink: false, sub: none}
+  stopped:       {text: "멈춤",                 color: help,   tray_blink: false, sub: none}
+
+# 목적지 칸 글: 스테이션 이름 규칙 (stations_restaurant.yaml). {n} = 이름 끝 숫자(앞 0 뺌)
+destinations:
+  - {prefix: stall_,   text: "{n}번 매장"}
+  - {prefix: t,        text: "{n}번 테이블"}
+  - {prefix: L,        text: "L{n} 테이블"}     # 6인 테이블
+  - {prefix: b,        text: "B{n} 부스"}       # 동쪽 벽 부스
+  - {prefix: c,        text: "C{n} 테이블"}     # 2인 원형 테이블
+  - {prefix: return_,  text: "퇴식구"}
+  - {prefix: charger_, text: "충전소"}
+  - {prefix: wait_,    text: "대기 자리"}
+# 텍스처를 미리 그릴 스테이션 (위 규칙에 맞는 이름만). 없는 이름이 오면 목적지 칸을 비운다
+stations_file: stations_restaurant.yaml
+# 배터리 칸은 5 % 단위로 그린다
+battery_step: 5
+
+# 사람 앞 기다림(yield)은 이만큼 이어져야 띄우고, 풀린 뒤에도 이만큼 남긴다 (스치는 사람마다 깜빡이지 않게) [s]
+yield_on_s: 1.0
+yield_hold_s: 2.0
+# 쟁반 깜빡임 주기 [s] (켜짐 반, 꺼짐 반)
+blink_period_s: 1.0
+# 몸 LED가 바닥에 번지는 빛 (위에서 찍은 영상에서 색이 보이는 유일한 자리). false면 몸 띠만
+floor_glow: true
+
+# 머리 위 화면 (로봇 base_footprint 기준, m). 위에서 보면 앞(+x)이 글자 위쪽이다.
+#   ┌─────────┬───────────────┐  앞
+#   │ 번호    │ 상태 글        │  row1
+#   ├─────────┴───────────────┤
+#   │ 목적지 / 배터리          │  row2
+#   └─────────────────────────┘  뒤
+# 자리는 지금 번호판(number_label.xacro, x 0.15·한 변 0.32·지면 1.295)과 같은 곳이라 맨 위 쟁반이 위에서 가려지는 넓이는 그대로다.
+# 상태 표시를 켜면 번호판은 숨기고 번호를 이 화면 왼쪽 칸에 그린다 (같은 번호별 색)
+screen:
+  center_x: 0.15
+  z: 1.300
+  size_x: 0.30
+  size_y: 0.40
+  row1_x: 0.17
+  number_y: 0.13
+  bezel: 0.015          # 화면 둘레 LED 테두리 폭
+  px_per_m: 1600        # 텍스처 해상도

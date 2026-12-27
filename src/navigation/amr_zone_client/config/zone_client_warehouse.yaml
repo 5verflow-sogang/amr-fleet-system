@@ -1,0 +1,6 @@
+# 물류 로봇 (zone_client.launch profile:=warehouse, 기본). zone_client.yaml과 같은 차체 값이다.
+# launch가 profile마다 zone_client_<profile>.yaml을 얹으므로 파일을 둔다 (빈 파라미터 묶음은 rcl yaml이 받지 않을 수 있어 값을 적는다)
+/**/zone_client:
+  ros__parameters:
+    body_half_length_m: 0.3
+    body_half_width_m: 0.2

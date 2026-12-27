@@ -24,6 +24,14 @@
   <depend>nav_msgs</depend>
   <depend>std_msgs</depend>
   <depend>builtin_interfaces</depend>
+  <depend>nav2_mppi_controller</depend>
+  <depend>sensor_msgs</depend>
+  <depend>xtensor</depend>
+  <!-- LaneCostLayer: 마스크 yaml 읽기, package:// 경로 풀기 -->
+  <depend>yaml_cpp_vendor</depend>
+  <depend>ament_index_cpp</depend>
+
+  <test_depend>nlohmann-json-dev</test_depend>
   <!-- EscapeGlobalPlanner 기본 inner_plugin (실행 때 pluginlib으로 찾는다) -->
   <exec_depend>nav2_navfn_planner</exec_depend>
 

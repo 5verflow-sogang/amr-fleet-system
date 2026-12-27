@@ -3,8 +3,8 @@
 fleet_manager:
   ros__parameters:
     traffic:
-      # 구역 밖 대치 양보(fleet_manager.yaml traffic.standoff)는 식당에서 끈다. 서빙 로봇은 LiDAR로 서로 보여 창고처럼
-      # 몸이 닿는 교착은 없고, 녹화 중인 시연 장면의 로봇 움직임을 바꾸지 않는다. 식당에서도 쓰려면 따로 재서 켠다
+      # 구역 밖 대치 양보(fleet_manager.yaml traffic.standoff)는 식당 기본에서 끈다: 이 파일로 잰 기존 측정·녹화 장면의
+      # 로봇 움직임을 바꾸지 않는다. 시연·운용 판은 뒤에 fleet_manager_restaurant_standoff.yaml을 얹어 켠다
       standoff:
         enabled: false
     assignment:
