@@ -1,6 +1,6 @@
 # 시스템 아키텍처
 
-> 상태: 골격 단계. 컴포넌트 구성과 협업 규칙은 확정이고, 시퀀스 다이어그램과 토픽 상세는 구현하면서 채운다.
+> 토픽·서비스·액션의 자세한 내용은 [api.md](api.md)에 있다.
 
 ## 1. 아키텍처 전략
 
@@ -70,7 +70,7 @@ amr-fleet-system/
 | fleet         | `amr_fleet_manager`       | python         | 하연             | 중앙집중 Fleet 서버, Traffic Management                    |
 | fleet         | `amr_fleet_decentralized` | python         | 하연, 이진       | 분산 협상, 서버 장애 폴백 (연구 1 비교군)                  |
 | fleet         | `amr_fault_injector`      | python         | 하연             | 지연·손실·서버 강제종료 주입                               |
-| observability | `amr_metrics_exporter`    | python         | 지수             | Prometheus exporter, 사고 전후 rosbag 스냅샷               |
+| observability | `amr_metrics_exporter`    | python         | 지수             | Prometheus exporter, 사고 전후 rosbag 스냅샷 (미구현, 패키지 골격만 있음) |
 | bringup       | `amr_bringup`             | python         | 공동             | 전체 launch 조립, 다중 로봇 스폰                           |
 
 빌드 타입 기준: Nav2 플러그인과 BehaviorTree.CPP 노드는 C++이 필수라 navigation·task(`amr_bt`)는 C++로 둔다. `amr_zone_client`는 Fleet 쪽(`amr_msgs`) 토픽만 주고받는 독립 노드라 예외로 Python이다. 나머지는 개발 속도를 위해 Python으로 시작한다. 구현 착수 전이라면 담당자가 PR로 변경할 수 있다.
@@ -123,7 +123,7 @@ flowchart TB
   FM <-->|작업 할당 · 교통 제어| FI
   FI <-->|지연 · 손실 주입| BT
   FD <-.-> BT
-  ROBOT --> MET --> PROM
+  ROBOT -.->|미구현| MET -.-> PROM
   ROBOT --> DASH
 ```
 
@@ -223,14 +223,107 @@ sequenceDiagram
 
 **구현** (PR-1 #214, PR-2): 모드 전환은 경매 노드(`amr_fleet_decentralized` `fleet_mode:=hybrid`)가 하고 `/fleet/robot_modes`(`RobotFleetMode`, 로봇 → 모두)로 알린다. 서버는 분산 모드 로봇에게 작업을 맡기지 않고 확인 전 명령을 거둔다. 주인 규칙은 `amr_fleet_core.claims`를 서버·가짜 로봇·경매 노드가 같이 쓴다. 기록은 `fleet_modes.csv`와 요약 `fleet.fallbacks`(분산 전환 횟수)·`fleet.decentral_s`(분산 모드 시간 합), `fleet.duplicate_tasks`.
 
-### 5-3. 이후 추가할 시나리오
+### 5-3. 도킹 실패 → 재시도 → 다시 할당
 
-TODO: 구현 진행에 맞춰 아래 시나리오를 추가한다 (원 명세서 문서화 요구사항).
+`docking/dock` 액션은 한 번 부를 때 한 번 시도하고, 재시도는 BT(`DockWithRetry`)가 한다.
 
-- 도킹 실패 → 재시도 → 복귀
-- 동적 장애물 감지 → 추적 → TTC 경보 → 회피 → 경로 복귀
-- 교착 탐지 → 해소
-- 중앙 서버 장애 → 분산 폴백
+```mermaid
+sequenceDiagram
+  autonumber
+  participant FM as amr_fleet_manager
+  participant BT as amr_bt
+  participant DOCK as amr_docking
+
+  BT-)FM: /fleet/task_status (phase=docking)
+  loop 성공할 때까지, 최대 3번
+    BT->>DOCK: docking/dock (station_id)
+    DOCK-->>BT: success 또는 error_code (900번대)
+  end
+  alt 성공
+    BT-)FM: /fleet/task_status (phase=loading 또는 unloading)
+  else 3번 모두 실패
+    BT-)FM: /fleet/task_status (FAILED, 마지막 error_code)
+    FM->>FM: 작업을 큐로 되돌려 다시 할당 (assignment.failed_retries, 기본 1번)
+  end
+```
+
+- 짐을 실은 뒤 실패한 작업을 같은 로봇이 다시 받으면 픽업을 건너뛰고 배달부터 한다 ([amr_bt README](../src/task/amr_bt/README.md)).
+
+### 5-4. 동적 장애물 감지 → 추적 → TTC 경보 → 회피
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant SENS as LiDAR
+  participant TRK as amr_tracking
+  participant NAV as Nav2 지역 주행
+  participant SAFE as amr_safety
+  participant BASE as 로봇 구동부
+
+  SENS-)TRK: scan
+  TRK-)NAV: perception/obstacles (위치·속도)
+  TRK-)SAFE: perception/obstacles, perception/collision_risks (TTC)
+  SENS-)SAFE: scan
+  NAV->>NAV: 장애물을 피하는 속도 계산
+  NAV-)SAFE: 속도 명령 (amr_zone_client를 거친다)
+  alt CRITICAL: 진행 경로가 막힘 또는 TTC 1초 이하
+    SAFE-)BASE: cmd_vel = 0
+  else WARNING: TTC 2초 이하 또는 움직이는 장애물이 1.5 m 안
+    SAFE-)BASE: cmd_vel 감속 (0.6 m/s, 0.5 m 안이면 0.15 m/s 이하)
+  else NORMAL
+    SAFE-)BASE: cmd_vel 그대로
+  end
+  Note over NAV,SAFE: 장애물이 지나가면 단계가 내려가고 원래 경로를 계속 따라간다
+```
+
+- 수치는 물류센터 기본값이다. 전체 판정 규칙과 식당 값은 [amr_safety README](../src/perception/amr_safety/README.md)에 있다.
+
+### 5-5. 교착 탐지 → 해소
+
+구역 허가를 서로 기다리는 경우다. 기본 전략 `revoke`를 그렸고, `avoid`는 순환을 만드는 요청을 처음부터 거부한다.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as 로봇 A<br/>amr_zone_client
+  participant FM as amr_fleet_manager
+  participant B as 로봇 B<br/>amr_zone_client
+
+  A-)FM: ZoneRequest (B가 가진 구역)
+  B-)FM: ZoneRequest (A가 가진 구역)
+  FM->>FM: 대기 그래프에서 순환을 찾고 우선순위가 낮은 로봇을 고름
+  FM-)B: ZoneGrant (GRANT_REVOKED)
+  alt 구역 밖
+    B->>B: 들어가지 않고 대기
+  else 구역 안
+    B->>B: 구역 밖까지 후진
+  end
+  B-)FM: ZoneRequest (TYPE_RELEASE)
+  FM-)A: ZoneGrant (허가)
+```
+
+- 로봇 쪽 동작과 후진 한도는 [navigation.md 6-1절](algorithms/navigation.md#6-1-교착-해소-grant_revoked-1011-결정)에 있다.
+
+### 5-6. 중앙 서버 장애 → 분산 폴백
+
+규칙은 5-2절과 같다. 연구 1의 비교군이며 가짜 로봇으로 실험했다.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant FM as amr_fleet_manager
+  participant R as amr_fleet_decentralized<br/>(로봇마다)
+  participant P as 다른 분산 모드 로봇
+
+  FM-)R: heartbeat (0.2초마다)
+  Note over FM,R: 서버 장애 또는 연결 끊김
+  R->>R: 2초 동안 heartbeat 없음 → 분산 모드
+  R-)P: /fleet/robot_modes, /fleet/task_auctions
+  P-)R: /fleet/task_bids
+  R->>R: 낙찰 로봇이 작업 수행
+  FM-)R: heartbeat 재개
+  R->>R: 5초 동안 안정되면 중앙 모드로 복귀, 하던 작업은 끝까지
+```
 
 ## 6. 배포 구성
 

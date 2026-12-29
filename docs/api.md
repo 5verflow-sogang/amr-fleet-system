@@ -558,8 +558,93 @@ cmd_vel 체인: 최종 `cmd_vel`을 가로채는 건 안전 노드(`amr_safety`)
 | Action client | `navigate_to_pose` | `nav2_msgs/action/NavigateToPose` | `use_nav2:=true`일 때. 실패하면 2번 다시 보낸다 |
 | Action client | `docking/dock` | `amr_msgs/action/Dock` | `use_docking:=true`일 때. BT가 3번까지 시도 |
 
-<!-- TODO: 나머지 패키지 섹션을 같은 형식으로 추가 -->
+### amr_localization (로봇별)
+
+| 종류 | 이름 | 타입 | 설명 |
+| --- | --- | --- | --- |
+| Subscribe | `<odom_topic>` (기본 `odom`) | `nav_msgs/msg/Odometry` | 휠 오도메트리 (`amr_odometry`). EKF가 `vx`·`vy`·`vyaw`를 씀 |
+| Subscribe | `imu/data` | `sensor_msgs/msg/Imu` | IMU 필터 출력. EKF가 `vyaw`를 씀 (`use_imu:=true`일 때) |
+| Subscribe | `scan` | `sensor_msgs/msg/LaserScan` | 스캔 필터 출력 (AMCL) |
+| Subscribe | `/map` | `nav_msgs/msg/OccupancyGrid` | 지도. 로봇들이 같이 씀 |
+| Publish | `amcl_pose` | `geometry_msgs/msg/PoseWithCovarianceStamped` | AMCL 추정 (`ekf_global` 입력) |
+| Publish | `odometry/local` | `nav_msgs/msg/Odometry` | `ekf_local` 출력, odom 기준 (제어용, 점프 없음) |
+| Publish | `odometry/filtered` | `nav_msgs/msg/Odometry` | `ekf_global` 출력, map 기준 (**위치 오차 KPI 측정 대상**) |
+| Publish | `/tf` | | `map → <ns>/odom` (`ekf_global`), `<ns>/odom → <ns>/base_footprint` (`ekf_local`) |
+
+위치 상실 감지·복구 노드 `kidnap_recovery`:
+
+| 종류 | 이름 | 타입 | 설명 |
+| --- | --- | --- | --- |
+| Subscribe | `/map` (파라미터 `map_topic`) | `nav_msgs/msg/OccupancyGrid` | 스캔-지도 일치율을 잴 지도 |
+| Subscribe | `scan`, `odometry/filtered`, `amcl_pose` | | 일치율과 수렴 판정 |
+| Subscribe | `aruco_pose` (파라미터 `marker_topic`) | `geometry_msgs/msg/PoseWithCovarianceStamped` | 마커판으로 구한 자세 (`amr_docking`) |
+| Publish | `kidnap_recovery/state` | `std_msgs/msg/String` | `tracking`·`settling`·`rotating`·`failed` |
+| Publish | `kidnap_recovery/match_ratio` | `std_msgs/msg/Float32` | 스캔-지도 일치율 |
+| Publish | `initialpose` | `geometry_msgs/msg/PoseWithCovarianceStamped` | AMCL 재초기화 |
+| Publish | `cmd_vel_recovery` (파라미터 `cmd_vel_topic`) | `geometry_msgs/msg/Twist` | 탐색 회전·전진. 지금 시스템 스택에는 받는 노드가 없다 |
+
+### amr_mapping (지도를 만들 때만)
+
+| 종류 | 이름 | 타입 | 설명 |
+| --- | --- | --- | --- |
+| Publish | `/map` | `nav_msgs/msg/OccupancyGrid` | 만들고 있는 지도, 2 s마다 갱신 |
+| Publish | `/tf` | `tf2_msgs/msg/TFMessage` | `map` → `<ns>/odom` (매핑 중에만. 위치 추정 단계에서는 D4에 따라 `ekf_global`) |
+| Subscribe | `/<ns>/scan` | `sensor_msgs/msg/LaserScan` | 필터 적용 스캔 (`amr_odometry`). `scan_topic:=scan_raw`로 원본도 가능 |
+| Subscribe | `/tf` | `tf2_msgs/msg/TFMessage` | `<ns>/odom` → `<ns>/base_footprint` (지금은 Gazebo DiffDrive) |
+| Service | `/slam_toolbox/save_map` 등 | `slam_toolbox/srv/*` | slam_toolbox 기본 서비스 |
+
+### amr_cctv_perception
+
+| 종류 | 이름 | 타입 | 설명 |
+| --- | --- | --- | --- |
+| Subscribe | `/demo_cam/<카메라>/image` | `sensor_msgs/msg/Image` | rgb8·bgr8(·rgba8·bgra8). sensor QoS, 카메라마다 최신 프레임 하나만 들고 있다 (`image_topic_pattern`) |
+| Publish | `/fleet/cctv_people` | `amr_msgs/msg/CctvPeople` | 카메라마다 한 묶음, 한 주기 묶음은 이어서 같이 낸다. `header.stamp` = 원본 프레임 시각, `frame_id` map. `valid=true, people=[]`는 정상 0명, `valid=false`는 영상·추론·보정 문제(0명이 아니다) |
+| Publish | `/fleet/cctv_status` | `diagnostic_msgs/msg/DiagnosticArray` | 1 Hz. 카메라별 `frame_age_s`, `inference_latency_s`, `people_count`, `detections`, `valid`, `tracker_resets` |
+
+### amr_fault_injector
+
+| 종류 | 이름 | 타입 | 설명 |
+| --- | --- | --- | --- |
+| Subscribe | `/fleet/task_assignments` | `amr_msgs/msg/TaskAssignment` | 서버 원본 |
+| Subscribe | `/fleet/heartbeat` | `amr_msgs/msg/FleetHeartbeat` | 서버 원본 |
+| Subscribe | `/fleet/zone_grants` | `amr_msgs/msg/ZoneGrant` | 서버 원본 |
+| Subscribe | `/fleet/task_table` | `amr_msgs/msg/FleetTaskTable` | 서버 원본 |
+| Subscribe | `/fleet/task_auctions` | `amr_msgs/msg/TaskAuction` | `relay_auction`일 때만. 경매인 로봇 원본 |
+| Subscribe | `/fleet/task_bids` | `amr_msgs/msg/TaskBid` | `relay_auction`일 때만. 입찰·낙찰·수락·포기 원본 |
+| Publish | `/<robot_id>/fleet/<위 토픽>` | 위와 같음 | 로봇별 중계본. 지연·손실이 걸린 뒤. 경매 토픽은 보낸 로봇에게도 가므로 받는 쪽이 자기 메시지를 거른다 |
+
+### amr_fleet_decentralized (로봇별)
+
+| 종류 | 이름 | 타입 | 설명 |
+| --- | --- | --- | --- |
+| Publish | `/fleet/task_auctions` | `amr_msgs/msg/TaskAuction` | 경매 공고. 재경매 때도 여기로 보낸다 |
+| Publish | `/fleet/task_bids` | `amr_msgs/msg/TaskBid` | 입찰(BID)·낙찰 통보(AWARD)·수락(ACCEPT)·포기(WITHDRAW) |
+| Publish | `/<robot_id>/fleet/task_assignments` (파라미터 `relayed_assignments`) | `amr_msgs/msg/TaskAssignment` | ACCEPT한 작업을 자기 로봇(`amr_bt`·가짜 로봇)에게 실행시킨다. 기본은 `relayed:=true` 로봇이 구독하는 중계본 이름 |
+| Publish | `/fleet/task_status` | `amr_msgs/msg/TaskStatus` | 내 TaskAssignment가 거부(REJECTED)되면 FAILED를 보고해 경매인이 재경매하게 한다 |
+| Subscribe | `/fleet/task_requests` (파라미터 `task_requests_topic`) | `amr_msgs/msg/Task` | 작업 방송. 내가 열 차례인 작업이면 경매를 연다([README](../src/fleet/amr_fleet_decentralized/README.md) "분산 모드 경매 트리거") |
+| Subscribe | `/fleet/task_assignment_acks` | `amr_msgs/msg/TaskAssignmentAck` | 내가 보낸 TaskAssignment의 Ack. 못 받으면 다시 보낸다 |
+| Subscribe | `/fleet/task_auctions` (파라미터 `auction_topic_prefix`, 기본 `/fleet`) | `amr_msgs/msg/TaskAuction` | 기본은 절대 경로 원본. `relayed:=true`(launch) 또는 `auction_topic_prefix:=fleet`면 상대 이름 → 장애 주입기 `relay_auction` 중계본을 구독 (`amr_bt`·가짜 로봇의 `relayed` 인자와 같은 방식) |
+| Subscribe | `/fleet/task_bids` (파라미터 `auction_topic_prefix`) | `amr_msgs/msg/TaskBid` | 위와 동일 |
+| Subscribe | `/fleet/task_status` | `amr_msgs/msg/TaskStatus` | ACCEPT 뒤 낙찰 로봇이 보낸 FAILED를 보고 재경매 여부 판단 (relay 목록에 없어 항상 절대 경로) |
+| Subscribe | `/fleet/robot_states` (파라미터 `robot_states_topic`) | `amr_msgs/msg/RobotState` | 내 로봇 것만 걸러서 입찰 판단(위치·배터리·IDLE 여부)에 쓴다. 모든 로봇 것으로 생존과 작업 주인을 본다 |
+| Publish·Subscribe | `/fleet/robot_modes` (`fleet_mode:=hybrid`만) | `amr_msgs/msg/RobotFleetMode` | 내 모드(중앙·분산)를 1초마다·바뀔 때 알리고, 다른 로봇 모드로 경매 참여 로봇을 고른다 |
+| Subscribe | `/fleet/heartbeat`, `/fleet/task_table` (파라미터 `server_topic_prefix`, `fleet_mode:=hybrid`만) | `FleetHeartbeat`, `FleetTaskTable` | heartbeat로 모드 전환, 마지막 작업표로 분산 전환 때 미할당 작업 이어받기. `relayed:=true`면 중계본 |
+
+### 그 밖의 패키지
+
+- `amr_nav2_plugins`: 노드가 아니라 Nav2 플러그인이다. 목록은 [README](../src/navigation/amr_nav2_plugins/README.md)에 있다.
+- `amr_fleet_core`, `amr_perception_core`, `amr_planning_core`: ROS에 의존하지 않는 라이브러리라 토픽이 없다.
+- `amr_metrics_exporter`: 아직 구현하지 않았다.
 
 ## 6. QoS 기본값
 
-TODO(하연): 센서 스트림(best effort), 명령·작업 상태(reliable), 맵(transient local) 등 기본 프로파일 확정.
+코드에서 쓰는 값이다. 새 토픽도 성격이 같으면 이 값을 따른다.
+
+| 대상 | Reliability | Durability | Depth | 예 |
+| --- | --- | --- | --- | --- |
+| 센서 구독 | best effort | volatile | 5 (`qos_profile_sensor_data`) | `scan`, `imu/data_raw`, `camera/*`, CCTV 영상 |
+| 명령·작업·구역·상태 | reliable | volatile | 10 | `/fleet/task_assignments`, `/fleet/task_status`, `/fleet/robot_states`, `/fleet/congestion` |
+| 늦게 붙어도 마지막 값이 필요한 토픽 | reliable | transient local | 1 | `/map`, `<ns>/stop_reason` |
+| 정답·평가 기록 | best effort | volatile | 100 | `ground_truth/odom` (평가 노드) |
+
+센서 구독은 best effort라 발행 쪽이 reliable이어도 연결된다. 반대로 reliable로 구독하면 best effort 발행자와 연결되지 않는다.

@@ -1,8 +1,7 @@
 # 경로 계획 · 모션 제어 (A* · DWA · Costmap)
 
-> 상태: 진행 중 (2주차). 담당: 이진. Costmap(1절)·DWA(4절) 설정·구현 근거를 정리한다.
-> A* 알고리즘 설명(3절)은 아직 TODO. Pure Pursuit/Stanley/PID와 Gazebo CTE 측정은 5절. 경로 계획·모션
-> 제어 KPI 판정(#158)은 8절.
+> 담당: 이진. Costmap(1절), A*(3절), DWA(4절), Pure Pursuit·Stanley·PID와 CTE 측정(5절), 구역 진입(6절),
+> DWA와 TEB 비교(7절), KPI 판정(8절)을 다룬다.
 > 파라미터 파일은 [amr_bringup/config/nav2_params.yaml](../../src/bringup/amr_bringup/config/nav2_params.yaml)이다.
 
 ## 1. Costmap
@@ -59,8 +58,8 @@ inflation은 그 안에서 얼마나 벽에 붙어도 되는지의 "선호도" �
 50쌍 경로 성공률 98% KPI는 이 두 통로를 모두 지나는 시작/목표 쌍을 섞어 검증한다
 (통로 ①만으로는 단일 지점 편향이 생기기 때문에 ②를 추가했다).
 
-TODO(2주차 계속): 위 좌표로 실제 `inflation_radius`·`cost_scaling_factor`를 재조정하고,
-50쌍 성공률 98% KPI를 측정한다.
+지금 값은 `inflation_radius` global 0.55 m·local 0.5 m, `cost_scaling_factor` 3.0이다. 이 설정으로 잰
+50쌍 계획 성공률은 100%다(8-3절, 지도 v2는 8-6절).
 
 ### 1-2. Obstacle Layer: 센서 업데이트 주기 · 장애물 유지 시간
 
@@ -335,7 +334,7 @@ odom/map 프레임 ↔ 이 좌표계 변환은 core가 아니라 3주차 `amr_na
 | --- | --- | --- |
 | 장애물 | 정적 장애물만(`Grid` 비용값) | 동적 장애물(4-6절)도 비용 함수·충돌 판정에 반영 |
 | 연결 | ROS 비의존 core만(`amr_planning_core`) | `amr_nav2_plugins::DwaController`로 `nav2_core::Controller` 감싸 `controller_server`에 `DWA`로 추가(1주차 DWB baseline은 비교용으로 남겨 둔다) |
-| 비교 | — | DWB·TEB와 CTE·정지 횟수·경로 길이로 비교(원 명세 "DWA vs TEB") — 아직 TODO |
+| 비교 | — | TEB와 도착 시간·CTE·경로 길이로 비교(원 명세 "DWA vs TEB", 7절) |
 
 ### 4-6. 동적 장애물 (3주차)
 
@@ -973,9 +972,9 @@ GT 직선이 큰 이유를 경로 순서별로 나눠 보면 추종기가 아니
 `failed > backing > blocked > waiting > inside > approaching > idle`이다 - 예를 들어 구역 A에서
 `inside`, 구역 B에서 `waiting`이면 전체 상태는 `waiting`이다.
 
-**현재 한계**: 서버(`amr_fleet_core.traffic.zones.ZoneManager`)가 아직 교착을 감지하지 않아(순환 탐지
-미구현) 실제로 `GRANT_REVOKED`를 보내는 경로가 없다 - 이 처리는 `test_core.py` 단위 테스트(합성
-`on_grant` 호출)로만 확인했고, 서버가 실제로 보내는 end-to-end 확인은 서버 쪽 구현이 생긴 뒤에 한다.
+**서버 쪽**: `amr_fleet_core`가 대기 그래프의 순환을 찾아 `GRANT_REVOKED`를 보낸다(#124,
+`traffic.deadlock_strategy: revoke`).
+**현재 한계**:
 `backing_margin_m`(0.3 m)은 경계에서 딱 그만큼만 나가고 멈춘다 - 로봇 앞끝이 경계에 거의 닿은 채로
 서 있을 수 있어서, 양보받은 로봇이 지나가는 길을 다시 막는 경우가 생길 수 있다(#137 하연 두 번째
 리뷰 지적). margin을 키울지 BT가 옆으로 비켜서게 할지는 10/12 회의에서 정한다 - 아직

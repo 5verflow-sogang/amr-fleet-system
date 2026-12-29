@@ -121,7 +121,34 @@ robot_localization 문서의 규칙을 따른다 [2].
 
 ### 2-3. 예측-업데이트 단계
 
-TODO(검증 후, 학교 GPU 서버 확보 뒤): 예측(운동 모델로 상태·공분산 전파)과 업데이트(측정과의 차이를 칼만 이득으로 반영) 단계를 이 시스템의 입력 기준으로 설명한다.
+EKF는 예측과 업데이트를 되풀이한다. 상태는 위치·방향·속도·각속도·가속도 15개이고, `two_d_mode`로 z·roll·pitch와 관련 속도를 0으로 고정한다.
+
+**예측**: 지난 상태에서 지금 상태를 운동 모델로 계산한다. 방향이 θ, 속도가 v, 각속도가 ω이면 대략 이렇다.
+
+```
+x ← x + v·cosθ·Δt      y ← y + v·sinθ·Δt      θ ← θ + ω·Δt
+P ← F·P·Fᵀ + Q·Δt
+```
+
+P는 추정 오차의 공분산, F는 운동 모델의 자코비안, Q는 공정 노이즈다. 측정이 없으면 P가 계속 커진다. 입력이 `sensor_timeout`(0.1초) 동안 없을 때도 예측은 이어진다.
+
+**업데이트**: 측정 z가 오면 예측과의 차이를 칼만 이득 K만큼 반영한다.
+
+```
+K = P·Hᵀ·(H·P·Hᵀ + R)⁻¹
+상태 ← 상태 + K·(z − H·상태)      P ← (I − K·H)·P
+```
+
+H는 상태에서 측정하는 값만 고르는 행렬, R은 메시지에 담긴 측정 공분산이다. R이 작을수록 측정을 더 믿는다.
+
+| 입력 | 반영하는 값 | `ekf_local` | `ekf_global` |
+| --- | --- | --- | --- |
+| 휠 오도메트리 | vx, vy, 각속도 | O | O |
+| IMU | 각속도 | O | O |
+| AMCL | x, y, 방향 | — | O |
+
+- `ekf_local`은 속도만 받으므로 위치가 튀지 않지만 오차가 천천히 쌓인다.
+- `ekf_global`은 AMCL의 절대 위치로 쌓인 오차를 바로잡는다. 위치 오차 KPI는 이 출력으로 잰다.
 
 ## 3. AMCL (`nav2_amcl`)
 
@@ -139,7 +166,7 @@ TODO(검증 후, 학교 GPU 서버 확보 뒤): 예측(운동 모델로 상태·
 | `max_beams` | 갱신에 쓰는 빔 수 (720빔 중) | 60 | 180 | 2° 간격. CPU 사용률은 아직 재지 않았다 |
 | `update_min_d` / `update_min_a` | 필터를 갱신할 최소 이동 거리(m)·회전(rad) | 0.25 / 0.2 | 0.1 / 0.1 | 보정 빈도 약 2배 (같은 주행에서 `amcl_pose` 59 → 113건) |
 | `resample_interval` | 몇 번 갱신마다 리샘플링할지 | 1 | 1 | 유지 |
-| `recovery_alpha_slow` / `recovery_alpha_fast` | 측정 가능도가 급락하면 무작위 파티클을 주입한다. 0이면 꺼짐 | 0.0 / 0.0 | TODO (권장 0.001 / 0.1 [4]) | Kidnapped 복구에 필수. 기본값은 꺼져 있다 |
+| `recovery_alpha_slow` / `recovery_alpha_fast` | 측정 가능도가 급락하면 무작위 파티클을 주입한다. 0이면 꺼짐 | 0.0 / 0.0 | 0.0 / 0.0 (끔) | 복구는 `kidnap_recovery` 노드가 AMCL을 재초기화해서 한다 (4절). 켤 때의 권장값은 0.001 / 0.1 [4] |
 
 - 회전 시에만 오차가 커지면 먼저 지수가 바퀴 간격 L을 확인하고, 그다음 `alpha1`·`alpha2`를 조정한다(명세서 8-2절).
 - 위 기본값과 의미는 Nav2 Humble 소스 코드와 문서에서 확인했다 [4][5].
@@ -541,7 +568,7 @@ Gazebo `set_pose`로 로봇을 옮겼다(정지 상태).
 - 산출: Ground Truth − EKF 추정의 RMSE와 Max Error, 시나리오당 100개 시점 이상
 - KPI: 정지 3cm · 직선 5cm · 회전 8cm
 - 로그 포맷: [tools/harness/README.md](../../tools/harness/README.md)의 `localization.csv`
-- TODO(2주차): GT 토픽(지수, `amr_gazebo`)과 추정 토픽을 연결하는 측정 노드
+- 측정 노드: `amr_localization`의 `eval_node`. `ground_truth/odom`과 `odometry/filtered`를 맞춰 기록한다 ([README](../../src/localization/amr_localization/README.md))
 
 ## 6. 참고 문헌
 

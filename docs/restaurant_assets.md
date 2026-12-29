@@ -35,6 +35,8 @@ Fuel 메시 URL을 월드에서 바로 쓰면 텍스처를 못 찾아 회색으�
 | 손님 | Male visitor | CC0 | DAE | 1,470 | 이미 `dynamic_worker`가 쓴다 |
 | 손님 (다양하게) | [FemaleVisitor](https://app.gazebosim.org/OpenRobotics/fuel/models/FemaleVisitor) | CC-BY 4.0 | OBJ | 1,880 | |
 
+지금 푸드코트 월드(`restaurant.sdf`)는 테이블에 [FoodCourtTable1](https://app.gazebosim.org/OpenRobotics/fuel/models/FoodCourtTable1)(일부는 Cafe table), 의자에 WoodenChair, 벤치에 [FoodCourtBenchLong](https://app.gazebosim.org/OpenRobotics/fuel/models/FoodCourtBenchLong)을 쓴다(모두 CC0). 처음 골랐던 Dining Chair는 쓰지 않는다. 걷는 손님 모델의 출처는 [ATTRIBUTION.md](../src/simulation/amr_gazebo/models/guest_actor/source/ATTRIBUTION.md)에 있다.
+
 ## 3. 원본 출처
 
 | 원본 | 작성자 | 라이선스 | 쓰인 모델 |
@@ -56,11 +58,3 @@ Fuel 메시 URL을 월드에서 바로 쓰면 텍스처를 못 찾아 회색으�
 ```
 
 WoodenChair로 바꾸거나 FemaleVisitor를 안 쓰면 이 목록에서 뺀다.
-
-## 5. 할 일
-
-| 할 일 | 담당 | 상태 |
-| --- | --- | --- |
-| Sketchfab 원본 내려받기, OBJ 변환, Gazebo에서 확인 | 민지 | 완료 |
-| 식당 월드에 배치 (배식대 1줄, 반납대 1~2개, 테이블·의자) | 지수 | |
-| 배치 뒤 5대 실행에서 RTF 확인 | 하연 | |
