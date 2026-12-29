@@ -16,7 +16,7 @@ setup(
     maintainer='연우',
     maintainer_email='TODO@example.com',
     description='Pinhole 3D 변환, KF/AKF, TTC/Probabilistic TTC, VO/ORCA (ROS 비의존 라이브러리)',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             # 'node_name = amr_perception_core.node_module:main',

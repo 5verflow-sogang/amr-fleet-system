@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>고정 카메라(CCTV) 사람 인식 → map 좌표 (혼잡도 입력)</description>
   <maintainer email="TODO@example.com">연우</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>

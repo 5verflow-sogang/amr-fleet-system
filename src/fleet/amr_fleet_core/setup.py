@@ -16,7 +16,7 @@ setup(
     maintainer='하연',
     maintainer_email='TODO@example.com',
     description='작업 할당(최소거리/부하균형/Hungarian), 경로 충돌 예측, 교착 탐지 (ROS 비의존 라이브러리)',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             # 'node_name = amr_fleet_core.node_module:main',

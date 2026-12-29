@@ -20,7 +20,7 @@ setup(
     maintainer='지수',
     maintainer_email='TODO@example.com',
     description='Prometheus 지표 exporter와 교착·충돌 전후 rosbag 스냅샷',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             # 'node_name = amr_metrics_exporter.node_module:main',

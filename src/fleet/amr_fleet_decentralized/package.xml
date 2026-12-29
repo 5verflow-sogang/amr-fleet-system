@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>분산 협상 기반 작업 할당과 중앙 서버 장애 시 폴백 (연구 1 비교군)</description>
   <maintainer email="TODO@example.com">하연, 이진</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <!-- task_auction_node: TaskAuction/TaskBid 구독·발행, 자기 RobotState로 입찰 판단 -->
   <exec_depend>rclpy</exec_depend>

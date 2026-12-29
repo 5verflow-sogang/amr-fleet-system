@@ -33,6 +33,7 @@
 - [8. 팀 소개](#8-팀-소개)
 - [9. 문서](#9-문서)
 - [10. 외부 자료 출처](#10-외부-자료-출처)
+- [11. 라이선스](#11-라이선스)
 
 ## 2. 시연 영상
 
@@ -309,17 +310,17 @@ ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving \
 
 ### 3D 모델
 
-| 자료                                     | 출처                                                                                             | 라이선스       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------- |
-| Buffet                                   | [nicolas saude (Sketchfab)](https://sketchfab.com/3d-models/55a5f4ddffc04e609e44bd8bb4bdd450)    | CC BY 4.0      |
-| Buffets (food warmer), Foods, and Plates | [sakigakefuruzawa (Sketchfab)](https://sketchfab.com/3d-models/aa3a0d1b9baf4006a7ecf9e9f905ee9d) | CC BY 4.0      |
-| IKEA KUNGSFORS kitchen trolley           | [W1NT3R (Sketchfab)](https://sketchfab.com/3d-models/5272c4bafd3044bcad2cea031a57a141)           | CC BY 4.0      |
-| Dish Rack with Dishes                    | [HippoStance (Sketchfab)](https://sketchfab.com/3d-models/ce69014964624fbb808a028e5c55d88b)      | CC BY 4.0      |
-| Acorn low poly armchair | [L_Krajewski (Sketchfab)](https://sketchfab.com/3d-models/acorn-low-poly-armchair-078c4e8f591d4b8c95214bd282fd279a), Gazebo Fuel [Dining Chair](https://app.gazebosim.org/OpenRobotics/fuel/models/Dining%20Chair) | CC BY 4.0 |
-| 손님: FemaleVisitor, FemaleVisitorWalk, VisitorKidWalk, PatientWalkingCane | Wan Yi Seow, Open Robotics (Gazebo Fuel) | CC BY 4.0 |
-| 손님: Male visitor | [Open Robotics (Gazebo Fuel)](https://app.gazebosim.org/OpenRobotics/fuel/models/Male%20visitor) | CC0 1.0 |
-| 조리대, 자판기, 쓰레기통: KitchenCountertop, VendingMachine, TrashBin | Open Robotics (Gazebo Fuel) | CC BY 4.0 |
-| 테이블, 의자, 키오스크: FoodCourtTable1, FoodCourtBenchLong, WoodenChair, Cafe table, DigitalKiosk | Open Robotics (Gazebo Fuel) | CC0 1.0 |
+| 자료                                                                                               | 출처                                                                                                                                                                                                               | 라이선스  |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| Buffet                                                                                             | [nicolas saude (Sketchfab)](https://sketchfab.com/3d-models/55a5f4ddffc04e609e44bd8bb4bdd450)                                                                                                                      | CC BY 4.0 |
+| Buffets (food warmer), Foods, and Plates                                                           | [sakigakefuruzawa (Sketchfab)](https://sketchfab.com/3d-models/aa3a0d1b9baf4006a7ecf9e9f905ee9d)                                                                                                                   | CC BY 4.0 |
+| IKEA KUNGSFORS kitchen trolley                                                                     | [W1NT3R (Sketchfab)](https://sketchfab.com/3d-models/5272c4bafd3044bcad2cea031a57a141)                                                                                                                             | CC BY 4.0 |
+| Dish Rack with Dishes                                                                              | [HippoStance (Sketchfab)](https://sketchfab.com/3d-models/ce69014964624fbb808a028e5c55d88b)                                                                                                                        | CC BY 4.0 |
+| Acorn low poly armchair                                                                            | [L_Krajewski (Sketchfab)](https://sketchfab.com/3d-models/acorn-low-poly-armchair-078c4e8f591d4b8c95214bd282fd279a), Gazebo Fuel [Dining Chair](https://app.gazebosim.org/OpenRobotics/fuel/models/Dining%20Chair) | CC BY 4.0 |
+| 손님: FemaleVisitor, FemaleVisitorWalk, VisitorKidWalk, PatientWalkingCane                         | Wan Yi Seow, Open Robotics (Gazebo Fuel)                                                                                                                                                                           | CC BY 4.0 |
+| 손님: Male visitor                                                                                 | [Open Robotics (Gazebo Fuel)](https://app.gazebosim.org/OpenRobotics/fuel/models/Male%20visitor)                                                                                                                   | CC0 1.0   |
+| 조리대, 자판기, 쓰레기통: KitchenCountertop, VendingMachine, TrashBin                              | Open Robotics (Gazebo Fuel)                                                                                                                                                                                        | CC BY 4.0 |
+| 테이블, 의자, 키오스크: FoodCourtTable1, FoodCourtBenchLong, WoodenChair, Cafe table, DigitalKiosk | Open Robotics (Gazebo Fuel)                                                                                                                                                                                        | CC0 1.0   |
 
 손님 모델별 출처는 [ATTRIBUTION.md](src/simulation/amr_gazebo/models/guest_actor/source/ATTRIBUTION.md), 식당 모델 목록은 [docs/restaurant_assets.md](docs/restaurant_assets.md)
 
@@ -327,8 +328,12 @@ ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving \
 
 ### 소프트웨어와 모델
 
-| 자료 | 사용한 곳 | 라이선스 |
-| --- | --- | --- |
-| [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) | 사람 인식 (라이브러리, yolov8n 가중치) | AGPL-3.0 |
-| [yolov8n-fine-tuning](https://github.com/ye0n-w0/yolov8n-fine-tuning) | 사람·화물·표지판 인식 (직접 파인튜닝한 가중치) | AGPL-3.0 |
+| 자료                                                                       | 사용한 곳                                                                                                            | 라이선스   |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------- |
+| [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics)           | 사람 인식 (라이브러리, yolov8n 가중치)                                                                               | AGPL-3.0   |
+| [yolov8n-fine-tuning](https://github.com/ye0n-w0/yolov8n-fine-tuning)      | 사람·화물·표지판 인식 (직접 파인튜닝한 가중치)                                                                       | AGPL-3.0   |
 | [Nav2 MPPI ObstaclesCritic](https://github.com/ros-navigation/navigation2) | [`footprint_obstacles_critic.cpp`](src/navigation/amr_nav2_plugins/src/footprint_obstacles_critic.cpp)로 고쳐서 사용 | Apache-2.0 |
+
+## 11. 라이선스
+
+직접 작성한 코드는 [GNU AGPL-3.0](LICENSE)을 따른다. Nav2에서 가져와 고친 코드는 [Apache-2.0](LICENSES/Apache-2.0.txt), 3D 모델은 [10절](#10-외부-자료-출처)에 적은 각 원본의 라이선스를 따른다.

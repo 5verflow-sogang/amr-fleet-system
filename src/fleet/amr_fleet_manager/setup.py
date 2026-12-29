@@ -21,7 +21,7 @@ setup(
     maintainer='하연',
     maintainer_email='TODO@example.com',
     description='중앙집중 Fleet 서버: 작업 할당, Traffic Management, 교착 해소',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'fleet_manager = amr_fleet_manager.fleet_manager_node:main',

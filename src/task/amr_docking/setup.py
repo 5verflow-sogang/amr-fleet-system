@@ -20,7 +20,7 @@ setup(
     maintainer='지수',
     maintainer_email='TODO@example.com',
     description='ArUco 마커 기반 정밀 도킹과 재시도 로직',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'docking_server = amr_docking.docking_server_node:main',

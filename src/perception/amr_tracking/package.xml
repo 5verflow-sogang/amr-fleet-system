@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>LiDAR 동적 장애물 분류·추적, 카메라 검출 연관, 충돌 예측 노드</description>
   <maintainer email="TODO@example.com">연우</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>builtin_interfaces</exec_depend>

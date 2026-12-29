@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>BehaviorTree.CPP 작업 수행 노드와 서브트리, 작업 관리</description>
   <maintainer email="TODO@example.com">지수</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

@@ -20,7 +20,7 @@ setup(
     maintainer='이진',
     maintainer_email='TODO@example.com',
     description='로봇 측 구역 진입 처리 (ZoneRequest/ZoneGrant 클라이언트, amr_fleet_manager 서버와 짝)',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'zone_client_node = amr_zone_client.zone_client_node:main',

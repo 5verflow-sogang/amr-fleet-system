@@ -20,7 +20,7 @@ setup(
     maintainer='연우',
     maintainer_email='TODO@example.com',
     description='YOLOv8 객체 인식 노드와 RViz2 마커 발행',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'detection_node = amr_detection.detection_node:main',

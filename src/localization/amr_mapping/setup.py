@@ -21,7 +21,7 @@ setup(
     maintainer='지수',
     maintainer_email='TODO@example.com',
     description='slam_toolbox 설정, 지도 저장(map.pgm/map.yaml), 맵 품질 평가',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'map_quality = amr_mapping.map_quality:main',

@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>A*, 경로 평활화, DWA 핵심 로직 (ROS 비의존 라이브러리)</description>
   <maintainer email="TODO@example.com">이진</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

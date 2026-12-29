@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>전체 시스템 launch 조립과 다중 로봇 네임스페이스 스폰</description>
   <maintainer email="TODO@example.com">공동</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
