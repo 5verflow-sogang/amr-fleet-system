@@ -171,7 +171,7 @@ dot -Tpng frames_*.gv -o tf_tree.png
 | 명령 번호와 확인 | 서버 명령(`assignment_id`)과 로봇 요청(`request_id`)은 보낸 쪽이 1씩 늘리고, 재전송할 때는 같은 번호를 쓴다. 받는 쪽은 번호를 그대로 되돌려 보낸다(echo). 이미 처리한 번호는 다시 처리하지 않고 확인만 다시 보낸다 |
 | 명령 번호 출처 | 번호는 출처마다 따로 늘어나므로 로봇은 **같은 출처끼리만** 크기를 비교한다(작은 번호 무시·중복 확인). 출처는 번호대로 가린다: 1,000,000 미만 = Fleet 서버, `1,000,000 + k × 100,000 + 순번` = 분산 경매로 작업을 수락한 로봇 k가 자기에게 보낸 명령(`amr_fleet_decentralized`, #211). 하이브리드에서 서버·경매 명령이 섞여도 서로를 "작은 번호"로 버리지 않는다. 서버 번호는 1,000,000 미만, 경매 순번은 100,000 미만이어야 한다(넘으면 다른 출처로 읽혀 새 명령으로 다시 처리된다). 서버가 큰 번호대를 쓰는 방식은 중앙 → 분산 → 중앙을 되풀이하면 어느 쪽이든 다시 작아져서 쓰지 않는다(10/16 결정). 참고 구현: `amr_fleet_manager` `robot_sim.AssignmentFilter`, `amr_bt` `assignment_filter.hpp` |
 | 서버 재시작 | `FleetHeartbeat.epoch`가 바뀌면 로봇은 **서버 출처의** 명령 번호 기준을 초기화한다. 경매 번호는 서버 재시작과 무관하게 이어진다 |
-| 응답 시간 KPI | 실제 시간으로 잰다. 노드의 `header.stamp`는 시뮬레이션 시간이라 쓰지 않고, 하네스 기록기가 메시지를 받은 시각을 쓴다. `cmd_time`은 `TaskAssignment` 수신 시각, 확인 왕복 시간은 `TaskAssignment` → `TaskAssignmentAck` 수신 시각 차이. 둘 다 같은 `assignment_id`의 첫 수신 기준이라 재전송 시간이 들어간다 ([하네스 로그 포맷](../tools/harness/README.md#지표-csv)) |
+| 응답 시간 KPI | 판정은 시뮬레이션 시간으로 한다(#274). 실제 시간 값과 연구 1의 지연은, 노드의 `header.stamp`를 쓰지 않고 하네스 기록기가 메시지를 받은 시각을 쓴다. `cmd_time`은 `TaskAssignment` 수신 시각, 확인 왕복 시간은 `TaskAssignment` → `TaskAssignmentAck` 수신 시각 차이. 둘 다 같은 `assignment_id`의 첫 수신 기준이라 재전송 시간이 들어간다 ([하네스 로그 포맷](../tools/harness/README.md#지표-csv)) |
 | 작업 로그 | `TaskStatus`의 마지막 이벤트(COMPLETED·FAILED)가 로그 한 줄이 된다. 소요 시간은 `end_time - start_time` |
 | 오류 코드 | `ErrorInfo.code` 대역: 100 할당 / 200 주행 / 300 교통 / 400 통신 / 500 작업 수행 / 900 도킹 (`Dock` 결과의 `error_code`, Nav2 DockRobot과 같은 값). 오류가 없으면 `NONE`(0) |
 
@@ -217,7 +217,7 @@ dot -Tpng frames_*.gv -o tf_tree.png
 | Fleet | 실패(`TaskStatus` FAILED) 작업 재시도 | 하연, 이진 | **결정: 중앙·분산 모두 최대 1회** (10/8). FAILED는 수행 로봇의 BT가 보낸다. 중앙은 서버가 큐로 되돌려 다시 할당(`assignment.failed_retries`), 분산은 경매인이 새 `auction_id`로 다시 경매. 두 비교군의 재시도 규칙이 같아야 비교가 공정하다. 서버 취소(`ACTION_CANCEL`)로 멈춘 작업은 FAILED + `ErrorInfo.ASSIGN_CANCELED`로 보고하고 재시도하지 않는다(#107 리뷰) |
 | Fleet | 낙찰 통보(`TYPE_AWARD`) 재전송 | 하연, 이진 | **결정: 중앙 Ack 재전송과 같게 1초 간격 × 5회** (10/7), 그래도 ACCEPT가 없으면 다시 경매한다. 재전송 정책이 같아야 지연 내성 비교가 공정하다 |
 | Fleet | 분산 할당 규칙 (연구 1 공정성) | 하연, 이진 | **결정** (#91 리뷰 반영, #106): 명세 3장 "가장 가까운 로봇 선점"에 맞춰 IDLE 로봇만 입찰, 비용은 시작점까지 거리(중앙 `nearest`와 같은 규칙). 입찰 마감은 경매인이 받은 시각으로 판정. `TaskBid.cost` 주석도 이 정의로 바꿨다 |
-| 공통 | 응답 시간을 시뮬레이션 시간으로 잴지 실제 시간으로 잴지 | 민지, 하연 | **결정: 실제 시간** (하연, #5). 측정 방법은 [하네스 로그 포맷](../tools/harness/README.md#합의-기록) |
+| 공통 | 응답 시간을 시뮬레이션 시간으로 잴지 실제 시간으로 잴지 | 민지, 하연 | **결정: 시뮬레이션 시간** (#274. 처음에는 실제 시간(#5)이었으나 RTF에 따라 값이 부풀어 바꿨다). 측정 방법은 [하네스 로그 포맷](../tools/harness/README.md#합의-기록) |
 
 ### 4-5. 혼잡도 (D1, 11/5, 민지 제안)
 

@@ -37,7 +37,7 @@ MSA를 채택하지 않은 이유:
 amr-fleet-system/
 ├── src/                  ROS2 패키지 (도메인/패키지)
 ├── docker/               Dockerfile, Grafana 대시보드
-├── docker-compose.yml    역할별 profile (dev, sim, robots, fleet, perception)
+├── docker-compose.yml    fleet, dev, gui, fake-robots, dashboard
 ├── tools/harness/        회귀 테스트 하네스 (N회 반복, 신뢰구간)
 ├── experiments/          research1/, research2/ 실험 설정과 분석
 ├── dashboard/            웹 프론트엔드 대시보드 (선택, ROS 패키지 아님)
@@ -178,7 +178,7 @@ sequenceDiagram
 
 - 비동기 화살표(`-)`)는 토픽, 동기 화살표(`->>`)는 액션·함수 호출이다.
 - 작업 전달을 토픽으로 한 이유: 장애 주입기가 중간에서 중계할 수 있고, 서버가 죽어도 분산 모드가 같은 토픽을 이어받을 수 있다. 액션은 서버-로봇 1:1 연결이라 둘 다 어렵다 ([api.md 4-4절](api.md#4-4-쟁점-정리) Fleet 쟁점).
-- 응답 시간 KPI는 명령 발행부터 로봇이 처음 움직일 때까지를 **실제 시간**으로 잰다(#5). 노드의 `header.stamp`(시뮬레이션 시간)가 아니라 하네스 기록기가 `/fleet/task_assignments`를 받은 시각이 시작점이다(#27). 자세한 방법은 [하네스 로그 포맷](../tools/harness/README.md#지표-csv)의 `response_time.csv`를 따른다.
+- 응답 시간 KPI는 명령 발행부터 로봇이 처음 움직일 때까지를 **시뮬레이션 시간**으로 판정한다(#274). 하네스 기록기가 `/fleet/task_assignments`를 받은 시각이 시작점이다(#27). 자세한 방법은 [하네스 로그 포맷](../tools/harness/README.md#지표-csv)의 `response_time.csv`를 따른다.
 
 ### 5-2. 하이브리드 폴백 (연구 1 비교군, 10/16 하연 설계)
 
@@ -327,15 +327,12 @@ sequenceDiagram
 
 ## 6. 배포 구성
 
-`docker compose up`은 시스템 서비스만 띄우고, 개발 도구는 profile로 켠다. 실행 방법은 [runbook.md](runbook.md)에 있다.
+`docker compose up`은 Fleet 서버만 띄우고, 나머지는 profile로 켠다. Gazebo와 로봇 5대는 `dev` 셸에서 `system.launch.py`로 띄운다. 실행 방법은 [runbook.md](runbook.md)에 있다.
 
 | 서비스 | 실행 | 내용 |
 | --- | --- | --- |
-| `sim` | 기본 | Gazebo 월드 |
-| `robots` | 기본 | 로봇 5대 스택 (`amr_bringup`) |
 | `fleet` | 기본 | Fleet 서버, 장애 주입기 |
-| `perception` | 기본 | YOLO 추론. GPU는 `docker-compose.gpu.yml`을 겹쳐 쓴다 |
-| `dev` | `--profile dev` 또는 `run dev` | 개발 셸 컨테이너 |
+| `dev` | `--profile dev` 또는 `run dev` | 개발 셸, 시뮬레이션 실행. GPU는 `docker-compose.gpu.yml`을 겹쳐 쓴다 |
+| `fake-robots` | `--profile fake` | 가짜 로봇 5대 |
+| `dashboard`, `dashboard-proxy` | `--profile dashboard` | 관제 대시보드(8080), rosbridge(9090) |
 | `gui`, `gui-proxy` | `--profile gui` | 브라우저 GUI (Xvfb + noVNC, RViz2). `gui-proxy`가 6080 포트를 호스트에 중계 |
-| (예정) `monitoring` | — | Prometheus, Grafana |
-| (예정) `dashboard` | — | 웹 대시보드 |

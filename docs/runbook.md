@@ -2,7 +2,7 @@
 
 Docker로 시스템을 빌드·실행·종료하는 방법.
 
-> Gazebo와 로봇 5대까지 띄우려면 개발 셸(`dev`)에서 `system.launch.py`를 실행한다 ([푸드코트](#푸드코트-수시-충전--cctv-혼잡도-1129)). compose의 `sim`, `robots`, `perception` 서비스는 아직 비어 있어 띄워도 대기만 한다.
+> Gazebo와 로봇 5대까지 띄우려면 개발 셸(`dev`)에서 `system.launch.py`를 실행한다 ([푸드코트](#푸드코트-수시-충전--cctv-혼잡도-1129)).
 
 ## 준비
 
@@ -13,14 +13,11 @@ Docker로 시스템을 빌드·실행·종료하는 방법.
 
 | 서비스 | 역할 | 기본 실행 |
 | --- | --- | --- |
-| `sim` | Gazebo 시뮬레이터 (비어 있음) | O |
-| `robots` | 로봇 스폰, 로봇별 위치 추정·주행 (비어 있음) | O |
 | `fleet` | Fleet 서버(작업 할당·구역 허가) + 장애 주입기 | O |
-| `perception` | 카메라 기반 객체 인식 (비어 있음) | O |
-| `dev` | 개발용 셸 | X (`run`으로 실행) |
+| `dev` | 개발용 셸. Gazebo와 로봇도 여기서 띄운다 | X (`run`으로 실행) |
 | `gui`, `gui-proxy` | 브라우저로 보는 RViz2 | X (`--profile gui`) |
 | `dashboard`, `dashboard-proxy` | 관제 대시보드와 rosbridge (http://localhost:8080) | X (`--profile dashboard`) |
-| `fake-robots` | 가짜 로봇 5대 (Gazebo·Nav2 없이 Fleet 흐름만). `robots`와 같이 띄우지 않는다 | X (`--profile fake`) |
+| `fake-robots` | 가짜 로봇 5대 (Gazebo·Nav2 없이 Fleet 흐름만). 시뮬레이션과 같이 띄우지 않는다 | X (`--profile fake`) |
 
 ## 빌드
 
@@ -92,10 +89,10 @@ tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set lo
 
 ### GPU 사용 (NVIDIA)
 
-`perception`에 GPU를 붙이는 설정이다. 지금은 이 서비스가 비어 있어 효과가 없다. GPU가 없는 PC에서는 이 옵션 없이 실행한다.
+개발 셸에 GPU를 붙인다. 인식 노드가 GPU를 쓰게 하려면 `amr_detection/config/detection.yaml`의 `device`를 `cuda:0`으로 바꾼다. GPU가 없는 PC에서는 이 옵션 없이 실행한다.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm dev
 ```
 
 ### 개발 셸
