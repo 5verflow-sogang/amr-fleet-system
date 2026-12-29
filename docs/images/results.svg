@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 440" width="1000" height="440" role="img" font-family="Pretendard,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif">
+<title>핵심 실험 결과</title>
+<desc>혼잡도 반영 배정으로 배식대 도착 시간 62.7초에서 22.8초로 64% 감소. 혼잡 구간 우회로 도착 시간 52.4초에서 37초로 29% 감소, 멈춘 횟수 71% 감소. 5대 4시간 연속 운용에서 작업 320건 중 319건 완료, 접촉 0회, 방전 0회.</desc>
+<rect x="0.5" y="0.5" width="999" height="439" rx="12" fill="#ffffff" stroke="#e1e0d9"/>
+<text x="40" y="48" font-size="17" font-weight="700" fill="#191919" text-anchor="start">혼잡도 반영 배정</text>
+<text x="40" y="72" font-size="15" font-weight="400" fill="#666666" text-anchor="start">로봇 도착 시간</text>
+<text x="40" y="132" font-size="52" font-weight="800" fill="#191919" text-anchor="start">−64%</text>
+<text x="40" y="176" font-size="14" font-weight="400" fill="#666666" text-anchor="start">끔</text>
+<path d="M68 160h181a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-181z" fill="#b9b8b3"/>
+<text x="261.0" y="176" font-size="15" font-weight="700" fill="#191919" text-anchor="start">62.7초</text>
+<text x="40" y="208" font-size="14" font-weight="400" fill="#666666" text-anchor="start">켬</text>
+<path d="M68 192h63a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-63z" fill="#257de0"/>
+<text x="143.27272727272728" y="208" font-size="15" font-weight="700" fill="#191919" text-anchor="start">22.8초</text>
+<text x="360" y="48" font-size="17" font-weight="700" fill="#191919" text-anchor="start">혼잡 구간 우회</text>
+<text x="360" y="72" font-size="15" font-weight="400" fill="#666666" text-anchor="start">로봇 도착 시간</text>
+<text x="360" y="132" font-size="52" font-weight="800" fill="#191919" text-anchor="start">−29%</text>
+<text x="360" y="176" font-size="14" font-weight="400" fill="#666666" text-anchor="start">끔</text>
+<path d="M388 160h151a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-151z" fill="#b9b8b3"/>
+<text x="550.609250398724" y="176" font-size="15" font-weight="700" fill="#191919" text-anchor="start">52.4초</text>
+<text x="360" y="208" font-size="14" font-weight="400" fill="#666666" text-anchor="start">켬</text>
+<path d="M388 192h105a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-105z" fill="#257de0"/>
+<text x="505.170653907496" y="208" font-size="15" font-weight="700" fill="#191919" text-anchor="start">37초</text>
+<path d="M340 32V214" stroke="#e1e0d9"/>
+<text x="680" y="48" font-size="17" font-weight="700" fill="#191919" text-anchor="start">혼잡 구간 우회</text>
+<text x="680" y="72" font-size="15" font-weight="400" fill="#666666" text-anchor="start">멈춘 횟수 (끔 = 100)</text>
+<text x="680" y="132" font-size="52" font-weight="800" fill="#191919" text-anchor="start">−71%</text>
+<text x="680" y="176" font-size="14" font-weight="400" fill="#666666" text-anchor="start">끔</text>
+<path d="M708 160h181a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-181z" fill="#b9b8b3"/>
+<text x="901.0" y="176" font-size="15" font-weight="700" fill="#191919" text-anchor="start">100</text>
+<text x="680" y="208" font-size="14" font-weight="400" fill="#666666" text-anchor="start">켬</text>
+<path d="M708 192h50a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-50z" fill="#257de0"/>
+<text x="769.65" y="208" font-size="15" font-weight="700" fill="#191919" text-anchor="start">29</text>
+<path d="M660 32V214" stroke="#e1e0d9"/>
+<path d="M40 244H960" stroke="#e1e0d9"/>
+<text x="40" y="280" font-size="17" font-weight="700" fill="#191919" text-anchor="start">서빙로봇 5대 4시간 연속 운용</text>
+<text x="40" y="344" font-size="48" font-weight="800" fill="#191919" text-anchor="start">99.7%</text>
+<text x="40" y="372" font-size="15" font-weight="400" fill="#666666" text-anchor="start">작업 완료 (319 / 320건)</text>
+<text x="360" y="344" font-size="48" font-weight="800" fill="#191919" text-anchor="start">0회</text>
+<text x="360" y="372" font-size="15" font-weight="400" fill="#666666" text-anchor="start">로봇끼리, 로봇과 손님 접촉</text>
+<text x="680" y="344" font-size="48" font-weight="800" fill="#191919" text-anchor="start">0회</text>
+<text x="680" y="372" font-size="15" font-weight="400" fill="#666666" text-anchor="start">배터리 방전</text>
+<text x="40" y="414" font-size="13" font-weight="400" fill="#666666" text-anchor="start">Gazebo 시뮬레이션 측정. 도착 시간은 같은 조건으로 켜고 끈 20쌍의 중앙값</text>
+</svg>
