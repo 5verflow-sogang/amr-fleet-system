@@ -1,18 +1,19 @@
 # 다중 AMR과 상황 인지형 중앙 관제 시스템
 
-**천장 CCTV로 매장의 혼잡을 읽고, 서빙로봇 5대 중 누가, 무엇부터, 어느 길로 갈지 정하는 관제 시스템**
+**천장 CCTV로 매장의 혼잡도를 파악하고, 서빙로봇 5대 중 누가, 무엇부터, 어느 길로 갈지 정하는 관제 시스템**
 
 ![서빙로봇 5대가 음식을 나르는 푸드코트 시뮬레이션](docs/images/foodcourt.jpg)
 
-> 서강대학교 컴퓨터공학과 캡스톤디자인 · 팀 5verflow · 2026.09 ~ 2026.12
+> 서강대학교 컴퓨터공학과 캡스톤디자인 / 팀 5verflow / 2026.09 ~ 2026.12
 >
-> 🏆 서강 캡스톤디자인 경진대회 **은상** · 📄 KSC 2026 학부생 논문 **2편**
+> - 서강 캡스톤디자인 경진대회 **은상**
+> - KSC 2026 학부생 논문 **2편**
 
 ## 1. 프로젝트 소개
 
-서빙로봇은 가장 필요한 피크 시간에 오히려 제 역할을 하기 어렵다. 자기 센서에 보이는 범위만 알기 때문에, 붐비는 통로에 들어간 뒤에야 사람 앞에서 서거나 돌아간다.
+서빙로봇은 가장 필요한 피크 시간에 오히려 제 역할을 하기 어렵다. 자기 센서에 보이는 범위만 알기 때문에, 혼잡한 통로에 들어간 뒤에야 사람 앞에서 서거나 돌아간다.
 
-이 프로젝트는 로봇을 바꾸는 대신 **매장 전체를 보는 관제**를 더했다. 관제가 구역별 혼잡도를 계산해 덜 막히는 로봇에게 일을 맡기고, 붐비는 통로는 출발 전에 돌아가게 한다. 급한 작업과 밀린 작업의 순서, 충전 순번도 관제가 정한다. ROS 2와 Gazebo로 만든 24 × 16 m 푸드코트에서 로봇 5대의 주행부터 관제, 대시보드까지 구현하고 검증했다.
+이 프로젝트는 로봇을 바꾸는 대신 **매장 전체를 보는 관제의 역할**을 고도화한다. 관제가 구역별 혼잡도를 계산해 덜 혼잡한 구역에 있는 로봇에게 일을 맡기고, 혼잡한 통로는 출발 전에 돌아가게 한다. 급한 작업과 밀린 작업의 순서, 충전 순번도 관제가 결정하여 매장을 효율적으로 운영한다. ROS 2와 Gazebo로 만든 24 × 16 m 푸드코트에서 로봇 5대의 주행부터 관제, 대시보드까지 구현하고 검증했다.
 
 ### 핵심 결과
 
@@ -26,7 +27,7 @@
 - [2. 시연 영상](#2-시연-영상)
 - [3. 필요성과 특장점](#3-필요성과-특장점)
 - [4. 실험 결과 및 성과](#4-실험-결과-및-성과)
-- [5. 화면 미리보기](#5-화면-미리보기)
+- [5. 화면](#5-화면)
 - [6. 시스템 구조와 구현](#6-시스템-구조와-구현)
 - [7. 프로젝트 실행](#7-프로젝트-실행)
 - [8. 팀 소개](#8-팀-소개)
@@ -53,20 +54,18 @@
 ### 3-1. 왜 필요한가
 
 - **써 본 사람은 많지만 만족은 절반이다.** 외식 매장 이용자 1,000명 조사에서 로봇 매장 이용 경험은 80.4%였지만 만족도는 50.6%에 그쳤다. [[1]](https://www.wikitree.co.kr/articles/1171423)
-- **로봇 한 대의 성능만으로는 풀기 어렵다.** 로봇은 모퉁이 너머의 혼잡을 볼 수 없지만 천장 CCTV는 볼 수 있다. KAIST 연구진의 혼잡 상황 시뮬레이션에서 주행 성공률은 로봇 센서만 쓴 방식이 68~73%, CCTV로 혼잡을 피하도록 학습한 방식이 79%였다. [[2]](https://doi.org/10.1109/LRA.2024.3396057)
+- **로봇 한 대의 성능만으로는 풀기 어렵다.** 로봇은 모퉁이 너머의 상황을 볼 수 없지만 천장 CCTV는 볼 수 있다. KAIST 연구진의 혼잡 상황 시뮬레이션에서 주행 성공률은 로봇 센서만 쓴 방식이 68~73%, CCTV로 혼잡을 피하도록 학습한 방식이 79%였다. [[2]](https://doi.org/10.1109/LRA.2024.3396057)
 - **로봇은 이미 널리 보급됐다.** 국내 서빙로봇은 1만 대 이상으로 추산된다. 이미 있는 로봇을 더 잘 쓰게 하는 관제가 필요하다. [[3]](https://view.asiae.co.kr/article/2024012323291077019)
 
-**왜 푸드코트인가.** 처음에는 물류센터를 대상으로 만들었다. 물류센터는 사람의 출입과 동선이 통제돼 단순한 관제로도 충분하다. 푸드코트는 손님이 특정 통로에 몰리고, 급한 요청이 끼어들고, 바쁜 시간에 로봇이 모자라 관제의 판단이 결과를 바꾼다.
+### 3-2. 차별점
 
-### 3-2. 무엇이 다른가
-
-| 상황 | 기존 서빙로봇 | 본 프로젝트 |
-| --- | --- | --- |
-| 혼잡 파악 | 로봇 센서에 보이는 범위만 | 관제가 매장 전체의 구역별 혼잡도 계산 |
-| 로봇 배정 | 직원이 지정하거나 가까운 로봇 | 거리와 가는 길의 혼잡도를 함께 고려 |
-| 경로 | 최단 경로로 가다가 사람 앞에서 멈춤 | 붐비는 통로를 출발 전에 우회 |
-| 작업이 몰릴 때 | 급한 작업만 먼저 | 급한 작업을 먼저 하되, 오래 기다린 주문의 순위를 올림 |
-| 충전 | 배터리가 낮아지면 각자 충전 | 한가할 때 미리 충전하고 홀에 필요한 대수를 남김 |
+| 상황           | 기존 서빙로봇                       | 본 프로젝트                                           |
+| -------------- | ----------------------------------- | ----------------------------------------------------- |
+| 혼잡 파악      | 로봇 센서에 보이는 범위만           | 관제가 매장 전체의 구역별 혼잡도 계산                 |
+| 로봇 배정      | 직원이 지정하거나 가까운 로봇       | 거리와 가는 길의 혼잡도를 함께 고려                   |
+| 경로           | 최단 경로로 가다가 사람 앞에서 멈춤 | 붐비는 통로를 출발 전에 우회                          |
+| 작업이 몰릴 때 | 급한 작업만 먼저                    | 급한 작업을 먼저 하되, 오래 기다린 주문의 순위를 올림 |
+| 충전           | 배터리가 낮아지면 각자 충전         | 한가할 때 미리 충전하고 홀에 필요한 대수를 남김       |
 
 기존 서빙로봇은 푸두·키논·베어·LG의 공개 자료를 기준으로 비교했다.
 
@@ -79,13 +78,13 @@
 
 ### 4-1. 관제 기능 효과
 
-| 실험                        | 지표                      | 끔     | 켬         | 변화                 |
-| --------------------------- | ------------------------- | ------ | ---------- | -------------------- |
-| 혼잡도 반영 배정 (20쌍)     | 배식대 도착 시간 (중앙값) | 62.7초 | **22.8초** | **−64%**             |
-| 혼잡 구간 우회 (20쌍)       | 배식대 도착 시간 (중앙값) | 52.4초 | **37초**   | **−29%** (목표 −30%) |
-|                             | 멈춘 횟수                 | –      | –          | **−71%**             |
+| 실험                    | 지표                      | 끔     | 켬         | 변화                 |
+| ----------------------- | ------------------------- | ------ | ---------- | -------------------- |
+| 혼잡도 반영 배정 (20쌍) | 배식대 도착 시간 (중앙값) | 62.7초 | **22.8초** | **−64%**             |
+| 혼잡 구간 우회 (20쌍)   | 배식대 도착 시간 (중앙값) | 52.4초 | **37초**   | **−29%** (목표 −30%) |
+|                         | 멈춘 횟수                 | –      | –          | **−71%**             |
 
-혼잡도는 CCTV 인식 결과가 아니라 시뮬레이터의 손님 위치로 계산했다. 인식 오차를 빼고 관제 정책의 효과만 보기 위해서다.
+혼잡도는 시뮬레이터의 손님 위치로 계산했다.
 
 ### 4-2. 우선순위와 aging
 
@@ -97,8 +96,6 @@
 | 우선순위만            | 36초      | 100초     | 0.51          |
 | 우선순위 + aging 60초 | 47초      | 88초      | 0.56          |
 | 우선순위 + aging 30초 | 53초      | 73초      | 0.61          |
-
-우선순위만 켜면 회수는 빨라지지만 배달이 두 배 가까이 밀린다. aging은 그 사이를 조절한다.
 
 ### 4-3. 5대 4시간 연속 운용
 
@@ -112,7 +109,7 @@
 
 ### 4-4. 기본 성능과 품질
 
-위치 오차와 경로 계획 성공률은 물류센터 환경에서 쟀다.
+위치 오차와 경로 계획 성공률은 물류센터 환경에서 측정했다.
 
 | 지표                           | 목표              | 달성                   |
 | ------------------------------ | ----------------- | ---------------------- |
@@ -129,21 +126,21 @@
 - **연구 1. 통신 불안정 환경에서 AMR 중앙 관제의 재시도 및 작업 회수 정책 분석** (KSC 2026): 지연·손실·단절 등 44개 조건을 10회씩 실험했다. 메시지 손실 70%에서도 완료 시간 증가는 6.4%에 그쳤고, 작업 회수 기준은 예상 단절 시간보다 길어야 중복 실행이 생기지 않았다. → [experiments/research1](experiments/research1/central/README.md)
 - **연구 2. 적재 질량 관측 기반 물류 AMR 강화학습 로컬 플래너: 질량 의존 사전 감속 행동 분석** (KSC 2026): 질량을 관측한 정책은 무거울수록 미리 감속하는 행동을 학습했다. 25 kg에서 돌발 장애물 충돌률은 DWA 13.7%, 제안 정책 4.7%였다. 다만 질량을 모르는 강화학습 정책도 5.4%로, 둘 사이에 유의한 차이는 없었다. → [experiments/research2](experiments/research2/README.md)
 
-**경진대회 포스터** (서강 캡스톤디자인 경진대회 은상): 누르면 PDF가 열린다. 포스터의 수치는 대회 당시 측정값이라 위 결과와 일부 다르다.
+**경진대회 포스터** (서강 캡스톤디자인 경진대회 은상)
 
 [![경진대회 포스터](docs/images/poster_competition.jpg)](docs/competition_poster.pdf)
 
-## 5. 화면 미리보기
+## 5. 화면
 
-| 화면 | 설명 | 스크린샷 |
-| --- | --- | --- |
-| **관제 대시보드** | 로봇 위치와 상태, 배정 근거, 작업 순서, 서빙·회수 호출. 혼잡 구간을 덜 지나는 3호를 배정한 화면 | ![관제 대시보드](docs/images/dashboard.png) |
-| **작업 우선순위** | 오래 기다린 서빙을 새로 들어온 회수보다 앞으로 올린다 | ![작업 우선순위](docs/images/dashboard_priority.png) |
-| **충전 스케줄링** | 2대를 충전하러 보내고 홀에 3대를 남긴다 | ![충전 스케줄링](docs/images/dashboard_charging.png) |
-| **안전 정지** | 로봇이 멈춘 이유와 직원이 할 일을 알려 준다 | ![안전 정지](docs/images/dashboard_safety_stop.png) |
-| **혼잡도 인식** | 천장 CCTV 5대로 사람을 인식해 구역별 혼잡도 계산 | ![혼잡도 인식](docs/images/congestion_cctv.jpg) |
-| **로봇 인지** | 카메라 사람 인식과 LiDAR 추적으로 감속·정지 | ![로봇 인지](docs/images/perception.jpg) |
-| **서빙로봇** | 대기·충전 구역에 있는 로봇 5대 | ![서빙로봇](docs/images/robots.jpg) |
+| 화면              | 설명                                                                                            | 스크린샷                                             |
+| ----------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| **관제 대시보드** | 로봇 위치와 상태, 배정 근거, 작업 순서, 서빙·회수 호출. 혼잡 구간을 덜 지나는 3호를 배정한 화면 | ![관제 대시보드](docs/images/dashboard.png)          |
+| **작업 우선순위** | 오래 기다린 서빙을 새로 들어온 회수보다 앞으로 올린다                                           | ![작업 우선순위](docs/images/dashboard_priority.png) |
+| **충전 스케줄링** | 2대를 충전하러 보내고 홀에 3대를 남긴다                                                         | ![충전 스케줄링](docs/images/dashboard_charging.png) |
+| **안전 정지**     | 로봇이 멈춘 이유와 직원이 할 일을 알려 준다                                                     | ![안전 정지](docs/images/dashboard_safety_stop.png)  |
+| **혼잡도 인식**   | 천장 CCTV 5대로 사람을 인식해 구역별 혼잡도 계산                                                | ![혼잡도 인식](docs/images/congestion_cctv.jpg)      |
+| **로봇 인지**     | 카메라 사람 인식과 LiDAR 추적으로 감속·정지                                                     | ![로봇 인지](docs/images/perception.jpg)             |
+| **서빙로봇**      | 대기·충전 구역에 있는 로봇 5대                                                                  | ![서빙로봇](docs/images/robots.jpg)                  |
 
 ## 6. 시스템 구조와 구현
 
@@ -275,21 +272,19 @@ ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving \
   congestion:=restaurant cost_fn:=congestion congestion_filter:=keepout enable_camera:=amr_01
 ```
 
-혼잡도는 기본으로 시뮬레이터의 손님 위치를 쓴다. 천장 CCTV 인식으로 바꾸려면 `congestion_source:=cctv`를 더한다.
-
 → 실행 인자는 [amr_bringup README](src/bringup/amr_bringup/README.md), 문제 해결은 [docs/runbook.md](docs/runbook.md) 참고
 
 ## 8. 팀 소개
 
 팀명: 5verflow (서강대학교 컴퓨터공학과)
 
-| **팀원** | **GitHub** | **담당 역할** |
-| --- | --- | --- |
-| **정이진 (팀장)** | [@wjddlwls](https://github.com/wjddlwls) | 일정·방향 조율, 문서 관리 / 경로 계획(A\*)과 DWA 주행, 경로 추종·속도 제어 / 구역 진입과 혼잡도 우회 / 작업 스케줄링과 aging / 좁은 통로 주행과 갇힘 탈출 |
-| **심하연 (PM)** | [@noeyish](https://github.com/noeyish) | Fleet Management / 개발 인프라 구축, 실험·측정 자동화 / `amr_msgs` 패키지 관리 / 교통 관리와 교착 해소 / KSC 논문 1저자 (연구 1) |
-| **김민지** | [@alswl722](https://github.com/alswl722) | 위치 추정(AMCL·EKF)과 로봇 납치 복구 / 혼잡도 관제 / 회귀 테스트 하네스, 통합 테스트 / 시험 설계와 통계 분석 |
-| **권지수** | [@xltuu](https://github.com/xltuu) | 시뮬레이션 환경, 로봇 모델·센서 구성 / SLAM 지도 제작 / 작업 수행(BT)과 정밀 도킹 / 가상 배터리, 장시간 운용 안정화 |
-| **김연우** | [@ye0n-w0](https://github.com/ye0n-w0) | 경로 계획과 지역 주행(MPPI) / 동적 장애물 회피, 안전 노드 / 충전 스케줄링 / KSC 논문 1저자 (연구 2) |
+| **팀원**          | **학번** | **GitHub**                               | **담당 역할**                                                                                                                                             |
+| ----------------- | -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **정이진 (팀장)** | 20231605 | [@wjddlwls](https://github.com/wjddlwls) | 일정·방향 조율, 문서 관리 / 경로 계획(A\*)과 DWA 주행, 경로 추종·속도 제어 / 구역 진입과 혼잡도 우회 / 작업 스케줄링과 aging / 좁은 통로 주행과 갇힘 탈출 |
+| **심하연 (PM)**   | 20221573 | [@noeyish](https://github.com/noeyish)   | Fleet Management / 개발 인프라 구축, 실험·측정 자동화 / `amr_msgs` 패키지 관리 / 교통 관리와 교착 해소 / KSC 논문 1저자 (연구 1)                          |
+| **김민지**        | 20221535 | [@alswl722](https://github.com/alswl722) | 위치 추정(AMCL·EKF)과 로봇 납치 복구 / 혼잡도 관제 / 회귀 테스트 하네스, 통합 테스트 / 시험 설계와 통계 분석                                              |
+| **권지수**        | 20221523 | [@xltuu](https://github.com/xltuu)       | 시뮬레이션 환경, 로봇 모델·센서 구성 / SLAM 지도 제작 / 작업 수행(BT)과 정밀 도킹 / 가상 배터리, 장시간 운용 안정화                                       |
+| **김연우**        | 20231533 | [@ye0n-w0](https://github.com/ye0n-w0)   | 경로 계획과 지역 주행(MPPI) / 동적 장애물 회피, 안전 노드 / 충전 스케줄링 / KSC 논문 1저자 (연구 2)                                                       |
 
 ## 9. 문서
 
@@ -320,6 +315,20 @@ ros2 launch amr_bringup system.launch.py world:=restaurant.sdf body:=serving \
 | Buffets (food warmer), Foods, and Plates | [sakigakefuruzawa (Sketchfab)](https://sketchfab.com/3d-models/aa3a0d1b9baf4006a7ecf9e9f905ee9d) | CC BY 4.0      |
 | IKEA KUNGSFORS kitchen trolley           | [W1NT3R (Sketchfab)](https://sketchfab.com/3d-models/5272c4bafd3044bcad2cea031a57a141)           | CC BY 4.0      |
 | Dish Rack with Dishes                    | [HippoStance (Sketchfab)](https://sketchfab.com/3d-models/ce69014964624fbb808a028e5c55d88b)      | CC BY 4.0      |
-| 손님 모델, 테이블, 의자                  | Open Robotics (Gazebo Fuel)                                                                      | CC BY 4.0, CC0 |
+| Acorn low poly armchair | [L_Krajewski (Sketchfab)](https://sketchfab.com/3d-models/acorn-low-poly-armchair-078c4e8f591d4b8c95214bd282fd279a), Gazebo Fuel [Dining Chair](https://app.gazebosim.org/OpenRobotics/fuel/models/Dining%20Chair) | CC BY 4.0 |
+| 손님: FemaleVisitor, FemaleVisitorWalk, VisitorKidWalk, PatientWalkingCane | Wan Yi Seow, Open Robotics (Gazebo Fuel) | CC BY 4.0 |
+| 손님: Male visitor | [Open Robotics (Gazebo Fuel)](https://app.gazebosim.org/OpenRobotics/fuel/models/Male%20visitor) | CC0 1.0 |
+| 조리대, 자판기, 쓰레기통: KitchenCountertop, VendingMachine, TrashBin | Open Robotics (Gazebo Fuel) | CC BY 4.0 |
+| 테이블, 의자, 키오스크: FoodCourtTable1, FoodCourtBenchLong, WoodenChair, Cafe table, DigitalKiosk | Open Robotics (Gazebo Fuel) | CC0 1.0 |
 
-손님 모델별 출처는 [ATTRIBUTION.md](src/simulation/amr_gazebo/models/guest_actor/source/ATTRIBUTION.md), 식당 모델 목록은 [docs/restaurant_assets.md](docs/restaurant_assets.md)에 있다.
+손님 모델별 출처는 [ATTRIBUTION.md](src/simulation/amr_gazebo/models/guest_actor/source/ATTRIBUTION.md), 식당 모델 목록은 [docs/restaurant_assets.md](docs/restaurant_assets.md)
+
+일부 모델은 크기·색·텍스처와 파일 형식을 바꿔 사용했다.
+
+### 소프트웨어와 모델
+
+| 자료 | 사용한 곳 | 라이선스 |
+| --- | --- | --- |
+| [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) | 사람 인식 (라이브러리, yolov8n 가중치) | AGPL-3.0 |
+| [yolov8n-fine-tuning](https://github.com/ye0n-w0/yolov8n-fine-tuning) | 사람·화물·표지판 인식 (직접 파인튜닝한 가중치) | AGPL-3.0 |
+| [Nav2 MPPI ObstaclesCritic](https://github.com/ros-navigation/navigation2) | [`footprint_obstacles_critic.cpp`](src/navigation/amr_nav2_plugins/src/footprint_obstacles_critic.cpp)로 고쳐서 사용 | Apache-2.0 |
