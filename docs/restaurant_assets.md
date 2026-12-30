@@ -54,7 +54,7 @@ Fuel 메시 URL을 월드에서 바로 쓰면 텍스처를 못 찾아 회색으�
 3D models (CC BY 4.0):
 "Buffet" by nicolas saude, "Buffets (food warmer), Foods, and Plates" by sakigakefuruzawa,
 "IKEA KUNGSFORS kitchen trolley" by W1NT3R, "Dish Rack with Dishes" by HippoStance (Sketchfab);
-"Dining Chair", "FemaleVisitor" by OpenRobotics (Gazebo Fuel)
+"FemaleVisitor" by OpenRobotics (Gazebo Fuel)
 ```
 
-WoodenChair로 바꾸거나 FemaleVisitor를 안 쓰면 이 목록에서 뺀다.
+의자는 WoodenChair(CC0)로 바꿔서 Dining Chair를 뺐다. FemaleVisitor를 안 쓰면 이 목록에서 뺀다.

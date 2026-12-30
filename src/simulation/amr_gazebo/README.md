@@ -355,7 +355,7 @@ ros2 launch amr_gazebo dynamic_obstacles.launch.py config:=$C/dynamic_obstacles_
 
 - 저장소 모델: `restaurant_foodcourt_table`·`restaurant_wooden_chair`·`restaurant_foodcourt_bench`(Fuel OpenRobotics "FoodCourtTable1"·"WoodenChair"·"FoodCourtBenchLong", Wan Yi Seow, CC0, 충돌체는 상자), `restaurant_table`·`restaurant_chair`(Fuel "Cafe table" CC0·"Dining Chair" CC-BY 4.0, 지금 식당 월드에서는 안 씀), `restaurant_buffet_station`·`restaurant_dish_return`(민지 #295, Sketchfab CC-BY 4.0), `dynamic_customer`. Fuel 메시 URL을 바로 쓰면 메시 옆 텍스처를 못 찾아 테이블이 회색으로 나와서 테이블·의자는 저장소로 옮겼다
 - `restaurant_decor`: 홀 나무 마루·주방 타일 바닥 메시와 한글 간판 11개(매장 6, 셀프 수저·반찬, 출입구, 퇴식대, 정수기, 로봇 충전·대기). 텍스처는 스크립트로 직접 만들었다(CC0, 간판 글꼴 맑은 고딕). 긴 테이블·부스·기둥·화분·퇴식대·정수대·테이블 위 쟁반·그릇·컵은 월드에 상자·원기둥으로 직접 넣었다(소품은 시각 전용)
-- 나머지(조리대·키오스크·자판기·쓰레기통·앉은·서 있는 사람)는 Gazebo Fuel(OpenRobotics, CC-BY 4.0)에서 처음 실행할 때 내려받는다(인터넷 필요, 이후 캐시)
+- 나머지(조리대·키오스크·자판기·쓰레기통·앉은·서 있는 사람)는 Gazebo Fuel(OpenRobotics, CC-BY 4.0. 키오스크만 CC0)에서 처음 실행할 때 내려받는다(인터넷 필요, 이후 캐시)
 - **충돌체는 메시 대신 상자·원기둥**이다. Fuel 원본을 그대로 `<include>`하면 조리대·자판기 충돌체가 겉모습 메시(3천–9천 면)라 물리가 실시간의 0.1배로 느렸다 → 1.0배
 - **Gazebo actor(걷기 애니메이션)는 쓰지 않는다.** actor가 있으면 로봇 LiDAR·카메라를 CPU 렌더링(llvmpipe)할 때 시뮬레이션이 멈췄다(actor만 빼면 같은 월드가 1.0배). 그래서 걷는 사람은 다리가 움직이지 않고 미끄러지듯 이동한다
 - 손님은 로봇을 피하지 않는다(정해진 경로만 따른다). 매장 앞 통로(y 3.45)는 테이블 정차 로봇이 있으면 좁아져 픽업·테이블 정차 로봇과 겹칠 수 있다

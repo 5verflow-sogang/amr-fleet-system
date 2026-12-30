@@ -36,7 +36,7 @@ MSA를 채택하지 않은 이유:
 ```
 amr-fleet-system/
 ├── src/                  ROS2 패키지 (도메인/패키지)
-├── docker/               Dockerfile, Grafana 대시보드
+├── docker/               Dockerfile
 ├── docker-compose.yml    fleet, dev, gui, fake-robots, dashboard
 ├── tools/harness/        회귀 테스트 하네스 (N회 반복, 신뢰구간)
 ├── experiments/          research1/, research2/ 실험 설정과 분석
@@ -70,7 +70,6 @@ amr-fleet-system/
 | fleet         | `amr_fleet_manager`       | python         | 하연             | 중앙집중 Fleet 서버, Traffic Management                    |
 | fleet         | `amr_fleet_decentralized` | python         | 하연, 이진       | 분산 협상, 서버 장애 폴백 (연구 1 비교군)                  |
 | fleet         | `amr_fault_injector`      | python         | 하연             | 지연·손실·서버 강제종료 주입                               |
-| observability | `amr_metrics_exporter`    | python         | 지수             | Prometheus exporter, 사고 전후 rosbag 스냅샷 (미구현, 패키지 골격만 있음) |
 | bringup       | `amr_bringup`             | python         | 공동             | 전체 launch 조립, 다중 로봇 스폰                           |
 
 빌드 타입 기준: Nav2 플러그인과 BehaviorTree.CPP 노드는 C++이 필수라 navigation·task(`amr_bt`)는 C++로 둔다. `amr_zone_client`는 Fleet 쪽(`amr_msgs`) 토픽만 주고받는 독립 노드라 예외로 Python이다. 나머지는 개발 속도를 위해 Python으로 시작한다. 구현 착수 전이라면 담당자가 PR로 변경할 수 있다.
@@ -105,8 +104,6 @@ flowchart TB
   end
 
   subgraph OBS[관측]
-    MET[amr_metrics_exporter]
-    PROM[Prometheus · Grafana]
     DASH[dashboard / Foxglove]
   end
 
@@ -123,7 +120,6 @@ flowchart TB
   FM <-->|작업 할당 · 교통 제어| FI
   FI <-->|지연 · 손실 주입| BT
   FD <-.-> BT
-  ROBOT -.->|미구현| MET -.-> PROM
   ROBOT --> DASH
 ```
 
@@ -240,13 +236,14 @@ sequenceDiagram
     DOCK-->>BT: success 또는 error_code (900번대)
   end
   alt 성공
-    BT-)FM: /fleet/task_status (phase=loading 또는 unloading)
+    BT-)FM: /fleet/task_status (phase=loading·unloading, 충전 작업은 charging)
   else 3번 모두 실패
     BT-)FM: /fleet/task_status (FAILED, 마지막 error_code)
-    FM->>FM: 작업을 큐로 되돌려 다시 할당 (assignment.failed_retries, 기본 1번)
+    FM->>FM: 작업을 큐로 되돌려 다시 할당
   end
 ```
 
+- 다시 할당하는 규칙은 설정에 따라 다르다. 물류센터 기본값은 작업마다 1번(`assignment.failed_retries`)까지 큐로 되돌리고, 그래도 실패하면 실패로 남긴다. 식당 설정(`fleet_manager_restaurant_traffic.yaml`)은 예외 관리가 켜져 있어 이 횟수를 쓰지 않는다: 짐을 안 실은 작업은 횟수 제한 없이 큐로 되돌리고 실패한 로봇은 대기 자리로 보내며, 짐을 실은 작업은 그 로봇에게 붙잡아 두었다가 같은 로봇에게 다시 낸다 ([amr_fleet_manager README](../src/fleet/amr_fleet_manager/README.md)).
 - 짐을 실은 뒤 실패한 작업을 같은 로봇이 다시 받으면 픽업을 건너뛰고 배달부터 한다 ([amr_bt README](../src/task/amr_bt/README.md)).
 
 ### 5-4. 동적 장애물 감지 → 추적 → TTC 경보 → 회피
