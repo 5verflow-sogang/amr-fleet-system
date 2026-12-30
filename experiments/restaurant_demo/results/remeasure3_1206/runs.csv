@@ -1,0 +1,17 @@
+batch,slot,actions_run_id,conclusion,started_kst,finished_kst,actions_url
+demo_s12-on-s101x3,c1,47546058711,success,2026-12-06T02:08:20,2026-12-06T02:39:59,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47546058711
+demo_s12-off-s101x3,c2,47546083918,success,2026-12-06T02:08:35,2026-12-06T02:54:56,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47546083918
+demo_s12-off-s104x3,c1,47549199350,success,2026-12-06T02:40:26,2026-12-06T03:38:30,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47549199350
+demo_s12-on-s104x3,c2,47550633670,success,2026-12-06T02:55:24,2026-12-06T03:40:43,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47550633670
+demo_s12-on-s107x2,c1,47554937238,success,2026-12-06T03:38:45,2026-12-06T04:01:42,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47554937238
+demo_s12-off-s107x2,c2,47555163876,success,2026-12-06T03:41:07,2026-12-06T04:02:46,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47555163876
+demo_s12-off-s109x2,c1,47557230782,success,2026-12-06T04:02:23,2026-12-06T04:36:39,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47557230782
+demo_s12-on-s109x2,c2,47557356966,success,2026-12-06T04:03:38,2026-12-06T04:23:10,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47557356966
+demo_s12-on-s111x3,c1,47599343855,success,2026-12-06T11:39:30,2026-12-06T12:24:59,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47599343855
+demo_s12-off-s111x3,c1,47603174739,success,2026-12-06T12:25:31,2026-12-06T12:54:30,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47603174739
+demo_s12-off-s114x3,c1,47605602299,success,2026-12-06T12:54:50,2026-12-06T13:22:07,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47605602299
+demo_s12-on-s114x3,c1,47607954035,success,2026-12-06T13:23:12,2026-12-06T13:52:13,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47607954035
+demo_s12-on-s117x2,c1,47610326386,success,2026-12-06T13:52:35,2026-12-06T14:12:45,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47610326386
+demo_s12-off-s117x2,c1,47612027421,success,2026-12-06T14:13:37,2026-12-06T14:46:52,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47612027421
+demo_s12-off-s119x2,c1,47614721667,success,2026-12-06T14:47:06,2026-12-06T15:30:13,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47614721667
+demo_s12-on-s119x2,c1,47618287615,success,2026-12-06T15:30:53,2026-12-06T16:00:33,https://github.com/5verflow-sogang/amr-fleet-system/actions/runs/47618287615

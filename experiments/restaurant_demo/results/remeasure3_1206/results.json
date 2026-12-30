@@ -1,0 +1,2493 @@
+[
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-171821_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-171821_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 101,
+   "scene_seed": 101,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:19:57+0000",
+   "duration_wall_s": 475.8,
+   "real_time_factor": 0.259
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-171821_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 109.14,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 34.62,
+   "arrive_s": 93.5,
+   "request_to_arrive_s": 58.89,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 103.1,
+   "stop_window_end_s": 103.1,
+   "stop_window_complete": true,
+   "stops": 6,
+   "stop_s": 10.0,
+   "stop_ratio": 0.147,
+   "start_wait_s": 0.39,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     40.0,
+     2.5
+    ],
+    [
+     49.5,
+     2.5
+    ],
+    [
+     79.5,
+     1.5
+    ],
+    [
+     85.0,
+     1.5
+    ],
+    [
+     97.5,
+     1.0
+    ],
+    [
+     99.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 44.43,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-171821_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-171821_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 102,
+   "scene_seed": 102,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:28:00+0000",
+   "duration_wall_s": 1109.3,
+   "real_time_factor": 0.263
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-171821_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 278.0,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 35.0,
+   "arrive_s": 269.0,
+   "request_to_arrive_s": 234.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 271.8,
+   "stop_window_end_s": 271.8,
+   "stop_window_complete": true,
+   "stops": 23,
+   "stop_s": 130.5,
+   "stop_ratio": 0.552,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     41.0,
+     1.5
+    ],
+    [
+     47.0,
+     3.5
+    ],
+    [
+     54.5,
+     1.5
+    ],
+    [
+     57.5,
+     2.0
+    ],
+    [
+     66.5,
+     5.5
+    ],
+    [
+     73.0,
+     2.0
+    ],
+    [
+     77.0,
+     7.0
+    ],
+    [
+     85.5,
+     14.5
+    ],
+    [
+     107.0,
+     47.0
+    ],
+    [
+     156.0,
+     2.0
+    ],
+    [
+     175.5,
+     1.5
+    ],
+    [
+     183.0,
+     1.5
+    ],
+    [
+     188.0,
+     3.0
+    ],
+    [
+     194.0,
+     3.5
+    ],
+    [
+     199.0,
+     5.5
+    ],
+    [
+     206.0,
+     1.5
+    ],
+    [
+     213.0,
+     1.5
+    ],
+    [
+     220.0,
+     5.0
+    ],
+    [
+     232.0,
+     10.5
+    ],
+    [
+     245.0,
+     1.0
+    ],
+    [
+     250.5,
+     1.0
+    ],
+    [
+     256.0,
+     1.0
+    ],
+    [
+     258.5,
+     7.5
+    ]
+   ]
+  },
+  "moved_m": 56.35,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-171821_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-171821_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 103,
+   "scene_seed": 103,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:46:37+0000",
+   "duration_wall_s": 450.6,
+   "real_time_factor": 0.243
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-171821_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 95.52,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 38.01,
+   "arrive_s": 82.0,
+   "request_to_arrive_s": 43.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 89.3,
+   "stop_window_end_s": 89.3,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.5,
+   "stop_ratio": 0.03,
+   "start_wait_s": 0.99,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     57.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 40.79,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-174532_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-174532_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 104,
+   "scene_seed": 104,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:47:06+0000",
+   "duration_wall_s": 436.9,
+   "real_time_factor": 0.257
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-174532_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 96.94,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 44.0,
+   "arrive_s": 83.5,
+   "request_to_arrive_s": 39.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 90.7,
+   "stop_window_end_s": 90.7,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.0,
+   "stop_ratio": 0.044,
+   "start_wait_s": 1.5,
+   "end_stop_s": 0.7,
+   "intervals": [
+    [
+     57.0,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 40.53,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-174532_01_fail1",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-174532_01_fail1",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 105,
+   "scene_seed": 105,
+   "label": "off",
+   "outcome": "error",
+   "error": "준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s)",
+   "startup_failure": true,
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:54:30+0000",
+   "duration_wall_s": 742.6
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s))"
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-174532_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-174532_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 105,
+   "scene_seed": 105,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:06:53+0000",
+   "duration_wall_s": 893.9,
+   "real_time_factor": 0.27
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-174532_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 228.37,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 40.55,
+   "arrive_s": 219.0,
+   "request_to_arrive_s": 178.45,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 222.2,
+   "stop_window_end_s": 222.2,
+   "stop_window_complete": true,
+   "stops": 22,
+   "stop_s": 102.0,
+   "stop_ratio": 0.563,
+   "start_wait_s": 0.45,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     47.0,
+     13.0
+    ],
+    [
+     62.0,
+     5.5
+    ],
+    [
+     71.0,
+     1.0
+    ],
+    [
+     72.5,
+     3.0
+    ],
+    [
+     76.0,
+     1.0
+    ],
+    [
+     79.5,
+     1.5
+    ],
+    [
+     86.5,
+     4.0
+    ],
+    [
+     92.0,
+     7.5
+    ],
+    [
+     101.5,
+     4.0
+    ],
+    [
+     109.0,
+     12.5
+    ],
+    [
+     131.5,
+     1.0
+    ],
+    [
+     133.0,
+     2.5
+    ],
+    [
+     140.5,
+     5.0
+    ],
+    [
+     146.5,
+     2.0
+    ],
+    [
+     149.5,
+     5.0
+    ],
+    [
+     156.0,
+     3.5
+    ],
+    [
+     162.5,
+     5.0
+    ],
+    [
+     168.0,
+     10.0
+    ],
+    [
+     185.5,
+     4.0
+    ],
+    [
+     192.5,
+     1.0
+    ],
+    [
+     203.5,
+     6.0
+    ],
+    [
+     213.0,
+     4.0
+    ]
+   ]
+  },
+  "moved_m": 44.47,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-174532_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-174532_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 106,
+   "scene_seed": 106,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:21:55+0000",
+   "duration_wall_s": 941.1,
+   "real_time_factor": 0.253
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-174532_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 223.24,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 40.5,
+   "arrive_s": 203.0,
+   "request_to_arrive_s": 162.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 217.2,
+   "stop_window_end_s": 217.2,
+   "stop_window_complete": true,
+   "stops": 15,
+   "stop_s": 98.0,
+   "stop_ratio": 0.556,
+   "start_wait_s": 0.5,
+   "end_stop_s": 1.2,
+   "intervals": [
+    [
+     41.5,
+     1.0
+    ],
+    [
+     63.0,
+     4.0
+    ],
+    [
+     72.0,
+     1.0
+    ],
+    [
+     74.0,
+     1.5
+    ],
+    [
+     76.5,
+     1.5
+    ],
+    [
+     89.0,
+     2.5
+    ],
+    [
+     92.5,
+     16.5
+    ],
+    [
+     110.5,
+     2.0
+    ],
+    [
+     113.0,
+     1.5
+    ],
+    [
+     116.5,
+     7.0
+    ],
+    [
+     128.0,
+     6.0
+    ],
+    [
+     138.0,
+     45.0
+    ],
+    [
+     190.0,
+     2.5
+    ],
+    [
+     206.0,
+     3.0
+    ],
+    [
+     209.5,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 47.66,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-184556_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-184556_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 107,
+   "scene_seed": 107,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:47:30+0000",
+   "duration_wall_s": 432.1,
+   "real_time_factor": 0.277
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-184556_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 98.51,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 38.51,
+   "arrive_s": 85.0,
+   "request_to_arrive_s": 46.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 92.4,
+   "stop_window_end_s": 92.4,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 2.0,
+   "stop_ratio": 0.037,
+   "start_wait_s": 0.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     43.0,
+     1.0
+    ],
+    [
+     88.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 45.04,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-184556_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-184556_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 108,
+   "scene_seed": 108,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:54:50+0000",
+   "duration_wall_s": 429.4,
+   "real_time_factor": 0.288
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-184556_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 97.7,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 38.0,
+   "arrive_s": 85.5,
+   "request_to_arrive_s": 47.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 91.5,
+   "stop_window_end_s": 91.5,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 4.5,
+   "stop_ratio": 0.085,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     40.5,
+     1.0
+    ],
+    [
+     45.0,
+     1.0
+    ],
+    [
+     57.5,
+     1.5
+    ],
+    [
+     60.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 45.5,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-190718_00_fail1",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-190718_00_fail1",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "off",
+   "outcome": "error",
+   "error": "준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s)",
+   "startup_failure": true,
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T19:08:54+0000",
+   "duration_wall_s": 772.1
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s))"
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-190718_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-190718_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T19:21:47+0000",
+   "duration_wall_s": 379.7,
+   "real_time_factor": 0.279
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-190718_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 93.61,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 46.5,
+   "arrive_s": 80.5,
+   "request_to_arrive_s": 34.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.5,
+   "stop_window_end_s": 87.5,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 4.5,
+   "end_stop_s": 0.5,
+   "intervals": []
+  },
+  "moved_m": 40.13,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261205-190718_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261205-190718_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 110,
+   "scene_seed": 110,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T19:28:15+0000",
+   "duration_wall_s": 450.6,
+   "real_time_factor": 0.268
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261205-190718_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 97.14,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 35.0,
+   "arrive_s": 87.5,
+   "request_to_arrive_s": 52.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 91.1,
+   "stop_window_end_s": 91.1,
+   "stop_window_complete": true,
+   "stops": 5,
+   "stop_s": 13.0,
+   "stop_ratio": 0.234,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     51.5,
+     1.0
+    ],
+    [
+     56.0,
+     4.5
+    ],
+    [
+     67.0,
+     1.0
+    ],
+    [
+     73.0,
+     2.0
+    ],
+    [
+     76.0,
+     4.5
+    ]
+   ]
+  },
+  "moved_m": 35.51,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-033059_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-033059_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 111,
+   "scene_seed": 111,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T03:32:21+0000",
+   "duration_wall_s": 377.7,
+   "real_time_factor": 0.268
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-033059_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 86.63,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 37.0,
+   "arrive_s": 73.5,
+   "request_to_arrive_s": 36.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 80.5,
+   "stop_window_end_s": 80.5,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 4.0,
+   "stop_ratio": 0.093,
+   "start_wait_s": 0.5,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     37.5,
+     1.5
+    ],
+    [
+     60.0,
+     1.0
+    ],
+    [
+     61.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 42.1,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-033059_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-033059_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T03:38:46+0000",
+   "duration_wall_s": 486.2,
+   "real_time_factor": 0.262
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-033059_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 111.0,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 42.5,
+   "arrive_s": 95.0,
+   "request_to_arrive_s": 52.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 104.9,
+   "stop_window_end_s": 104.9,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 10.5,
+   "stop_ratio": 0.172,
+   "start_wait_s": 1.5,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     63.0,
+     2.0
+    ],
+    [
+     71.0,
+     3.5
+    ],
+    [
+     88.5,
+     2.0
+    ],
+    [
+     99.0,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 41.84,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-033059_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-033059_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 113,
+   "scene_seed": 113,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T03:47:00+0000",
+   "duration_wall_s": 402.4,
+   "real_time_factor": 0.271
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-033059_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 92.33,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 37.5,
+   "arrive_s": 78.5,
+   "request_to_arrive_s": 41.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 86.1,
+   "stop_window_end_s": 86.1,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 2.5,
+   "stop_ratio": 0.053,
+   "start_wait_s": 1.0,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     52.5,
+     1.0
+    ],
+    [
+     59.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 40.54,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-035950_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-035950_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 114,
+   "scene_seed": 114,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T04:01:22+0000",
+   "duration_wall_s": 454.3,
+   "real_time_factor": 0.308
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-035950_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 122.03,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 46.5,
+   "arrive_s": 106.0,
+   "request_to_arrive_s": 59.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 115.8,
+   "stop_window_end_s": 115.8,
+   "stop_window_complete": true,
+   "stops": 7,
+   "stop_s": 13.0,
+   "stop_ratio": 0.198,
+   "start_wait_s": 3.5,
+   "end_stop_s": 2.3,
+   "intervals": [
+    [
+     50.0,
+     2.0
+    ],
+    [
+     52.5,
+     1.5
+    ],
+    [
+     56.0,
+     3.5
+    ],
+    [
+     63.5,
+     2.0
+    ],
+    [
+     66.0,
+     1.5
+    ],
+    [
+     68.5,
+     1.0
+    ],
+    [
+     86.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 41.88,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-035950_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-035950_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 115,
+   "scene_seed": 115,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T04:09:04+0000",
+   "duration_wall_s": 381.2,
+   "real_time_factor": 0.3
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-035950_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 95.5,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 44.5,
+   "arrive_s": 82.5,
+   "request_to_arrive_s": 38.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 89.4,
+   "stop_window_end_s": 89.4,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 1.0,
+   "end_stop_s": 0.0,
+   "intervals": []
+  },
+  "moved_m": 40.41,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-035950_02",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-035950_02",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 116,
+   "scene_seed": 116,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T04:15:32+0000",
+   "duration_wall_s": 345.3,
+   "real_time_factor": 0.299
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-035950_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 87.83,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 41.23,
+   "arrive_s": 75.0,
+   "request_to_arrive_s": 33.77,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 81.7,
+   "stop_window_end_s": 81.7,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 0.77,
+   "end_stop_s": 0.0,
+   "intervals": []
+  },
+  "moved_m": 39.9,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-053014_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-053014_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 117,
+   "scene_seed": 117,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T05:31:38+0000",
+   "duration_wall_s": 420.7,
+   "real_time_factor": 0.296
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-053014_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 100.7,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 34.21,
+   "arrive_s": 88.0,
+   "request_to_arrive_s": 53.79,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 94.5,
+   "stop_window_end_s": 94.5,
+   "stop_window_complete": true,
+   "stops": 3,
+   "stop_s": 5.0,
+   "stop_ratio": 0.084,
+   "start_wait_s": 0.8,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     38.5,
+     1.5
+    ],
+    [
+     42.0,
+     1.5
+    ],
+    [
+     49.5,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 46.58,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-053014_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-053014_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 118,
+   "scene_seed": 118,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T05:38:46+0000",
+   "duration_wall_s": 436.2,
+   "real_time_factor": 0.307
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-053014_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 116.03,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 37.08,
+   "arrive_s": 102.5,
+   "request_to_arrive_s": 65.42,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 110.0,
+   "stop_window_end_s": 110.0,
+   "stop_window_complete": true,
+   "stops": 4,
+   "stop_s": 11.5,
+   "stop_ratio": 0.169,
+   "start_wait_s": 4.92,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     42.5,
+     4.0
+    ],
+    [
+     48.5,
+     1.0
+    ],
+    [
+     50.5,
+     3.5
+    ],
+    [
+     82.0,
+     3.0
+    ]
+   ]
+  },
+  "moved_m": 44.28,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-055224_00",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-055224_00",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 119,
+   "scene_seed": 119,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T05:53:47+0000",
+   "duration_wall_s": 902.2,
+   "real_time_factor": 0.26
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-055224_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 219.65,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 33.07,
+   "arrive_s": 210.5,
+   "request_to_arrive_s": 177.43,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 213.5,
+   "stop_window_end_s": 213.5,
+   "stop_window_complete": true,
+   "stops": 21,
+   "stop_s": 89.0,
+   "stop_ratio": 0.494,
+   "start_wait_s": 0.43,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     42.5,
+     23.0
+    ],
+    [
+     85.5,
+     1.5
+    ],
+    [
+     94.5,
+     2.5
+    ],
+    [
+     101.5,
+     4.5
+    ],
+    [
+     110.0,
+     3.5
+    ],
+    [
+     117.0,
+     2.5
+    ],
+    [
+     122.0,
+     1.0
+    ],
+    [
+     125.0,
+     9.0
+    ],
+    [
+     135.0,
+     14.5
+    ],
+    [
+     150.5,
+     2.0
+    ],
+    [
+     153.0,
+     6.0
+    ],
+    [
+     160.0,
+     3.5
+    ],
+    [
+     164.5,
+     1.5
+    ],
+    [
+     169.5,
+     2.5
+    ],
+    [
+     181.0,
+     1.0
+    ],
+    [
+     185.0,
+     1.5
+    ],
+    [
+     190.0,
+     1.5
+    ],
+    [
+     194.5,
+     1.0
+    ],
+    [
+     197.0,
+     2.0
+    ],
+    [
+     199.5,
+     2.0
+    ],
+    [
+     205.0,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 46.42,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-055224_01_fail1",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-055224_01_fail1",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 120,
+   "scene_seed": 120,
+   "label": "off",
+   "outcome": "error",
+   "error": "준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s)",
+   "startup_failure": true,
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T06:08:56+0000",
+   "duration_wall_s": 775.2
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s))"
+ },
+ {
+  "run": "demo_s12-off/demo_s12-off_20261206-055224_01",
+  "scene_dir": "demo_s12-off",
+  "run_id": "demo_s12-off_20261206-055224_01",
+  "scene": "1-2",
+  "mode": "off",
+  "meta": {
+   "seed": 120,
+   "scene_seed": 120,
+   "label": "off",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T06:21:51+0000",
+   "duration_wall_s": 444.3,
+   "real_time_factor": 0.263
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-off/demo_s12-off_20261206-055224_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 105.07,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 39.64,
+   "arrive_s": 92.0,
+   "request_to_arrive_s": 52.36,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 99.0,
+   "stop_window_end_s": 99.0,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 5.5,
+   "stop_ratio": 0.093,
+   "start_wait_s": 0.36,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     45.5,
+     1.5
+    ],
+    [
+     80.5,
+     4.0
+    ]
+   ]
+  },
+  "moved_m": 45.95,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-171754_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-171754_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 101,
+   "scene_seed": 101,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:19:29+0000",
+   "duration_wall_s": 408.2,
+   "real_time_factor": 0.283
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-171754_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 100.88,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 36.0,
+   "arrive_s": 84.0,
+   "request_to_arrive_s": 48.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 94.7,
+   "stop_window_end_s": 94.7,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.5,
+   "stop_ratio": 0.028,
+   "start_wait_s": 5.0,
+   "end_stop_s": 2.2,
+   "intervals": [
+    [
+     87.0,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 48.08,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-171754_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-171754_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 102,
+   "scene_seed": 102,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:26:24+0000",
+   "duration_wall_s": 399.0,
+   "real_time_factor": 0.282
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-171754_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 95.69,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 46.0,
+   "arrive_s": 83.0,
+   "request_to_arrive_s": 37.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 89.6,
+   "stop_window_end_s": 89.6,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 1.5,
+   "end_stop_s": 0.6,
+   "intervals": []
+  },
+  "moved_m": 40.4,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-171754_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-171754_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 103,
+   "scene_seed": 103,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T17:33:11+0000",
+   "duration_wall_s": 352.9,
+   "real_time_factor": 0.285
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-171754_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 85.13,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 40.01,
+   "arrive_s": 71.5,
+   "request_to_arrive_s": 31.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 79.0,
+   "stop_window_end_s": 79.0,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.5,
+   "stop_ratio": 0.04,
+   "start_wait_s": 1.49,
+   "end_stop_s": 1.0,
+   "intervals": [
+    [
+     75.0,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 40.21,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-180029_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-180029_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 104,
+   "scene_seed": 104,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:02:01+0000",
+   "duration_wall_s": 403.9,
+   "real_time_factor": 0.267
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-180029_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 92.8,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 42.0,
+   "arrive_s": 79.0,
+   "request_to_arrive_s": 37.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 86.7,
+   "stop_window_end_s": 86.7,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 1.5,
+   "end_stop_s": 0.0,
+   "intervals": []
+  },
+  "moved_m": 40.62,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-180029_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-180029_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 105,
+   "scene_seed": 105,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:08:52+0000",
+   "duration_wall_s": 407.1,
+   "real_time_factor": 0.265
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-180029_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 93.28,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 41.01,
+   "arrive_s": 80.0,
+   "request_to_arrive_s": 38.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.1,
+   "stop_window_end_s": 87.1,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.0,
+   "stop_ratio": 0.024,
+   "start_wait_s": 4.49,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     83.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 40.29,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-180029_02_fail1",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-180029_02_fail1",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 106,
+   "scene_seed": 106,
+   "label": "on",
+   "outcome": "error",
+   "error": "준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s)",
+   "startup_failure": true,
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:15:47+0000",
+   "duration_wall_s": 743.2
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: timeout 20 ros2 lifecycle get /map_server | grep -q '^active' (600s))"
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-180029_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-180029_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 106,
+   "scene_seed": 106,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:28:10+0000",
+   "duration_wall_s": 699.4,
+   "real_time_factor": 0.266
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-180029_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 176.06,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 40.01,
+   "arrive_s": 155.5,
+   "request_to_arrive_s": 115.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 170.0,
+   "stop_window_end_s": 170.0,
+   "stop_window_complete": true,
+   "stops": 25,
+   "stop_s": 62.5,
+   "stop_ratio": 0.492,
+   "start_wait_s": 2.99,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     60.0,
+     1.0
+    ],
+    [
+     62.5,
+     4.5
+    ],
+    [
+     69.5,
+     6.5
+    ],
+    [
+     77.5,
+     8.5
+    ],
+    [
+     94.5,
+     1.0
+    ],
+    [
+     96.5,
+     1.0
+    ],
+    [
+     98.5,
+     1.0
+    ],
+    [
+     100.5,
+     1.0
+    ],
+    [
+     102.0,
+     2.0
+    ],
+    [
+     105.0,
+     2.0
+    ],
+    [
+     108.0,
+     1.5
+    ],
+    [
+     110.0,
+     3.0
+    ],
+    [
+     113.5,
+     1.0
+    ],
+    [
+     115.0,
+     1.0
+    ],
+    [
+     117.0,
+     2.5
+    ],
+    [
+     120.0,
+     2.5
+    ],
+    [
+     124.5,
+     1.5
+    ],
+    [
+     128.5,
+     2.0
+    ],
+    [
+     131.5,
+     1.5
+    ],
+    [
+     134.0,
+     1.0
+    ],
+    [
+     135.5,
+     2.0
+    ],
+    [
+     140.0,
+     1.0
+    ],
+    [
+     142.0,
+     6.0
+    ],
+    [
+     153.5,
+     1.5
+    ],
+    [
+     161.0,
+     6.0
+    ]
+   ]
+  },
+  "moved_m": 40.98,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-184349_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-184349_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 107,
+   "scene_seed": 107,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:45:41+0000",
+   "duration_wall_s": 453.7,
+   "real_time_factor": 0.221
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-184349_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 83.3,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 31.5,
+   "arrive_s": 67.5,
+   "request_to_arrive_s": 36.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 77.2,
+   "stop_window_end_s": 77.2,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.5,
+   "stop_ratio": 0.036,
+   "start_wait_s": 4.5,
+   "end_stop_s": 0.7,
+   "intervals": [
+    [
+     74.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 40.02,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-184349_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-184349_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 108,
+   "scene_seed": 108,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T18:53:24+0000",
+   "duration_wall_s": 453.5,
+   "real_time_factor": 0.214
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-184349_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 83.59,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 31.59,
+   "arrive_s": 70.5,
+   "request_to_arrive_s": 38.91,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 77.5,
+   "stop_window_end_s": 77.5,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 4.41,
+   "end_stop_s": 0.5,
+   "intervals": []
+  },
+  "moved_m": 41.27,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-190836_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-190836_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 109,
+   "scene_seed": 109,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T19:09:56+0000",
+   "duration_wall_s": 370.7,
+   "real_time_factor": 0.302
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-190836_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 94.0,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 45.0,
+   "arrive_s": 79.5,
+   "request_to_arrive_s": 34.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.9,
+   "stop_window_end_s": 87.9,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 2.0,
+   "stop_ratio": 0.048,
+   "start_wait_s": 1.0,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     48.5,
+     1.0
+    ],
+    [
+     83.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 40.4,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261205-190836_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261205-190836_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 110,
+   "scene_seed": 110,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-05T19:16:14+0000",
+   "duration_wall_s": 371.1,
+   "real_time_factor": 0.305
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261205-190836_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 93.5,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 38.67,
+   "arrive_s": 78.5,
+   "request_to_arrive_s": 39.83,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 87.2,
+   "stop_window_end_s": 87.2,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.0,
+   "stop_ratio": 0.045,
+   "start_wait_s": 4.33,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     83.0,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 39.95,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-024958_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-024958_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 111,
+   "scene_seed": 111,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T02:51:33+0000",
+   "duration_wall_s": 406.1,
+   "real_time_factor": 0.286
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-024958_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 99.04,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 37.52,
+   "arrive_s": 83.5,
+   "request_to_arrive_s": 45.98,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 92.8,
+   "stop_window_end_s": 92.8,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 14.5,
+   "stop_ratio": 0.27,
+   "start_wait_s": 1.48,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     66.0,
+     13.5
+    ],
+    [
+     88.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 41.39,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-024958_01_fail1",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-024958_01_fail1",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "on",
+   "outcome": "error",
+   "error": "준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s)",
+   "startup_failure": true,
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T02:58:26+0000",
+   "duration_wall_s": 622.8
+  },
+  "error": "rosbag 없음",
+  "invalid": "기동 실패 (준비 확인 실패: for i in $(seq -f %02g 1 5); do timeout 20 ros2 lifecycle get /amr_$i/bt_navigator | grep -q '^active' || exit 1; done (600s))"
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-024958_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-024958_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 112,
+   "scene_seed": 112,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T03:08:49+0000",
+   "duration_wall_s": 447.8,
+   "real_time_factor": 0.282
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-024958_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 112.7,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 68.5,
+   "arrive_s": 100.0,
+   "request_to_arrive_s": 31.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 106.5,
+   "stop_window_end_s": 106.5,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 1.5,
+   "end_stop_s": 0.5,
+   "intervals": []
+  },
+  "moved_m": 40.07,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-024958_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-024958_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 113,
+   "scene_seed": 113,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T03:16:24+0000",
+   "duration_wall_s": 463.2,
+   "real_time_factor": 0.293
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-024958_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 115.0,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 62.5,
+   "arrive_s": 97.5,
+   "request_to_arrive_s": 35.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 108.7,
+   "stop_window_end_s": 108.7,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 4.5,
+   "end_stop_s": 0.7,
+   "intervals": []
+  },
+  "moved_m": 39.95,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-042828_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-042828_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 114,
+   "scene_seed": 114,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T04:29:47+0000",
+   "duration_wall_s": 436.6,
+   "real_time_factor": 0.258
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-042828_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 103.06,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 40.62,
+   "arrive_s": 87.0,
+   "request_to_arrive_s": 46.38,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 97.0,
+   "stop_window_end_s": 97.0,
+   "stop_window_complete": true,
+   "stops": 2,
+   "stop_s": 10.5,
+   "stop_ratio": 0.191,
+   "start_wait_s": 1.38,
+   "end_stop_s": 0.5,
+   "intervals": [
+    [
+     75.0,
+     8.0
+    ],
+    [
+     92.0,
+     2.5
+    ]
+   ]
+  },
+  "moved_m": 47.8,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-042828_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-042828_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 115,
+   "scene_seed": 115,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T04:37:11+0000",
+   "duration_wall_s": 440.6,
+   "real_time_factor": 0.297
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-042828_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 110.1,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 36.01,
+   "arrive_s": 97.5,
+   "request_to_arrive_s": 61.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 103.9,
+   "stop_window_end_s": 103.9,
+   "stop_window_complete": true,
+   "stops": 5,
+   "stop_s": 18.0,
+   "stop_ratio": 0.267,
+   "start_wait_s": 0.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     36.5,
+     1.5
+    ],
+    [
+     50.0,
+     10.0
+    ],
+    [
+     74.5,
+     2.0
+    ],
+    [
+     80.0,
+     3.0
+    ],
+    [
+     85.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 49.84,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-042828_02",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-042828_02",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 116,
+   "scene_seed": 116,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T04:44:39+0000",
+   "duration_wall_s": 406.1,
+   "real_time_factor": 0.229
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-042828_02/rosbag",
+  "tasks": 3,
+  "recording_end_s": 84.91,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 38.01,
+   "arrive_s": 71.5,
+   "request_to_arrive_s": 33.49,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 78.6,
+   "stop_window_end_s": 78.6,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.5,
+   "stop_ratio": 0.037,
+   "start_wait_s": 0.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     38.5,
+     1.5
+    ]
+   ]
+  },
+  "moved_m": 42.01,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-045744_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-045744_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 117,
+   "scene_seed": 117,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T04:59:03+0000",
+   "duration_wall_s": 356.8,
+   "real_time_factor": 0.299
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-045744_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 92.25,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 40.01,
+   "arrive_s": 77.0,
+   "request_to_arrive_s": 36.99,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 86.2,
+   "stop_window_end_s": 86.2,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.0,
+   "stop_ratio": 0.024,
+   "start_wait_s": 4.49,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     82.0,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 39.84,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-045744_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-045744_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 118,
+   "scene_seed": 118,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T05:05:07+0000",
+   "duration_wall_s": 411.0,
+   "real_time_factor": 0.24
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-045744_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 87.42,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 34.51,
+   "arrive_s": 73.5,
+   "request_to_arrive_s": 39.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 81.2,
+   "stop_window_end_s": 81.2,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 1.0,
+   "stop_ratio": 0.022,
+   "start_wait_s": 0.99,
+   "end_stop_s": 0.0,
+   "intervals": [
+    [
+     53.5,
+     1.0
+    ]
+   ]
+  },
+  "moved_m": 40.47,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-064145_00",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-064145_00",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 119,
+   "scene_seed": 119,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T06:43:26+0000",
+   "duration_wall_s": 487.5,
+   "real_time_factor": 0.188
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-064145_00/rosbag",
+  "tasks": 3,
+  "recording_end_s": 75.36,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 27.0,
+   "arrive_s": 63.5,
+   "request_to_arrive_s": 36.5,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 69.2,
+   "stop_window_end_s": 69.2,
+   "stop_window_complete": true,
+   "stops": 0,
+   "stop_s": 0,
+   "stop_ratio": 0.0,
+   "start_wait_s": 4.5,
+   "end_stop_s": 0.7,
+   "intervals": []
+  },
+  "moved_m": 40.38,
+  "invalid": null,
+  "scene12": []
+ },
+ {
+  "run": "demo_s12-on/demo_s12-on_20261206-064145_01",
+  "scene_dir": "demo_s12-on",
+  "run_id": "demo_s12-on_20261206-064145_01",
+  "scene": "1-2",
+  "mode": "on",
+  "meta": {
+   "seed": 120,
+   "scene_seed": 120,
+   "label": "on",
+   "outcome": "completed",
+   "git_sha": "8224389",
+   "started_at": "2026-12-06T06:51:43+0000",
+   "duration_wall_s": 480.4,
+   "real_time_factor": 0.188
+  },
+  "bag": "tools/harness/batch_s12v2_all/runs/demo_s12-on/demo_s12-on_20261206-064145_01/rosbag",
+  "tasks": 3,
+  "recording_end_s": 74.81,
+  "order": {
+   "task_id": "s12_buffet2_t11",
+   "robot": "amr_01",
+   "station": "stall_2",
+   "request_s": 28.0,
+   "arrive_s": 62.0,
+   "request_to_arrive_s": 34.0,
+   "censored": false,
+   "lower_bound_s": null,
+   "dock_s": 68.6,
+   "stop_window_end_s": 68.6,
+   "stop_window_complete": true,
+   "stops": 1,
+   "stop_s": 2.0,
+   "stop_ratio": 0.051,
+   "start_wait_s": 1.5,
+   "end_stop_s": 0.6,
+   "intervals": [
+    [
+     30.0,
+     2.0
+    ]
+   ]
+  },
+  "moved_m": 40.62,
+  "invalid": null,
+  "scene12": []
+ }
+]

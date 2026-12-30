@@ -52,6 +52,8 @@ seed는 `meta.json`의 `scene_seed`(없으면 `seed`)다. 하네스 로컬 폴�
 
 결과: [results/remeasure2_1130](results/remeasure2_1130/README.md) (11/30, seed 101~120 켬·끔 20쌍, 커밋 `db6e899`).
 1-1 도착 중앙값 62.7 → 22.8 s(KPI 달성), 1-2 43.9 → 66.2 s(미달, 원인과 실행 번호는 그 README).
+1-2 3차: [results/remeasure3_1206](results/remeasure3_1206/README.md) (12/6, 가운데 통로 장면 #413, 커밋 `8224389`, dev에 없음).
+도착 중앙값 52.4 → 37.0 s(−29%, 미달), 멈춘 횟수 중앙값 3.5 → 1.0회.
 
 ## 손님만 돌려 구역 인원 보기 (`guest_occupancy.py`)
 
