@@ -12,7 +12,7 @@ config/dynamic_obstacles.yaml의 장애물 1개를 받아, 현재 위치에서 �
   경유점(첫 경유점이면 떠나온 자리)으로 물러났다 다시 간다. keep_away_m 로봇 때문에 돌아설 때는 물러나기가 먼저다
   (_retreat): 경로를 거슬러 지금 자리가 아니고 로봇 쪽이 아닌 경유점 쪽으로, 로봇에서 keep_away_m + KEEP_AWAY_CLEAR_M
   밖이 되는 곳까지(멀어도 그 경유점까지) 물러난다. 닿았을 때 그 로봇이 아직 그 거리 안이면 더 물러나고, 로봇이 다시 갈
-  길(물러난 곳 ~ 막혔던 경유점)에서 keep_away_m 밖으로 나가야(로봇이 지나가야) 다시 간다.
+  길의 앞 RESUME_AHEAD_M(물러난 곳에서 길을 따라)에서 keep_away_m 밖으로 나가야(로봇이 지나가야) 다시 간다.
   같은 경유점으로 가다 다른 손님에 두 번째 막히면 그 손님이 비킬 때까지 기다리지 않고 지나간다 (좁은 통로에서 마주친 두 손님이 번갈아 물러서기만 하지 않게. 몸 충돌체는 마찰 0 구라 미끄러져 지나간다).
   머무는 동안 로봇이 오면 stand처럼 그 단계의 evade_dirs 쪽으로 비켰다가 돌아온다.
 
@@ -180,6 +180,11 @@ ROBOT_PASS_M = (0.9, 1.2)
 # peer_steer 걸음·비켜 주기가 로봇 쪽으로 새로 들어가지 않을 손님 중심-로봇 중심 거리 [m]: 로봇 반 길이 0.39 + 손님 몸 0.25
 # + 여유 0.15 (12/5 총괄 안전 검토). keep_away는 목표 쪽 로봇만 보므로 옆·뒤로 비킬 때 멈춘 로봇(주고받기 중)에 닿을 수 있었다
 PEER_ROBOT_M = 0.39 + 0.25 + 0.15
+# routine이 물러난 뒤 다시 갈 길에서 로봇을 보는 길이 [m] (지금 자리에서 길을 따라). 이 안에 로봇이 keep_away_m 안이면 기다린다.
+# 전에는 막혔던 경유점까지 다시 갈 길 전체를 봤다. 그 길에 긴 통로(8 m)가 들면 통로를 왕복하는 로봇이 늘 1.2 m 안이라
+# 손님이 실행 끝까지 못 움직였다 (12/11 정원 실험 무작위 장면 rndw01·02: 걷는 손님이 통로 북쪽 끝에서 107·164 s부터 멈춤).
+# keep_away_m 1.2 + KEEP_AWAY_CLEAR_M 0.5보다 길어, 로봇이 바로 앞길에 서 있으면 지금처럼 기다린다
+RESUME_AHEAD_M = 3.0
 # 로봇 차체 [m] (amr_description, avoidance_eval robot_length·width). yield_robot_size가 없을 때 쓴다
 ROBOT_LENGTH = 0.6
 ROBOT_WIDTH = 0.4
@@ -759,9 +764,9 @@ class ObstacleMotion:
             if self._retreat_from:
                 # 물러나기가 먼저다: 물러난 로봇이 아직 가까우면 한 칸 더 물러나고, 더 갈 데가 없으면 서서 기다린다
                 gone = {n: r for n, r in robots.items() if n in self._retreat_from}
-                # 다시 갈 길: 지금 자리 → 물러난 경유점 다음 ~ 막혔던 경유점. 로봇이 그 길에서 keep_away_m 안이면
-                # (서 있는 로봇 앞으로 다시 걸어가 또 서지 않게) 기다린다. 로봇이 지나가면 다시 간다
-                ahead = [xy] + path[self._retreat_j + 1:self._retreat_pi + 1]
+                # 다시 갈 길: 지금 자리 → 물러난 경유점 다음 ~ 막혔던 경유점의 앞 RESUME_AHEAD_M. 로봇이 그 길에서
+                # keep_away_m 안이면 (서 있는 로봇 앞으로 다시 걸어가 또 서지 않게) 기다린다. 로봇이 지나가면 다시 간다
+                ahead = _path_head([xy] + path[self._retreat_j + 1:self._retreat_pi + 1], RESUME_AHEAD_M)
                 in_way = any(min(_segment_point_distance(a, b, r[:2]) for a, b in zip(ahead, ahead[1:]))
                              < self.keep_away_m for r in gone.values())
                 if self._retreat(xy, gone, self.keep_away_m + KEEP_AWAY_CLEAR_M):
@@ -1265,6 +1270,21 @@ def _toward(xy: Point, goal: Point, speed: float) -> Tuple[float, float]:
         return 0.0, 0.0
     v = min(speed, d / 0.1)        # 마지막 한 걸음에서 넘치지 않게 (노드 주기 0.1 s 기준)
     return v * dx / d, v * dy / d
+
+
+def _path_head(points: Sequence[Point], length: float) -> List[Point]:
+    """꺾은선 points의 앞 length [m]만 (끝은 그 길이에서 자른 점). 점이 하나뿐이면 그대로."""
+    out = [tuple(points[0])]
+    left = length
+    for a, b in zip(points, points[1:]):
+        d = math.dist(a, b)
+        if d >= left:
+            k = left / d if d > 0 else 0.0
+            out.append((a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])))
+            return out
+        out.append(tuple(b))
+        left -= d
+    return out
 
 
 def _segment_point_distance(a: Point, b: Point, p: Point) -> float:
