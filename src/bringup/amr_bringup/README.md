@@ -140,7 +140,6 @@ colcon test --packages-select amr_bringup
 
 | 쟁점 | 내용 |
 | --- | --- |
-| compose `robots` 서비스 | #73(compose `fleet`)과 같은 파일이라 그 뒤에 이 launch로 연결한다 |
 | 7·10대 | `robots.yaml`에 자세를 더하면 된다. RTF가 1을 유지하는지 먼저 재야 한다(연구 1 대수 조건) |
 | 실주행 확인 | 2·3단계 launch는 구조 테스트만 했다. Gazebo에서 5대가 목표에 도착하는지, RTF·CPU는 GCP에서 확인한다 (하연 4주차) |
 | Nav2 컨트롤러 | DWA 하나만 쓴다. TEB 선택 인자는 DWA·TEB 비교(#145) 뒤 |

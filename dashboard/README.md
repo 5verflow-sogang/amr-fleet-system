@@ -6,7 +6,7 @@
 - ROS 패키지가 아니다. `COLCON_IGNORE`로 colcon 빌드에서 제외된다.
 - `index.html` 한 장이다. 외부 라이브러리 없이 `rosbridge_server`(WebSocket) 프로토콜을 직접 쓴다. 대시보드 코드가 ROS 노드를 직접 import하지 않는다.
 - 필요한 토픽은 [docs/api.md](../docs/api.md)의 인터페이스만 사용한다. 대시보드 전용 데이터가 필요하면 `amr_msgs`에 메시지를 추가하는 절차를 따른다.
-- 시계열 KPI는 Prometheus/Grafana(`docker/grafana/`)가 담당하므로, 이 대시보드는 지도 위 로봇 위치·상태·작업·알림처럼 Grafana로 표현하기 어려운 화면에 집중한다.
+- 이 대시보드는 지도 위 로봇 위치·상태·작업·알림을 보여 준다. 시계열 지표(지연·처리량·배터리)는 하네스(`tools/harness`)가 실행마다 CSV와 요약으로 남긴다. 처음 계획한 Prometheus/Grafana는 만들지 않았다.
 
 ## 실행
 

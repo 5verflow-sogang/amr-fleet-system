@@ -6,7 +6,7 @@
 
 > 상태: 작업 9. Fleet 서버와 작업을 주고받고, 이동은 Nav2 `navigate_to_pose`, 도킹은 `docking/dock`(Dock.action, 3회 재시도)을 부른다.
 > `use_nav2`·`use_docking`이 기본 false라 그대로 띄우면 이전처럼 시간만 흘리는 자리채움으로 돈다(1단계 하네스).
-> 도킹 서버는 [`amr_docking`](../amr_docking/README.md) (ArUco). Nav2와 붙인 Gazebo 한 사이클은 bringup 2단계 뒤.
+> 도킹 서버는 [`amr_docking`](../amr_docking/README.md) (ArUco). Nav2·도킹 서버와 붙인 실제 스택은 `amr_bringup` `system.launch.py nav2:=true docking:=true`로 띄운다 (Gazebo 한 사이클 측정: [experiments/bt_cycle](../../../experiments/bt_cycle/README.md)).
 
 ## 제공 인터페이스
 
@@ -69,7 +69,7 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 - 스테이션 이름(`pickup_station_id`·`dropoff_station_id`)이 비면 도킹을 건너뛴다
 - 단계 이름은 [architecture.md 5-1절](../../../docs/architecture.md)의 `TaskStatus.phase`
 - 끝나면 처음으로 돌아가 다음 작업을 기다린다
-- 노드: 펼친 트리 기준 58개, 직접 만든 종류 12개 (`WaitForTask`·`IsDelivery`·`IsCharge`·`HasStation`·`ReportPhase`·`MoveTo`·`Dock`·`Dwell`·`Charge`·`FinishTask`·`FailTask`·`CheckBattery`). 명세 KPI 15개 이상은 테스트(`TreeHasAtLeast15Nodes`)로 지킨다
+- 노드: 펼친 트리 기준 58개, 직접 만든 종류 13개 (`WaitForTask`·`NeedsPickup`·`IsDelivery`·`IsCharge`·`HasStation`·`ReportPhase`·`MoveTo`·`Dock`·`Dwell`·`Charge`·`FinishTask`·`FailTask`·`CheckBattery`). 명세 KPI 15개 이상은 테스트(`TreeHasAtLeast15Nodes`)로 지킨다
 
 ### 작업 전체 시간 상한
 
@@ -82,6 +82,7 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 | Nav2 성공 | SUCCESS | — |
 | Nav2 실패(abort) | 같은 목표를 `nav_retries`(2)번 다시 보낸다 | 다 실패하면 `NAV_NO_PATH`(201) |
 | 멈춘 시간을 뺀 이동 시간 > `nav_timeout_s`(300 s) | 목표 취소 | `NAV_TIMEOUT`(202) |
+| 보낸 목표에 수락·피드백·결과가 `nav_progress_timeout_s`(`amr_bt.yaml` 5 s) 동안 없음 (Nav2가 죽지 않고 굳음) | 목표 취소, 그 시도는 실패. 수락 뒤 끊겼거나 수락 전 응답 없음이 두 번 잇따르면 "응답 없음"으로 치고 아래 `MODE_ERROR` 쉬기로 들어간다 | `NAV_TIMEOUT`(202), "server not responding" |
 | `zone_client/state` = `waiting`·`blocked`·`backing` | 목표 취소, RUNNING으로 기다림 | 한 번에 `pause_timeout_s`(60 s) 넘게 멈추면 `TRAFFIC_LEASE_TIMEOUT`(301) |
 | `kidnap_recovery/state` = `settling`·`rotating` | 같음 | 한 번에 `kidnap_pause_timeout_s`(120 s) 넘게 멈추면 `LOCALIZATION_LOST`(203). 복구 시도 3번이 약 84 s라 구역보다 길게 둔다 (#178) |
 | `kidnap_recovery/state` = `failed` (복구 노드가 포기) | 바로 실패 | `LOCALIZATION_LOST`(203) |
@@ -92,8 +93,9 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 - 상태 토픽을 내는 노드가 없으면 기본값(`idle`, `tracking`) = 진행이다
 - 후진(`backing`)은 zone_client가 `cmd_vel_zone_limited`로 직접 낸다. BT는 Nav2 목표만 멈춘다 (#137)
 - `zone_client/state` = `failed`인 동안은 `RobotState.mode`를 `MODE_ERROR`로 내고 새 할당을 `RESULT_REJECTED` + `TRAFFIC_BACKING_FAILED`(303)로 거부한다. 서버가 멈춘 로봇에 작업을 계속 줘서 바로 실패하는 일을 되풀이하지 않게 한다
+- Nav2 응답 없음으로 끝난 뒤에도 같다: `nav_fault_hold_s`(60 s) 동안 `MODE_ERROR`로 내고 새 할당을 `NAV_TIMEOUT`("navigate_to_pose not responding")로 거부한다. 풀린 뒤 또 응답이 없으면 쉬는 시간을 두 배씩 `nav_fault_hold_max_s`(300 s)까지 늘리고, 응답이 한 번 오면 60 s로 돌아간다. 응답 없음이 `nav_kill_on_hang_n`번 잇따르면 자기 `nav2_container`를 끊어 launch respawn에 넘긴다 (아래 파라미터 표)
 - `kidnap_recovery/state` = `failed`인 동안도 같다 (`LOCALIZATION_LOST`, "localization lost"). 사람이 위치를 다시 잡거나 복구 노드가 늦게라도 수렴해 `tracking`으로 돌아오면 다시 `MODE_IDLE`로 할당을 받는다 (#148)
-- `kidnap_recovery/state`가 `kidnap_state_stale_s`(5 s) 넘게 안 오면(복구 노드가 죽거나 scan·odom이 끊김) 마지막 값을 버리고 기본값 `tracking`으로 돌린다. 안 그러면 `failed`가 남아 `MODE_ERROR`가 풀리지 않는다. `zone_client/state` = `failed`는 사람이 확인해야 하는 상태라 그대로 둔다
+- `kidnap_recovery/state`가 `kidnap_state_stale_s`(5 s) 넘게 안 오면(복구 노드가 죽거나 scan·odom이 끊김) 마지막 값을 버리고 기본값 `tracking`으로 돌린다. 안 그러면 `failed`가 남아 `MODE_ERROR`가 풀리지 않는다. `zone_client/state` = `failed`는 BT가 풀지 않는다. zone_client가 `failed_release_s`(60 s) 뒤 스스로 구역을 반납하고 `idle`로 돌아오면 다시 할당을 받는다 (12/3, 전에는 사람이 확인할 때까지 그대로였다)
   - 복구 노드는 scan·odom·지도가 다 있을 때만 상태를 낸다. 그래서 scan이 끊겨도 5 s 뒤 `failed`가 `tracking`으로 풀려 할당을 받는다. 상태를 모르는 채 멈춰 있기보다 움직이게 둔 것이고(위치가 정말 틀리면 Nav2·구역이 막는다), 멈춰 있는 쪽이 낫다고 정하면 `failed`만 남기게 바꾼다
 - `MODE_ERROR`에 들어갈 때 이유를 WARN으로, 나올 때 빠져 있던 시간을 INFO로 남긴다 (할당에서 빠진 로봇·시간을 로그로 본다)
 
@@ -156,8 +158,6 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 
 ### 아직 없는 것
 
-- 도킹 서버 (`amr_docking`, ArUco 마커 정밀 도킹 2 cm·1°). 지금은 `use_docking:=false` 자리채움이나 가짜 서버로만 돈다
-- Nav2를 로봇마다 띄우는 bringup 2단계 (Gazebo에서 한 사이클 확인은 그 뒤)
 - 적재 질량을 동역학에 반영 (명세 8장, Gazebo 질량을 실행 중 바꾸는 방법이 필요)
 - 구역 허가(`ZoneRequest`/`ZoneGrant`), 분산 모드 전환 (heartbeat 끊김)
 - `RobotState.pose`는 `map` → `<robot_id>/base_footprint` TF. 위치 추정(map → odom)이 없으면 원점을 보내고 10초마다 경고
@@ -185,6 +185,9 @@ DockWithRetry = IfThenElse(HasStation) → docking → RetryUntilSuccessful(3) �
 | `handoff_leave_s` | `2.0` | 신호를 받은 뒤 떠나기까지 [s] |
 | `nav_timeout_s` | `300.0` | 멈춘 시간을 뺀 이동 시간 상한 [s] |
 | `nav_retries` | `2` | Nav2 실패 때 다시 보내는 횟수 |
+| `nav_progress_timeout_s` | `0.0` (`amr_bt.yaml` 5.0) | 보낸 Nav2 목표에 수락·피드백·결과가 이만큼 없으면 실패로 끝낸다 [s] (0 = 끔) |
+| `nav_fault_hold_s` / `nav_fault_hold_max_s` | `60.0` / `300.0` | 응답 없음 뒤 `MODE_ERROR`로 할당에서 빠지는 시간 [s]과, 되풀이될 때 두 배씩 늘리는 상한 |
+| `nav_down_s` | `0.0` | 쉬는 동안 Nav2 서버가 이만큼 안 보이면 `MODE_ERROR` [s] (0 = 끔, 시험이 없어 꺼 둔다) |
 | `nav_kill_on_hang_n` | `0` (`amr_bt.yaml` 2) | Nav2 응답 없음이 이만큼 잇따르면 자기 `nav2_container`를 SIGKILL (0 = 끔). 다시 띄우는 것은 `nav2.launch.py`의 `nav2_respawn`(기본 true)이라, respawn을 끄면 이 값도 0으로 둔다 |
 | `pause_timeout_s` | `60.0` | 구역(`waiting`·`blocked`·`backing`)으로 한 번 멈춘 채 기다리는 상한 [s] |
 | `resume_hold_s` | `0.3` | 진행 상태가 이만큼 이어져야 다시 보낸다 [s] |
@@ -230,7 +233,7 @@ colcon test --packages-select amr_bt
 ```
 
 - `test_assignment_filter`: 새 명령·재전송·뒤늦은 명령, epoch 초기화
-- `test_task_cycle` (30개): ROS 없이 가짜 시계와 가짜 이동·도킹으로 트리를 돌린다
+- `test_task_cycle` (52개): ROS 없이 가짜 시계와 가짜 이동·도킹으로 트리를 돌린다
   - 단계 순서: 배송(도킹 포함·스테이션 없음), 충전(도킹·충전), 복귀, 연속 작업, 노드 15개 이상
   - 충전: 배터리가 찰 때까지 대기, 충전 시간 초과(502), 충전 중 취소. 배터리 모델 소모·충전·상하한
   - 작업 전체 상한: 구역 대기·진행을 되풀이해도 task_timeout_s에서 FAILED(501), 0이면 끔
@@ -246,3 +249,9 @@ colcon test --packages-select amr_bt
   - `kidnap_recovery/state` = failed → `MODE_ERROR`, 새 할당 거부(`LOCALIZATION_LOST`), tracking으로 돌아오면 다시 받아 COMPLETED
   - 작업 중 `kidnap_recovery/state` = failed → 바로 FAILED(`LOCALIZATION_LOST`)
   - `kidnap_recovery/state` = failed 뒤 끊김 → `kidnap_state_stale_s` 뒤 `MODE_IDLE`
+  - 서버가 `loaded`로 보낸 할당은 픽업을 건너뛴다
+  - Nav2 응답 없음: 바로 FAILED 뒤 `MODE_ERROR`로 쉬기, 또 응답 없으면 쉬는 시간 두 배, 한 번 보였던 서버가 사라져도 응답 없음으로 친다
+- `test_handoff.launch.py` (launch_testing): 싣기·내리기에서 사람 신호를 기다리고, 신호가 없으면 직원을 한 번만 부르고 계속 기다린다
+- `test_nav_kill.launch.py` (launch_testing): 응답 없음이 두 번 잇따르면 자기 로봇의 `nav2_container`만 끊는다
+- `test_process_finder`: `/proc`에서 자기 로봇의 컨테이너 프로세스만 찾는다 (토큰이 정확히 같을 때만, 자기 자신 제외)
+- `test_check_battery`: 배터리가 충분하면 배송 완료, 부족하면 이동 전에 실패, 실은 뒤 떨어져도 배달은 끝냄, 충전 작업은 부족해도 수행

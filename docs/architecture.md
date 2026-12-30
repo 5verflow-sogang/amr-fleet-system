@@ -1,6 +1,6 @@
 # 시스템 아키텍처
 
-> 상태: 골격 단계. 컴포넌트 구성과 협업 규칙은 확정이고, 시퀀스 다이어그램과 토픽 상세는 구현하면서 채운다.
+> 토픽·서비스·액션의 자세한 내용은 [api.md](api.md)에 있다.
 
 ## 1. 아키텍처 전략
 
@@ -36,8 +36,8 @@ MSA를 채택하지 않은 이유:
 ```
 amr-fleet-system/
 ├── src/                  ROS2 패키지 (도메인/패키지)
-├── docker/               Dockerfile, Grafana 대시보드
-├── docker-compose.yml    역할별 profile (dev, sim, robots, fleet, perception)
+├── docker/               Dockerfile
+├── docker-compose.yml    fleet, dev, gui, fake-robots, dashboard
 ├── tools/harness/        회귀 테스트 하네스 (N회 반복, 신뢰구간)
 ├── experiments/          research1/, research2/ 실험 설정과 분석
 ├── dashboard/            웹 프론트엔드 대시보드 (선택, ROS 패키지 아님)
@@ -70,7 +70,6 @@ amr-fleet-system/
 | fleet         | `amr_fleet_manager`       | python         | 하연             | 중앙집중 Fleet 서버, Traffic Management                    |
 | fleet         | `amr_fleet_decentralized` | python         | 하연, 이진       | 분산 협상, 서버 장애 폴백 (연구 1 비교군)                  |
 | fleet         | `amr_fault_injector`      | python         | 하연             | 지연·손실·서버 강제종료 주입                               |
-| observability | `amr_metrics_exporter`    | python         | 지수             | Prometheus exporter, 사고 전후 rosbag 스냅샷               |
 | bringup       | `amr_bringup`             | python         | 공동             | 전체 launch 조립, 다중 로봇 스폰                           |
 
 빌드 타입 기준: Nav2 플러그인과 BehaviorTree.CPP 노드는 C++이 필수라 navigation·task(`amr_bt`)는 C++로 둔다. `amr_zone_client`는 Fleet 쪽(`amr_msgs`) 토픽만 주고받는 독립 노드라 예외로 Python이다. 나머지는 개발 속도를 위해 Python으로 시작한다. 구현 착수 전이라면 담당자가 PR로 변경할 수 있다.
@@ -105,8 +104,6 @@ flowchart TB
   end
 
   subgraph OBS[관측]
-    MET[amr_metrics_exporter]
-    PROM[Prometheus · Grafana]
     DASH[dashboard / Foxglove]
   end
 
@@ -123,7 +120,6 @@ flowchart TB
   FM <-->|작업 할당 · 교통 제어| FI
   FI <-->|지연 · 손실 주입| BT
   FD <-.-> BT
-  ROBOT --> MET --> PROM
   ROBOT --> DASH
 ```
 
@@ -178,7 +174,7 @@ sequenceDiagram
 
 - 비동기 화살표(`-)`)는 토픽, 동기 화살표(`->>`)는 액션·함수 호출이다.
 - 작업 전달을 토픽으로 한 이유: 장애 주입기가 중간에서 중계할 수 있고, 서버가 죽어도 분산 모드가 같은 토픽을 이어받을 수 있다. 액션은 서버-로봇 1:1 연결이라 둘 다 어렵다 ([api.md 4-4절](api.md#4-4-쟁점-정리) Fleet 쟁점).
-- 응답 시간 KPI는 명령 발행부터 로봇이 처음 움직일 때까지를 **실제 시간**으로 잰다(#5). 노드의 `header.stamp`(시뮬레이션 시간)가 아니라 하네스 기록기가 `/fleet/task_assignments`를 받은 시각이 시작점이다(#27). 자세한 방법은 [하네스 로그 포맷](../tools/harness/README.md#지표-csv)의 `response_time.csv`를 따른다.
+- 응답 시간 KPI는 명령 발행부터 로봇이 처음 움직일 때까지를 **시뮬레이션 시간**으로 판정한다(#274). 하네스 기록기가 `/fleet/task_assignments`를 받은 시각이 시작점이다(#27). 자세한 방법은 [하네스 로그 포맷](../tools/harness/README.md#지표-csv)의 `response_time.csv`를 따른다.
 
 ### 5-2. 하이브리드 폴백 (연구 1 비교군, 10/16 하연 설계)
 
@@ -223,26 +219,117 @@ sequenceDiagram
 
 **구현** (PR-1 #214, PR-2): 모드 전환은 경매 노드(`amr_fleet_decentralized` `fleet_mode:=hybrid`)가 하고 `/fleet/robot_modes`(`RobotFleetMode`, 로봇 → 모두)로 알린다. 서버는 분산 모드 로봇에게 작업을 맡기지 않고 확인 전 명령을 거둔다. 주인 규칙은 `amr_fleet_core.claims`를 서버·가짜 로봇·경매 노드가 같이 쓴다. 기록은 `fleet_modes.csv`와 요약 `fleet.fallbacks`(분산 전환 횟수)·`fleet.decentral_s`(분산 모드 시간 합), `fleet.duplicate_tasks`.
 
-### 5-3. 이후 추가할 시나리오
+### 5-3. 도킹 실패 → 재시도 → 다시 할당
 
-TODO: 구현 진행에 맞춰 아래 시나리오를 추가한다 (원 명세서 문서화 요구사항).
+`docking/dock` 액션은 한 번 부를 때 한 번 시도하고, 재시도는 BT(`DockWithRetry`)가 한다.
 
-- 도킹 실패 → 재시도 → 복귀
-- 동적 장애물 감지 → 추적 → TTC 경보 → 회피 → 경로 복귀
-- 교착 탐지 → 해소
-- 중앙 서버 장애 → 분산 폴백
+```mermaid
+sequenceDiagram
+  autonumber
+  participant FM as amr_fleet_manager
+  participant BT as amr_bt
+  participant DOCK as amr_docking
+
+  BT-)FM: /fleet/task_status (phase=docking)
+  loop 성공할 때까지, 최대 3번
+    BT->>DOCK: docking/dock (station_id)
+    DOCK-->>BT: success 또는 error_code (900번대)
+  end
+  alt 성공
+    BT-)FM: /fleet/task_status (phase=loading·unloading, 충전 작업은 charging)
+  else 3번 모두 실패
+    BT-)FM: /fleet/task_status (FAILED, 마지막 error_code)
+    FM->>FM: 작업을 큐로 되돌려 다시 할당
+  end
+```
+
+- 다시 할당하는 규칙은 설정에 따라 다르다. 물류센터 기본값은 작업마다 1번(`assignment.failed_retries`)까지 큐로 되돌리고, 그래도 실패하면 실패로 남긴다. 식당 설정(`fleet_manager_restaurant_traffic.yaml`)은 예외 관리가 켜져 있어 이 횟수를 쓰지 않는다: 짐을 안 실은 작업은 횟수 제한 없이 큐로 되돌리고 실패한 로봇은 대기 자리로 보내며, 짐을 실은 작업은 그 로봇에게 붙잡아 두었다가 같은 로봇에게 다시 낸다 ([amr_fleet_manager README](../src/fleet/amr_fleet_manager/README.md)).
+- 짐을 실은 뒤 실패한 작업을 같은 로봇이 다시 받으면 픽업을 건너뛰고 배달부터 한다 ([amr_bt README](../src/task/amr_bt/README.md)).
+
+### 5-4. 동적 장애물 감지 → 추적 → TTC 경보 → 회피
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant SENS as LiDAR
+  participant TRK as amr_tracking
+  participant NAV as Nav2 지역 주행
+  participant SAFE as amr_safety
+  participant BASE as 로봇 구동부
+
+  SENS-)TRK: scan
+  TRK-)NAV: perception/obstacles (위치·속도)
+  TRK-)SAFE: perception/obstacles, perception/collision_risks (TTC)
+  SENS-)SAFE: scan
+  NAV->>NAV: 장애물을 피하는 속도 계산
+  NAV-)SAFE: 속도 명령 (amr_zone_client를 거친다)
+  alt CRITICAL: 진행 경로가 막힘 또는 TTC 1초 이하
+    SAFE-)BASE: cmd_vel = 0
+  else WARNING: TTC 2초 이하 또는 움직이는 장애물이 1.5 m 안
+    SAFE-)BASE: cmd_vel 감속 (0.6 m/s, 0.5 m 안이면 0.15 m/s 이하)
+  else NORMAL
+    SAFE-)BASE: cmd_vel 그대로
+  end
+  Note over NAV,SAFE: 장애물이 지나가면 단계가 내려가고 원래 경로를 계속 따라간다
+```
+
+- 수치는 물류센터 기본값이다. 전체 판정 규칙과 식당 값은 [amr_safety README](../src/perception/amr_safety/README.md)에 있다.
+
+### 5-5. 교착 탐지 → 해소
+
+구역 허가를 서로 기다리는 경우다. 기본 전략 `revoke`를 그렸고, `avoid`는 순환을 만드는 요청을 처음부터 거부한다.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as 로봇 A<br/>amr_zone_client
+  participant FM as amr_fleet_manager
+  participant B as 로봇 B<br/>amr_zone_client
+
+  A-)FM: ZoneRequest (B가 가진 구역)
+  B-)FM: ZoneRequest (A가 가진 구역)
+  FM->>FM: 대기 그래프에서 순환을 찾고 우선순위가 낮은 로봇을 고름
+  FM-)B: ZoneGrant (GRANT_REVOKED)
+  alt 구역 밖
+    B->>B: 들어가지 않고 대기
+  else 구역 안
+    B->>B: 구역 밖까지 후진
+  end
+  B-)FM: ZoneRequest (TYPE_RELEASE)
+  FM-)A: ZoneGrant (허가)
+```
+
+- 로봇 쪽 동작과 후진 한도는 [navigation.md 6-1절](algorithms/navigation.md#6-1-교착-해소-grant_revoked-1011-결정)에 있다.
+
+### 5-6. 중앙 서버 장애 → 분산 폴백
+
+규칙은 5-2절과 같다. 연구 1의 비교군이며 가짜 로봇으로 실험했다.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant FM as amr_fleet_manager
+  participant R as amr_fleet_decentralized<br/>(로봇마다)
+  participant P as 다른 분산 모드 로봇
+
+  FM-)R: heartbeat (0.2초마다)
+  Note over FM,R: 서버 장애 또는 연결 끊김
+  R->>R: 2초 동안 heartbeat 없음 → 분산 모드
+  R-)P: /fleet/robot_modes, /fleet/task_auctions
+  P-)R: /fleet/task_bids
+  R->>R: 낙찰 로봇이 작업 수행
+  FM-)R: heartbeat 재개
+  R->>R: 5초 동안 안정되면 중앙 모드로 복귀, 하던 작업은 끝까지
+```
 
 ## 6. 배포 구성
 
-`docker compose up`은 시스템 서비스만 띄우고, 개발 도구는 profile로 켠다. 실행 방법은 [runbook.md](runbook.md)에 있다.
+`docker compose up`은 Fleet 서버만 띄우고, 나머지는 profile로 켠다. Gazebo와 로봇 5대는 `dev` 셸에서 `system.launch.py`로 띄운다. 실행 방법은 [runbook.md](runbook.md)에 있다.
 
 | 서비스 | 실행 | 내용 |
 | --- | --- | --- |
-| `sim` | 기본 | Gazebo 월드 |
-| `robots` | 기본 | 로봇 5대 스택 (`amr_bringup`) |
 | `fleet` | 기본 | Fleet 서버, 장애 주입기 |
-| `perception` | 기본 | YOLO 추론. GPU는 `docker-compose.gpu.yml`을 겹쳐 쓴다 |
-| `dev` | `--profile dev` 또는 `run dev` | 개발 셸 컨테이너 |
+| `dev` | `--profile dev` 또는 `run dev` | 개발 셸, 시뮬레이션 실행. GPU는 `docker-compose.gpu.yml`을 겹쳐 쓴다 |
+| `fake-robots` | `--profile fake` | 가짜 로봇 5대 |
+| `dashboard`, `dashboard-proxy` | `--profile dashboard` | 관제 대시보드(8080), rosbridge(9090) |
 | `gui`, `gui-proxy` | `--profile gui` | 브라우저 GUI (Xvfb + noVNC, RViz2). `gui-proxy`가 6080 포트를 호스트에 중계 |
-| (예정) `monitoring` | — | Prometheus, Grafana |
-| (예정) `dashboard` | — | 웹 대시보드 |

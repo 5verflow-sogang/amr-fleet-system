@@ -82,7 +82,7 @@ git push --force-with-lease    # 내 포크의 내 작업 브랜치에만
 
 ```
 src/            ROS2 패키지만 둔다 (도메인/패키지 2단계)
-docker/         Dockerfile, Grafana 대시보드 등 컨테이너 자원
+docker/         Dockerfile 등 컨테이너 자원
 tools/          ROS 패키지가 아닌 개발 도구 (harness 등)
 experiments/    연구 실험 시나리오 설정과 분석 결과
 dashboard/      웹 프론트엔드 대시보드 (ROS 패키지 아님, COLCON_IGNORE)

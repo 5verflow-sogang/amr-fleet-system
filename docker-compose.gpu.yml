@@ -1,7 +1,7 @@
-# NVIDIA GPU가 있는 PC에서 perception에 GPU를 붙인다.
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up
+# NVIDIA GPU가 있는 PC에서 개발 셸(dev)에 GPU를 붙인다.
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm dev
 services:
-  perception:
+  dev:
     deploy:
       resources:
         reservations:

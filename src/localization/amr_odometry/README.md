@@ -127,6 +127,7 @@ Gazebo에는 엔코더 센서가 없어 실제 바퀴 각도에 오차를 넣는
 | `wheel_radius`, `wheel_separation` | 0.1, 0.34 m | `amr_description/urdf/properties.xacro`와 같은 값 |
 | `left_wheel_joint`, `right_wheel_joint` | `left_wheel_joint`, `right_wheel_joint` | 네임스페이스 접두어 없이. 끝부분으로 찾는다 |
 | `odom_topic` | `odom` | 출력 토픽 |
+| `odom_frame`, `base_frame` | `odom`, `base_footprint` | 메시지의 프레임 이름. 앞에 `frame_prefix`(launch가 `<ns>/`로 채운다)가 붙는다 |
 | `publish_tf` | `false` | D4: EKF가 TF를 발행 |
 | `publish_rate` | 50 Hz | `joint_states`는 받을 때마다 적분하고 발행만 묶는다 (지금 입력도 50 Hz라 한 번씩 낸다) |
 | `twist_variance_floor` | 1e-4 | 정지 중 속도 공분산 하한 |

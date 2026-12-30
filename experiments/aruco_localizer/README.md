@@ -83,4 +83,4 @@ python3 experiments/aruco_localizer/measure_range.py --stations dock_1 --distanc
 
 - 판 하나, 정지 상태, 조명·가림 없는 Gazebo다. 실제 카메라는 흐림·반사로 더 나쁠 수 있다
 - 한 자리에서 4 s 동안 낸 자세는 거의 같아(최대−평균 대부분 2 cm 안, 도크 8 m 정면만 평균 20·최대 45 cm로 흔들림) 오차는 잡음보다 치우침이다. 여러 판이 보이면 묶어 풀거나 여러 자리에서 모으면 줄일 수 있다 (지금은 가장 가까운 판 하나)
-- 다음: 복구 노드 연결(민지) 뒤 다른 통로 Kidnapped 10회 다시 측정
+- 그 뒤: 복구 노드에 연결해 다시 쟀다 (10/25). 다른 통로 Kidnapped 0/10 → 10/10 ([localization.md 4-7절](../../docs/algorithms/localization.md#4-7-aruco-단서로-다른-통로-이동-복구-1025))

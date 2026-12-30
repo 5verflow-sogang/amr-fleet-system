@@ -2,7 +2,7 @@
 
 Docker로 시스템을 빌드·실행·종료하는 방법.
 
-> 현재 `sim`, `robots`, `perception`은 자리만 잡아 둔 상태다(`fleet`은 동작한다). 컨테이너는 뜨지만 TODO 메시지를 출력하고 대기만 한다. 각 패키지의 launch 파일이 준비되면 [docker-compose.yml](../docker-compose.yml)의 `command`를 교체한다.
+> Gazebo와 로봇 5대까지 띄우려면 개발 셸(`dev`)에서 `system.launch.py`를 실행한다 ([푸드코트](#푸드코트-수시-충전--cctv-혼잡도-1129)).
 
 ## 준비
 
@@ -13,13 +13,11 @@ Docker로 시스템을 빌드·실행·종료하는 방법.
 
 | 서비스 | 역할 | 기본 실행 |
 | --- | --- | --- |
-| `sim` | Gazebo 시뮬레이터 (창고 월드) | O |
-| `robots` | 로봇 스폰, 로봇별 위치 추정·주행 | O |
 | `fleet` | Fleet 서버(작업 할당·구역 허가) + 장애 주입기 | O |
-| `perception` | 카메라 기반 객체 인식 | O |
-| `dev` | 개발용 셸 | X (`run`으로 실행) |
+| `dev` | 개발용 셸. Gazebo와 로봇도 여기서 띄운다 | X (`run`으로 실행) |
 | `gui`, `gui-proxy` | 브라우저로 보는 RViz2 | X (`--profile gui`) |
-| `fake-robots` | 가짜 로봇 5대 (Gazebo·Nav2 없이 Fleet 흐름만). `robots`와 같이 띄우지 않는다 | X (`--profile fake`) |
+| `dashboard`, `dashboard-proxy` | 관제 대시보드와 rosbridge (http://localhost:8080) | X (`--profile dashboard`) |
+| `fake-robots` | 가짜 로봇 5대 (Gazebo·Nav2 없이 Fleet 흐름만). 시뮬레이션과 같이 띄우지 않는다 | X (`--profile fake`) |
 
 ## 빌드
 
@@ -30,7 +28,7 @@ docker compose build          # 처음 한 번, 또는 Dockerfile·package.xml�
 ## 실행
 
 ```bash
-docker compose up -d          # 시스템 전체 (sim, robots, fleet, perception)
+docker compose up -d fleet    # Fleet 서버
 docker compose ps             # 상태 확인
 docker compose logs -f fleet  # 서비스 로그 보기
 docker compose down           # 종료
@@ -91,10 +89,10 @@ tools/harness/docker_run.sh fleet_foodcourt_battery -n 1 --set policy=O --set lo
 
 ### GPU 사용 (NVIDIA)
 
-`perception`에 GPU를 붙인다. GPU가 없는 PC에서는 이 옵션 없이 실행한다.
+개발 셸에 GPU를 붙인다. 인식 노드가 GPU를 쓰게 하려면 `amr_detection/config/detection.yaml`의 `device`를 `cuda:0`으로 바꾼다. GPU가 없는 PC에서는 이 옵션 없이 실행한다.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm dev
 ```
 
 ### 개발 셸
@@ -179,7 +177,7 @@ cd experiments/research2 && uv sync && uv run python scripts/smoke_ppo.py
 
 - **기본 이미지(Ubuntu 18.04)에서는 설치되지 않는다.** `uv.lock`의 Linux torch는 glibc 2.28 이상(`manylinux_2_28`)이 필요한데 18.04는 2.27이다. Docker Hub의 Ubuntu 22.04 기반 이미지로 워크스페이스를 만든다(AIPub 정책 3절, ssh가 들어 있어야 접속 가능).
 - 접속: AIPub에 표시되는 주소로 `ssh -p <포트> root@<주소>`
-- 코드는 `git clone`으로 받는다. 비공개 저장소라 GitHub 토큰이 필요하다.
+- 코드는 `git clone`으로 받는다.
 - 스레드 수를 꼭 제한한다. `nproc`가 호스트 전체(256)를 보여 줘서 그대로 두면 스레드를 수백 개 만들고 오히려 느려진다.
   ```bash
   export OMP_NUM_THREADS=2
