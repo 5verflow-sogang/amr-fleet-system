@@ -154,5 +154,3 @@ services:
         host=$$(ip route | awk '/default/ {print $$3}')
         socat TCP-LISTEN:8080,fork,reuseaddr TCP:$$host:8081 &
         exec socat TCP-LISTEN:9090,fork,reuseaddr TCP:$$host:9091
-
-  # TODO(관측 스택): prometheus, grafana 서비스 추가 (설정은 docker/ 아래)
