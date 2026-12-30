@@ -1,11 +1,10 @@
-# 시스템 서비스(sim, robots, fleet, perception)는 기본으로 뜨고, 개발 도구는 profile로 켠다.
-#   docker compose up                            # 시스템 전체
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up   # perception에 GPU 사용
+# Fleet 서버(fleet)는 기본으로 뜨고, 나머지는 profile로 켠다. Gazebo와 로봇은 dev 셸에서 system.launch.py로 띄운다 (docs/runbook.md).
+#   docker compose up -d fleet                   # Fleet 서버
 #   docker compose run --rm dev                  # 개발 셸
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm dev   # 개발 셸에서 GPU 사용
 #   docker compose --profile gui up -d           # 브라우저 GUI: http://localhost:6080/vnc.html
 #   docker compose --profile fake up -d fake-robots   # 가짜 로봇 5대 (Gazebo 없이 Fleet만)
 #   docker compose --profile dashboard up -d     # 관제 대시보드: http://localhost:8080
-# TODO: 각 서비스의 command를 해당 패키지 launch로 교체
 
 x-ros: &ros
   build:
@@ -31,14 +30,6 @@ services:
     profiles: [dev]
     stdin_open: true
     tty: true
-
-  sim:
-    <<: *ros
-    command: ["bash", "-c", "echo 'TODO: ros2 launch amr_gazebo ...' && sleep infinity"]
-
-  robots:
-    <<: *ros
-    command: ["bash", "-c", "echo 'TODO: ros2 launch amr_bringup robots.launch.py num_robots:=5' && sleep infinity"]
 
   # Fleet 서버 + 장애 주입기. 이미지를 만든 뒤 호스트에서 바뀐 코드(./src 마운트)를 반영하려고 시작할 때 Fleet 패키지만 다시 빌드한다.
   # 의존성(package.xml)이 바뀌었으면 먼저 docker compose build로 이미지를 다시 만든다 (예: ModuleNotFoundError: scipy).
@@ -67,7 +58,7 @@ services:
         wait -n
         exit 1
 
-  # 가짜 로봇 5대 (amr_01~05). Gazebo·Nav2 없이 Fleet 흐름만 볼 때 켠다. 실제 robots 서비스와 이름이 겹치므로 같이 띄우지 않는다.
+  # 가짜 로봇 5대 (amr_01~05). Gazebo·Nav2 없이 Fleet 흐름만 볼 때 켠다. 시뮬레이션의 로봇과 이름이 겹치므로 같이 띄우지 않는다.
   #   docker compose up -d fleet && docker compose --profile fake up -d fake-robots
   # 식당 정차 위치에서 시작하려면 (관제 대시보드 시험):
   #   FAKE_ROBOTS_CONFIG=fake_robots_restaurant.yaml docker compose --profile fake up -d fake-robots
@@ -84,11 +75,6 @@ services:
         source install/setup.bash
         exec ros2 launch amr_fleet_manager fake_robots.launch.py count:=5 relayed:=true \
           config:=${FAKE_ROBOTS_CONFIG:-fake_robots.yaml}
-
-  perception:
-    <<: *ros
-    command: ["bash", "-c", "echo 'TODO: ros2 launch amr_detection ...' && sleep infinity"]
-    # GPU 설정은 docker-compose.gpu.yml에 있다. GPU 없는 PC에서도 뜨도록 여기서는 뺐다.
 
   # 브라우저 GUI (RViz2 등). macOS·Windows 포함 어디서나 http://localhost:6080/vnc.html 로 접속한다.
   # 다른 서비스와 같은 host 네트워크에 있어야 ROS 토픽이 보이므로, 화면은 gui-proxy가 호스트로 중계한다.
