@@ -13,14 +13,14 @@
 | Publish | `/map` | `nav_msgs/msg/OccupancyGrid` | 만들고 있는 지도, 2 s마다 갱신 |
 | Publish | `/tf` | `tf2_msgs/msg/TFMessage` | `map` → `<ns>/odom` (매핑 중에만. 위치 추정 단계에서는 D4에 따라 `ekf_global`) |
 | Subscribe | `/<ns>/scan` | `sensor_msgs/msg/LaserScan` | 필터 적용 스캔 (`amr_odometry`). `scan_topic:=scan_raw`로 원본도 가능 |
-| Subscribe | `/tf` | `tf2_msgs/msg/TFMessage` | `<ns>/odom` → `<ns>/base_footprint` (지금은 Gazebo DiffDrive) |
+| Subscribe | `/tf` | `tf2_msgs/msg/TFMessage` | `<ns>/odom` → `<ns>/base_footprint`. 온라인 매핑에서는 Gazebo DiffDrive가 낸다. 기본 지도 v2는 매핑용 EKF(`config/ekf_mapping.yaml`)가 낸 TF로 만들었다 (지도 v2 절) |
 | Service | `/slam_toolbox/save_map` 등 | `slam_toolbox/srv/*` | slam_toolbox 기본 서비스 |
 
 전체 API 명세는 [docs/api.md](../../../docs/api.md)에 반영한다.
 
 ## 파라미터
 
-`config/slam_toolbox_mapping.yaml`. slam_toolbox 기본 설정(`mapper_params_online_async.yaml`)을 먼저 읽고 아래 값만 덮어쓴다.
+`config/slam_toolbox_mapping.yaml`. slam_toolbox 기본 설정(`mapper_params_online_async.yaml`)을 먼저 읽고 아래 값을 덮어쓴다. 표에 없는 스캔 버퍼 설정 3개(지도 v2 절)와 TF 발행 설정(`transform_publish_period` 0.02, `transform_timeout` 0.2, `tf_buffer_duration` 30.0)도 이 파일에 있다.
 프레임 접두어와 scan 토픽은 launch가 `namespace`로 채운다.
 
 | 이름 | 값 | 기본값 | 이유 |
@@ -73,7 +73,7 @@ python3 tools/restaurant_map.py ../../simulation/amr_gazebo/worlds/restaurant.sd
 - 좌표: map = world (`map_origin_in_world` [0, 0, 0]). 0.05 m 칸, 원점 [−12.5, −8.5], 500×340칸
 - 칠하는 것: 충돌체 높이 구간이 [3 cm, 1.29 m)와 겹치는 것 전부 (테이블·의자·부스·기둥·화분·앉은·서 있는 손님·조리대·칸막이·충전기 본체·외벽). 뺀 것: 바닥 표시, 충전 패드(2 mm)
 - `--stations`: 점유 칸을 로봇 반폭(0.269 m, Nav2 통과 불가 거리)만큼 부풀린 뒤 `wait_1`에서 모든 정차 자세까지 이어지는지 잰다. 지금 39/39곳 (외접원 0.39 m로 부풀려도 39/39). 못 가는 곳이 있으면 종료 코드 1
-- 식당에서 띄우기: `system.launch.py body:=serving map:=<이 지도 yaml> map_origin_in_world:=[0, 0, 0]` (footprint 0.565 x 0.537 m는 body가 맞춘다). 식당 월드·로봇 스폰 목록을 고르는 인자는 아직 없다
+- 식당에서 띄우기: `system.launch.py world:=restaurant.sdf body:=serving robots_file:=<amr_bringup config/robots_restaurant.yaml> map:=<이 지도 yaml> map_origin_in_world:=[0, 0, 0]` (footprint 0.565 x 0.537 m는 body가 맞춘다. 전체 예시는 `system.launch.py` 머리말)
 
 ![restaurant_gt](maps/restaurant_gt.png)
 
@@ -116,7 +116,7 @@ ros2 launch amr_bringup system.launch.py map:=$(ros2 pkg prefix amr_mapping)/sha
 - v1 통로 ② 가운데 줄에는 미관측 칸이 점선처럼 한 줄 있다 (0.025 m 칸이 작아 빔이 안 지나간 칸). 위 v1 값은 미관측을 지나갈 수 있는 칸으로 셌다 (Nav2 planner `allow_unknown: true`)
 - slam_toolbox `occupancy_threshold`를 바꿔도 띠 두께는 그대로였다 (아래 지도 v1 품질). 재매핑으로도 다 없어지지 않으므로 좁은 통로 실험은 정답 지도로 한다
 
-- **검증**: 정답 지도의 테두리 칸을 `map_quality` 방식으로 SDF와 비교했다. 정렬 dx +0.3, dy −0.9 cm, 물체별 밀림 중앙값 0.9 / 최대 2.0 cm, 유령 칸 0, 빠진 물체 0이다. 모두 칸 하나(2.5 cm) 안이고, 테두리 칸 중심이 물체 안쪽 반 칸에 있어 생기는 양자화 값이다. `map_quality`를 이 지도에 바로 돌리면 속을 채운 칸을 유령 벽으로 세어 불합격이 나온다. 그 도구는 테두리만 있는 SLAM 지도용이다
+- **검증**: 정답 지도의 테두리 칸을 `map_quality` 방식으로 SDF와 비교했다. 정렬 dx +0.3, dy −0.9 cm, 물체별 밀림 중앙값 0.9 / 최대 2.0 cm, 유령 칸 0, 빠진 물체 0이다 (v1 격자로 그렸을 때 잰 값이다. v2 격자로 다시 그린 뒤에는 이 검증을 다시 하지 않았다). 모두 칸 하나(2.5 cm) 안이고, 테두리 칸 중심이 물체 안쪽 반 칸에 있어 생기는 양자화 값이다. `map_quality`를 이 지도에 바로 돌리면 속을 채운 칸을 유령 벽으로 세어 불합격이 나온다. 그 도구는 테두리만 있는 SLAM 지도용이다
 
 **v1이 어디가 얼마나 휘었나** (`tools/draw_map_bend.py`, 파랑 정답·빨강 v1, 화살표 = v1 물체가 밀린 방향 20배, 숫자 cm). 지도 전체를 다시 정렬하지 않고 launch 정렬 원점 그대로 쟀다. 내비·Fleet 실험에서 로봇이 실제로 겪는 어긋남이다.
 
@@ -197,7 +197,7 @@ EKF=1 RATE=1.0 bash tools/run_slam_offline.sh 0.05 warehouse_v2
 
 ![지도 v1](maps/warehouse_v1.png)
 
-**위치 KPI 측정 구역** (10/16 팀 합의, #183): map x −10–15 m, y −15–5 m. 구역 안 위치 오차 중앙값 3.5 cm, 밖 13.3 cm. 서쪽·북쪽 끝은 지도 휨으로 14–22 cm라 재매핑(5주차)으로 고친다. 칸별 표와 근거는 [localization.md 3-1절](../../../docs/algorithms/localization.md)
+**위치 KPI 측정 구역** (10/16 팀 합의, #183): map x −10–15 m, y −15–5 m. 구역 안 위치 오차 중앙값 3.5 cm, 밖 13.3 cm. 서쪽·북쪽 끝은 지도 휨으로 14–22 cm였고, 재매핑(지도 v2)으로 고쳤다. 칸별 표와 근거는 [localization.md 3-1절](../../../docs/algorithms/localization.md)
 
 ![위치 KPI 측정 구역](maps/warehouse_v1_kpi_zone.png)
 
@@ -232,7 +232,7 @@ EKF=1 RATE=1.0 bash tools/run_slam_offline.sh 0.05 warehouse_v2
 - **최대가 기준을 넘는다 (0.05 m 15.1 cm, 0.025 m 16.0 cm, 둘 다 `dock_1`).** 지도 양 끝에 SLAM 누적 오차가 남아 있다. 민지와 "조건부 합격"으로 기록하기로 했다 (#98 리뷰)
   - 서쪽 입고 도크 `dock_1`·`dock_2`: 창고 쪽 면이 둘 다 13.3~13.4 cm 서쪽으로 그려졌다 (매핑 경로에서 비스듬히만 보이는 곳)
   - 남동쪽 끝 `rack_c7`: 긴 두 면이 함께 남쪽으로 약 13 cm (v0도 이 랙이 최대)
-  - 출발점에서 27~30 m 떨어진 곳이다. 하네스 측정 구역(출발점 근처) 물체는 모두 기준 안이다
+  - 출발점에서 약 25~33 m 떨어진 곳이다 (물체 중심 기준 rack_c7 24.8 m, dock_2 31.5 m, dock_1 33.3 m). 하네스 측정 구역(출발점 근처) 물체는 모두 기준 안이다
 - slam_toolbox `occupancy_threshold`를 0.1 → 0.3으로 바꿔도 띠 두께·밀림이 그대로라 기본값 0.1을 쓴다. 1배속·2배속 재생으로 만든 지도는 칸 단위까지 같다
 - 0.025 m는 지도 자체의 밀림·구조 정확도가 0.05 m와 거의 같다 (같은 주행이라 SLAM 누적 오차가 같다). 차이는 위치추정의 칸 양자화 편향에서 난다 (위 해상도 결정)
 
@@ -255,7 +255,7 @@ EKF=1 RATE=1.0 bash tools/run_slam_offline.sh 0.05 warehouse_v2
 | `/amr_01/imu/data`, `/amr_01/imu/data_raw`, `/amr_01/joint_states`, `/amr_01/diff_drive/odom` | EKF·오도메트리 재현 |
 | `/amr_01/ground_truth/odom` | 정답 (평가 전용) |
 
-재생해서 지도 만들기: `RATE=1.0 bash tools/run_slam_offline.sh 0.05 warehouse_v1` (bag 재생 + slam_toolbox, `use_sim_time:=true`, 녹화된 `/clock` 사용).
+재생해서 지도 만들기: `RATE=1.0 bash tools/run_slam_offline.sh 0.05 warehouse_v1` (bag 재생 + slam_toolbox, `use_sim_time:=true`, 녹화된 `/clock` 사용). **지금 이 명령을 그대로 돌리면 v1이 재현되지 않는다**: 스크립트가 현재 `slam_toolbox_mapping.yaml`(v2의 스캔 버퍼 설정)을 읽고 `maps/warehouse_v1.*`을 덮어쓴다. v1을 다시 만들려면 스캔 버퍼 3개를 기본값으로 되돌리고 다른 이름으로 저장한다.
 `--clock`은 붙이지 않는다 (bag에 `/clock`이 있어 시계가 두 개가 된다).
 
 ## 지도 v0 (`maps/warehouse_v0.*`, 작업 7 매핑 시도, #65 전 월드라 지금 월드와 다름)
@@ -284,7 +284,7 @@ EKF=1 RATE=1.0 bash tools/run_slam_offline.sh 0.05 warehouse_v2
 - 방법: 점유 셀을 world 좌표로 옮긴 뒤(+ (0, 1.5)), 각 물체 근처 점유 셀과 실제 사각형 테두리 사이 거리를 잰다.
 - 0.05 m 셀 하나가 5 cm라 중앙값 2.5 cm는 반 칸 수준이다. 오차가 가장 큰 곳은 출발점에서 가장 먼 남동쪽(C열 동쪽 끝)이다.
 - 이 지도는 `min_laser_range` 0(기본값)으로 만들었다. 0.12로 바꾼 설정은 근거리(0.12 m 미만) 점만 빼는 차이라 결과에 영향이 거의 없다.
-- 아직 안 한 것: 동적 장애물이 있는 상태, 루프 클로저가 실제로 동작했는지 확인(이번 로그에서는 루프 클로저 메시지를 찾지 못함), 맵 품질 지표 정의(명세 3-1).
+- 아직 안 한 것: 동적 장애물이 있는 상태, 루프 클로저가 실제로 동작했는지 확인(이번 로그에서는 루프 클로저 메시지를 찾지 못함), 맵 품질 지표 정의(명세 3-1). (뒤의 둘은 지도 v1에서 했다: 위 "지도 v1" 절과 `map_quality`)
 
 ## 테스트
 
@@ -294,4 +294,4 @@ colcon test --packages-select amr_mapping
 
 `test_map_quality.py`: 테두리 거리(회전 사각형 포함), 완벽한 지도 합격, 시작 자세 변환·유령 칸, 20 cm 어긋난 지도 불합격, 띠 두께와 위치 어긋남 분리, 빈 바닥 미관측 비율, SDF 읽기, pgm·png.
 
-`test_gt_map.py`: 경계가 칸 중간에 걸려도 0.6 m 통로 24칸(정렬 원점 3가지), 랙이 한 칸 오면 23칸, 외벽 안·밖·물체 속, map 원점 방향, v1과 같은 yaml 형식, 실제 월드에서 v1과 같은 칸 수·좁은 통로 둘 다 0.6 m.
+`test_gt_map.py`: 경계가 칸 중간에 걸려도 0.6 m 통로 24칸(정렬 원점 3가지), 랙이 한 칸 오면 23칸, 외벽 안·밖·물체 속, map 원점 방향, v1과 같은 yaml 형식, 실제 월드에서 v2와 같은 칸 수·좁은 통로 둘 다 0.6 m.

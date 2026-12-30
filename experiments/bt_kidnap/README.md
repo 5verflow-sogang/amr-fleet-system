@@ -73,4 +73,4 @@ python3 experiments/bt_kidnap/run_kidnap.py --mode far --restore --seeds 1 2 3 -
 
 - 로봇 1대, 동적 장애물 없음, 구역·안전 노드 끔. 복구 회전 명령이 안전 노드를 거치는 경로(twist_mux)는 이 실행에서 보지 않았다
 - near 3회·far 3회라 성공률이 아니라 동작 확인이다 (Kidnapped 성공률은 민지 하네스 `kidnap` 시나리오가 잰다)
-- 다른 통로는 복구 노드가 스캔만으로는 못 찾는다 (0/10). ArUco 위치 노드(`amr_docking` `aruco_localizer`)를 복구 노드에 붙이면(민지) 다시 잰다
+- 다른 통로는 복구 노드가 스캔만으로는 못 찾는다 (0/10). ArUco 위치 노드(`amr_docking` `aruco_localizer`)를 복구 노드에 붙인 뒤(10/25) 다른 통로 복구가 10/10이 됐다 ([localization.md 4-7절](../../docs/algorithms/localization.md#4-7-aruco-단서로-다른-통로-이동-복구-1025)). 이 실험(BT와 함께)은 그 뒤 다시 재지 않았다

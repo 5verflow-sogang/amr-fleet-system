@@ -22,7 +22,7 @@ tools/harness/docker_run.sh task_cycle -n 1 --label smoke  # 로컬 (Windows Doc
 
 - `--pairs`: 픽업:드롭오프 스테이션 쌍 (`amr_fleet_manager/config/stations.yaml` 이름). 차례로 돈다
 - `--repeat`: 쌍 목록을 몇 바퀴 돌지 (작업 3은 34회 이상이 되게)
-- 작업 좌표는 map 기준이다. `--origin`은 system.launch.py `map_origin_in_world`와 같게 둔다 (기본 [0, 1.5, 0])
+- 작업 좌표는 map 기준이다. `--origin`은 system.launch.py `map_origin_in_world`와 같게 둔다. 스크립트 기본값은 지도 v1 때의 [0, 1.5, 0]이고, system.launch.py 기본값은 지도 v2로 바뀌면서 [-0.0439, 1.4712, -0.00088]이 됐다. 지금 다시 돌릴 때는 `--origin`에 system.launch.py와 같은 값을 준다
 - 끝 자세 오차는 Gazebo GT(`/amr_01/ground_truth/odom`)와 드롭오프 도킹 자세의 차이다
 
 ## 결과: 작업 1 (10/13, #156 브랜치)
@@ -78,7 +78,7 @@ python3 experiments/bt_cycle/run_cycle.py \
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| BT 노드 15개 이상 | 56개 (직접 만든 종류 11개) | [amr_bt README](../../src/task/amr_bt/README.md), 테스트 `TreeHasAtLeast15Nodes` |
+| BT 노드 15개 이상 | 58개 (직접 만든 종류 13개, 측정 때는 56개·11개) | [amr_bt README](../../src/task/amr_bt/README.md), 테스트 `TreeHasAtLeast15Nodes` |
 | 서브트리 | 2종 (`VisitStation`, `DockWithRetry`), 각각 2번 재사용 | `behavior_trees/task_cycle.xml` |
 | 자동 복구 | 4종: Nav2 재시도(`nav_retries` 2), 도킹 재시도(3회), 구역 대기 멈춤·재개, 위치 복구 멈춤·재개 | amr_bt gtest·launch 테스트. Gazebo에서 실제로 일어난 건 도킹 재시도(위 2회)뿐 |
 | Groot 모니터링 | ZMQ 퍼블리셔만 (`groot_port`) | Groot 화면에 붙여 확인한 적은 없음 |
@@ -121,7 +121,7 @@ tools/harness/gcp_run.sh task_cycle -n 8 --label kpi   # 실행 41069607856, n2d
 
 ## 돌리며 찾은 것
 
-- `amr_bringup` package.xml에 `amr_docking`이 없어 `colcon build --packages-up-to amr_bringup`(#156 안내)으로 빌드하면 `docking:=true`가 시작하자마자 `package 'amr_docking' not found`로 죽는다 (#156 코멘트로 알림). 여기서는 amr_docking을 따로 빌드해 돌렸다
+- `amr_bringup` package.xml에 `amr_docking`이 없어 `colcon build --packages-up-to amr_bringup`(#156 안내)으로 빌드하면 `docking:=true`가 시작하자마자 `package 'amr_docking' not found`로 죽는다 (#156 코멘트로 알림). 여기서는 amr_docking을 따로 빌드해 돌렸다. 그 뒤 package.xml에 `amr_docking`을 넣어 고쳤다
 
 ## 한계
 

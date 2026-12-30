@@ -1,7 +1,7 @@
 # amr_gazebo
 
 - 담당: 지수
-- 빌드 타입: ament_cmake (월드·모델 자원 + 동적 장애물 Python 노드)
+- 빌드 타입: ament_cmake (월드·모델 자원 + 동적 장애물 Python 노드 + C++ Gazebo 플러그인)
 - 책임: 60x40m 물류센터 월드, 동적 장애물, 센서 노이즈 모델
 
 ## 제공 인터페이스
@@ -328,7 +328,7 @@ ros2 launch amr_gazebo dynamic_obstacles.launch.py config:=$C/dynamic_obstacles_
 | 구역 | 내용 |
 | --- | --- |
 | 매장 (북쪽) | 중식·일식·한식·분식·양식·카페 6곳(서→동, 3 m 칸). 배식대 없이 각 매장 앞 카운터에서 픽업(`stall_6·5·1·2·3·4`, 11/12 배식대 자리에 5·6을 이었다), 한글 간판. 동쪽(x 6.05–12, y 5.08–8)은 로봇 대기 구역: 홀과 사이 벽을 터서 이어져 있고 북쪽 벽에 충전소 3개, 그 앞 y 5.2에 `wait_1~5`가 동서 한 줄로 선다(11/29, 전에는 직원 통로와 문) |
-| 홀 | 100석. 4인 타원 테이블 15개(`t01~t15`, 3행 x 5열), 6인 테이블 4개(`L01~L04`, 동서 등받이 벤치, 2 x 2로 붙여 사이에 1.0 m 십자 통로: 서빙 로봇 한 대만 지나가고 두 대는 엇갈리지 못한다), 동쪽 벽 부스 2개(`b02·b03`, 남동쪽. 11/29 구역 허가 시연용 배치로 `b01`을 없애고 둘을 6인석 남쪽으로 옮겼다. 6인석 가운데 세로 통로 1.0 m와 동서 통로 1.0 m가 십자로 만난다), 2인 테이블 2개(`c01·c02`). 동쪽 좌석 세 구역(6인석·부스·2인석)은 11/29에 통로 폭을 그대로 두고 1 m 남쪽으로 옮겼다, 서쪽 벽 셀프 코너. 구조 기둥 4개. 3행 남쪽 화분 칸막이는 없앴다(11/28, 남쪽 통로에서 좌석으로 바로 들어간다). 테이블 `restaurant_foodcourt_table`(흰 상판 + 금속 U자 다리), 의자 `restaurant_wooden_chair`, 벤치 `restaurant_foodcourt_bench`. 치수는 아래 표 |
+| 홀 | 96석(4인 15 + 6인 4 + 부스 2 + 2인 2). 4인 타원 테이블 15개(`t01~t15`, 3행 x 5열), 6인 테이블 4개(`L01~L04`, 동서 등받이 벤치, 2 x 2로 붙여 사이에 1.0 m 십자 통로: 서빙 로봇 한 대만 지나가고 두 대는 엇갈리지 못한다), 동쪽 벽 부스 2개(`b02·b03`, 남동쪽. 11/29 구역 허가 시연용 배치로 `b01`을 없애고 둘을 6인석 남쪽으로 옮겼다. 6인석 가운데 세로 통로 1.0 m와 동서 통로 1.0 m가 십자로 만난다), 2인 테이블 2개(`c01·c02`). 동쪽 좌석 세 구역(6인석·부스·2인석)은 11/29에 통로 폭을 그대로 두고 1 m 남쪽으로 옮겼다, 서쪽 벽 셀프 코너. 구조 기둥 4개는 12/5에 뺐다. 3행 남쪽 화분 칸막이는 없앴다(11/28, 남쪽 통로에서 좌석으로 바로 들어간다). 테이블 `restaurant_foodcourt_table`(흰 상판 + 금속 U자 다리), 의자 `restaurant_wooden_chair`, 벤치 `restaurant_foodcourt_bench`. 치수는 아래 표 |
 | 남쪽 | 키오스크·자판기(나중에 계산 카운터로 바꿀 자리), 퇴식대(스테인리스 5단 선반 2개 `return_1·2` + 흰 카운터 + 불투명 유리창, 옆에 예비 회수 카트 `restaurant_dish_return`), 정수대(정수기 3대·개수대·WATER 간판, 퇴식대 동쪽), (충전소 3개와 대기 위치는 11/29에 북동쪽 대기 구역으로 옮겼다) |
 
 치수: 애슐리·쿠우쿠우·대형마트 푸드코트의 실제 도면은 공개된 것이 없어, 식당 설계 자료의 권장값과 서빙로봇 사양에 맞췄다. 로봇은 `body:=serving`(Pudu BellaBot 크기 0.565 x 0.537 x 1.29 m, 공식 최소 통로 0.8 m) 기준이다.
@@ -337,33 +337,31 @@ ros2 launch amr_gazebo dynamic_obstacles.launch.py config:=$C/dynamic_obstacles_
 | --- | --- | --- |
 | 4인 테이블 | 1.2 x 0.75 m (Fuel `FoodCourtTable1` 0.61 x 0.93 m를 늘림, 상판 0.727 m), 긴 변에 의자 2개 0.6 m 간격 | 4인 직사각형 120–140 x 75–85 cm, 1인당 테이블 가장자리 50–60 cm |
 | 앉은 자리 | 테이블 끝에서 의자 등받이까지 0.45 m (+ 의자 뺄 여유 0.1 m) | 의자를 빼면 테이블에서 45–50 cm(18–20 in) 나온다 |
-| 테이블 열 사이 (서비스 통로) | 의자 등받이 사이 1.37 m, 앉아 있으면 약 1.2 m. x −4.225·1.875 통로는 1·3행에 기둥이 있어 2행 높이에서만 지나간다 | 보조 통로 0.9–1.1 m(36–44 in). 서빙로봇 최소 통로 0.8 m(Pudu BellaBot 공식) |
-| 테이블 행 사이 | 테이블 끝 사이 1.8 m (테이블 끝에 정차한 로봇 옆으로 약 1.08 m 남아 다른 로봇이 지나간다) | 로봇 최소 통로 0.8 m + 정차 로봇 0.72 m(정차 간격 0.15 m 포함) |
-| 주 통로 | 매장 앞 1.57 m(테이블 정차 로봇이 있으면 0.85 m), 셀프 코너 앞 1.56 m, 4인석–6인석 사이 1.0 m, 6인석–부스 사이 1.09 m, 6인석 2 x 2 사이 한 대 통로 1.0 m(로봇 폭 0.537 m, 두 대 나란히 1.07 m라 못 엇갈림. Nav2 inflation 0.55 기준 가운데 비용 약 126으로 경로가 잡힌다), 남쪽 통로(3행 좌석까지 열려 있다. 화분 칸막이가 있을 때는 칸막이–퇴식구 정차 로봇 1.07 m) | 주 통로 1.2–1.5 m(48–60 in) |
+| 테이블 열 사이 (서비스 통로) | 의자 등받이 사이 1.37 m, 앉아 있으면 약 1.2 m. x −4.225·1.875 통로는 기둥을 뺀 뒤(12/5) 1·3행 높이에서도 지나간다 | 보조 통로 0.9–1.1 m(36–44 in). 서빙로봇 최소 통로 0.8 m(Pudu BellaBot 공식) |
+| 테이블 행 사이 | 테이블 끝 사이 1.8 m (테이블 끝에 정차한 로봇 뒤로 약 0.92 m 남아 다른 로봇이 지나간다) | 로봇 최소 통로 0.8 m + 정차 로봇 약 0.9 m(몸 0.565 m + 정차 간격 0.34 m, 11/29) |
+| 주 통로 | 매장 앞 약 1.42 m(1행 테이블 끝 y 2.3 ~ 픽업 로봇 뒤 y 3.72. 테이블 정차 로봇이 있으면 약 0.54 m), 셀프 코너 앞 1.56 m, 4인석–6인석 사이 1.5 m, 6인석 동쪽은 벽까지 1.84 m(부스는 11/29에 남동쪽 벽으로 옮겼다), 6인석 2 x 2 사이 한 대 통로 1.0 m(로봇 폭 0.537 m, 두 대 나란히 1.07 m라 못 엇갈림. Nav2 inflation 0.55 기준 가운데 비용 약 126으로 경로가 잡힌다), 남쪽 통로(3행 좌석까지 열려 있다. 화분 칸막이가 있을 때는 칸막이–퇴식구 정차 로봇 1.07 m) | 주 통로 1.2–1.5 m(48–60 in) |
 
-사람 (전부 충돌체 있음):
+사람 (전부 충돌체 있음). 정지 모델(앉은 손님 18명·서 있는 손님 9명)은 매장 앞 픽업 통로를 막아 11/8에 지웠고, 지금은 걷는 손님과 직원만 있다:
 
 | 종류 | 수 | 구현 |
 | --- | --- | --- |
-| 앉은 손님 | 18 | 정지 모델 OpenRobotics `VisitorKidSit` (어른 앉은 모델은 Fuel에 없어 아이 모델) |
-| 서 있는 손님 | 9 | 정지 모델 OpenRobotics `FemaleVisitor`. 매장 카운터 옆(픽업 자리와 0.5 m 이상), 배식대 앞, 셀프 코너, 입구 |
 | 일과 손님 (식당 기본) | 10 | 동적 장애물 `customer` 타입(`models/dynamic_customer`), [`config/dynamic_obstacles_restaurant_routine.yaml`](config/dynamic_obstacles_restaurant_routine.yaml) (`pattern: routine`, 생성 파일). 키오스크 결제 → 착석, 앉아 있다가 물·자판기·셀프 코너·반납 → 다시 착석을 되풀이한다. 일과는 [`guest_routines_restaurant.yaml`](config/guest_routines_restaurant.yaml), 경로는 정답 지도에서 미리 뽑는다. 0.5–0.8 m/s. 혼잡도 노드가 센다 (`amr_fleet_manager` `guests:=normal`). 예전 걷는 손님(통로 직선 왕복·곡선·무작위, `_restaurant`·`_peak`·`_peak_scene12`)은 지웠다 |
-| 몰림 손님 (시나리오 1-1·1-2) | +10 | [`_routine_peak.yaml`](config/dynamic_obstacles_restaurant_routine_peak.yaml) (`pattern: routine`, 생성 파일, 기본 10명 + 몰림 10명 = 20명을 한 파일로 띄워 모두 센다, `guests:=peak`). 몰림 손님도 일과가 있다 ([`guest_routines_restaurant_peak.yaml`](config/guest_routines_restaurant_peak.yaml)): 처음 200~260 s는 제자리(서쪽 통로 4명 → 혼잡 구역 `west_aisle` 1.0)에 머물며 로봇이 오면 0.8 m 비켰다가 돌아오고, 그 뒤 자리·셀프 코너를 오간다. 예전 서 있기만 하던 손님 파일(`_peak_stand`)은 지웠다 |
+| 몰림 손님 (시나리오 1-1·1-2) | +10 | [`_routine_peak.yaml`](config/dynamic_obstacles_restaurant_routine_peak.yaml) (`pattern: routine`, 생성 파일, 기본 10명 + 몰림 10명 = 20명을 한 파일로 띄워 모두 센다, `guests:=peak`). 몰림 손님도 일과가 있다 ([`guest_routines_restaurant_peak.yaml`](config/guest_routines_restaurant_peak.yaml)): 처음 540~600 s는 제자리(서쪽 통로 4명 → 혼잡 구역 `west_aisle` 1.0)에 머물며 로봇이 오면 0.8 m 비켰다가 돌아오고, 그 뒤 자리·셀프 코너를 오간다. 예전 서 있기만 하던 손님 파일(`_peak_stand`)은 지웠다 |
 | 매장 직원 | 6 | 같은 동적 장애물로 칸막이 안 매장 주방 6곳을 왕복. 따로 [`_staff.yaml`](config/dynamic_obstacles_restaurant_staff.yaml), 같이 띄울 때 `name:=staff_obstacles` |
 
 - 걷는 손님·직원의 충돌체는 무게중심에 놓은 구(반지름 0.25 m, 마찰 0)다. 원기둥이었을 때는 배식대 앞 줄(피크)에서 손님끼리·가구와 모서리로 부딪혀 기울었고, 중력을 꺼 둬서 누운 채 남았다 (피크 13명 + 직원 5명 4분: 원기둥 2명 누움, 구 0명). 구는 어디서 부딪혀도 힘이 무게중심을 지나 기울이는 회전력이 없다. LiDAR는 메시를 보므로 센서 모습은 같다
 
-- 저장소 모델: `restaurant_foodcourt_table`·`restaurant_wooden_chair`·`restaurant_foodcourt_bench`(Fuel OpenRobotics "FoodCourtTable1"·"WoodenChair"·"FoodCourtBenchLong", Wan Yi Seow, CC0, 충돌체는 상자), `restaurant_table`·`restaurant_chair`(Fuel "Cafe table" CC0·"Dining Chair" CC-BY 4.0, 지금 식당 월드에서는 안 씀), `restaurant_buffet_station`·`restaurant_dish_return`(민지 #295, Sketchfab CC-BY 4.0), `dynamic_customer`. Fuel 메시 URL을 바로 쓰면 메시 옆 텍스처를 못 찾아 테이블이 회색으로 나와서 테이블·의자는 저장소로 옮겼다
-- `restaurant_decor`: 홀 나무 마루·주방 타일 바닥 메시와 한글 간판 11개(매장 6, 셀프 수저·반찬, 출입구, 퇴식대, 정수기, 로봇 충전·대기). 텍스처는 스크립트로 직접 만들었다(CC0, 간판 글꼴 맑은 고딕). 긴 테이블·부스·기둥·화분·퇴식대·정수대·테이블 위 쟁반·그릇·컵은 월드에 상자·원기둥으로 직접 넣었다(소품은 시각 전용)
-- 나머지(조리대·키오스크·자판기·쓰레기통·앉은·서 있는 사람)는 Gazebo Fuel(OpenRobotics, CC-BY 4.0. 키오스크만 CC0)에서 처음 실행할 때 내려받는다(인터넷 필요, 이후 캐시)
+- 저장소 모델: `restaurant_foodcourt_table`·`restaurant_wooden_chair`·`restaurant_foodcourt_bench`(Fuel OpenRobotics "FoodCourtTable1"·"WoodenChair"·"FoodCourtBenchLong", Wan Yi Seow, CC0, 충돌체는 상자), `restaurant_table`·`restaurant_chair`(Fuel "Cafe table" CC0·"Dining Chair" CC-BY 4.0, 지금 식당 월드에서는 안 씀), `restaurant_dish_return`(민지 #295, Sketchfab CC-BY 4.0), `restaurant_buffet_station`(같은 출처, 배식대를 없앤 뒤로 식당 월드에서는 안 씀), `dynamic_customer`. Fuel 메시 URL을 바로 쓰면 메시 옆 텍스처를 못 찾아 테이블이 회색으로 나와서 테이블·의자는 저장소로 옮겼다
+- `restaurant_decor`: 홀 나무 마루·주방 타일 바닥 메시와 한글 간판 12개(매장 6, 셀프 수저·반찬, 출입구, 퇴식대, 정수기, 로봇 충전·대기). 텍스처는 스크립트로 직접 만들었다(CC0, 간판 글꼴 맑은 고딕). 긴 테이블·부스·화분·퇴식대·정수대·테이블 위 쟁반·그릇·컵은 월드에 상자·원기둥으로 직접 넣었다(소품은 시각 전용)
+- 나머지(조리대·키오스크·자판기·쓰레기통)는 Gazebo Fuel(OpenRobotics, CC-BY 4.0. 키오스크만 CC0)에서 처음 실행할 때 내려받는다(인터넷 필요, 이후 캐시)
 - **충돌체는 메시 대신 상자·원기둥**이다. Fuel 원본을 그대로 `<include>`하면 조리대·자판기 충돌체가 겉모습 메시(3천–9천 면)라 물리가 실시간의 0.1배로 느렸다 → 1.0배
-- **Gazebo actor(걷기 애니메이션)는 쓰지 않는다.** actor가 있으면 로봇 LiDAR·카메라를 CPU 렌더링(llvmpipe)할 때 시뮬레이션이 멈췄다(actor만 빼면 같은 월드가 1.0배). 그래서 걷는 사람은 다리가 움직이지 않고 미끄러지듯 이동한다
-- 손님은 로봇을 피하지 않는다(정해진 경로만 따른다). 매장 앞 통로(y 3.45)는 테이블 정차 로봇이 있으면 좁아져 픽업·테이블 정차 로봇과 겹칠 수 있다
-- 서빙 로봇(`body:=serving`, amr_description README)은 키가 1.29 m라 테이블 상판(0.73 m)에 걸려 밑으로 못 들어간다. LiDAR(0.38 m)에는 테이블 다리만 보이므로, 경로 계획은 테이블 상판까지 점유로 칠한 식당 지도(`amr_mapping/maps/restaurant_gt`)로 막는다. 이 지도로 로봇 크기에서 정차 자세 40곳에 모두 갈 수 있는지도 잰다 (amr_mapping README)
+- **Gazebo actor(걷기 애니메이션)는 기본으로 쓰지 않는다.** actor가 있으면 로봇 LiDAR·카메라를 CPU 렌더링(llvmpipe)할 때 시뮬레이션이 멈췄다(actor만 빼면 같은 월드가 1.0배). 그래서 기본(`guest_look:=mesh`)에서는 걷는 사람이 다리를 움직이지 않고 미끄러지듯 이동한다. 영상용으로 `dynamic_obstacles.launch.py guest_look:=actor`를 주면 걷기·서기·앉기 애니메이션 사람(`models/guest_actor`)으로 그린다(충돌체와 움직임은 같다)
+- 손님은 정해진 경로를 따르되, 로봇이 가까이 오면 서거나 옆으로 최대 0.8 m 비켜 선다(위 "동적 장애물"의 `routine`·길 비키기). 매장 앞 통로(y 3.45)는 테이블 정차 로봇이 있으면 좁아져 픽업·테이블 정차 로봇과 겹칠 수 있다
+- 서빙 로봇(`body:=serving`, amr_description README)은 키가 1.29 m라 테이블 상판(0.73 m)에 걸려 밑으로 못 들어간다. LiDAR(0.38 m)에는 테이블 다리만 보이므로, 경로 계획은 테이블 상판까지 점유로 칠한 식당 지도(`amr_mapping/maps/restaurant_gt`)로 막는다. 이 지도로 로봇 크기에서 정차 자세 39곳에 모두 갈 수 있는지도 잰다 (amr_mapping README)
 - 확인 (Docker Desktop, GUI 이미지 Xvfb CPU 렌더링, 서빙 로봇 1대 + 걷는 사람 11명): 실시간 대비 약 0.4배(카메라 켬), 로봇 없이는 1.0배. LiDAR 최근접 0.91 m(타워가 스캔에 안 잡힘), 걷는 손님 GT 속도 0.47–0.85 m/s
 - 참고 자료: [Oak Street 좌석 배치 가이드](https://www.oakstreetmfg.com/the-ultimate-restaurant-seating-layout-guide-with-real-numbers/), [MityLite 테이블 간격](https://mitylite.com/blog/restaurant-table-spacing), [dimensions.com 식당 좌석 배치](https://dimensions.com/element/restaurant-seating-arrangements), [Pudu Academy BellaBot 사양](https://academy.pudutech.com/en/docs/huan-le-song-chan-pin-jian-jie)
 - 몸체·footprint: `system.launch.py body:=serving`이면 스폰 몸체와 Nav2 footprint(0.565 x 0.537 m, nav2.launch.py `nav2_profile:=restaurant`)가 같이 바뀐다
-- 아직 없는 것: 식당 지도를 system.launch 기본으로 쓰는 설정(`map:=`·`map_origin_in_world:=[0, 0, 0]`을 직접 준다), 구역 설정(`zones.yaml`), 충전소 ArUco 마커, 로봇 여러 대 스폰 목록
+- 아직 없는 것: 식당 지도를 system.launch 기본으로 쓰는 설정(`map:=`·`map_origin_in_world:=[0, 0, 0]`을 직접 준다), 충전소 ArUco 마커. 구역 설정(`amr_fleet_manager/config/zones_restaurant.yaml`)과 로봇 5대 스폰 목록(`amr_bringup/config/robots_restaurant.yaml`)은 만들었다
 
 ## 파라미터
 
@@ -372,7 +370,7 @@ ros2 launch amr_gazebo dynamic_obstacles.launch.py config:=$C/dynamic_obstacles_
 - `config/dynamic_obstacles.yaml`: 동적 장애물 좌표·경로·패턴·속도 범위 (위 표 참고)
 - `config/cargo_boxes.yaml`: 화물 상자 id·크기·위치 (위 "화물 상자" 참고)
 
-launch 파일과 인자:
+launch 파일과 인자 (자주 쓰는 것만 적었다. 손님 동작·겉모습 인자처럼 표에 없는 것은 각 launch 파일의 `DeclareLaunchArgument` 설명에 있다. 시연 카메라는 `demo_cameras.launch.py`, 로봇 상태 표시는 `robot_status.launch.py`):
 
 | launch | 인자 (기본값) | 설명 |
 | --- | --- | --- |

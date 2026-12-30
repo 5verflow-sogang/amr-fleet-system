@@ -69,7 +69,7 @@
 | `position_tol` / `yaw_tol_deg` | `0.02` / `1.0` | 성공 판정 (명세 KPI 2 cm·1도) |
 | `verify_samples` | `15` | |
 | `timeout_s` | `90.0` | 한 번 시도 (시뮬레이션 시간) |
-| `log_period_s` | `0.0` | 0보다 크면 단계·오차를 이 주기로 로그 (조정용) |
+| `log_period_s` | `0.0` | 0보다 크면 단계·오차를 이 주기로 로그 (조정용). yaml에는 없고 노드 기본값이다. 쓸 때 직접 준다 |
 
 ## ArUco 위치 노드 (`aruco_localizer`)
 
