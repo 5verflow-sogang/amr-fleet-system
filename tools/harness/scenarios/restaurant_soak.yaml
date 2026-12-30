@@ -22,6 +22,8 @@ params:
   delay_ms: 100
   loss_pct: 0
   duration_s: 14400
+  # 녹화할 토픽 정규식. 응답 시간을 재는 짧은 실행(restaurant_response)은 여기에 로봇 odom을 더한다
+  bag_regex: "^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason))$"
   # 로봇 몸. meta.json에 남아 요약이 로봇끼리 접촉(fleet.robot_contacts)을 이 몸 크기로 센다
   body: serving
   guests: dynamic_obstacles_restaurant_routine.yaml
@@ -129,10 +131,9 @@ processes:
   - name: rosbag
     # Fleet 토픽 + 로봇마다 주행 원인을 가를 토픽(scan·local costmap·전역 경로·최종 cmd_vel·안전 상태).
     # 막힌 로봇을 재현 없이 bag으로 진단하려고 넣는다. 로봇 1대 실측 약 80 KB/s(scan 56, 경로 18, costmap 5) - 5대·4시간 약 6 GB.
-    # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다)
-    cmd: >-
-      ros2 bag record -o {run_dir}/rosbag
-      -e '^(/fleet/.*|/clock|/amr_[0-9][0-9]/(fleet/.*|scan|local_costmap/costmap|plan|cmd_vel|safety/status|stop_reason))$'
+    # 정답 위치(ground_truth/odom, 100 Hz 약 70 KB/s)는 크기 때문에 뺀다 (위치는 /fleet 로봇 상태의 추정 자세로 본다).
+    # 토픽 목록은 params bag_regex (응답 시간 시나리오는 odom을 더한다)
+    cmd: ros2 bag record -o {run_dir}/rosbag -e '{bag_regex}'
     settle_s: 3
   - name: task_generator
     cmd: >-
