@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>차동 구동 순기구학, 휠 오도메트리, LiDAR/Depth/IMU 전처리 필터</description>
   <maintainer email="TODO@example.com">지수</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>

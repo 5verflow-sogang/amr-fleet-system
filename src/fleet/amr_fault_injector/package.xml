@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>통신 지연·패킷 손실·중앙 서버 강제종료 장애 주입기</description>
   <maintainer email="TODO@example.com">하연</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>amr_msgs</exec_depend>

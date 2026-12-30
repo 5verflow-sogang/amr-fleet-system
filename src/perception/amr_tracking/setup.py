@@ -20,7 +20,7 @@ setup(
     maintainer='연우',
     maintainer_email='TODO@example.com',
     description='LiDAR 동적 장애물 분류·추적, 카메라 검출 연관, 충돌 예측 노드',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'tracking_node = amr_tracking.tracking_node:main',

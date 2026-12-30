@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>로봇 측 구역 진입 처리 (ZoneRequest/ZoneGrant 클라이언트, amr_fleet_manager 서버와 짝)</description>
   <maintainer email="TODO@example.com">이진</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>amr_msgs</exec_depend>

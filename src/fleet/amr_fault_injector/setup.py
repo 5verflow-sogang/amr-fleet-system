@@ -20,7 +20,7 @@ setup(
     maintainer='하연',
     maintainer_email='TODO@example.com',
     description='통신 지연·패킷 손실·중앙 서버 강제종료 장애 주입기',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'fault_injector = amr_fault_injector.relay_node:main',

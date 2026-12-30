@@ -20,7 +20,7 @@ setup(
     maintainer='민지',
     maintainer_email='TODO@example.com',
     description='AMCL/EKF 설정, Kidnapped Robot 복구, GT 대비 RMSE 측정',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'eval_node = amr_localization.eval_node:main',

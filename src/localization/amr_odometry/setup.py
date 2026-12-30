@@ -20,7 +20,7 @@ setup(
     maintainer='지수',
     maintainer_email='TODO@example.com',
     description='차동 구동 순기구학, 휠 오도메트리, LiDAR/Depth/IMU 전처리 필터',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'wheel_odometry_node = amr_odometry.wheel_odometry_node:main',

@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>ArUco 마커 기반 정밀 도킹과 재시도 로직</description>
   <maintainer email="TODO@example.com">지수</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>amr_msgs</exec_depend>

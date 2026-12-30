@@ -20,7 +20,7 @@ setup(
     maintainer='연우',
     maintainer_email='TODO@example.com',
     description='고정 카메라(CCTV) 사람 인식 → map 좌표 (혼잡도 입력)',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'cctv_node = amr_cctv_perception.cctv_node:main',

@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>slam_toolbox 설정, 지도 저장(map.pgm/map.yaml), 맵 품질 평가</description>
   <maintainer email="TODO@example.com">지수</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>

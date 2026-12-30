@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>60x40m 물류센터 월드, 동적 장애물, 센서 노이즈 모델</description>
   <maintainer email="TODO@example.com">지수</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>

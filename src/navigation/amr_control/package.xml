@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>Pure Pursuit/Stanley 경로 추종, PID 속도 제어, 속도 프로파일링</description>
   <maintainer email="TODO@example.com">이진</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>작업 할당(최소거리/부하균형/Hungarian), 경로 충돌 예측, 교착 탐지 (ROS 비의존 라이브러리)</description>
   <maintainer email="TODO@example.com">하연</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <!-- ROS 비의존 라이브러리라 rclpy, amr_msgs는 넣지 않는다 -->
   <!-- Hungarian 할당. 테스트에서도 import하므로 CI(rosdep -t build)가 설치하도록 depend로 둔다 -->

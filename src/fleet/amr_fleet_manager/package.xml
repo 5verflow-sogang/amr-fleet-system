@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>중앙집중 Fleet 서버: 작업 할당, Traffic Management, 교착 해소</description>
   <maintainer email="TODO@example.com">하연</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>amr_msgs</exec_depend>

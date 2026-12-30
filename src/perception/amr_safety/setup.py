@@ -20,7 +20,7 @@ setup(
     maintainer='연우',
     maintainer_email='TODO@example.com',
     description='긴급정지, Safety Zone, E-Stop, 센서 고장 감지',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             'safety_node = amr_safety.safety_node:main',

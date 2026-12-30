@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>긴급정지, Safety Zone, E-Stop, 센서 고장 감지</description>
   <maintainer email="TODO@example.com">연우</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>

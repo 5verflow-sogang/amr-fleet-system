@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>YOLOv8 객체 인식 노드와 RViz2 마커 발행</description>
   <maintainer email="TODO@example.com">연우</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>builtin_interfaces</exec_depend>

@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>AMR URDF/xacro 모델, 센서 extrinsic, TF 구조</description>
   <maintainer email="TODO@example.com">지수</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>

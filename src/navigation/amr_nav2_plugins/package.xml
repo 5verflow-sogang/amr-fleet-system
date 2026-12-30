@@ -5,7 +5,8 @@
   <version>0.0.0</version>
   <description>amr_planning_core를 Nav2 Global Planner / Controller 플러그인으로 래핑</description>
   <maintainer email="TODO@example.com">이진</maintainer>
-  <license>TODO: License declaration</license>
+  <license>AGPL-3.0-only</license>
+  <license>Apache-2.0</license>  <!-- footprint_obstacles_critic: Nav2에서 고쳐 씀 -->
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

@@ -24,7 +24,7 @@ setup(
     maintainer='공동',
     maintainer_email='TODO@example.com',
     description='전체 시스템 launch 조립과 다중 로봇 네임스페이스 스폰',
-    license='TODO: License declaration',
+    license='AGPL-3.0-only',
     entry_points={
         'console_scripts': [
             # 식당 길 지도: 마스크 만들기(build)·폭·연결·경로 길이 검사(check)
