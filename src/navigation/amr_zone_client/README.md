@@ -329,15 +329,14 @@ colcon test --packages-select amr_zone_client
 
 ## 알려진 한계
 
-- `GRANT_REVOKED`(교착 해소) 처리는 이 노드에 구현돼 있다(10/11 결정, 'BACKING(교착 해소)' 절) - 하지만
-  서버(`amr_fleet_core.traffic.zones.ZoneManager`)는 아직 교착을 **감지**하지 않아(대기 그래프 순환
-  탐지 미구현, `amr_fleet_core/README.md`) 실제로 `GRANT_REVOKED`를 보내는 경로가 없다. `test_core.py`의
-  단위 테스트로만 확인했고, 서버가 실제로 보내는 launch 통합 테스트는 서버 쪽 구현이 생긴 뒤에 추가한다.
+- `GRANT_REVOKED`(교착 해소) 처리는 이 노드에 구현돼 있다(10/11 결정, 'BACKING(교착 해소)' 절). 서버의 교착
+  탐지·해소(`revoke`·`avoid`, #124)도 구현돼 있어 실제로 `GRANT_REVOKED`가 온다. 교착 유도 실험은
+  [experiments/fleet_deadlock](../../../experiments/fleet_deadlock/README.md)에 있다.
 - BT(`amr_bt`, 지수)가 `BACKING`·`FAILED` 중 자기 상태(이동 중 등)를 어떻게 다룰지는 아직 정해지지
   않았다 - `zone_client/state`가 `backing`이면 로봇이 자기 의지와 무관하게 후진 중이라는 뜻이고,
   `failed`면 안전 한도를 넘어 멈춰 선 채 수동 확인을 기다리는 중(반납·재시도 없음)이라는 뜻이라,
   BT 쪽에서도 참고할 수 있다.
-- `backing_margin_m`(0.3 m)은 구역 경계에서 딱 그만큼만 나가고 멈춘다 - 로봇 앞끝(풋프린트)이
-  경계에 거의 닿은 채로 서 있을 수 있어서, 양보받은 로봇(`holder_robot_id`)이 지나가는 길을 다시
-  막는 경우가 생길 수 있다. margin을 키울지 BT가 옆으로 비켜서게 할지는 10/12 회의에서 정하기로
-  했다(#137 하연 두 번째 리뷰 지적 - 아직 `backing_margin_m` 자체는 그대로 뒀다).
+- `backing_margin_m`은 0.3 m로 유지한다(12/31 결정). 구역 경계에서 딱 그만큼만 나가고 멈추므로 로봇 앞끝(풋프린트)이
+  경계에 거의 닿은 채로 서 있어, 양보받은 로봇(`holder_robot_id`)이 지나가는 길을 다시 막을 수 있다(#137 하연 두 번째
+  리뷰 지적). 0.5 m(로봇 반 길이 약 0.3 m + 여유 0.2 m)로 늘리거나 BT가 옆으로 비켜서게 하는 것은 재측정이 필요해
+  향후 과제로 둔다.

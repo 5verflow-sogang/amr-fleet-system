@@ -973,13 +973,11 @@ GT 직선이 큰 이유를 경로 순서별로 나눠 보면 추종기가 아니
 `failed > backing > blocked > waiting > inside > approaching > idle`이다 - 예를 들어 구역 A에서
 `inside`, 구역 B에서 `waiting`이면 전체 상태는 `waiting`이다.
 
-**현재 한계**: 서버(`amr_fleet_core.traffic.zones.ZoneManager`)가 아직 교착을 감지하지 않아(순환 탐지
-미구현) 실제로 `GRANT_REVOKED`를 보내는 경로가 없다 - 이 처리는 `test_core.py` 단위 테스트(합성
-`on_grant` 호출)로만 확인했고, 서버가 실제로 보내는 end-to-end 확인은 서버 쪽 구현이 생긴 뒤에 한다.
-`backing_margin_m`(0.3 m)은 경계에서 딱 그만큼만 나가고 멈춘다 - 로봇 앞끝이 경계에 거의 닿은 채로
-서 있을 수 있어서, 양보받은 로봇이 지나가는 길을 다시 막는 경우가 생길 수 있다(#137 하연 두 번째
-리뷰 지적). margin을 키울지 BT가 옆으로 비켜서게 할지는 10/12 회의에서 정한다 - 아직
-`backing_margin_m` 자체는 그대로 뒀다.
+**현재 한계**: 서버의 교착 탐지·해소(`revoke`·`avoid`, #124)가 구현돼 `GRANT_REVOKED`가 실제로 온다. 교착 유도
+실험은 [experiments/fleet_deadlock](../../experiments/fleet_deadlock/README.md)에 있다.
+`backing_margin_m`은 0.3 m로 유지한다(12/31 결정). 경계에서 그만큼만 나가고 멈추므로 로봇 앞끝이 경계에 거의
+닿은 채 서 있어, 통로를 빠져나오는 상대 로봇을 막을 수 있다(#137 하연 두 번째 리뷰, fleet_deadlock README).
+0.5 m(로봇 반 길이 약 0.3 m + 여유 0.2 m)로 늘리거나 옆으로 비켜서게 하는 것은 재측정이 필요해 향후 과제로 둔다.
 
 ### 6-2. 경로에서 잠깐 빠진 구역 (10/15 하연·이진, 10/18 하연 수정)
 
